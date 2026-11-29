@@ -10,6 +10,9 @@ name: sweep-collect
 #   before it deploys), waits for it, and opens an issue that says whether
 #   the dashboard was updated, with the published runs.
 # * Gate refuses: nothing is published; it opens an issue with the reason.
+# Before the gate, the runs that ended in failure are rerun once
+# (`gh run rerun --failed`, same tag, same scorer): a transient failure (a
+# download, a lost runner) would otherwise make the gate refuse a whole sweep.
 # The issue closes the sweep for this workflow. A failure before the gate
 # (a download) fails the job and the next run tries again.
 # Polling instead of workflow_run: no privileged trigger on another
@@ -92,6 +95,33 @@ jobs:
           key: cargo-release-${{ hashFiles('Cargo.lock') }}
       - if: steps.find.outputs.id != ''
         run: cargo build --release --locked -p freshbench
+      - name: rerun the failed jobs once
+        if: steps.find.outputs.id != ''
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          RUNS: "${{ steps.find.outputs.runs }}"
+        run: |
+          set -uo pipefail
+          R="$GITHUB_REPOSITORY"
+          again=""
+          for r in $(jq -r '.[]' <<< "$RUNS"); do
+            read -r conclusion attempt < <(gh api "repos/$R/actions/runs/$r" --jq '[.conclusion, .run_attempt] | @tsv')
+            if [ "$conclusion" = failure ] && [ "$attempt" = 1 ]; then
+              if ci/retry.sh gh run rerun "$r" -R "$R" --failed; then again="$again $r"; fi
+            fi
+          done
+          [ -n "$again" ] || { echo "no failed run to rerun"; exit 0; }
+          echo "rerun failed jobs of:$again"
+          # up to 3.5 h: the reruns are the slow jobs, and the gate and pages still follow
+          for _ in $(seq 1 210); do
+            left=0
+            for r in $again; do
+              [ "$(gh api "repos/$R/actions/runs/$r" --jq .status || echo unknown)" = completed ] || left=$((left + 1))
+            done
+            [ "$left" -eq 0 ] && break
+            sleep 60
+          done
+          echo "runs still not done: $left"
       - name: publication gate over the sweep's runs
         id: gate
         if: steps.find.outputs.id != ''
