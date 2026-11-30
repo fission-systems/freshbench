@@ -647,13 +647,127 @@ fn f1(x: Option<&crate::boundaries::Rates>) -> String {
         .unwrap_or_else(|| "-".into())
 }
 
+/// A tool's rank by GED distance as measured: the mean upper bound, the
+/// distance of the best edit script found under the same search budget for
+/// every tool (lower is better; equal means share a rank). `true` when its
+/// lower-to-upper bound range overlaps another tool's of the next better or
+/// next worse rank: the true distances could order those two the other way.
+pub fn distance_ranks(s: &Summary) -> BTreeMap<String, (usize, bool)> {
+    let means: Vec<(String, f64)> = s
+        .distance
+        .iter()
+        .map(|(t, d)| (t.clone(), -d.mean))
+        .collect();
+    let ranks = value_ranks(&means);
+    s.distance
+        .iter()
+        .map(|(t, d)| {
+            let k = ranks[t].0;
+            let overlaps = s.distance.iter().any(|(u, e)| {
+                let j = ranks[u].0;
+                u != t
+                    && (j + 1 == k || k + 1 == j || j == k)
+                    && e.mean_lower_bound <= d.mean
+                    && d.mean_lower_bound <= e.mean
+            });
+            (t.clone(), (k, overlaps))
+        })
+        .collect()
+}
+
+/// Ranks of point values (higher is better), equal values sharing a rank.
+fn value_ranks(v: &[(String, f64)]) -> BTreeMap<String, (usize, bool)> {
+    v.iter()
+        .map(|(t, x)| {
+            let k = v.iter().filter(|(_, y)| y > x).count() + 1;
+            let shared = v.iter().any(|(u, y)| u != t && y == x);
+            (t.clone(), (k, shared))
+        })
+        .collect()
+}
+
+fn rank_text(r: Option<&(usize, bool)>) -> String {
+    match r {
+        Some((k, true)) => format!("{k}="),
+        Some((k, false)) => k.to_string(),
+        None => "-".into(),
+    }
+}
+
+/// Function boundaries for every tool that took part, boundary-only tools
+/// included, ranked by start F1 without unwind tables (with them, the
+/// tables hand every boundary out on x86-64 and AArch64).
+fn render_boundaries(x: &Extras) -> String {
+    let Some(bs) = &x.boundaries else {
+        return String::new();
+    };
+    let mut tools: Vec<String> = bs
+        .overall
+        .keys()
+        .filter_map(|k| k.rsplit_once(' ').map(|(t, _)| t.to_string()))
+        .collect();
+    tools.sort();
+    tools.dedup();
+    let get = |t: &str, v: &str| bs.overall.get(&format!("{t} {v}"));
+    // a tool ranks on the F1 it shows: three decimals
+    let f1s: Vec<(String, f64)> = tools
+        .iter()
+        .filter_map(|t| {
+            get(t, "no-unwind").map(|r| (t.clone(), (r.start_f1 * 1000.0).round() / 1000.0))
+        })
+        .collect();
+    let ranks = value_ranks(&f1s);
+    let mut order = tools.clone();
+    order.sort_by(|a, b| {
+        let k = |t: &String| ranks.get(t).map_or(usize::MAX, |r| r.0);
+        k(a).cmp(&k(b)).then(a.cmp(b))
+    });
+    let mut b = String::from(
+        "<h2 id=boundaries>Function boundaries</h2><p class=mute>Every tool that lists the functions of the stripped binary by \
+itself, the ones that take part in this track only included. Ranked by start F1 without unwind tables; equal F1 (to three decimals) shares \
+a rank (=). F1 is over every binary: a binary the tool failed on finds nothing. Ends: share of true functions whose end was found exactly.</p>\
+<table><tr><th>rank</th><th>tool</th><th>start F1 no unwind</th><th>precision</th><th>recall</th><th>ends</th>\
+<th>start F1 as built</th><th>ends as built</th><th>binaries failed</th></tr>",
+    );
+    for t in &order {
+        let nu = get(t, "no-unwind");
+        let ab = get(t, "as-built");
+        let p = |r: Option<&crate::boundaries::Rates>, f: fn(&crate::boundaries::Rates) -> f64| {
+            r.map(|r| pct(f(r))).unwrap_or_else(|| "-".into())
+        };
+        let failed = [nu, ab]
+            .iter()
+            .flatten()
+            .map(|r| format!("{} of {}", num(r.failed_binaries), num(r.binaries)))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let _ = write!(
+            b,
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            rank_text(ranks.get(t)),
+            esc(t),
+            f1(nu),
+            p(nu, |r| r.start_precision),
+            p(nu, |r| r.start_recall),
+            p(nu, |r| r.exact_rate),
+            f1(ab),
+            p(ab, |r| r.exact_rate),
+            failed,
+        );
+    }
+    b += "</table>";
+    b
+}
+
 /// The main metrics: GED distance, function boundaries, and cost.
 fn render_main(s: &Summary, x: &Extras) -> String {
     let mut b = String::from(
         "<h2 id=main-metrics>Main metrics</h2><p class=mute><b>GED distance</b>: edits from the output's control-flow graph to the source's \
 (FreshBench CFG), mean, median and rows at 0, over every row; a row without a score is charged the whole source graph, so a tool \
 that skips hard functions is not rewarded. Ranges show deterministic GED lower and upper bounds (including fixed penalties), not statistical confidence intervals. \
-Read the mean next to the median: a few large functions dominate the mean. Rows are ordered by the mean upper bound; overlapping ranges do not establish a strict rank. \
+Read the mean next to the median: a few large functions dominate the mean. <b>Rank</b>: by the mean distance as measured (the upper \
+bound: the best edit script found, under the same search budget for every tool). <b>≈</b>: the tool's bound range overlaps the range of a \
+tool ranked next to it, so the true distances could order the two the other way. \
 <b>With control flow</b>: the same over rows whose source has a branch or a loop. \
 <b>Function boundaries</b>: start F1 of the functions a tool finds by itself in the stripped binary, as built and with the unwind tables \
 removed (they hand out every boundary on x86-64 and AArch64); <b>ends</b>: share of true functions whose end it also found exactly, \
@@ -662,7 +776,15 @@ without unwind tables. <b>Cost</b>: CPU milliseconds per function to decompile (
 scored (every tool must say which instructions its lines came from). \
 Lower distance and cost, higher F1 and ends are better.</p>",
     );
-    b += "<table><tr><th>tool</th><th>GED distance</th><th>with control flow</th><th>start F1 as built</th>\
+    let ranks = distance_ranks(s);
+    let rank = |t: &String| match ranks.get(t) {
+        Some((k, true)) => {
+            format!("{k} <span class=mute title=\"bound ranges overlap with a neighbour\">≈</span>")
+        }
+        Some((k, false)) => k.to_string(),
+        None => "-".into(),
+    };
+    b += "<table><tr><th>rank</th><th>tool</th><th>GED distance</th><th>with control flow</th><th>start F1 as built</th>\
 <th>start F1 no unwind</th><th>ends, no unwind</th><th>cost (CPU ms / fn)</th><th>peak memory</th><th>line mappings</th></tr>";
     let mut order: Vec<&String> = s.tools.iter().collect();
     order.sort_by(|a, b| {
@@ -683,7 +805,7 @@ Lower distance and cost, higher F1 and ends are better.</p>",
             .and_then(|m| m.get(t));
         let _ = write!(
             b,
-            "<tr><td><a href=\"gaps-{f}.html\">{n}</a></td>\
+            "<tr><td>{rank}</td><td><a href=\"gaps-{f}.html\">{n}</a></td>\
 <td>{:.1}–{:.1} <span class=mute>med {:.0}–{:.0} · {}/{} at 0</span></td>\
 <td>{:.1}–{:.1} <span class=mute>med {:.0}–{:.0} · {}/{} at 0</span></td>\
 <td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
@@ -718,9 +840,11 @@ Lower distance and cost, higher F1 and ends are better.</p>",
                 .unwrap_or_default(),
             f = esc(&file_safe(t)),
             n = esc(t),
+            rank = rank(t),
         );
     }
     b += "</table>";
+    b += &render_boundaries(x);
     if s.distance_unmeasured > 0 {
         let _ = write!(
             b,
@@ -931,7 +1055,7 @@ pub fn render_index_with(s: &Summary, meta: &Meta, x: &Extras) -> String {
 <div class=stat><span>Tools</span><strong>{}</strong></div>\
 <div class=stat><span>Common scored rows</span><strong>{}</strong></div>\
 <div class=stat><span>Source size unavailable</span><strong>{}</strong></div></div>\
-<nav class=section-nav aria-label=\"Result sections\"><a href=\"#main-metrics\">Main metrics</a><a href=\"#auxiliary\">Auxiliary</a><a href=\"#recovery\">Recovery</a><a href=\"#architecture\">Architecture</a><a href=\"#compiler\">Compiler</a><a href=\"#optimization\">Optimization</a><a href=\"summary.json\">JSON</a></nav>",
+<nav class=section-nav aria-label=\"Result sections\"><a href=\"#main-metrics\">Main metrics</a><a href=\"#boundaries\">Boundaries</a><a href=\"#auxiliary\">Auxiliary</a><a href=\"#recovery\">Recovery</a><a href=\"#architecture\">Architecture</a><a href=\"#compiler\">Compiler</a><a href=\"#optimization\">Optimization</a><a href=\"summary.json\">JSON</a></nav>",
         num(s.rows), num(s.tools.len() as u64), num(s.common_rows), num(s.distance_unmeasured)
     );
     b += &render_main(s, x);
@@ -1466,6 +1590,77 @@ mod tests {
             html.contains("id=recovery") && html.contains("75.0%"),
             "{html}"
         );
+    }
+
+    #[test]
+    fn distance_ranks_follow_the_measured_mean_and_flag_overlaps() {
+        let mut s = Summary::default();
+        for (t, lo, hi) in [
+            ("a", 10.0, 12.0),
+            ("b", 11.0, 13.0),
+            ("c", 20.0, 22.0),
+            ("d", 13.5, 14.0),
+        ] {
+            s.distance.insert(
+                t.into(),
+                Distance {
+                    mean_lower_bound: lo,
+                    mean: hi,
+                    ..Default::default()
+                },
+            );
+        }
+        s.tools = ["a", "b", "c", "d"].map(String::from).to_vec();
+        let r = distance_ranks(&s);
+        // a and b overlap; d is clear of b and c; c of d
+        assert_eq!(r["a"], (1, true));
+        assert_eq!(r["b"], (2, true));
+        assert_eq!(r["d"], (3, false));
+        assert_eq!(r["c"], (4, false));
+        let html = render_main(&s, &Extras::default());
+        assert!(
+            html.contains("<td>3</td>") && html.contains("1 <span class=mute"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn the_boundary_table_ranks_every_tool_of_the_track() {
+        let rates = |f1: f64| crate::boundaries::Rates {
+            binaries: 10,
+            start_f1: f1,
+            ..Default::default()
+        };
+        let mut bs = crate::boundaries::Summary::default();
+        for (k, f1) in [
+            ("ghidra no-unwind", 0.9001),
+            ("ghidra as-built", 0.99),
+            ("borer no-unwind", 0.95),
+            ("borer as-built", 0.98),
+            ("b2r2 no-unwind", 0.9004),
+        ] {
+            bs.overall.insert(k.into(), rates(f1));
+        }
+        let x = Extras {
+            boundaries: Some(bs),
+            speed: None,
+        };
+        let html = render_boundaries(&x);
+        let row = |t: &str| {
+            let i = html.find(&format!("<td>{t}</td>")).unwrap();
+            html[..i]
+                .rsplit("<tr><td>")
+                .next()
+                .unwrap()
+                .trim_end_matches("</td>")
+                .to_string()
+        };
+        // borer takes part in this track only and still ranks; equal F1 at
+        // three decimals shares a rank
+        assert_eq!(row("borer"), "1");
+        assert_eq!(row("ghidra"), "2=");
+        assert_eq!(row("b2r2"), "2=");
+        assert!(html.find("borer").unwrap() < html.find("ghidra").unwrap());
     }
 
     #[test]
