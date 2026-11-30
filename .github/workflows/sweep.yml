@@ -33,6 +33,8 @@ jobs:
         env:
           GH_TOKEN: "${{ github.token }}"
           REUSE: "${{ inputs.reuse }}"
+          SPLIT: "${{ inputs.split }}"
+          TOTAL: "${{ inputs.total_parallel }}"
         run: |
           set -euo pipefail
           id="${GITHUB_SHA:0:9}-$GITHUB_RUN_ID"
@@ -47,15 +49,24 @@ jobs:
             *) [[ "$REUSE" =~ ^[0-9a-f]{9}-[0-9]+$ ]] || { echo "reuse: latest, none or a sweep id" >&2; exit 1; }
               earlier="$REUSE" ;;
           esac
-          reuse_runs='[]'; used=0
+          reuse_runs='[]'; used=0; weight_runs=""
           for old in $earlier; do
             rm -rf prev
             gh run download "${old#*-}" -R "$GITHUB_REPOSITORY" -n "sweep-$old" -D prev || continue
             reuse_runs=$(jq -c --argjson a "$reuse_runs" '$a + .runs' prev/sweep.json)
+            [ -n "$weight_runs" ] || weight_runs=$(jq -c .runs prev/sweep.json)
             used=$((used + 1)); echo "reusing outputs of sweep $old"
             [ "$used" -ge 2 ] && break
           done
           if [ "$REUSE" != none ] && [ "$REUSE" != latest ] && [ "$used" = 0 ]; then echo "sweep $REUSE has no manifest" >&2; exit 1; fi
+          # shares of the concurrent-job cap by the newest earlier sweep's job
+          # times, longest projects and tools first (ci/sweep_plan.py); the
+          # equal split above stays when there is no earlier sweep to read
+          if [ -n "$weight_runs" ] && python ci/sweep_weights.py --repo "$GITHUB_REPOSITORY" --runs "$weight_runs" > weights.json; then
+            python ci/sweep_plan.py --split "$SPLIT" --total-parallel "$TOTAL" --weights weights.json > plan.json
+            echo "shares weighted by the job times of runs $weight_runs:"
+            jq -r '.[] | "\(.arch) \(.track): \(.projects | length) projects x \(.builds | length) builds, \(.max_parallel) at once"' plan.json
+          fi
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
           n=$(jq length plan.json)
           for i in $(seq 0 $((n - 1))); do

@@ -20,7 +20,13 @@ case "$tool" in
     echo "KUNA_BIN=$k" >> "$GITHUB_ENV"
     echo "FB_ADAPTER=$here/adapters/kuna/run" >> "$GITHUB_ENV";;
   angr)
-    "$here/ci/retry.sh" python -m pip install -q "angr==$ANGR_VERSION"
+    # every dependency at the version in ci/angr-constraints.txt: a floating
+    # dependency made angr's environment differ between jobs, so its outputs
+    # were never reused
+    "$here/ci/retry.sh" python -m pip install -q -c "$here/ci/angr-constraints.txt" "angr==$ANGR_VERSION"
+    extra=$(python -m pip freeze --all | grep -v -E '^(pip|setuptools|wheel)==' | LC_ALL=C sort \
+      | comm -23 - <(grep -v '^#' "$here/ci/angr-constraints.txt" | LC_ALL=C sort))
+    if [ -n "$extra" ]; then echo "angr installed packages not in ci/angr-constraints.txt: $extra" >&2; exit 1; fi
     python -c "import angr;print('angr',angr.__version__)"
     echo "FB_ADAPTER=$(command -v python) $here/adapters/angr/run" >> "$GITHUB_ENV";;
   borer)

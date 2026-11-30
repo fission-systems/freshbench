@@ -4,7 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ci.sweep_plan import TOTAL_PARALLEL, arch_of, plan, population, tools_for
+from ci.sweep_plan import TOTAL_PARALLEL, arch_of, plan, population, tools_for, weighted_share
+from ci.sweep_weights import weights as job_weights
 
 
 class SweepPlanTest(unittest.TestCase):
@@ -89,6 +90,55 @@ class SweepPlanTest(unittest.TestCase):
         self.assertEqual(sum(s["max_parallel"] for s in slices), TOTAL_PARALLEL)
         for s in slices:
             self.assertLessEqual(len(s["tools"]) * len(s["projects"]) * len(s["builds"]), 256)
+
+
+class WeightedShareTest(unittest.TestCase):
+    def pop(self):
+        return {a: {"big": [f"{a}-b{i}" for i in range(3)], "p": [f"{a}-b0"], "q": [f"{a}-b1"]}
+                for a in ("x86_64", "i686", "aarch64", "armv7")}
+
+    def test_shares_follow_the_expected_work_and_sum_to_the_cap(self):
+        # armv7's jobs took ten times as long as every other arch's
+        w = {f"{a} {t} {p} {tool}": (100.0 if a == "armv7" else 10.0)
+             for a in ("x86_64", "i686", "aarch64", "armv7") for t in ("decompile", "boundaries")
+             for p in ("big", "p", "q") for tool in ("a", "b")}
+        slices = plan(self.pop(), {"a": {}, "b": {}}, ["big"], 40, w)
+        self.assertEqual(sum(s["max_parallel"] for s in slices), 40)
+        arm = sum(s["max_parallel"] for s in slices if s["arch"] == "armv7")
+        x86 = sum(s["max_parallel"] for s in slices if s["arch"] == "x86_64")
+        self.assertGreater(arm, x86)
+        self.assertTrue(all(s["max_parallel"] >= 1 for s in slices))
+
+    def test_longest_projects_and_tools_come_first(self):
+        w = {"x86_64 decompile p slow": 90.0, "x86_64 decompile p fast": 1.0,
+             "x86_64 decompile q slow": 300.0, "x86_64 decompile q fast": 1.0}
+        pop = {a: {"p": [f"{a}-b0"], "q": [f"{a}-b0"]} for a in ("x86_64", "i686", "aarch64", "armv7")}
+        slices = plan(pop, {"fast": {}, "slow": {}}, [], 16, w)
+        s = next(s for s in slices if s["arch"] == "x86_64" and s["track"] == "decompile")
+        self.assertEqual(s["projects"], ["q", "p"])
+        self.assertEqual(s["tools"], ["slow", "fast"])
+
+    def test_a_share_never_exceeds_a_runs_jobs(self):
+        slices = [{"tools": ["a"], "projects": ["p"], "builds": [""]},
+                  {"tools": ["a", "b"], "projects": ["p", "q", "r"], "builds": [""]}]
+        out = weighted_share(slices, 10, [1000.0, 1.0])
+        self.assertEqual([s["max_parallel"] for s in out], [1, 6])
+        with self.assertRaises(ValueError):
+            weighted_share(slices, 1, [1.0, 1.0])
+
+    def test_weights_sum_builds_and_skip_unfinished_jobs(self):
+        jobs = [
+            {"name": "run (P, revng, gcc-O0)", "status": "completed",
+             "started_at": "2026-11-30T00:00:00Z", "completed_at": "2026-11-30T01:00:00Z"},
+            {"name": "run (P, revng, gcc-O2)", "status": "completed",
+             "started_at": "2026-11-30T00:00:00Z", "completed_at": "2026-11-30T00:30:00Z"},
+            {"name": "run (Q, kuna)", "status": "in_progress", "started_at": "2026-11-30T00:00:00Z",
+             "completed_at": None},
+            {"name": "build", "status": "completed",
+             "started_at": "2026-11-30T00:00:00Z", "completed_at": "2026-11-30T00:10:00Z"},
+        ]
+        w = job_weights([("evaluate armv7 decompile [sweep abc-1]", jobs), ("something else", jobs)])
+        self.assertEqual(w, {"armv7 decompile P revng": 90.0})
 
 
 if __name__ == "__main__":
