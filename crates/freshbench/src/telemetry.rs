@@ -406,6 +406,11 @@ mod tests {
     /// An event whose every free-text field holds `text`.
     fn event_with_text(text: &str) -> Event<'static> {
         let mut event = Event::new();
+        // fixed id and time: `leaks` looks for any 4 characters of a planted
+        // secret, and a random id or the current time ("...0123472") can
+        // carry some ("1234") by chance, which made the test fail now and then
+        event.event_id = sentry::types::Uuid::nil();
+        event.timestamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
         event.message = Some(text.into());
         event.transaction = Some(text.into());
         event.logger = Some(text.into());
@@ -679,6 +684,16 @@ mod tests {
                 json(&event_with_text(text)).contains(secret),
                 "vacuous: {text}"
             );
+        }
+    }
+
+    #[test]
+    fn the_fixture_event_carries_no_secret_by_chance() {
+        // the fields an event gets without any text: none of them may share
+        // 4 characters with a planted secret, or the leak checks fail at random
+        let out = json(&scrub(event_with_text("")));
+        for secret in ["ghp_abcdef1234567890", "0123456789abcdef", "hunter2"] {
+            assert!(leaks(&out, secret).is_none(), "{secret:?}: {out}");
         }
     }
 
