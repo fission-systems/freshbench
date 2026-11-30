@@ -50,6 +50,39 @@ impl Cell {
     }
 }
 
+/// One kind of text the source prints (`recovery`), summed over the table.
+/// `truth` counts every row whose source function exists, a row the tool has
+/// no result or no score for included; `output` and `matched` come from
+/// scored rows. `recall` = matched / truth, `precision` = matched / output.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct RecoveryRate {
+    pub truth: u64,
+    pub output: u64,
+    pub matched: u64,
+    pub recall: Option<f64>,
+    pub precision: Option<f64>,
+}
+
+impl RecoveryRate {
+    fn add(&mut self, r: &crate::recovery::Recovery) {
+        self.truth += u64::from(r.truth);
+        self.output += u64::from(r.output);
+        self.matched += u64::from(r.matched);
+    }
+
+    fn finish(&mut self) {
+        self.recall = (self.truth > 0).then(|| self.matched as f64 / self.truth as f64);
+        self.precision = (self.output > 0).then(|| self.matched as f64 / self.output as f64);
+    }
+}
+
+/// The kinds of `recovery::TextScore`, in report order.
+pub const RECOVERY_KINDS: [&str; 5] = ["constants", "strings", "calls", "call_args", "members"];
+
+fn recovery_parts(t: &crate::recovery::TextScore) -> [&crate::recovery::Recovery; 5] {
+    [&t.constants, &t.strings, &t.calls, &t.call_args, &t.members]
+}
+
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct ToolSummary {
     /// every row of the table (the union of all tools' rows): rows a tool has
@@ -108,6 +141,15 @@ pub struct ToolSummary {
     pub median_normalized_ged: Option<f64>,
     /// total GED on the rows every tool scored
     pub ged_on_common_rows: f64,
+    /// constants, strings, imported calls (and their argument counts) and
+    /// member accesses the output kept, by kind (`RECOVERY_KINDS`)
+    pub recovery: BTreeMap<String, RecoveryRate>,
+    /// of `types_rows`: as many parameters as DWARF, and every parameter class right
+    pub arity_right: u64,
+    pub params_right_all: u64,
+    /// of `types_rows` whose DWARF gives a return type, and the right ones
+    pub return_rows: u64,
+    pub return_right: u64,
 }
 
 /// GED distance from the source: the main structural metric. A row without a
@@ -265,10 +307,18 @@ pub fn summarize(table: &Table, resamples: usize) -> Summary {
             .map(|g| bands::band(Some(g.nodes)))
             .unwrap_or(bands::UNKNOWN);
         let branching = band != bands::STRAIGHT_LINE;
+        let text_truth = crate::rows::text_truth_of(per);
         for tool in &tools {
             let o = s.overall.entry(tool.clone()).or_default();
             o.rows += 1;
             o.branching_rows += u64::from(branching);
+            // what the source prints counts for a tool whatever it did; a row
+            // it has no result for is charged the source's counts
+            if let Some(t) = per.get(tool).and_then(|r| r.text).or(text_truth) {
+                for (k, part) in RECOVERY_KINDS.iter().zip(recovery_parts(&t)) {
+                    o.recovery.entry(k.to_string()).or_default().add(part);
+                }
+            }
             let Some(r) = per.get(tool) else {
                 o.missing += 1;
                 per_project
@@ -328,6 +378,13 @@ pub fn summarize(table: &Table, resamples: usize) -> Summary {
             if let Some(t) = &r.types {
                 o.types_rows += 1;
                 o.types_perfect += u64::from(r.types_perfect());
+                let arity = t.params_output == t.params_truth;
+                o.arity_right += u64::from(arity);
+                o.params_right_all += u64::from(arity && t.params_right == t.params_truth);
+                if t.return_truth {
+                    o.return_rows += 1;
+                    o.return_right += u64::from(t.return_right);
+                }
                 *locals.entry(tool.clone()).or_default() +=
                     (u64::from(t.locals_matched), u64::from(t.locals_truth));
             }
@@ -394,6 +451,9 @@ pub fn summarize(table: &Table, resamples: usize) -> Summary {
         if let Some(v) = norm.get_mut(tool) {
             v.sort_by(f64::total_cmp);
             o.median_normalized_ged = v.get(v.len() / 2).copied();
+        }
+        for r in o.recovery.values_mut() {
+            r.finish();
         }
     }
     s.tools = tools;
@@ -535,8 +595,10 @@ Auxiliary: perfect rates on FreshBench's CFG, on Joern's CFG (vendored rust-joer
 <b>Union</b> = perfect on at least one of those (one is enough, so a right signature with a wrong body counts); <b>Intersection</b> = perfect on \
 every one that applies (types where DWARF gives a parameter or stack local to check, recompilation when it was run; a tool that reports no evidence is not perfect there); <b>both CFGs</b> = GED 0 on both graph families; <b>strict</b> = GED 0 from output that parsed without error recovery. \
 A source without control flow matches any output without control flow, an empty body included, so <b>with control flow</b> columns leave those rows out. \
+Recovery: the constants, strings, calls to imported functions (with their argument counts) and member accesses of the source that the output also \
+prints, counted on both sides with the same parser; a GED of 0 says nothing about them. \
 Only maintained decompilers are shown, and no LLM-based ones (the corpus is public). <b>It does not measure correctness</b>: a function can \
-print a wrong constant or argument and still score perfect. Compare tools on the same rows; do not read a score as proof that output is right or wrong.</p></details>\n\
+print a wrong constant or argument and still score perfect on the CFG (Recovery shows some of that, not all). Compare tools on the same rows; do not read a score as proof that output is right or wrong.</p></details>\n\
 {body}\n<h2 id=provenance>Provenance</h2><div class=table-scroll tabindex=0 role=region aria-label=\"Provenance table\"><table>{pins}</table></div><ul>{notes}</ul>\n\
 <footer>Generated by <code>freshbench report</code> from result rows. Metric families follow \
 <a href=\"https://github.com/Noelo-Lab/decbench\">DecBench</a> (Noelo-Lab); FreshBench uses no DecBench code, so these are not DecBench scores. \
@@ -697,7 +759,165 @@ how many binaries ran at once and on the machine, so compare CPU.</p>\
             }
         }
         b += "</table>";
+        b += &render_pareto(s, x);
     }
+    b
+}
+
+/// A rate with what it is out of, or `-` when nothing applies.
+fn rate_of(v: Option<f64>, of: u64) -> String {
+    match v {
+        Some(v) => format!("{} <span class=mute>of {}</span>", pct(v), num(of)),
+        None => "-".into(),
+    }
+}
+
+/// What the source prints that the output kept, and the signature split
+/// into its parts.
+fn render_recovery(s: &Summary) -> String {
+    let mut b = String::from(
+        "<h2 id=recovery>Recovery</h2><p class=mute>What the source function prints that the output kept, counted on both \
+sides by the same parser: <b>constants</b> (integer and character literals other than -1, 0 and 1; another form of the same value, \
+<code>0xffffffff</code> for <code>-1</code>, is another value), <b>strings</b> (contents, escapes decoded), <b>imported calls</b> (calls to functions \
+the binary imports, by callee: the program's own functions have no name in a stripped binary, and a call the compiler inlined is in no tool's \
+output), <b>call arguments</b> (the same calls with the source's argument count) and <b>member accesses</b> (<code>p-&gt;x</code>, <code>s.x</code>; \
+counted, not matched by offset, so printing more than the source gains nothing). Recall is over every row whose source exists (a row without \
+a score keeps nothing); precision is over what scored outputs printed. Recall and precision are reported apart: neither ranks a tool alone. \
+Calls have no precision column: a callee the compiler inlined brings its calls into the caller's machine code but not into the caller's source, \
+so at -O1 and above every tool prints imported calls the source function does not have (<code>summary.json</code> has the counts). \
+<b>Signature</b>, of scored rows with DWARF types: as many parameters as DWARF (<b>arity</b>), every parameter class right as well, \
+and the return type class where DWARF gives one. Auxiliary: the ranking above does not use them.</p>",
+    );
+    b += "<table><tr><th>tool</th><th>constants recall</th><th>precision</th><th>strings recall</th><th>precision</th>\
+<th>imported calls</th><th>call arguments</th><th>member accesses</th><th>arity</th><th>parameter types</th><th>return type</th></tr>";
+    let mut order: Vec<&String> = s.tools.iter().collect();
+    order.sort();
+    for t in order {
+        let o = &s.overall[t];
+        let r = |k: &str| o.recovery.get(k).cloned().unwrap_or_default();
+        let (c, st, ca, cg, m) = (
+            r("constants"),
+            r("strings"),
+            r("calls"),
+            r("call_args"),
+            r("members"),
+        );
+        let prec = |x: &RecoveryRate| x.precision.map(pct).unwrap_or_else(|| "-".into());
+        let of = |n: u64, d: u64| rate_of((d > 0).then(|| n as f64 / d as f64), d);
+        let _ = write!(
+            b,
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            esc(t),
+            rate_of(c.recall, c.truth),
+            prec(&c),
+            rate_of(st.recall, st.truth),
+            prec(&st),
+            rate_of(ca.recall, ca.truth),
+            rate_of(cg.recall, cg.truth),
+            rate_of(m.recall, m.truth),
+            of(o.arity_right, o.types_rows),
+            of(o.params_right_all, o.types_rows),
+            of(o.return_right, o.return_rows),
+        );
+    }
+    b += "</table>";
+    b
+}
+
+/// Quality against cost: each tool's mean GED distance (lower is better)
+/// against its decompile CPU time per function, on a log scale. A tool no
+/// other tool beats on both is on the front.
+fn render_pareto(s: &Summary, x: &Extras) -> String {
+    let Some(sp) = x.speed.as_ref().and_then(|sp| sp.overall.get("decompile")) else {
+        return String::new();
+    };
+    let pts: Vec<(&String, f64, f64)> = s
+        .tools
+        .iter()
+        .filter_map(|t| {
+            let cost = sp.get(t)?.cpu_ms_per_function;
+            let d = s.distance.get(t)?.mean;
+            (cost > 0.0 && d.is_finite()).then_some((t, cost, d))
+        })
+        .collect();
+    if pts.len() < 2 {
+        return String::new();
+    }
+    let front = |&(_, c, d): &(&String, f64, f64)| {
+        !pts.iter()
+            .any(|&(_, c2, d2)| c2 <= c && d2 <= d && (c2 < c || d2 < d))
+    };
+    let (w, h, pad) = (640.0, 300.0, 48.0);
+    let lx: Vec<f64> = pts.iter().map(|p| p.1.log10()).collect();
+    let x0 = lx.iter().copied().fold(f64::MAX, f64::min).floor();
+    let x1 = lx
+        .iter()
+        .copied()
+        .fold(f64::MIN, f64::max)
+        .ceil()
+        .max(x0 + 1.0);
+    let ymax = pts.iter().map(|p| p.2).fold(0.0, f64::max) * 1.1;
+    let px = |c: f64| pad + (c.log10() - x0) / (x1 - x0).max(1e-9) * (w - 2.0 * pad);
+    let py = |d: f64| h - pad - d / ymax.max(1e-9) * (h - 2.0 * pad);
+    let mut b = String::from(
+        "<h3 id=pareto>Quality against cost</h3><p class=mute>Mean GED distance (lower is better) against decompile CPU \
+milliseconds per function (log scale). A filled point is on the front: no other tool has both a lower distance and a lower cost.</p>",
+    );
+    let _ = write!(
+        b,
+        "<div class=table-scroll><svg viewBox=\"0 0 {w} {h}\" width=\"{w}\" height=\"{h}\" role=img aria-label=\"GED distance against CPU time per function\" style=\"font:12px var(--sans);max-width:100%;height:auto\">\
+<line x1=\"{pad}\" y1=\"{yb}\" x2=\"{xr}\" y2=\"{yb}\" stroke=\"var(--line)\"/><line x1=\"{pad}\" y1=\"{pad}\" x2=\"{pad}\" y2=\"{yb}\" stroke=\"var(--line)\"/>\
+<text x=\"{xm}\" y=\"{yl}\" fill=\"var(--mute)\" text-anchor=middle>CPU ms per function (log)</text>\
+<text x=\"14\" y=\"{ym}\" fill=\"var(--mute)\" text-anchor=middle transform=\"rotate(-90 14 {ym})\">mean GED distance</text>",
+        yb = h - pad,
+        xr = w - pad,
+        xm = w / 2.0,
+        yl = h - 10.0,
+        ym = h / 2.0,
+    );
+    let mut e = x0;
+    while e <= x1 {
+        let v = 10f64.powf(e);
+        let _ = write!(
+            b,
+            "<text x=\"{:.1}\" y=\"{:.1}\" fill=\"var(--mute)\" text-anchor=middle>{}</text>",
+            px(v),
+            h - pad + 16.0,
+            if v >= 1.0 {
+                format!("{v:.0}")
+            } else {
+                format!("{v}")
+            }
+        );
+        e += 1.0;
+    }
+    for v in [0.0, ymax / 1.1] {
+        let _ = write!(
+            b,
+            "<text x=\"{:.1}\" y=\"{:.1}\" fill=\"var(--mute)\" text-anchor=end>{:.0}</text>",
+            pad - 6.0,
+            py(v) + 4.0,
+            v
+        );
+    }
+    for p in &pts {
+        let on = front(p);
+        let _ = write!(
+            b,
+            "<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"5\" fill=\"{}\" stroke=\"var(--acc)\" stroke-width=\"1.5\"><title>{}: {:.1} ms, {:.1}</title></circle>\
+<text x=\"{:.1}\" y=\"{:.1}\" fill=\"var(--fg)\">{}</text>",
+            px(p.1),
+            py(p.2),
+            if on { "var(--acc)" } else { "var(--surface)" },
+            esc(p.0),
+            p.1,
+            p.2,
+            px(p.1) + 8.0,
+            py(p.2) - 6.0,
+            esc(p.0)
+        );
+    }
+    b += "</svg></div>";
     b
 }
 
@@ -711,7 +931,7 @@ pub fn render_index_with(s: &Summary, meta: &Meta, x: &Extras) -> String {
 <div class=stat><span>Tools</span><strong>{}</strong></div>\
 <div class=stat><span>Common scored rows</span><strong>{}</strong></div>\
 <div class=stat><span>Source size unavailable</span><strong>{}</strong></div></div>\
-<nav class=section-nav aria-label=\"Result sections\"><a href=\"#main-metrics\">Main metrics</a><a href=\"#auxiliary\">Auxiliary</a><a href=\"#architecture\">Architecture</a><a href=\"#compiler\">Compiler</a><a href=\"#optimization\">Optimization</a><a href=\"summary.json\">JSON</a></nav>",
+<nav class=section-nav aria-label=\"Result sections\"><a href=\"#main-metrics\">Main metrics</a><a href=\"#auxiliary\">Auxiliary</a><a href=\"#recovery\">Recovery</a><a href=\"#architecture\">Architecture</a><a href=\"#compiler\">Compiler</a><a href=\"#optimization\">Optimization</a><a href=\"summary.json\">JSON</a></nav>",
         num(s.rows), num(s.tools.len() as u64), num(s.common_rows), num(s.distance_unmeasured)
     );
     b += &render_main(s, x);
@@ -781,6 +1001,7 @@ with one function per clone group, under <code>dedup/</code>). A tool's rate is 
         );
     }
     b += "</table>";
+    b += &render_recovery(s);
     let band_order: Vec<&str> = bands::labels().chain([bands::UNKNOWN]).collect();
     b += "<h2>Perfect rate by function size (source CFG nodes)</h2><p class=mute>GED grows with size; compare tools within a band.</p>";
     b += &dim_table(s, "band", &band_order);
@@ -980,6 +1201,7 @@ mod tests {
                 edges: sn,
                 ..Default::default()
             }),
+            text: None,
         }
     }
 
@@ -1195,6 +1417,101 @@ mod tests {
     /// DecBench #6: a perfect on a source without control flow is reported
     /// apart, because an empty output scores it too.
     /// #27: a metric that applies and was not measured is not a pass.
+    #[test]
+    fn recovery_charges_rows_without_a_score_and_splits_the_signature() {
+        use crate::recovery::{Recovery, TextScore};
+        let rc = |truth, output, matched| Recovery {
+            truth,
+            output,
+            matched,
+        };
+        let text = |m| TextScore {
+            strings: rc(2, m, m),
+            ..Default::default()
+        };
+        let mut a = row("p", "x86_64", "f", "a", Some(0.0), 3);
+        a.text = Some(text(2));
+        a.types = Some(crate::types::TypeScore {
+            params_truth: 2,
+            params_output: 2,
+            params_right: 1,
+            return_truth: true,
+            return_right: true,
+            ..Default::default()
+        });
+        // b printed nothing: charged the source's two strings
+        let mut b = row("p", "x86_64", "f", "b", None, 3);
+        b.outcome = Outcome::NoOutput;
+        b.text = Some(TextScore::truth_only_from(&text(0)));
+        // only a has a row for g: b is charged g's strings from a's row
+        let mut g = row("p", "x86_64", "g", "a", Some(0.0), 3);
+        g.text = Some(text(1));
+        let mut t = Table::new();
+        for r in [a, b, g] {
+            t.entry(r.key.clone())
+                .or_default()
+                .insert(r.tool.clone(), r);
+        }
+        let s = summarize(&t, 10);
+        let st = |tool: &str| s.overall[tool].recovery["strings"].clone();
+        assert_eq!((st("a").truth, st("a").matched, st("a").output), (4, 3, 3));
+        assert_eq!((st("b").truth, st("b").matched, st("b").output), (4, 0, 0));
+        assert_eq!(st("a").recall, Some(0.75));
+        assert_eq!(st("b").precision, None);
+        let o = &s.overall["a"];
+        assert_eq!((o.types_rows, o.arity_right, o.params_right_all), (1, 1, 0));
+        assert_eq!((o.return_rows, o.return_right), (1, 1));
+        let html = render_index(&s, &Meta::default());
+        assert!(
+            html.contains("id=recovery") && html.contains("75.0%"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn the_cost_chart_marks_the_front() {
+        let mut s = Summary {
+            tools: vec!["cheap".into(), "dominated".into(), "good".into()],
+            ..Default::default()
+        };
+        for (t, d) in [("cheap", 9.0), ("dominated", 12.0), ("good", 3.0)] {
+            s.distance.insert(
+                t.into(),
+                Distance {
+                    mean: d,
+                    ..Default::default()
+                },
+            );
+        }
+        let mut sp = crate::speed::Summary::default();
+        let track = sp.overall.entry("decompile".into()).or_default();
+        for (t, ms) in [("cheap", 2.0), ("dominated", 50.0), ("good", 40.0)] {
+            let mut v = crate::speed::Speed::default();
+            v.cpu_ms_per_function = ms;
+            track.insert(t.into(), v);
+        }
+        let x = Extras {
+            speed: Some(sp),
+            boundaries: None,
+        };
+        let svg = render_pareto(&s, &x);
+        let filled = |t: &str| {
+            let i = svg.find(&format!("<title>{t}:")).unwrap();
+            svg[..i]
+                .rfind("fill=\"var(--acc)\" stroke")
+                .is_some_and(|j| svg[j..i].matches("<circle").count() == 0)
+        };
+        assert!(filled("cheap") && filled("good"), "{svg}");
+        assert!(!filled("dominated"), "{svg}");
+        // one tool alone has nothing to compare
+        let one = Extras {
+            speed: x.speed.clone(),
+            boundaries: None,
+        };
+        s.tools.truncate(1);
+        assert!(render_pareto(&s, &one).is_empty());
+    }
+
     #[test]
     fn missing_evidence_and_missing_recompile_are_not_intersection_perfect() {
         use crate::types::TypeScore;

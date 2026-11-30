@@ -26,6 +26,7 @@ pub mod policy;
 pub mod prepare;
 pub mod provenance;
 pub mod recompile;
+pub mod recovery;
 pub mod report;
 pub mod reuse;
 pub mod rows;

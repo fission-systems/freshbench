@@ -150,11 +150,17 @@ pub struct Features {
     pub parse_errors: u32,
     /// Direct calls by callee name.
     pub calls: BTreeMap<String, u32>,
-    /// Integer literals by value.
+    /// Integer and character literals by value.
     #[serde(skip)]
     pub int_constants: BTreeMap<i128, u32>,
+    /// String literals by content, escapes decoded (adjacent literals joined).
     #[serde(skip)]
-    pub strings: BTreeMap<String, u32>,
+    pub strings: BTreeMap<Vec<u8>, u32>,
+    /// Direct calls by (callee name, argument count).
+    #[serde(skip)]
+    pub call_args: BTreeMap<(String, u32), u32>,
+    /// Member accesses (`a.b`, `p->b`).
+    pub members: u32,
 }
 
 impl Features {
@@ -185,12 +191,25 @@ pub fn features(n: Node, src: &str) -> Features {
             },
             "call_expression" => match n.child_by_field_name("function") {
                 Some(func) if func.kind() == "identifier" => {
-                    *f.calls.entry(text(func, src).to_string()).or_default() += 1;
+                    let name = text(func, src).to_string();
+                    let args = n.child_by_field_name("arguments").map_or(0, |a| {
+                        let mut c = a.walk();
+                        a.named_children(&mut c)
+                            .filter(|x| x.kind() != "comment")
+                            .count() as u32
+                    });
+                    *f.call_args.entry((name.clone(), args)).or_default() += 1;
+                    *f.calls.entry(name).or_default() += 1;
                 }
                 _ => f.indirect_calls += 1,
             },
-            "number_literal" => {
-                if let Some(v) = int_value(text(n, src)) {
+            "number_literal" | "char_literal" => {
+                let v = if n.kind() == "char_literal" {
+                    char_value(text(n, src))
+                } else {
+                    int_value(text(n, src))
+                };
+                if let Some(v) = v {
                     let neg = n.parent().is_some_and(|p| {
                         p.kind() == "unary_expression"
                             && p.child_by_field_name("operator")
@@ -198,8 +217,27 @@ pub fn features(n: Node, src: &str) -> Features {
                     });
                     *f.int_constants.entry(if neg { -v } else { v }).or_default() += 1;
                 }
+                continue;
             }
-            "string_literal" => *f.strings.entry(text(n, src).to_string()).or_default() += 1,
+            "string_literal" | "concatenated_string" => {
+                // adjacent literals are one string; their parts are not counted again
+                let mut bytes = Vec::new();
+                let mut ok = true;
+                if n.kind() == "string_literal" {
+                    ok &= decode_string(text(n, src), &mut bytes);
+                } else {
+                    let mut c = n.walk();
+                    for part in n.named_children(&mut c) {
+                        ok &= part.kind() == "string_literal"
+                            && decode_string(text(part, src), &mut bytes);
+                    }
+                }
+                if ok {
+                    *f.strings.entry(bytes).or_default() += 1;
+                }
+                continue;
+            }
+            "field_expression" => f.members += 1,
             _ => {}
         }
         let mut c = n.walk();
@@ -207,6 +245,145 @@ pub fn features(n: Node, src: &str) -> Features {
         stack.extend(kids.into_iter().rev());
     }
     f
+}
+
+/// Assembler names given to declared functions: `extern int sscanf (...)
+/// __asm__ ("" "__isoc23_sscanf");` makes every call to `sscanf` in this
+/// translation unit a call to the symbol `__isoc23_sscanf`. glibc's headers
+/// redirect `scanf`, `strtol` and their kind like this in every TU that
+/// includes them. Declarations inside function bodies are left out.
+pub fn asm_labels(tree: &Tree, src: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![tree.root_node()];
+    while let Some(n) = stack.pop() {
+        match n.kind() {
+            "function_definition" => continue,
+            "function_declarator" => {
+                let name = n
+                    .child_by_field_name("declarator")
+                    .filter(|d| d.kind() == "identifier")
+                    .map(|d| text(d, src).to_string());
+                let mut c = n.walk();
+                let asm = n
+                    .named_children(&mut c)
+                    .find(|x| x.kind() == "gnu_asm_expression")
+                    .and_then(|a| a.child_by_field_name("assembly_code"));
+                if let (Some(name), Some(code)) = (name, asm) {
+                    let mut bytes = Vec::new();
+                    let ok = if code.kind() == "string_literal" {
+                        decode_string(text(code, src), &mut bytes)
+                    } else {
+                        let mut c = code.walk();
+                        let parts: Vec<_> = code.named_children(&mut c).collect();
+                        parts.iter().all(|part| {
+                            part.kind() == "string_literal"
+                                && decode_string(text(*part, src), &mut bytes)
+                        })
+                    };
+                    if let (true, Ok(label)) = (ok, String::from_utf8(bytes)) {
+                        if !label.is_empty() {
+                            out.insert(name, label);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        let mut c = n.walk();
+        stack.extend(n.named_children(&mut c));
+    }
+    out
+}
+
+/// Strip a string or character literal's encoding prefix and quotes.
+fn literal_body(lit: &str, quote: char) -> Option<&str> {
+    let s = lit
+        .trim_start_matches("u8")
+        .trim_start_matches(['L', 'u', 'U']);
+    s.strip_prefix(quote)?.strip_suffix(quote)
+}
+
+/// Append the bytes a C literal body denotes (escapes decoded, UTF-8 for
+/// universal character names). False when an escape is malformed.
+fn decode_escapes(body: &str, out: &mut Vec<u8>) -> bool {
+    let mut it = body.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '\\' {
+            let mut b = [0; 4];
+            out.extend_from_slice(c.encode_utf8(&mut b).as_bytes());
+            continue;
+        }
+        let Some(e) = it.next() else { return false };
+        match e {
+            'n' => out.push(b'\n'),
+            't' => out.push(b'\t'),
+            'r' => out.push(b'\r'),
+            'a' => out.push(7),
+            'b' => out.push(8),
+            'f' => out.push(12),
+            'v' => out.push(11),
+            'e' | 'E' => out.push(27),
+            '0'..='7' => {
+                let mut v = e.to_digit(8).unwrap_or(0);
+                for _ in 0..2 {
+                    match it.peek().and_then(|d| d.to_digit(8)) {
+                        Some(d) => {
+                            v = v * 8 + d;
+                            it.next();
+                        }
+                        None => break,
+                    }
+                }
+                out.push(v as u8);
+            }
+            'x' => {
+                let mut v: u32 = 0;
+                let mut n = 0;
+                while let Some(d) = it.peek().and_then(|d| d.to_digit(16)) {
+                    v = v.wrapping_mul(16).wrapping_add(d);
+                    n += 1;
+                    it.next();
+                }
+                if n == 0 {
+                    return false;
+                }
+                out.push(v as u8);
+            }
+            'u' | 'U' => {
+                let len = if e == 'u' { 4 } else { 8 };
+                let hex: String = (0..len).filter_map(|_| it.next()).collect();
+                let Some(ch) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) else {
+                    return false;
+                };
+                let mut b = [0; 4];
+                out.extend_from_slice(ch.encode_utf8(&mut b).as_bytes());
+            }
+            other => {
+                // \\ \' \" \? and unknown escapes stand for the character itself
+                let mut b = [0; 4];
+                out.extend_from_slice(other.encode_utf8(&mut b).as_bytes());
+            }
+        }
+    }
+    true
+}
+
+fn decode_string(lit: &str, out: &mut Vec<u8>) -> bool {
+    literal_body(lit, '"').is_some_and(|b| decode_escapes(b, out))
+}
+
+/// Value of a character literal of one character; None otherwise.
+pub fn char_value(lit: &str) -> Option<i128> {
+    let mut bytes = Vec::new();
+    if !decode_escapes(literal_body(lit, '\'')?, &mut bytes) {
+        return None;
+    }
+    match std::str::from_utf8(&bytes) {
+        Ok(s) if s.chars().count() == 1 => s.chars().next().map(|c| i128::from(u32::from(c))),
+        // one byte that is not UTF-8 (`'\xff'`)
+        _ if bytes.len() == 1 => Some(i128::from(bytes[0])),
+        _ => None,
+    }
 }
 
 /// Value of an integer literal (suffixes ignored); None for floating point.
@@ -295,6 +472,45 @@ unsigned g(long p) {
         assert_eq!(f.int_constants.get(&42), Some(&1));
         assert_eq!(int_value("0xffUL"), Some(255));
         assert_eq!(int_value("1e3"), None);
+    }
+
+    #[test]
+    fn strings_chars_arguments_and_members() {
+        let f = feats(
+            r#"void k(struct s *p){ puts("a\tb" "c"); printf("%d\x41\101\n", p->x, q.y.z); c = 'A' + '\n' + -'\x01'; g(/* none */); }"#,
+            "k",
+        );
+        let s = |v: &[u8]| f.strings.get(v).copied();
+        assert_eq!(s(b"a\tbc"), Some(1));
+        assert_eq!(s(b"%dAA\n"), Some(1));
+        assert_eq!(
+            f.strings.len(),
+            2,
+            "the parts of a joined literal are not counted again"
+        );
+        assert_eq!(f.int_constants.get(&65), Some(&1));
+        assert_eq!(f.int_constants.get(&10), Some(&1));
+        assert_eq!(f.int_constants.get(&-1), Some(&1));
+        let args = |n: &str, a: u32| f.call_args.get(&(n.to_string(), a)).copied();
+        assert_eq!(args("puts", 1), Some(1));
+        assert_eq!(args("printf", 3), Some(1));
+        assert_eq!(args("g", 0), Some(1), "a comment is not an argument");
+        assert_eq!(f.members, 3);
+        assert_eq!(char_value("L'x'"), Some(120));
+        assert_eq!(char_value("'ab'"), None);
+        assert_eq!(char_value("'\\xff'"), Some(255));
+    }
+
+    #[test]
+    fn assembler_names_of_declarations() {
+        let src = "extern int sscanf (const char *__s, const char *__format, ...) __asm__ (\"\" \"__isoc23_sscanf\") __attribute__ ((__nothrow__ , __leaf__));\n\
+extern long int strtol (const char *__restrict __nptr, char **__restrict __endptr, int __base) __asm__ (\"__isoc23_strtol\");\n\
+extern int plain (int);\nint f(void) { extern int inner(void) __asm__(\"x\"); return sscanf(\"1\", \"%d\") + inner(); }\n";
+        let t = parse(src).unwrap();
+        let l = asm_labels(&t, src);
+        assert_eq!(l.get("sscanf").map(String::as_str), Some("__isoc23_sscanf"));
+        assert_eq!(l.get("strtol").map(String::as_str), Some("__isoc23_strtol"));
+        assert_eq!(l.len(), 2, "{l:?}");
     }
 
     #[test]

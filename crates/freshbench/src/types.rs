@@ -293,6 +293,9 @@ pub struct TypeScore {
     /// the tool reported a return type (scored in `return_right` only then)
     #[serde(default)]
     pub return_reported: bool,
+    /// DWARF gives the function a return type (`return_right` can hold only then)
+    #[serde(default)]
+    pub return_truth: bool,
     /// evidence: arity, every parameter class and every stack-slot local right
     /// (register locals have no slot to match and are left out, as in
     /// DecBench's type metric; the return type is not part of it, since most
@@ -387,6 +390,7 @@ pub fn compare_evidence(
         locals_matched,
         slots_truth,
         return_reported: ret.is_some(),
+        return_truth: truth.ret.is_some(),
         perfect: params_output == truth.params.len() as u32
             && params_right == truth.params.len() as u32
             && locals_matched == slots_truth,
@@ -427,6 +431,7 @@ pub fn compare(truth: &Signature, out: &Signature) -> TypeScore {
         locals_matched,
         slots_truth: 0,
         return_reported: true,
+        return_truth: truth.ret.is_some(),
         perfect: arity && params_right == truth.params.len() as u32 && return_right,
     }
 }

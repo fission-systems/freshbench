@@ -29,6 +29,8 @@ pub const SCORING: &[&str] = &[
     "joern.rs",
     "manifest.rs",
     "prepare.rs",
+    // constants, strings, imported calls and member accesses kept
+    "recovery.rs",
     "rows.rs",
     "score.rs",
     "taxonomy.rs",

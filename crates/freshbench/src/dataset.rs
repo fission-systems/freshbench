@@ -157,10 +157,12 @@ pub struct Cached {
     #[serde(default)]
     pub types: Option<crate::types::TypeScore>,
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub text: Option<crate::recovery::TextScore>,
 }
 
 /// Bumped whenever a metric's definition changes, so cached scores are not reused across definitions.
-pub const METRICS_REV: &str = "fbcfg2+joern2+types1";
+pub const METRICS_REV: &str = "fbcfg2+joern2+types2+text1";
 
 /// Content-addressed scores: the key is sha256(scorer | metrics revision |
 /// budget | function name | source definition fingerprint and DWARF signature |
@@ -308,6 +310,7 @@ pub fn rescore_records(
         .collect();
     let sigs = SignatureCache::default();
     let starts = instruction_starts(root, &targets)?;
+    let imports = binary_imports(root, &targets)?;
     // Recursive-descent parsers and the CFG builder recurse with the nesting of the
     // text; deeply nested decompiler output overflows a default thread stack.
     let pool = big_stack_pool()?;
@@ -315,7 +318,9 @@ pub fn rescore_records(
         groups
             .par_iter()
             .flat_map_iter(|(sp, ts)| {
-                score_tu(root, sp, ts, code, tool, budget, cache, &sigs, &starts)
+                score_tu(
+                    root, sp, ts, code, tool, budget, cache, &sigs, &starts, &imports,
+                )
             })
             .collect()
     });
@@ -363,6 +368,40 @@ pub fn instruction_starts(root: &Path, targets: &[Target]) -> Result<StartsMap> 
         out.extend(r?);
     }
     Ok(out)
+}
+
+/// unstripped binary -> the functions it imports (`recovery::imports`) and a
+/// fingerprint of that list for score-cache keys.
+pub type Imports = (std::collections::BTreeSet<String>, String);
+pub type ImportsMap = HashMap<String, Imports>;
+
+/// The imports of every target's binary, each read once. An unreadable
+/// binary is an error, as for [`instruction_starts`].
+pub fn binary_imports(root: &Path, targets: &[Target]) -> Result<ImportsMap> {
+    let bins: std::collections::BTreeSet<&str> = targets
+        .iter()
+        .filter_map(|t| t.binary_path.as_deref())
+        .collect();
+    let per: Vec<Result<(String, Imports)>> = bins
+        .par_iter()
+        .map(|bin| {
+            let p = root.join(bin);
+            let data =
+                std::fs::read(&p).with_context(|| format!("imports: read {}", p.display()))?;
+            let names = crate::recovery::imports(&data)
+                .with_context(|| format!("imports: dynamic symbols of {}", p.display()))?;
+            let fp = manifest::sha256_bytes(
+                names
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .as_bytes(),
+            );
+            Ok((bin.to_string(), (names, fp)))
+        })
+        .collect();
+    per.into_iter().collect()
 }
 
 /// Tag of a row that cannot be scored because the target has no instruction
@@ -424,7 +463,9 @@ fn score_tu(
     cache: &ScoreCache,
     sigs: &SignatureCache,
     starts: &StartsMap,
+    imports: &ImportsMap,
 ) -> Vec<Row> {
+    let no_imports = (std::collections::BTreeSet::new(), String::new());
     let tu = std::fs::read(root.join(sp))
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .ok();
@@ -434,6 +475,16 @@ fn score_tu(
         _ => BTreeMap::new(),
     };
     let mut src_cache: HashMap<&str, Option<SourceFn>> = HashMap::new();
+    // assembler names declared in the TU (`csyntax::asm_labels`)
+    let labels = match (&tree, &tu) {
+        (Some(tr), Some(t)) => csyntax::asm_labels(tr, t),
+        _ => BTreeMap::new(),
+    };
+    let labels_fp = manifest::sha256_bytes(
+        serde_json::to_string(&labels)
+            .unwrap_or_default()
+            .as_bytes(),
+    );
     let joern_src = tu
         .as_deref()
         .map(crate::joern::source_cfgs)
@@ -456,6 +507,7 @@ fn score_tu(
             source: Some(t.source.clone()),
             evidence: None,
             source_graph: None,
+            text: None,
         };
         // the source graph is ground truth: recorded on every row, whatever
         // the tool did, so no denominator depends on another tool's result
@@ -475,6 +527,20 @@ fn score_tu(
             joern_nodes: jg.map(|g| g.nodes() as u32),
             joern_edges: jg.map(|g| g.edges.len() as u32),
         });
+        // what the source prints is ground truth too: a row with nothing
+        // scored carries it with the output side zero
+        let (imp, imp_fp) = t
+            .binary_path
+            .as_ref()
+            .and_then(|b| imports.get(b))
+            .unwrap_or(&no_imports);
+        let names = crate::recovery::Names {
+            imports: imp.clone(),
+            labels: labels.clone(),
+        };
+        row.text = src
+            .as_ref()
+            .map(|(_, sf, _)| crate::recovery::TextScore::truth_only(sf, &names));
         let Some(text) = code
             .get(&t.key)
             .map(|(c, _, _)| c)
@@ -554,7 +620,7 @@ fn score_tu(
             budget,
             &t.key.function,
             &format!(
-                "{src_fp}|{truth_id}|long{}ptr{}ld{}|fb:{}|joern:{}",
+                "{src_fp}|{truth_id}|long{}ptr{}ld{}|fb:{}|joern:{}|imports:{imp_fp}|labels:{labels_fp}",
                 dm.long,
                 dm.ptr,
                 dm.long_double,
@@ -576,6 +642,7 @@ fn score_tu(
                     &t.key.function,
                     budget,
                     &ev,
+                    &names,
                 )
             }))
             .unwrap_or_else(|_| Cached {
@@ -584,6 +651,7 @@ fn score_tu(
                 joern_ged: None,
                 types: None,
                 tags: vec!["scorer_panic".into()],
+                text: None,
             })
         });
         row.outcome = c.outcome;
@@ -591,6 +659,9 @@ fn score_tu(
         row.joern_ged = c.joern_ged;
         row.types = c.types;
         row.tags = c.tags;
+        if c.text.is_some() {
+            row.text = c.text;
+        }
         out.push(row);
     }
     out
@@ -608,6 +679,7 @@ pub fn score_output(
     function: &str,
     budget: u64,
     ev: &crate::evidence::Evidence,
+    names: &crate::recovery::Names,
 ) -> Cached {
     let unscored = |tag: &str| Cached {
         outcome: Outcome::Unscored,
@@ -615,6 +687,7 @@ pub fn score_output(
         joern_ged: None,
         types: None,
         tags: vec![tag.to_string()],
+        text: None,
     };
     let Ok(ot) = csyntax::parse(text) else {
         return unscored("output_unparsable");
@@ -650,10 +723,12 @@ pub fn score_output(
     let types = truth
         .filter(|t| t.type_checkable())
         .map(|t| crate::types::compare_evidence(t, ev, dm));
+    let text = Some(crate::recovery::score(sf, &of, names));
     Cached {
         outcome: Outcome::Scored,
         joern_ged,
         types,
+        text,
         ged: Some(GedScore {
             value: d.value as f64,
             exact: d.exact,
@@ -816,6 +891,48 @@ mod tests {
         }
     }
 
+    /// What the source prints is ground truth: an unscored row carries the
+    /// source's text counts with nothing recovered, the same counts as a
+    /// scored row of the function.
+    #[test]
+    fn every_row_carries_the_source_text_counts() {
+        let d = tempfile::tempdir().unwrap();
+        tree(d.path());
+        std::fs::write(
+            d.path().join("sources/p/0000.f.c"),
+            "int g(int);\nint f(int a, int b)\n{\n  if (a && b) return g(a + 5);\n  return 0;\n}\n",
+        )
+        .unwrap();
+        let p = d.path().join("results/t/gcc-O3/p/records.jsonl.gz");
+        let mut r: Vec<Record> = {
+            use std::io::BufRead;
+            std::io::BufReader::new(flate2::read::GzDecoder::new(
+                std::fs::File::open(&p).unwrap(),
+            ))
+            .lines()
+            .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
+            .collect()
+        };
+        r[0].code = Some("int sub_10(int a)\n{\n  return g(a + 5);\n}\n".into());
+        r[0].evidence = None;
+        write_records(&p, &r).unwrap();
+        let rows = rescore(d.path(), "t", None, 1000, &ScoreCache::default(), &[]).unwrap();
+        let by = |c: &str| rows.iter().find(|r| r.key.config == c).unwrap();
+        assert_eq!(by("O2").outcome, Outcome::Scored);
+        assert_eq!(by("O3").outcome, Outcome::Unscored);
+        let five = crate::recovery::Recovery {
+            truth: 1,
+            output: 0,
+            matched: 0,
+        };
+        // O2 printed no 5; O3 printed one, but it was not scored
+        assert_eq!(by("O2").text.unwrap().constants, five);
+        assert_eq!(by("O3").text.unwrap().constants, five);
+        assert!(rows
+            .iter()
+            .all(|r| r.text.unwrap().truth() == [1, 0, 0, 0, 0]));
+    }
+
     /// The same output for the same source on a 32-bit target is another
     /// score (`long` is 4 bytes there): it must not come from the cache.
     #[test]
@@ -919,7 +1036,19 @@ mod tests {
             ..Default::default()
         };
         let score = |truth: &crate::types::Signature| {
-            score_output(&sg, &sf, None, Some(truth), dm, src, "f", 1000, &ev).types
+            score_output(
+                &sg,
+                &sf,
+                None,
+                Some(truth),
+                dm,
+                src,
+                "f",
+                1000,
+                &ev,
+                &Default::default(),
+            )
+            .types
         };
         let one_param = crate::types::Signature {
             params: vec![crate::types::TypeClass::Int(4)],
@@ -1027,6 +1156,7 @@ mod tests {
                             joern_ged: None,
                             types: None,
                             tags: vec!["test".into()],
+                            text: None,
                         }
                     });
                     assert_eq!(result.tags, ["test"]);
