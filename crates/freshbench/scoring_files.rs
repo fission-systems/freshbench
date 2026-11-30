@@ -1,0 +1,159 @@
+// What `score::SCORER` hashes. Included by `build.rs` (which computes the hash)
+// and by `tests/scorer_identity.rs` (which checks this file against `src/`), so
+// both read one definition.
+//
+// A change to a SCORING file, to `crates/rust-joern/src`, or to the resolved
+// version of a crate in SCORING_CRATES' closure gives every row a new scorer
+// id, and a published table must then be rescored in full. A change to a
+// NON_SCORING file does not. Every `.rs` file of `src/` is in exactly one of
+// the two lists; build.rs refuses a file in neither, so a new module cannot be
+// left out silently.
+
+/// Files whose code decides what a row contains: the CFG families, GED, the
+/// evidence checked against DWARF, the ground truth and the row contract.
+pub const SCORING: &[&str] = &[
+    // `adapters::failure_kind` sets the failure category of a no-output row.
+    // Moving it into taxonomy.rs would take this file out; it also changes the
+    // harness hash a reused output is matched on, so do it together with a
+    // change that invalidates reuse anyway.
+    "adapters.rs",
+    "boundaries.rs",
+    "cfg.rs",
+    // which units of a corpus are rows
+    "corpus.rs",
+    "csyntax.rs",
+    "dataset.rs",
+    "dwarf.rs",
+    "evidence.rs",
+    "ged.rs",
+    "joern.rs",
+    "manifest.rs",
+    "prepare.rs",
+    "rows.rs",
+    "score.rs",
+    "taxonomy.rs",
+    "types.rs",
+];
+
+/// Files that cannot change a score: aggregation and publication policy, the
+/// CLI, telemetry, run bookkeeping. Recompile results are protected by their
+/// own recorded `code_sha256`, not by the scorer id.
+pub const NON_SCORING: &[&str] = &[
+    "bands.rs",
+    "callsites.rs",
+    "clones.rs",
+    "headroom.rs",
+    "lib.rs",
+    "main.rs",
+    "policy.rs",
+    "provenance.rs",
+    "recompile.rs",
+    "report.rs",
+    "reuse.rs",
+    "speed.rs",
+    "sweep.rs",
+    "telemetry.rs",
+];
+
+/// Crates whose code computes a score: C parsing, DWARF, ELF/object reading,
+/// x86 decoding and the vendored Joern port. Their resolved versions in
+/// Cargo.lock, and those of everything they depend on, are part of the scorer
+/// id; no other crate's version is (a bump of clap, sentry or sha2 cannot
+/// change a score).
+pub const SCORING_CRATES: &[&str] = &[
+    "gimli",
+    "iced-x86",
+    "object",
+    "rust-joern",
+    "tree-sitter",
+    "tree-sitter-c",
+];
+
+/// One line per package in the closure of `roots` in a Cargo.lock, sorted:
+/// `name version checksum` (a path package has no checksum). A dependency
+/// written `"name"` stands for every version of that name in the lock; one
+/// written `"name version"` for that version.
+pub fn lock_closure(lock: &str, roots: &[&str]) -> Vec<String> {
+    struct Package<'a> {
+        name: &'a str,
+        version: &'a str,
+        checksum: &'a str,
+        deps: Vec<&'a str>,
+    }
+    let mut packages: Vec<Package> = Vec::new();
+    let mut in_deps = false;
+    for line in lock.lines() {
+        if line == "[[package]]" {
+            packages.push(Package { name: "", version: "", checksum: "", deps: Vec::new() });
+            in_deps = false;
+            continue;
+        }
+        let Some(p) = packages.last_mut() else { continue };
+        let value = |key: &str| {
+            line.strip_prefix(key)
+                .and_then(|r| r.strip_prefix(" = \""))
+                .and_then(|r| r.strip_suffix('"'))
+        };
+        if let Some(v) = value("name") {
+            p.name = v;
+        } else if let Some(v) = value("version") {
+            p.version = v;
+        } else if let Some(v) = value("checksum") {
+            p.checksum = v;
+        } else if line.starts_with("dependencies = [") {
+            in_deps = !line.ends_with(']');
+        } else if in_deps {
+            if line == "]" {
+                in_deps = false;
+            } else if let Some(d) = line.trim().trim_end_matches(',').strip_prefix('"') {
+                p.deps.push(d.trim_end_matches('"'));
+            }
+        }
+    }
+    let mut seen = vec![false; packages.len()];
+    let mut todo: Vec<usize> = (0..packages.len())
+        .filter(|&i| roots.contains(&packages[i].name))
+        .collect();
+    while let Some(i) = todo.pop() {
+        if std::mem::replace(&mut seen[i], true) {
+            continue;
+        }
+        for dep in &packages[i].deps {
+            let mut parts = dep.split(' ');
+            let name = parts.next().unwrap_or("");
+            let version = parts.next();
+            for (j, q) in packages.iter().enumerate() {
+                if q.name == name && version.is_none_or(|v| q.version == v) && !seen[j] {
+                    todo.push(j);
+                }
+            }
+        }
+    }
+    let mut out: Vec<String> = packages
+        .iter()
+        .zip(&seen)
+        .filter(|(_, &s)| s)
+        .map(|(p, _)| format!("{} {} {}", p.name, p.version, p.checksum))
+        .collect();
+    out.sort();
+    out
+}
+
+/// The `[dependencies]` lines of a crate manifest that name a scoring crate:
+/// their version requirement and feature list decide what the crate compiles.
+pub fn scoring_dependency_lines(manifest: &str, roots: &[&str]) -> Vec<String> {
+    let mut in_deps = false;
+    let mut out = Vec::new();
+    for line in manifest.lines() {
+        if line.starts_with('[') {
+            in_deps = line.trim() == "[dependencies]";
+        } else if in_deps {
+            let key = line.split('=').next().unwrap_or("").trim();
+            if roots.contains(&key) {
+                out.push(line.trim().to_string());
+            }
+        }
+    }
+    out.sort();
+    out
+}
