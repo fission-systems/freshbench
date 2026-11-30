@@ -28,10 +28,15 @@ Root `AGENTS.md` applies. This crate is the v2 scorer and CLI; its output is the
 - `report --corpus <corpus-root>` is the complete-denominator path. Do not replace it with a
   denominator derived from result files. Do not add a way around `load_table`'s rejection of
   mixed scorers, conflicting rows or stale recompile side files.
-- `build.rs` hashes the files in `SCORING` plus all of `crates/rust-joern/src` into
-  `score::SCORER`. If a change affects CFG, GED, Joern, type or source-ground-truth scores,
-  confirm the module is covered; add it if not. Recompile side files are protected by their
-  recorded `code_sha256`, not by `SCORER`, so regenerate them after changing `recompile.rs`.
+- `build.rs` hashes the SCORING files of `src/`, all of `crates/rust-joern/src`, the manifest
+  lines of the scoring crates and their (and their dependencies') Cargo.lock entries into
+  `score::SCORER`. The lists are in `scoring_files.rs`; every `src/*.rs` is in exactly one of
+  SCORING and NON_SCORING, and `build.rs` and `tests/scorer_identity.rs` fail on a file in
+  neither. If a change affects CFG, GED, Joern, type or source-ground-truth scores, the module
+  must be in SCORING. A change to a NON_SCORING file (report, CLI, telemetry, policy, sweep)
+  keeps the id, so failed shards of a sweep can be rerun and joined. Recompile side files are
+  protected by their recorded `code_sha256`, not by `SCORER`, so regenerate them after changing
+  `recompile.rs`.
 - Keep output deterministic: sorted keys, fixed float formatting, no timestamps. Behaviour must
   not depend on `--jobs` or Rayon scheduling.
 - Keep v1 rows readable, but never mix v1 and v2 numbers in one table. Preserve the row JSON
