@@ -12,9 +12,14 @@ can be dispatched by hand.
 
 The evaluate runs of a sweep share one cap on concurrent jobs
 (`TOTAL_PARALLEL`, sweep.yml's `total_parallel` input): each run gets its own
-`max_parallel`, an equal share of it, the remainder going to the largest runs.
-GitHub has no limit across runs, so a run that ends early frees its share
-only for other repositories.
+`max_parallel`. GitHub has no limit across runs, so a run that ends early
+frees its share only for other repositories. With the job times of an earlier
+sweep (`ci/sweep_weights.py`), each run's share follows the work it is
+expected to have, and its longest projects and tools come first in the
+matrix, so long jobs start early instead of ending the sweep on a few slots;
+without them every run gets an equal share, the remainder going to the
+largest runs. A job with no earlier time (a new tool or project) is assumed
+to take as long as the median earlier job of its tool, or of all tools.
 
 The population comes from the pinned M1 manifest (its truth files are
 `truth/<build>/<project>/targets.json`), never from a hand-kept list.
@@ -81,7 +86,49 @@ def share(slices, total):
     return slices
 
 
-def plan(pop, registry, split, total=TOTAL_PARALLEL):
+def median(values):
+    v = sorted(values)
+    return v[len(v) // 2] if v else 0.0
+
+
+def estimator(weights):
+    """minutes(arch, track, project, tool) from an earlier sweep's job times;
+    a job it has no time for gets the median of its tool, else of all."""
+    by_tool = {}
+    for key, m in weights.items():
+        by_tool.setdefault(key.rsplit(" ", 1)[1], []).append(m)
+    tool_median = {t: median(v) for t, v in by_tool.items()}
+    overall = median(list(weights.values())) or 1.0
+
+    def est(arch, track, project, tool):
+        got = weights.get(f"{arch} {track} {project} {tool}")
+        if got is not None:
+            return max(got, 0.1)
+        return max(tool_median.get(tool, overall), 0.1)
+
+    return est
+
+
+def weighted_share(slices, total, work):
+    """Shares that make the expected end of the longest run as early as the
+    cap allows: one job each, then each further slot to the run with the
+    most expected work per slot, never more slots than a run has jobs."""
+    if total < len(slices):
+        raise ValueError(f"total_parallel {total} is below one job for each of {len(slices)} runs")
+    jobs = [len(s["tools"]) * len(s["projects"]) * len(s["builds"]) for s in slices]
+    share_of = [1] * len(slices)
+    for _ in range(total - len(slices)):
+        open_ = [i for i in range(len(slices)) if share_of[i] < jobs[i]]
+        if not open_:
+            break
+        i = max(open_, key=lambda i: (work[i] / share_of[i], -i))
+        share_of[i] += 1
+    for s, k in zip(slices, share_of):
+        s["max_parallel"] = k
+    return slices
+
+
+def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None):
     """The dispatches: one dict of evaluate inputs each."""
     unknown = sorted(set(split) - {p for ps in pop.values() for p in ps})
     if unknown:
@@ -108,7 +155,18 @@ def plan(pop, registry, split, total=TOTAL_PARALLEL):
         # GitHub runs at most 256 jobs from one matrix
         if jobs > 256:
             raise ValueError(f"{s['arch']} {s['track']} {s['projects'][:3]}: {jobs} jobs > 256; split further")
-    return share(slices, total)
+    if not weights:
+        return share(slices, total)
+    est = estimator(weights)
+    work = []
+    for s in slices:
+        a, t = s["arch"], s["track"]
+        cost = lambda p, tool: est(a, t, p, tool)
+        # longest first: GitHub starts a matrix in its order (project, then tool)
+        s["projects"] = sorted(s["projects"], key=lambda p: (-sum(cost(p, x) for x in s["tools"]), p))
+        s["tools"] = sorted(s["tools"], key=lambda x: (-sum(cost(p, x) for p in s["projects"]), x))
+        work.append(sum(cost(p, x) for p in s["projects"] for x in s["tools"]))
+    return weighted_share(slices, total, work)
 
 
 def main():
@@ -119,12 +177,15 @@ def main():
                     help="JSON list of projects that get one job per build")
     ap.add_argument("--total-parallel", type=int, default=TOTAL_PARALLEL,
                     help="concurrent evaluate jobs of the whole sweep")
+    ap.add_argument("--weights", type=Path,
+                    help="an earlier sweep's job minutes (ci/sweep_weights.py)")
     args = ap.parse_args()
     registry = json.loads(args.registry.read_text())
     split = json.loads(args.split)
     if not isinstance(split, list) or not all(isinstance(p, str) for p in split):
         raise SystemExit("--split must be a JSON list of project names")
-    print(json.dumps(plan(population(args.manifest), registry, split, args.total_parallel)))
+    weights = json.loads(args.weights.read_text()) if args.weights else None
+    print(json.dumps(plan(population(args.manifest), registry, split, args.total_parallel, weights)))
 
 
 if __name__ == "__main__":

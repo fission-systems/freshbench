@@ -8,6 +8,9 @@ change is a benchmark change.
 - `ci/pins.env` is the version contract for the corpus, compilers, build images, decompilers and
   DecBench/rust-joern. Do not bump a pin to make a build pass. Change it only with a stated reason,
   the affected milestone/run, and a plan to regenerate invalidated results.
+- `ci/angr-constraints.txt` pins every package angr installs; `setup_tool.sh` refuses one not
+  listed. Regenerate it (`pip install angr==$ANGR_VERSION; pip freeze --all`) when ANGR_VERSION
+  changes: a floating dependency changes angr's reuse key in every job.
 - `ci/tools.json` is the publishable-tool registry. A new tool needs a maintained upstream
   repository, a working adapter, an evaluation path and a registration entry. LLM-based
   decompilers are not added to the public ranking.
