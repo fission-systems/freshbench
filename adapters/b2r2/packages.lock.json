@@ -1,0 +1,468 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "B2R2.MiddleEnd.API": {
+        "type": "Direct",
+        "requested": "[0.10.1, 0.10.1]",
+        "resolved": "0.10.1",
+        "contentHash": "MWTrqLMATUaisyfmJ18UXWtfe6uW9eFXiZuNSGWRaqmx/10mQ5EghsFdb63Z0uUL7HR/NF5nOHWcJGD+iA0MtA==",
+        "dependencies": {
+          "B2R2.FrontEnd.API": "0.10.1",
+          "B2R2.MiddleEnd.BinGraph": "0.10.1",
+          "B2R2.MiddleEnd.ConcEval": "0.10.1",
+          "B2R2.MiddleEnd.ControlFlowAnalysis": "0.10.1",
+          "B2R2.MiddleEnd.ControlFlowGraph": "0.10.1",
+          "B2R2.MiddleEnd.DataFlow": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "FSharp.Core": {
+        "type": "Direct",
+        "requested": "[10.1.300, 10.1.300]",
+        "resolved": "10.1.300",
+        "contentHash": "BACHDBo/KL615GifW2wGB8vw3HLraCJb77VN/XVmQZPceNw+Oc+J+McehOo2yHtcr7hABmW4EqZZzVYiR1Z1EQ=="
+      },
+      "B2R2.BinIR": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "TNe1BE6iVf3F3azHB//bt8KzekN6edXRnJO5S1oM00tzI5Svanb5UIqPXUFtwnkP9l2rRRGwYPcND816R6EnDQ==",
+        "dependencies": {
+          "B2R2.Core": "0.10.1",
+          "FParsec": "1.1.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.Core": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "qNIoF0Lq4pAzPD4T6HnrHUwvbVgz0ZkiqMAdJ3gJSgyPZl0LhoXHmc4cD1AiktbHWKj15Uva4Y3KyuSBj7jSUQ==",
+        "dependencies": {
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.API": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "y7cQFwJTJs5+WiCa5SPK+BnRMGUL33+NNRILdS2SaLWRkEz/hMvQkgKSlLf6huxR+gdKSi9R/ZPdDPIXtLJs2w==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.ARM32": "0.10.1",
+          "B2R2.FrontEnd.ARM64": "0.10.1",
+          "B2R2.FrontEnd.AVR": "0.10.1",
+          "B2R2.FrontEnd.BinFile": "0.10.1",
+          "B2R2.FrontEnd.CIL": "0.10.1",
+          "B2R2.FrontEnd.EVM": "0.10.1",
+          "B2R2.FrontEnd.Intel": "0.10.1",
+          "B2R2.FrontEnd.MIPS": "0.10.1",
+          "B2R2.FrontEnd.PARISC": "0.10.1",
+          "B2R2.FrontEnd.PPC32": "0.10.1",
+          "B2R2.FrontEnd.Python": "0.10.1",
+          "B2R2.FrontEnd.RISCV64": "0.10.1",
+          "B2R2.FrontEnd.S390": "0.10.1",
+          "B2R2.FrontEnd.SH4": "0.10.1",
+          "B2R2.FrontEnd.SPARC": "0.10.1",
+          "B2R2.FrontEnd.TMS320C6000": "0.10.1",
+          "B2R2.FrontEnd.WASM": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.ARM32": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "tNb6c4IlX0r/aF2JWrcOjb6GKtanbf32PnTXd6DcmjyF+oRU4eeGYM+VFTLmQD7beukkTqk4EwHmL3TDWLxAuQ==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinFile": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "B2R2.FrontEnd.Registers": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.ARM64": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "D1kuJtiQ9ZYB/0ANfxYw+S3mUMcWRmngZefzgEbtvcvJBTZqacMhR3ABZWk5BXzUlc252bXeiNaReixcD7eBkw==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "B2R2.FrontEnd.Registers": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.AVR": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "85u39C61hMKLd+i4E8wrCZ77Jb9vKKxLSGpSchJwGUIN381nYlf1vzk/mi1kB4zJwUKRzp1BtMswlSjDC6BLTQ==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "B2R2.FrontEnd.Registers": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.BinFile": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "s2qRhtt3Fb3t/8/x6fmjkW/3c0r1Ki+XZVYR8u5hrqFZLDYXDNvukUGwGwXxTEVnGUs86j+Uruj2oywqyMYetA==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "B2R2.FrontEnd.Registers": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.BinLifter": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "VAqGTe7jaZ9Zmq2p0+66R4rado6rqnfrIO9DvvGr2AiZUOSjtZOnrhBp7dFL246sLSKC10h42/Z8Z3RCz7iQLQ==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.CIL": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "O8BS15jxBkU8K9uQJNdJHql84xHi9wuWjVRvCh8N0RtG1Ho0AxGeNI9QfS9NnGi3TLOA9Md39onSLM7fRqcHmg==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.EVM": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "PR0pNXk3vkvu4/qiY/J/MmkcOLF5AkPy9vebmvhUi30uvz5oRysQWdwzMo/Xs146EXLVDDzoDIPGF+r6z7MPbQ==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.Intel": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "STPFuc1sxEynPDj8ADLId6uLNJsEwz9OIiURF0NdYmxU9ZBGQ1B1GhCsIYJY+QlZJ8metmtJvwX22rOK69kUiA==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "B2R2.FrontEnd.Registers": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.MIPS": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "K7LhdceEspT9UgB9HtMbpyz7mAdcs4qxRlD0yvlzeIYpJ5CIM2/dBsjKcMc9gb8+PlGo1P6aXD4awOcP2rxh2A==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "B2R2.FrontEnd.Registers": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.PARISC": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "4gATOxeXXXI+J3sBXMuL1f76/L67QTMvMtpq6iq1u4Ia+Co1zIoljC2EFEioJU7nwgtiFn1SMzk6UeSM5UnFaQ==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "B2R2.FrontEnd.Registers": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.PPC32": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "vDfXNAGyh7sTz+ere+8Gb5RHxUotTDCw3R7lTW5tsJCFIt9RX/nxF/ZnRgqQ05gVXShHVdL3XHvIR36754f64A==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "B2R2.FrontEnd.Registers": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.Python": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "+DAJr721WRheoh87DGoCTI3Uzo4aLYX0F/xQ3YAudDE2t97kxxNehhpxIk9y9460k8BQ46QA8M0YNYfZrX12Fw==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinFile": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.Registers": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "EZ19CMmAfkQpyo3VyAia5iw9+63698RMEOB4iheUf5ASdJge7g9gSVWyH8++UBXg3D/C9eVWomugfVFobBdeDw==",
+        "dependencies": {
+          "B2R2.Core": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.RISCV64": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "+vdfuaNbToEzEUTyTOYE4hHYmAmisp7lak1LeHtzkWd/+6RxJsOWtqRAj2TDftEB9C0jnUPw7gZRWGHS9xcHZg==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "B2R2.FrontEnd.Registers": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.S390": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "Vo9cliDabpqi6ynqh4Umn2/7MWdf1ZZ78SQeu9gaVX/vNKigrdnSzbO5VsVTRJZYV6coCBEQE4i5wZ6Kf1+vxA==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "B2R2.FrontEnd.Registers": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.SH4": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "o3SeE7neOINqoo1ewv3UVBKjSX0d7LwPQaqK2PN9lTkoTl1nptQ/CyPeBU2mBJKjtP1BRtOcTT9WBoD/4ZIlGg==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "B2R2.FrontEnd.Registers": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.SPARC": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "RBNF7cS4OrrRHNmyxrZSMlqlkP37O10/0TIWWv3uYiJYiP8Zjt8bvndGXoPYrcksVZp98v9pf+g5vwbbV4VYsQ==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "B2R2.FrontEnd.Registers": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.TMS320C6000": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "H/rNBjpVTJ7IuM9XMNK3YVJymbgLRX4FJj99C5Iqc1eQ7//7k9ZV8KIzW5KuG+PvLhf2pvEAZnXVDruUp0znpw==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "B2R2.FrontEnd.Registers": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.FrontEnd.WASM": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "KaFINATSxVd/9+8ZnjacV/NsGHqWdqpF3Mx68BR81mOFsh4oUYbFQluVInybj0d4b4tUeBeNHbLR0qHvCssjKw==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.Core": "0.10.1",
+          "B2R2.FrontEnd.BinLifter": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.MiddleEnd.BinGraph": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "3us8VN7rNHrkgeVf2LiD0cDaqkFQfYwV3NUJGtSo7hRv5p5nqiFRJ39pO6vuy68xRjnHDxVAWEGOatq41c6naA==",
+        "dependencies": {
+          "B2R2.FrontEnd.API": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.MiddleEnd.ConcEval": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "56f0lU8sruilLQZKRSmML9SAC+CnwztZQsvQ2KL9QyZ8kHJ4u/pUI6rOjdeXrPGzUvO/ZkZa79Mcw0yEDBwMLg==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.FrontEnd.API": "0.10.1",
+          "B2R2.MiddleEnd.Executor": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.MiddleEnd.ControlFlowAnalysis": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "d8/bxEPL6QYXvb4+jUbdvkuG3izbOpWmLe1ExoIQtASDltYcQVP4ilSAofWSP+EZVu5pnk/bdxm/EfENXsc8Lw==",
+        "dependencies": {
+          "B2R2.FrontEnd.API": "0.10.1",
+          "B2R2.MiddleEnd.BinGraph": "0.10.1",
+          "B2R2.MiddleEnd.ConcEval": "0.10.1",
+          "B2R2.MiddleEnd.ControlFlowGraph": "0.10.1",
+          "B2R2.MiddleEnd.DataFlow": "0.10.1",
+          "B2R2.MiddleEnd.SSA": "0.10.1",
+          "FSharp.Core": "10.1.300",
+          "FSharp.Data": "6.6.0",
+          "SHA3Core": "1.0.1"
+        }
+      },
+      "B2R2.MiddleEnd.ControlFlowGraph": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "rTpRtw1L7OM7VrkVcneEyVLam4ebp+1Kx9/hn2SJGyJZRRPbcW7+EEezeeWFZ8mAyIZFR2oHiZrPma+8pqDHmA==",
+        "dependencies": {
+          "B2R2.FrontEnd.API": "0.10.1",
+          "B2R2.MiddleEnd.BinGraph": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.MiddleEnd.DataFlow": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "XyImYQFbzmCKVs8xBibR6++tNaTv34dAR9UWM7he0zdgFG7iiyEoKwl1Z33kNEpB5iyBBGV84hW8eVk4vTJSyw==",
+        "dependencies": {
+          "B2R2.MiddleEnd.BinGraph": "0.10.1",
+          "B2R2.MiddleEnd.ControlFlowGraph": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.MiddleEnd.Executor": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "bbpC+35aGfCKpwbG3YYk1W6thUmkhdxPoPKtJf1VIocLjYIGr7zFlW8u4MGTxlIz2MC+Su7ccEdTDSzaYJVeGQ==",
+        "dependencies": {
+          "B2R2.BinIR": "0.10.1",
+          "B2R2.FrontEnd.API": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "B2R2.MiddleEnd.SSA": {
+        "type": "Transitive",
+        "resolved": "0.10.1",
+        "contentHash": "jG/+iUO3Bj30PQUVZNK99M+NCcm6XYsENdBSnWm4Pny5kmxGA50xyC0FTDts6gAuB57Mygf5qsl1r66+g/G85w==",
+        "dependencies": {
+          "B2R2.FrontEnd.API": "0.10.1",
+          "B2R2.MiddleEnd.BinGraph": "0.10.1",
+          "B2R2.MiddleEnd.ControlFlowGraph": "0.10.1",
+          "B2R2.MiddleEnd.DataFlow": "0.10.1",
+          "FSharp.Core": "10.1.300"
+        }
+      },
+      "FParsec": {
+        "type": "Transitive",
+        "resolved": "1.1.1",
+        "contentHash": "Wdjf/gCNLEwd+0nUCDh9jAIIcKGwfhRramySTnTcVVgNC6i4Vp5aJklUJJfvFkEZMYNZEDGcI8pCa36/TmwmSg==",
+        "dependencies": {
+          "FSharp.Core": "4.3.4"
+        }
+      },
+      "FSharp.Data": {
+        "type": "Transitive",
+        "resolved": "6.6.0",
+        "contentHash": "AC87/VZV1iGrnK1uG6QhX22HZARlFiCqdlckzPDgdE3+fzc0ZNRR3Y4ny5vbLvfDj2rjFoJdmRZy6kzI1C/sQQ==",
+        "dependencies": {
+          "FSharp.Core": "6.0.1",
+          "FSharp.Data.Csv.Core": "6.6.0",
+          "FSharp.Data.Html.Core": "6.6.0",
+          "FSharp.Data.Http": "6.6.0",
+          "FSharp.Data.Json.Core": "6.6.0",
+          "FSharp.Data.Runtime.Utilities": "6.6.0",
+          "FSharp.Data.WorldBank.Core": "6.6.0",
+          "FSharp.Data.Xml.Core": "6.6.0"
+        }
+      },
+      "FSharp.Data.Csv.Core": {
+        "type": "Transitive",
+        "resolved": "6.6.0",
+        "contentHash": "gbmHT+XraE1OjUyf/+bmIaluoMMj/34MC5IX0QNWr+K8fu+UjKg854p+fkG5JkzWej0+46CTV7hW/CWP425naA==",
+        "dependencies": {
+          "FSharp.Core": "6.0.1",
+          "FSharp.Data.Runtime.Utilities": "6.6.0"
+        }
+      },
+      "FSharp.Data.Html.Core": {
+        "type": "Transitive",
+        "resolved": "6.6.0",
+        "contentHash": "YxImykk5fUxw+rwvD26JfZYn/OAUataebsUobXu8KzkLtl/5fOhiPqpI54jAT4ysv2wHD5coCp30+5UsQXqxBQ==",
+        "dependencies": {
+          "FSharp.Core": "6.0.1",
+          "FSharp.Data.Csv.Core": "6.6.0",
+          "FSharp.Data.Runtime.Utilities": "6.6.0"
+        }
+      },
+      "FSharp.Data.Http": {
+        "type": "Transitive",
+        "resolved": "6.6.0",
+        "contentHash": "7nFDLYPqEps/F3Ay65Xm3YvS3OmARYB24xYv1CszOqurTZ76wM9vnsvyeFOMcCKXA+QgwK+eCa8cgyavmR1YxA==",
+        "dependencies": {
+          "FSharp.Core": "6.0.1"
+        }
+      },
+      "FSharp.Data.Json.Core": {
+        "type": "Transitive",
+        "resolved": "6.6.0",
+        "contentHash": "VhLkZwyzeMWsJHivY4GjLqIWh+gIm0rWW0BBlAh1M7XzmmumbPLDehUqOh6Nkm1R+N8iBhFgj7HBq6bmQzGnZA==",
+        "dependencies": {
+          "FSharp.Core": "6.0.1",
+          "FSharp.Data.Http": "6.6.0",
+          "FSharp.Data.Runtime.Utilities": "6.6.0"
+        }
+      },
+      "FSharp.Data.Runtime.Utilities": {
+        "type": "Transitive",
+        "resolved": "6.6.0",
+        "contentHash": "iLkCY0mQGxuIE2sEIFFOov9ZmWPwlQ0Jq51Xgqv+e0hbAPf2p4OaGp/DR4ye6VQCyVzHVCp9XyJQeHOhoWCQvA==",
+        "dependencies": {
+          "FSharp.Core": "6.0.1",
+          "FSharp.Data.Http": "6.6.0"
+        }
+      },
+      "FSharp.Data.WorldBank.Core": {
+        "type": "Transitive",
+        "resolved": "6.6.0",
+        "contentHash": "Tg6Hk0+61McNviq+zATBhIDoyslV07hZjYsrzz6IHagbze+1JNiz8FCpwsHh0uAzkdNUZK2/qsrHtMQvM0lpdg==",
+        "dependencies": {
+          "FSharp.Core": "6.0.1",
+          "FSharp.Data.Http": "6.6.0",
+          "FSharp.Data.Json.Core": "6.6.0",
+          "FSharp.Data.Runtime.Utilities": "6.6.0"
+        }
+      },
+      "FSharp.Data.Xml.Core": {
+        "type": "Transitive",
+        "resolved": "6.6.0",
+        "contentHash": "Z7U4mO0FHT5uHOYRLSK67izqJrCSvWpjcDPRQkJmYB5ge0sRfHWoKV8b4ttHLmpEg/eAdu64u00nITxpbZm+CA==",
+        "dependencies": {
+          "FSharp.Core": "6.0.1",
+          "FSharp.Data.Http": "6.6.0",
+          "FSharp.Data.Json.Core": "6.6.0",
+          "FSharp.Data.Runtime.Utilities": "6.6.0"
+        }
+      },
+      "SHA3Core": {
+        "type": "Transitive",
+        "resolved": "1.0.1",
+        "contentHash": "2VloAHBW102AaywIsL7LSWTRTAhEILnUDLl6lDTlMlrFCu2Plg33XbAG6EBwzUh5CsFpXYaveUM2AFuvs27Jpg=="
+      }
+    }
+  }
+}
