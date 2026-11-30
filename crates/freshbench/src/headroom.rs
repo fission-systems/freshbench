@@ -301,6 +301,7 @@ mod tests {
                 edges: sn,
                 ..Default::default()
             }),
+            text: None,
         }
     }
 

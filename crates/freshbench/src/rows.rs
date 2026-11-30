@@ -121,6 +121,14 @@ pub fn source_graph_of(per: &BTreeMap<String, Row>) -> Option<SourceGraph> {
     per.values().find_map(|r| r.source_graph)
 }
 
+/// The source-side text counts of one function, from any of its rows (they
+/// agree: `load_table` refuses rows that do not).
+pub fn text_truth_of(per: &BTreeMap<String, Row>) -> Option<crate::recovery::TextScore> {
+    per.values()
+        .find_map(|r| r.text)
+        .map(|t| crate::recovery::TextScore::truth_only_from(&t))
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Row {
     #[serde(flatten)]
@@ -162,6 +170,11 @@ pub struct Row {
     /// built (None: `source_missing`, or a row from an older scorer)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_graph: Option<SourceGraph>,
+    /// constants, strings, imported calls and member accesses the source has
+    /// and the output kept (`recovery`): on every row whose source function
+    /// exists, the output side zero when nothing was scored
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<crate::recovery::TextScore>,
 }
 
 impl Row {
@@ -365,6 +378,12 @@ pub fn load_table(root: &Path) -> Result<Table> {
                 conflicts.push(format!("source graph of {k:?}"));
             }
         }
+        let mut seen = per.values().filter_map(|r| r.text.map(|t| t.truth()));
+        if let Some(first) = seen.next() {
+            if seen.any(|g| g != first) {
+                conflicts.push(format!("source text counts of {k:?}"));
+            }
+        }
     }
     if !conflicts.is_empty() {
         anyhow::bail!(
@@ -531,6 +550,26 @@ mod tests {
 
     /// #25: the source graph is ground truth; two rows of one function that
     /// disagree on it are refused like conflicting duplicates.
+    #[test]
+    fn rows_that_disagree_on_the_source_text_counts_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = |tool: &str, strings: u32| {
+            format!(
+                r#"{{"project":"p","arch":"x86_64","compiler":"gcc","config":"O0","binary":"b","function":"f","tool":"{tool}","outcome":"no_output","scorer":"s","text":{{"constants":{{"truth":1,"output":0,"matched":0}},"strings":{{"truth":{strings},"output":0,"matched":0}},"calls":{{"truth":0,"output":0,"matched":0}},"call_args":{{"truth":0,"output":0,"matched":0}},"members":{{"truth":0,"output":0,"matched":0}}}}}}"#
+            )
+        };
+        let rows = dir.path().join("rows");
+        std::fs::create_dir_all(&rows).unwrap();
+        std::fs::write(rows.join("a.jsonl"), line("a", 2) + "\n").unwrap();
+        std::fs::write(rows.join("b.jsonl"), line("b", 2) + "\n").unwrap();
+        let t = load_table(dir.path()).unwrap();
+        let per = t.values().next().unwrap();
+        assert_eq!(text_truth_of(per).map(|x| x.strings.truth), Some(2));
+        std::fs::write(rows.join("b.jsonl"), line("b", 3) + "\n").unwrap();
+        let e = format!("{:#}", load_table(dir.path()).unwrap_err());
+        assert!(e.contains("source text counts"), "{e}");
+    }
+
     #[test]
     fn rows_that_disagree_on_the_source_graph_are_refused() {
         let d = tempfile::tempdir().unwrap();

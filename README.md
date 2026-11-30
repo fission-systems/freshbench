@@ -103,8 +103,9 @@ rows at 0 over every row; a row without a score is charged the whole source
 graph) and function boundaries (start F1 and exact ends of the functions a tool
 finds by itself, with and without unwind tables). Speed is reported next to them.
 
-**Auxiliary.** Perfect rates, Joern GED, types and recompilation (byte match) are
-shown but not ranked.
+**Auxiliary.** Perfect rates, Joern GED, types, recompilation (byte match) and
+recovery (constants, strings, imported calls, member accesses) are shown but not
+ranked.
 
 | metric | compares | perfect |
 |---|---|---|
@@ -117,7 +118,9 @@ shown but not ranked.
 | with control flow | perfect rate over rows whose source has a branch or loop. A source without control flow matches any output without control flow, so those perfects are also reported as their own `straight-line` band | |
 | size bands | every table split by source CFG nodes: straight-line (≤2), 3–5, 6–20, 21–50, 51–100, >100 | |
 | normalized GED | GED / (source nodes + edges) | 0 |
-| call sites | direct call instructions in the unstripped binary vs calls printed (`callsites.rs`) | nothing missing, nothing extra |
+| recovery | what the source function prints vs what the output prints, counted by the same parser (`recovery.rs`): integer and character constants other than -1, 0 and 1; string contents with escapes decoded; calls to functions the binary imports, by callee and by (callee, argument count), assembler names (`__asm__("__isoc23_sscanf")`) read from the TU; member accesses, counted. Recall over every row whose source exists (rows without a score keep nothing), precision over scored outputs | recall and precision 1 |
+| signature parts | of rows with DWARF types: parameter count (arity), every parameter class, the return class where DWARF gives one | |
+| call sites | direct call instructions in the unstripped binary vs calls printed (`freshbench callsites`; a CLI check, not in rows) | nothing missing, nothing extra |
 | shape tags | over/under-noded, extra goto/return/ternary/calls, lost `&&`/`||`, lost switch (`taxonomy.rs`) | |
 | function boundaries | the tool gets no addresses and lists the functions it finds in the stripped binary; starts and ends are compared with the unstripped binary's `STT_FUNC` symbols and DWARF ranges (`boundaries.rs`). Variants: `as-built` and `no-unwind` (`.eh_frame`, `.eh_frame_hdr`, `.ARM.exidx`, `.ARM.extab` zeroed, since they reveal exact function ranges) | start precision/recall/F1; exact and padded ends |
 

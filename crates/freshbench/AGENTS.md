@@ -10,6 +10,7 @@ Root `AGENTS.md` applies. This crate is the v2 scorer and CLI; its output is the
 | `ged.rs` | Deterministic graph edit distance, exactness, lower bounds, isomorphism |
 | `joern.rs` | Second CFG family from vendored `rust-joern`, scored by `ged.rs` |
 | `evidence.rs`, `types.rs`, `dwarf.rs` | Line mappings/variables and DWARF type classes per data model |
+| `recovery.rs` | Constants, strings, imported calls and member accesses: source vs output text counts |
 | `recompile.rs` | Compile output as printed; relocation-aware instruction comparison |
 | `score.rs`, `dataset.rs`, `rows.rs` | Row contract, score cache, scorer identity, table loading |
 | `prepare.rs`, `corpus.rs`, `manifest.rs`, `provenance.rs` | Ground truth, corpus layout, hashes, run provenance |
