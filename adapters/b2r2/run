@@ -1,0 +1,12 @@
+#!/bin/sh
+# B2R2 (https://github.com/B2R2-org/B2R2) adapter, boundary track only. See
+# adapters/README.md and Program.fs.
+# Needs B2R2_ADAPTER (the published freshbench-b2r2.dll) and B2R2_DOTNET (the
+# pinned .NET runtime's `dotnet`). CI publishes the adapter once with the SDK
+# in global.json and the packages in packages.lock.json:
+#   cd adapters/b2r2
+#   dotnet restore --locked-mode B2r2Boundaries.fsproj
+#   dotnet publish --no-restore -c Release -o <dir> B2r2Boundaries.fsproj
+here=$(cd "$(dirname "$0")" && pwd)
+dll="${B2R2_ADAPTER:-$here/target/publish/B2r2Boundaries/release/freshbench-b2r2.dll}"
+exec "${B2R2_DOTNET:-dotnet}" "$dll" "$@"

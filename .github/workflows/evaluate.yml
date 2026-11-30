@@ -132,6 +132,31 @@ jobs:
           cp "$Z3/LICENSE.txt" manifold-bin/z3-LICENSE.txt
           ldd manifold-bin/manifold | grep -q "libz3.so => $PWD/manifold-bin/libz3.so"
           rm -rf "$M" z3
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: b2c
+        if: contains(inputs.tools, 'b2r2')
+        with:
+          path: b2r2-bin
+          key: "b2r2-${{ hashFiles('ci/pins.env', 'adapters/b2r2/**') }}"
+      - if: contains(inputs.tools, 'b2r2') && steps.b2c.outputs.cache-hit != 'true'
+        run: |
+          source ci/pins.env
+          # the lock file must be the pinned one and carry the pinned release
+          lock=adapters/b2r2/packages.lock.json
+          echo "$B2R2_LOCK_SHA256  $lock" | sha256sum -c -
+          grep -A3 '"B2R2.MiddleEnd.API": {' "$lock" | grep -q "\"resolved\": \"$B2R2_VERSION\""
+          grep -q "\"version\": \"$DOTNET10_SDK_VERSION\"" adapters/b2r2/global.json
+          ci/retry.sh curl -fsSL -o "$RUNNER_TEMP/dotnet-sdk.tgz" "$DOTNET10_SDK_URL"
+          echo "$DOTNET10_SDK_SHA512  $RUNNER_TEMP/dotnet-sdk.tgz" | sha512sum -c -
+          S="$RUNNER_TEMP/dotnet-sdk"; mkdir -p "$S" && tar -xzf "$RUNNER_TEMP/dotnet-sdk.tgz" -C "$S"
+          export DOTNET_ROOT="$S" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 NUGET_PACKAGES="$RUNNER_TEMP/nuget"
+          O="$PWD/b2r2-bin"
+          # in adapters/b2r2 (global.json); build outputs outside the checkout
+          (cd adapters/b2r2 &&
+            ../../ci/retry.sh "$S/dotnet" restore --locked-mode --artifacts-path "$RUNNER_TEMP/b2r2-build" B2r2Boundaries.fsproj &&
+            "$S/dotnet" publish --no-restore -c Release --artifacts-path "$RUNNER_TEMP/b2r2-build" -o "$O" B2r2Boundaries.fsproj)
+          test -f b2r2-bin/freshbench-b2r2.dll
+          rm -rf "$S" "$RUNNER_TEMP/dotnet-sdk.tgz" "$RUNNER_TEMP/nuget" "$RUNNER_TEMP/b2r2-build"
       # rev.ng's distribution (564 MB) is fetched from rev.ng once per pin, not
       # once per job; run jobs take it from this run's artifact
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -157,6 +182,7 @@ jobs:
             r2sleigh-bin
             r2dec-bin
             manifold-bin
+            b2r2-bin
   run:
     needs: build
     runs-on: ubuntu-24.04

@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>freshbench-b2r2</AssemblyName>
+    <!-- no apphost: the pinned runtime runs the .dll, and publishing needs no
+         package outside packages.lock.json -->
+    <UseAppHost>false</UseAppHost>
+    <!-- nothing B2R2 computes depends on a culture; no ICU needed -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- NuGet's security advisories change over time; the packages here are
+         fixed by packages.lock.json, so a new advisory must not fail a build -->
+    <NuGetAudit>false</NuGetAudit>
+    <!-- FSharp.Core is the version below, not the one the SDK carries -->
+    <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- the same sources give the same .dll wherever they are built (its hash
+         is part of the environment a reused output is matched on): no debug
+         information, no source paths, no git commit -->
+    <DebugType>none</DebugType>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=/_/,$(ArtifactsPath)=/_artifacts/</PathMap>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- B2R2 release v0.10.1 (commit 4938b024ceba5c0e9ea4e7b65e7c4d311e2ba4cb,
+         named in every package's nuspec); packages.lock.json holds the
+         content hash of this and every dependency -->
+    <PackageReference Include="B2R2.MiddleEnd.API" Version="[0.10.1]" />
+    <PackageReference Include="FSharp.Core" Version="[10.1.300]" />
+  </ItemGroup>
+
+</Project>

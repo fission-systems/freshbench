@@ -1,0 +1,8 @@
+<Project>
+  <!-- build outputs go to adapters/b2r2/target unless -artifacts-path says
+       otherwise; this file also keeps any props above this directory out -->
+  <PropertyGroup>
+    <UseArtifactsOutput>true</UseArtifactsOutput>
+    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)target</ArtifactsPath>
+  </PropertyGroup>
+</Project>
