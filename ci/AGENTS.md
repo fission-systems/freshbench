@@ -55,7 +55,10 @@ change is a benchmark change.
 
 `ci/setup_systemd_user.sh` gives `evaluate.yml` the user systemd that `ci/capped.sh` needs: every
 tool runs under a 14 GB memory cap without swap, so running out of memory costs the killed call,
-not the runner and with it every row of the job. A job with such a kill uploads
+not the runner and with it every row of the job. The script sets its own and the harness's
+`oom_score_adj` to -1000 (passwordless sudo), so the kernel can only kill tool processes, which
+raise themselves to 1000; a killed tool's memory is uncharged only after it leaves the cgroup's
+task list, and in that moment the harness was the next victim (#76). A job with such a kill uploads
 `oom-kills.txt` and offers nothing for reuse. Review the script before adding another caller.
 
 ## Rules
