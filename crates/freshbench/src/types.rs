@@ -18,16 +18,18 @@
 //! A decompiler type name that maps to no class (a name the tool invented) is
 //! `unknown` and never matches.
 //!
-//! Per function:
-//! * signature: return class, and parameter classes by position, plus arity;
-//! * locals: the multiset of local variable classes (DWARF `DW_TAG_variable`
-//!   with a stack or register location inside the function, outside inlined
-//!   subroutines) against the output's local declarations.
+//! Per function, from the tool's evidence (`compare_evidence`), never the C text:
+//! * parameters: classes by ABI position (`arg_index`), plus arity;
+//! * stack locals: classes by stack slot, after one calibration shift between
+//!   the tool's frame convention and DWARF's frame base;
+//! * return: the reported return class, where the tool reports one.
 //!
-//! `perfect` = right arity, every parameter class right, return class right.
-//! Locals are reported (coverage, precision) but not part of `perfect`: at
-//! -O2 most locals live in registers and have no DWARF location the output
-//! could be held to.
+//! `perfect` = right arity, every parameter class right, every stack-slot local
+//! class right. Register locals have no slot to match and are coverage only
+//! (at -O2 most locals live there). The return class is not part of `perfect`:
+//! most tools export no machine-readable return type, so requiring it would
+//! score the export, not the recovery. It is reported as a signature part.
+//! `compare` (C text) is the legacy path: arity, parameters and return.
 
 use std::collections::BTreeMap;
 

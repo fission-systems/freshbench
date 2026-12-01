@@ -633,7 +633,7 @@ fn page(title: &str, meta: &Meta, body: &str) -> String {
 over the functions a tool scored, next to its coverage (the share of functions it scored), both graphs built by FreshBench's one CFG builder (<code>&amp;&amp;</code>, <code>||</code> and <code>?:</code> are control flow), \
 and whether a tool finds the functions of a stripped binary by itself (function boundaries). \
 Auxiliary: perfect rates on FreshBench's CFG, on Joern's CFG (vendored rust-joern, same GED engine), on types \
-(return and parameter classes against DWARF; locals coverage = local classes matched / DWARF locals with a location) and on recompilation \
+(perfect = arity, every parameter class and every stack-slot local class right against DWARF, from the tool's own evidence; the return class is a signature part, not part of it; locals coverage = local classes matched / DWARF locals with a location) and on recompilation \
 (byte match: the output, compiled as printed with the binary's own compiler, gives the original instructions). \
 <b>Union</b> = perfect on at least one of those (one is enough, so a right signature with a wrong body counts); <b>Intersection</b> = perfect on \
 every one that applies (types where DWARF gives a parameter or stack local to check, recompilation when it was run; a tool that reports no evidence is not perfect there); <b>both CFGs</b> = GED 0 on both graph families; <b>strict</b> = GED 0 from output that parsed without error recovery. \
