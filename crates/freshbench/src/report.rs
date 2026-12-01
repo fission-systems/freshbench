@@ -254,9 +254,8 @@ fn spread(v: &[(f64, f64)]) -> (f64, f64, f64, f64) {
 }
 
 /// Fill `out` with every tool's distance and coverage; returns the rows left
-/// out. The common-row distance is over `Summary::common_rows`: a row every
-/// tool scored always has a source graph (scoring needs the source), so
-/// those rows are never among the ones left out here.
+/// out. The common-row distance is over `Summary::common_rows`, which counts
+/// only rows with a known source graph, like this function.
 fn distances(table: &Table, tools: &[String], out: &mut BTreeMap<String, Distance>) -> u64 {
     let mut scores: BTreeMap<&str, Scores> = BTreeMap::new();
     let mut unmeasured = 0;
@@ -337,9 +336,13 @@ pub fn summarize(table: &Table, resamples: usize) -> Summary {
         .values()
         .any(|per| per.values().any(|r| r.recompile.is_some()));
     for (key, per) in table {
-        let common = tools
-            .iter()
-            .all(|t| per.get(t).and_then(|r| r.scored_ged()).is_some());
+        // scored by every tool, on a row whose source graph is known: the
+        // same population as `Distance::common_*` (a row from an older
+        // scorer can be scored without carrying its source graph)
+        let common = crate::rows::source_graph_of(per).is_some()
+            && tools
+                .iter()
+                .all(|t| per.get(t).and_then(|r| r.scored_ged()).is_some());
         if common {
             s.common_rows += 1;
         }
@@ -1829,6 +1832,40 @@ mod tests {
         // the tool that scored nothing has no distance rank, and sorts last
         assert!(none.starts_with(">none</a>") && html.find(">good<") < html.find(">none<"));
         assert!(!distance_ranks(&s).contains_key("none"));
+    }
+
+    /// A row from an older scorer can be scored without its source graph.
+    /// It is out of the distance, so it is out of `common_rows` too: the
+    /// count says how many rows `common_mean` is over.
+    #[test]
+    fn common_rows_is_the_population_of_the_common_distance() {
+        let mut t = Table::new();
+        for (f, graph) in [("old", false), ("new", true)] {
+            for tool in ["a", "b"] {
+                let mut r = row("p", "x86_64", f, tool, Some(2.0), 3);
+                if !graph {
+                    r.source_graph = None;
+                }
+                t.entry(r.key.clone())
+                    .or_default()
+                    .insert(r.tool.clone(), r);
+            }
+        }
+        let s = summarize(&t, 20);
+        assert_eq!((s.common_rows, s.distance_unmeasured), (1, 1));
+        assert_eq!(
+            (s.distance["a"].scored, s.distance["a"].common_mean),
+            (1, 2.0)
+        );
+        // only old rows: nothing in common, printed as "-", not 0.0
+        t.remove(&t.keys().find(|k| k.function == "new").unwrap().clone());
+        let s = summarize(&t, 20);
+        assert_eq!(s.common_rows, 0);
+        let html = render_main(&s, &Extras::default());
+        assert!(
+            html.contains("on common rows <span class=mute>(0)</span>"),
+            "{html}"
+        );
     }
 
     #[test]
