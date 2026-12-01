@@ -152,29 +152,44 @@ pub struct ToolSummary {
     pub return_right: u64,
 }
 
-/// GED distance from the source: the main structural metric. A row without a
-/// score (no output, unparsable output, no result at all) is charged the size
-/// of the source graph (nodes + edges), the edits that build it from nothing,
-/// so skipping a hard function never lowers a tool's distance. Rows whose
-/// source graph no tool reported are left out for every tool.
+/// GED distance from the source and coverage, two ranked axes (#78).
+/// The distance is over the rows the tool scored only: charging a failed row
+/// the size of its source graph (nodes + edges) made failing score better
+/// than an output larger than the source, on 8-15% of every tool's scored
+/// rows. Coverage is the share of rows with a score, so a tool that emits
+/// only easy functions shows it there, and the distance over the rows every
+/// tool scored (`common_*`) compares all tools on the same functions. Rows
+/// whose source graph no tool reported are left out for every tool.
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct Distance {
+    /// rows with a known source graph (the coverage denominator)
     pub rows: u64,
+    /// rows the tool scored: the distance's denominator
+    pub scored: u64,
+    /// rows without a score (no output, unparsable, no result at all)
+    pub unscored: u64,
+    /// scored / rows
+    pub coverage: f64,
     pub mean: f64,
     pub mean_lower_bound: f64,
     pub median: f64,
     pub median_lower_bound: f64,
-    /// rows at distance 0
+    /// scored rows at distance 0
     pub at_zero: u64,
-    /// rows charged the whole source graph (no score)
-    pub charged: u64,
     /// the same over rows whose source has control flow
     pub branching_rows: u64,
+    pub branching_scored: u64,
+    pub branching_coverage: f64,
     pub branching_mean: f64,
     pub branching_mean_lower_bound: f64,
     pub branching_median: f64,
     pub branching_median_lower_bound: f64,
     pub branching_at_zero: u64,
+    /// the distance over the rows every tool of the table scored
+    /// (`Summary::distance_common_rows` of them)
+    pub common_mean: f64,
+    pub common_mean_lower_bound: f64,
+    pub common_median: f64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
@@ -183,6 +198,8 @@ pub struct Summary {
     pub distance: BTreeMap<String, Distance>,
     /// rows no tool scored, so their source size is unknown (out of `distance`)
     pub distance_unmeasured: u64,
+    /// rows every tool scored: the population of `Distance::common_*`
+    pub distance_common_rows: u64,
     pub tools: Vec<String>,
     pub rows: u64,
     pub common_rows: u64,
@@ -214,72 +231,94 @@ fn median(v: &mut [f64]) -> f64 {
     }
 }
 
-/// Fill `out` with every tool's distance; returns the rows left out.
-fn distances(table: &Table, tools: &[String], out: &mut BTreeMap<String, Distance>) -> u64 {
-    let mut all: BTreeMap<&str, (Vec<f64>, Vec<f64>)> = BTreeMap::new();
-    let mut lower: BTreeMap<&str, (Vec<f64>, Vec<f64>)> = BTreeMap::new();
-    let mut unmeasured = 0;
+/// Per-row distances of one tool: (upper, lower bound) for every scored row.
+#[derive(Default)]
+struct Scores {
+    all: Vec<(f64, f64)>,
+    branching: Vec<(f64, f64)>,
+    common: Vec<(f64, f64)>,
+}
+
+fn mean(v: &[f64]) -> f64 {
+    if v.is_empty() {
+        0.0
+    } else {
+        v.iter().sum::<f64>() / v.len() as f64
+    }
+}
+
+/// (mean, mean lower bound, median, median lower bound) of `v`.
+fn spread(v: &[(f64, f64)]) -> (f64, f64, f64, f64) {
+    let (mut up, mut lo): (Vec<f64>, Vec<f64>) = v.iter().copied().unzip();
+    (mean(&up), mean(&lo), median(&mut up), median(&mut lo))
+}
+
+/// Fill `out` with every tool's distance and coverage; returns (rows left
+/// out, rows every tool scored).
+fn distances(table: &Table, tools: &[String], out: &mut BTreeMap<String, Distance>) -> (u64, u64) {
+    let mut scores: BTreeMap<&str, Scores> = BTreeMap::new();
+    let (mut unmeasured, mut common_rows) = (0, 0);
     for per in table.values() {
-        // the size comes from the ground truth every row carries, never from
-        // whichever tool happened to be scored
-        let Some((n, e)) = crate::rows::source_graph_of(per).map(|g| (g.nodes, g.edges)) else {
+        // the denominator comes from the ground truth every row carries,
+        // never from whichever tool happened to be scored
+        let Some(n) = crate::rows::source_graph_of(per).map(|g| g.nodes) else {
             unmeasured += 1;
             continue;
         };
-        let size = f64::from(n + e);
         let branching = bands::band(Some(n)) != bands::STRAIGHT_LINE;
-        for t in tools {
-            let d = per.get(t).and_then(|r| r.scored_ged());
-            let o = out.entry(t.clone()).or_default();
-            o.rows += 1;
-            o.charged += u64::from(d.is_none());
-            let v = d.unwrap_or(size);
-            let lo = if d.is_some() {
-                per.get(t).and_then(|r| r.ged.as_ref()).map_or(0.0, |g| {
+        let got: Vec<Option<(f64, f64)>> = tools
+            .iter()
+            .map(|t| {
+                let r = per.get(t)?;
+                let v = r.scored_ged()?;
+                let lo = r.ged.as_ref().map_or(0.0, |g| {
                     if g.exact {
                         v
                     } else {
                         g.lower_bound.unwrap_or(0.0).clamp(0.0, v)
                     }
-                })
-            } else {
-                size
+                });
+                Some((v, lo))
+            })
+            .collect();
+        let everyone = got.iter().all(Option::is_some);
+        common_rows += u64::from(everyone);
+        for (t, g) in tools.iter().zip(&got) {
+            let o = out.entry(t.clone()).or_default();
+            o.rows += 1;
+            o.branching_rows += u64::from(branching);
+            let Some(g) = *g else {
+                o.unscored += 1;
+                continue;
             };
-            let (la, lb) = lower.entry(t.as_str()).or_default();
-            la.push(lo);
+            o.scored += 1;
+            o.at_zero += u64::from(g.0 == 0.0);
+            let sc = scores.entry(t.as_str()).or_default();
+            sc.all.push(g);
             if branching {
-                lb.push(lo);
+                o.branching_scored += 1;
+                o.branching_at_zero += u64::from(g.0 == 0.0);
+                sc.branching.push(g);
             }
-            o.at_zero += u64::from(v == 0.0);
-            let (a, b) = all.entry(t.as_str()).or_default();
-            a.push(v);
-            if branching {
-                b.push(v);
-                o.branching_rows += 1;
-                o.branching_at_zero += u64::from(v == 0.0);
+            if everyone {
+                sc.common.push(g);
             }
         }
     }
-    for (t, (mut a, mut b)) in all {
-        let o = out.get_mut(t).unwrap();
-        let mean = |v: &[f64]| {
-            if v.is_empty() {
-                0.0
-            } else {
-                v.iter().sum::<f64>() / v.len() as f64
-            }
-        };
-        o.mean = mean(&a);
-        o.branching_mean = mean(&b);
-        o.median = median(&mut a);
-        o.branching_median = median(&mut b);
-        let (mut la, mut lb) = lower.remove(t).unwrap_or_default();
-        o.mean_lower_bound = mean(&la);
-        o.branching_mean_lower_bound = mean(&lb);
-        o.median_lower_bound = median(&mut la);
-        o.branching_median_lower_bound = median(&mut lb);
+    for (t, o) in out.iter_mut() {
+        let sc = scores.remove(t.as_str()).unwrap_or_default();
+        (o.mean, o.mean_lower_bound, o.median, o.median_lower_bound) = spread(&sc.all);
+        (
+            o.branching_mean,
+            o.branching_mean_lower_bound,
+            o.branching_median,
+            o.branching_median_lower_bound,
+        ) = spread(&sc.branching);
+        (o.common_mean, o.common_mean_lower_bound, o.common_median, _) = spread(&sc.common);
+        o.coverage = o.scored as f64 / o.rows.max(1) as f64;
+        o.branching_coverage = o.branching_scored as f64 / o.branching_rows.max(1) as f64;
     }
-    unmeasured
+    (unmeasured, common_rows)
 }
 
 pub fn summarize(table: &Table, resamples: usize) -> Summary {
@@ -426,7 +465,7 @@ pub fn summarize(table: &Table, resamples: usize) -> Summary {
             }
         }
     }
-    s.distance_unmeasured = distances(table, &tools, &mut s.distance);
+    (s.distance_unmeasured, s.distance_common_rows) = distances(table, &tools, &mut s.distance);
     for (tool, o) in s.overall.iter_mut() {
         o.perfect_rate = if o.rows > 0 {
             o.perfect as f64 / o.rows as f64
@@ -587,7 +626,7 @@ fn page(title: &str, meta: &Meta, body: &str) -> String {
 <main class=shell><p class=eyebrow>Research benchmark / evaluation results</p><h1>{t}</h1><p class=sub>{corpus}</p>\n\
 <!-- publication-nav -->\n\
 <details class=note id=methodology><summary>What this measures</summary><p> Main: the control-flow graph edit distance (GED) between each decompiled function and its source, \
-both graphs built by FreshBench's one CFG builder (<code>&amp;&amp;</code>, <code>||</code> and <code>?:</code> are control flow), \
+over the functions a tool scored, next to its coverage (the share of functions it scored), both graphs built by FreshBench's one CFG builder (<code>&amp;&amp;</code>, <code>||</code> and <code>?:</code> are control flow), \
 and whether a tool finds the functions of a stripped binary by itself (function boundaries). \
 Auxiliary: perfect rates on FreshBench's CFG, on Joern's CFG (vendored rust-joern, same GED engine), on types \
 (return and parameter classes against DWARF; locals coverage = local classes matched / DWARF locals with a location) and on recompilation \
@@ -647,23 +686,25 @@ fn f1(x: Option<&crate::boundaries::Rates>) -> String {
         .unwrap_or_else(|| "-".into())
 }
 
-/// A tool's rank by GED distance as measured: the mean upper bound, the
-/// distance of the best edit script found under the same search budget for
-/// every tool (lower is better; equal means share a rank). `true` when its
-/// lower-to-upper bound range overlaps another tool's of the next better or
-/// next worse rank: the true distances could order those two the other way.
+/// A tool's rank by GED distance as measured over the rows it scored: the
+/// mean upper bound, the distance of the best edit script found under the
+/// same search budget for every tool (lower is better; equal means share a
+/// rank). `true` when its lower-to-upper bound range overlaps another tool's
+/// of the next better or next worse rank: the true distances could order
+/// those two the other way. A tool that scored nothing has no rank.
 pub fn distance_ranks(s: &Summary) -> BTreeMap<String, (usize, bool)> {
-    let means: Vec<(String, f64)> = s
-        .distance
+    let ranked: BTreeMap<&String, &Distance> =
+        s.distance.iter().filter(|(_, d)| d.scored > 0).collect();
+    let means: Vec<(String, f64)> = ranked
         .iter()
-        .map(|(t, d)| (t.clone(), -d.mean))
+        .map(|(t, d)| ((*t).clone(), -d.mean))
         .collect();
     let ranks = value_ranks(&means);
-    s.distance
+    ranked
         .iter()
-        .map(|(t, d)| {
+        .map(|(&t, &d)| {
             let k = ranks[t].0;
-            let overlaps = s.distance.iter().any(|(u, e)| {
+            let overlaps = ranked.iter().any(|(&u, &e)| {
                 let j = ranks[u].0;
                 u != t
                     && (j + 1 == k || k + 1 == j || j == k)
@@ -673,6 +714,17 @@ pub fn distance_ranks(s: &Summary) -> BTreeMap<String, (usize, bool)> {
             (t.clone(), (k, overlaps))
         })
         .collect()
+}
+
+/// A tool's rank by coverage, the share of rows it scored (higher is better,
+/// equal to 0.1 percentage point shares a rank).
+pub fn coverage_ranks(s: &Summary) -> BTreeMap<String, (usize, bool)> {
+    let v: Vec<(String, f64)> = s
+        .distance
+        .iter()
+        .map(|(t, d)| (t.clone(), (d.coverage * 1000.0).round()))
+        .collect();
+    value_ranks(&v)
 }
 
 /// Ranks of point values (higher is better), equal values sharing a rank.
@@ -763,11 +815,15 @@ a rank (=). F1 is over every binary: a binary the tool failed on finds nothing. 
 fn render_main(s: &Summary, x: &Extras) -> String {
     let mut b = String::from(
         "<h2 id=main-metrics>Main metrics</h2><p class=mute><b>GED distance</b>: edits from the output's control-flow graph to the source's \
-(FreshBench CFG), mean, median and rows at 0, over every row; a row without a score is charged the whole source graph, so a tool \
-that skips hard functions is not rewarded. Ranges show deterministic GED lower and upper bounds (including fixed penalties), not statistical confidence intervals. \
-Read the mean next to the median: a few large functions dominate the mean. <b>Rank</b>: by the mean distance as measured (the upper \
-bound: the best edit script found, under the same search budget for every tool). <b>≈</b>: the tool's bound range overlaps the range of a \
-tool ranked next to it, so the true distances could order the two the other way. \
+(FreshBench CFG), mean, median and rows at 0, over the rows the tool scored. <b>Coverage</b>: the share of rows the tool scored, \
+ranked on its own. A row without a score is not charged into the distance: charging it the source graph made failing score better \
+than an output larger than the source (<a href=\"https://github.com/fission-systems/freshbench/issues/78\">#78</a>), so read the \
+distance next to coverage, never alone. <b>On common rows</b>: the distance over the rows every tool scored, the same functions for \
+every tool, so any two tools compare on equal ground there. Ranges show deterministic GED lower and upper bounds, not statistical \
+confidence intervals. Read the mean next to the median: a few large functions dominate the mean. <b>Rank</b>: by the mean distance \
+as measured over scored rows (the upper bound: the best edit script found, under the same search budget for every tool). \
+<b>≈</b>: the tool's bound range overlaps the range of a tool ranked next to it, so the true distances could order the two the \
+other way. \
 <b>With control flow</b>: the same over rows whose source has a branch or a loop. \
 <b>Function boundaries</b>: start F1 of the functions a tool finds by itself in the stripped binary, as built and with the unwind tables \
 removed (they hand out every boundary on x86-64 and AArch64); <b>ends</b>: share of true functions whose end it also found exactly, \
@@ -784,11 +840,22 @@ Lower distance and cost, higher F1 and ends are better.</p>",
         Some((k, false)) => k.to_string(),
         None => "-".into(),
     };
-    b += "<table><tr><th>rank</th><th>tool</th><th>GED distance</th><th>with control flow</th><th>start F1 as built</th>\
-<th>start F1 no unwind</th><th>ends, no unwind</th><th>cost (CPU ms / fn)</th><th>peak memory</th><th>line mappings</th></tr>";
+    let cov_ranks = coverage_ranks(s);
+    let _ = write!(
+        b,
+        "<table><tr><th>rank</th><th>tool</th><th>GED distance <span class=mute>(scored rows)</span></th>\
+<th>coverage</th><th>on common rows <span class=mute>({})</span></th><th>with control flow</th><th>start F1 as built</th>\
+<th>start F1 no unwind</th><th>ends, no unwind</th><th>cost (CPU ms / fn)</th><th>peak memory</th><th>line mappings</th></tr>",
+        num(s.distance_common_rows)
+    );
     let mut order: Vec<&String> = s.tools.iter().collect();
     order.sort_by(|a, b| {
-        let d = |t: &String| s.distance.get(t).map_or(f64::MAX, |d| d.mean);
+        let d = |t: &String| {
+            s.distance
+                .get(t)
+                .filter(|d| d.scored > 0)
+                .map_or(f64::MAX, |d| d.mean)
+        };
         d(a).total_cmp(&d(b)).then(a.cmp(b))
     });
     for t in order {
@@ -807,20 +874,30 @@ Lower distance and cost, higher F1 and ends are better.</p>",
             b,
             "<tr><td>{rank}</td><td><a href=\"gaps-{f}.html\">{n}</a></td>\
 <td>{:.1}–{:.1} <span class=mute>med {:.0}–{:.0} · {}/{} at 0</span></td>\
-<td>{:.1}–{:.1} <span class=mute>med {:.0}–{:.0} · {}/{} at 0</span></td>\
+<td>{} <span class=mute>rank {} · {}/{}</span></td>\
+<td>{:.1}–{:.1} <span class=mute>med {:.0}</span></td>\
+<td>{:.1}–{:.1} <span class=mute>med {:.0}–{:.0} · {}/{} at 0 · {} covered</span></td>\
 <td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
             d.mean_lower_bound,
             d.mean,
             d.median_lower_bound,
             d.median,
             num(d.at_zero),
+            num(d.scored),
+            pct(d.coverage),
+            rank_text(cov_ranks.get(t)),
+            num(d.scored),
             num(d.rows),
+            d.common_mean_lower_bound,
+            d.common_mean,
+            d.common_median,
             d.branching_mean_lower_bound,
             d.branching_mean,
             d.branching_median_lower_bound,
             d.branching_median,
             num(d.branching_at_zero),
-            num(d.branching_rows),
+            num(d.branching_scored),
+            pct(d.branching_coverage),
             f1(bnd("as-built")),
             f1(bnd("no-unwind")),
             bnd("no-unwind")
@@ -948,19 +1025,25 @@ and the return type class where DWARF gives one. Auxiliary: the ranking above do
     b
 }
 
-/// Quality against cost: each tool's mean GED distance (lower is better)
-/// against its decompile CPU time per function, on a log scale. A tool no
+/// Quality against cost: each tool's mean GED distance on the rows every
+/// tool scored (lower is better) against its decompile CPU time per
+/// function, on a log scale. A tool no
 /// other tool beats on both is on the front.
 fn render_pareto(s: &Summary, x: &Extras) -> String {
     let Some(sp) = x.speed.as_ref().and_then(|sp| sp.overall.get("decompile")) else {
         return String::new();
     };
+    // the distance on the rows every tool scored, so no point is lower only
+    // because its tool skipped harder functions; with no such row, the
+    // distance over each tool's own scored rows
+    let common = s.distance_common_rows > 0;
     let pts: Vec<(&String, f64, f64)> = s
         .tools
         .iter()
         .filter_map(|t| {
             let cost = sp.get(t)?.cpu_ms_per_function;
-            let d = s.distance.get(t)?.mean;
+            let d = s.distance.get(t).filter(|d| d.scored > 0)?;
+            let d = if common { d.common_mean } else { d.mean };
             (cost > 0.0 && d.is_finite()).then_some((t, cost, d))
         })
         .collect();
@@ -983,9 +1066,15 @@ fn render_pareto(s: &Summary, x: &Extras) -> String {
     let ymax = pts.iter().map(|p| p.2).fold(0.0, f64::max) * 1.1;
     let px = |c: f64| pad + (c.log10() - x0) / (x1 - x0).max(1e-9) * (w - 2.0 * pad);
     let py = |d: f64| h - pad - d / ymax.max(1e-9) * (h - 2.0 * pad);
-    let mut b = String::from(
-        "<h3 id=pareto>Quality against cost</h3><p class=mute>Mean GED distance (lower is better) against decompile CPU \
-milliseconds per function (log scale). A filled point is on the front: no other tool has both a lower distance and a lower cost.</p>",
+    let mut b = format!(
+        "<h3 id=pareto>Quality against cost</h3><p class=mute>Mean GED distance {} (lower is better) against decompile CPU \
+milliseconds per function (log scale). A filled point is on the front: no other tool has both a lower distance and a lower cost. \
+Each point's coverage is in its label.</p>",
+        if common {
+            format!("on the {} rows every tool scored", num(s.distance_common_rows))
+        } else {
+            "over the rows each tool scored".to_string()
+        }
     );
     let _ = write!(
         b,
@@ -1029,7 +1118,7 @@ milliseconds per function (log scale). A filled point is on the front: no other 
         let _ = write!(
             b,
             "<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"5\" fill=\"{}\" stroke=\"var(--acc)\" stroke-width=\"1.5\"><title>{}: {:.1} ms, {:.1}</title></circle>\
-<text x=\"{:.1}\" y=\"{:.1}\" fill=\"var(--fg)\">{}</text>",
+<text x=\"{:.1}\" y=\"{:.1}\" fill=\"var(--fg)\">{} · {}</text>",
             px(p.1),
             py(p.2),
             if on { "var(--acc)" } else { "var(--surface)" },
@@ -1038,7 +1127,8 @@ milliseconds per function (log scale). A filled point is on the front: no other 
             p.2,
             px(p.1) + 8.0,
             py(p.2) - 6.0,
-            esc(p.0)
+            esc(p.0),
+            pct(s.distance.get(p.0).map_or(0.0, |d| d.coverage))
         );
     }
     b += "</svg></div>";
@@ -1433,8 +1523,9 @@ mod tests {
         assert_eq!(s.overall["a"].missing, 0);
     }
 
-    /// #25: a function every tool fails on is charged to every tool, and one
-    /// tool's distance does not depend on which other tools are in the table.
+    /// #25: a function every tool fails on counts against every tool's
+    /// coverage, and one tool's own distance and coverage do not depend on
+    /// which other tools are in the table.
     #[test]
     fn distance_denominator_is_ground_truth_not_other_tools() {
         let one = |rows: Vec<Row>| {
@@ -1446,7 +1537,7 @@ mod tests {
             }
             t
         };
-        // nobody produced a score: still charged, to both
+        // nobody produced a score: uncovered for both, and no distance rank
         let all_fail = one(vec![
             row("p", "x86_64", "f", "a", None, 4),
             row("p", "x86_64", "f", "b", None, 4),
@@ -1455,8 +1546,13 @@ mod tests {
         assert_eq!(s.distance_unmeasured, 0);
         for t in ["a", "b"] {
             let d = &s.distance[t];
-            assert_eq!((d.rows, d.charged, d.mean), (1, 1, 8.0), "{t}");
+            assert_eq!(
+                (d.rows, d.unscored, d.scored, d.coverage),
+                (1, 1, 0, 0.0),
+                "{t}"
+            );
         }
+        assert!(distance_ranks(&s).is_empty());
         // tool a failed; whether b (which scored) is in the table or not, a's
         // distance is the same
         let with_b = one(vec![
@@ -1469,8 +1565,17 @@ mod tests {
             row("p", "x86_64", "g", "a", Some(2.0), 6),
         ]);
         let (x, y) = (summarize(&with_b, 50), summarize(&without_b, 50));
-        assert_eq!(x.distance["a"], y.distance["a"]);
-        assert_eq!((y.distance["a"].rows, y.distance["a"].charged), (2, 1));
+        // the common-row distance is the one part that depends on the other
+        // tools, by design: it is over the rows all of them scored
+        let own = |d: &Distance| Distance {
+            common_mean: 0.0,
+            common_mean_lower_bound: 0.0,
+            common_median: 0.0,
+            ..d.clone()
+        };
+        assert_eq!(own(&x.distance["a"]), own(&y.distance["a"]));
+        let a = &y.distance["a"];
+        assert_eq!((a.rows, a.unscored, a.mean, a.coverage), (2, 1, 2.0, 0.5));
         assert_eq!(x.overall["a"].branching_rows, y.overall["a"].branching_rows);
     }
 
@@ -1604,6 +1709,7 @@ mod tests {
             s.distance.insert(
                 t.into(),
                 Distance {
+                    scored: 1,
                     mean_lower_bound: lo,
                     mean: hi,
                     ..Default::default()
@@ -1620,6 +1726,48 @@ mod tests {
         let html = render_main(&s, &Extras::default());
         assert!(
             html.contains("<td>3</td>") && html.contains("1 <span class=mute"),
+            "{html}"
+        );
+    }
+
+    /// #78: a failed row is not charged into the distance, so failing on a
+    /// row where another tool's output is farther than nothing (GED above the
+    /// source's nodes plus edges) no longer wins the distance. It loses on
+    /// coverage instead, and the common-row distance compares both tools on
+    /// the rows both scored.
+    #[test]
+    fn failing_moves_coverage_not_distance() {
+        let mut t = Table::new();
+        for r in [
+            // source 2+2: b's output is 9 edits away, more than nothing (4)
+            row("p", "x86_64", "big", "a", None, 2),
+            row("p", "x86_64", "big", "b", Some(9.0), 2),
+            row("p", "x86_64", "easy", "a", Some(1.0), 3),
+            row("p", "x86_64", "easy", "b", Some(1.0), 3),
+        ] {
+            t.entry(r.key.clone())
+                .or_default()
+                .insert(r.tool.clone(), r);
+        }
+        let s = summarize(&t, 20);
+        let (a, b) = (&s.distance["a"], &s.distance["b"]);
+        // a's distance is over "easy" only; it is not charged 4 for "big"
+        assert_eq!((a.scored, a.mean, a.coverage), (1, 1.0, 0.5));
+        assert_eq!((b.scored, b.mean, b.coverage), (2, 5.0, 1.0));
+        // on the one row both scored they are equal
+        assert_eq!(s.distance_common_rows, 1);
+        assert_eq!((a.common_mean, b.common_mean), (1.0, 1.0));
+        // ranked on two axes: a ahead on distance, b ahead on coverage
+        assert_eq!(distance_ranks(&s)["a"].0, 1);
+        assert_eq!(coverage_ranks(&s)["b"].0, 1);
+        assert_eq!(coverage_ranks(&s)["a"].0, 2);
+        let html = render_main(&s, &Extras::default());
+        assert!(
+            html.contains("50.0% <span class=mute>rank 2 · 1/2</span>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("on common rows <span class=mute>(1)</span>"),
             "{html}"
         );
     }
@@ -1673,6 +1821,7 @@ mod tests {
             s.distance.insert(
                 t.into(),
                 Distance {
+                    scored: 1,
                     mean: d,
                     ..Default::default()
                 },
@@ -1787,9 +1936,10 @@ mod tests {
         let a = &s.distance["a"];
         assert_eq!((a.mean_lower_bound, a.mean), (0.5, 2.5));
         assert_eq!((a.median_lower_bound, a.median), (0.5, 2.5));
+        // b failed g: not charged into its distance, counted in its coverage
         let b = &s.distance["b<x>"];
-        assert_eq!((b.mean_lower_bound, b.mean), (31.0, 31.0));
-        assert_eq!(b.charged, 1);
+        assert_eq!((b.mean_lower_bound, b.mean), (2.0, 2.0));
+        assert_eq!((b.unscored, b.coverage), (1, 0.5));
     }
 
     #[test]

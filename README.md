@@ -98,10 +98,19 @@ signal against the binary.
 
 ![What each metric compares](assets/metrics.svg)
 
-**Ranked.** The main metrics are GED distance from the source (mean, median, and
-rows at 0 over every row; a row without a score is charged the whole source
-graph) and function boundaries (start F1 and exact ends of the functions a tool
-finds by itself, with and without unwind tables). Speed is reported next to them.
+**Ranked.** The main metrics are GED distance from the source (mean, median and
+rows at 0, over the rows the tool scored), coverage (the share of rows it
+scored, ranked on its own) and function boundaries (start F1 and exact ends of
+the functions a tool finds by itself, with and without unwind tables). Speed is
+reported next to them.
+
+A row without a score is not charged into the distance. Charging it the source
+graph (nodes plus edges, its distance to an empty output) made failing score
+better than any output farther from the source than that: in sweep a3615ac00, on
+5 x86_64 projects, 8-15% of each tool's scored rows were (#78). So the distance
+is always shown next to coverage, and also over the rows every tool scored, the
+same functions for every tool: a tool that emits only easy functions ranks well
+on distance, but shows it in coverage and on common rows.
 
 **Auxiliary.** Perfect rates, Joern GED, types, recompilation (byte match) and
 recovery (constants, strings, imported calls, member accesses) are shown but not
