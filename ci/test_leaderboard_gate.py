@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from ci.leaderboard_gate import (BINARY_FIELDS, KEY_FIELDS, reuse_key, truth_facts, validate_boundaries,
-                                 validate_reuse, validate_rows)
+                                 validate_provenance_present, validate_reuse, validate_rows)
 
 
 class LeaderboardGateTest(unittest.TestCase):
@@ -15,9 +15,9 @@ class LeaderboardGateTest(unittest.TestCase):
         self.keys = {("p", "x86_64", "gcc", "O0", "b", f) for f in ("f", "g")}
         self.registry = {"a": {}, "b": {}, "llm": {"llm": True}}
 
-    def write(self, tool, keys, scorer="test"):
+    def write(self, tool, keys, scorer="test", tags=()):
         rows = [dict(zip(KEY_FIELDS, key), tool=tool, scorer=scorer,
-                     outcome="no_output") for key in sorted(keys)]
+                     outcome="no_output", tags=list(tags)) for key in sorted(keys)]
         (self.rows / f"{tool}.jsonl").write_text(
             "".join(json.dumps(row) + "\n" for row in rows))
 
@@ -48,6 +48,18 @@ class LeaderboardGateTest(unittest.TestCase):
         self.write("a", self.keys)
         with self.assertRaisesRegex(ValueError, "at least two"):
             validate_rows(self.rows, self.keys, self.registry)
+
+    def test_our_own_failures_are_never_published_as_the_tools(self):
+        # an unscored row is charged to the tool; these two are FreshBench's
+        for tag, what in (("scorer_panic", "scorer panicked"),
+                          ("no_instruction_index", "instruction index")):
+            self.write("a", self.keys)
+            self.write("b", self.keys, tags=[tag])
+            with self.assertRaisesRegex(ValueError, what):
+                validate_rows(self.rows, self.keys, self.registry)
+        # the tool's own failure tags still pass
+        self.write("b", self.keys, tags=["no_line_mappings"])
+        self.assertEqual(validate_rows(self.rows, self.keys, self.registry), {"a", "b"})
 
     def test_llm_excluded(self):
         self.write("a", self.keys)
@@ -207,3 +219,33 @@ class ReuseGateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProvenancePresentTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dl = Path(self.tmp.name) / "dl"
+
+    def job(self, name, sub, provenance=True):
+        d = self.dl / "41" / name
+        (d / sub).mkdir(parents=True)
+        (d / sub / "t.jsonl").write_text("{}\n")
+        if provenance:
+            (d / "provenance.json").write_text("{}")
+
+    def test_every_job_with_results_has_provenance(self):
+        self.job("eval-p-x86_64-a", "rows")
+        self.job("bound-p-x86_64-a", "boundaries")
+        self.assertEqual(validate_provenance_present([self.dl]), 2)
+
+    def test_rows_without_provenance_are_refused(self):
+        self.job("eval-p-x86_64-a", "rows")
+        self.job("eval-p-x86_64-b", "rows", provenance=False)
+        with self.assertRaisesRegex(ValueError, "1 of 2 jobs"):
+            validate_provenance_present([self.dl])
+
+    def test_boundaries_without_provenance_are_refused(self):
+        self.job("bound-p-x86_64-b", "boundaries", provenance=False)
+        with self.assertRaisesRegex(ValueError, "no provenance"):
+            validate_provenance_present([self.dl])
