@@ -324,10 +324,18 @@ jobs:
           TRACK: ${{ inputs.track }}
         run: |
           mkdir -p "$RUNNER_TEMP/up"
-          # outputs of a job where the memory cap killed anything are not reused
+          # outputs of a job where the memory cap killed anything are not
+          # offered for reuse: what this job ran is marked unreusable. The
+          # entries stay, so the provenance below still lists every output
+          # and the gate still checks the ones this job took from earlier runs.
           if [ -f "$RUNNER_TEMP/oom-kills" ]; then
             cp "$RUNNER_TEMP/oom-kills" "$RUNNER_TEMP/up/oom-kills.txt"
-            find "$RUNNER_TEMP/up" \( -name reuse.jsonl -o -path '*/found/*.jsonl' \) -delete
+            find "$RUNNER_TEMP/up" -name reuse.jsonl -print0 | while IFS= read -r -d '' f; do
+              jq -c 'if .reused_from == null then .reusable = false else . end' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+            done
+            find "$RUNNER_TEMP/up" -path '*/found/*.jsonl' -print0 | while IFS= read -r -d '' f; do
+              jq -c 'if .entry.reused_from == null then .entry.reusable = false else . end' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+            done
           fi
           FB="$RUNNER_TEMP/bins/target/release/freshbench"; chmod +x "$FB"
           "$FB" provenance write --pins ci/pins.env --registry ci/tools.json --tool "$TOOL" --fission-sha "$FISSION_SHA_USED" \

@@ -18,6 +18,9 @@ def require(condition, message):
 
 
 BINARY_FIELDS = KEY_FIELDS[:5]
+# row tags that mark FreshBench's own failure (crates/freshbench/src/dataset.rs)
+OUR_FAILURES = {"no_instruction_index": "without an instruction index",
+                "scorer_panic": "where the scorer panicked"}
 VARIANTS = ("as-built", "no-unwind")
 
 
@@ -82,10 +85,12 @@ def validate_rows(rows, expected, registry):
                 require(key in expected, f"unexpected target: {key}")
                 require(bool(row["scorer"]), "empty scorer ID")
                 scorers.add(row["scorer"])
-                # no instruction index for the target: an infrastructure or
-                # truth failure, which must not be published as the tool's
-                require("no_instruction_index" not in row.get("tags", []),
-                        f"row without an instruction index: {tool} {key}")
+                # a failure of FreshBench, not the tool: no instruction index
+                # for the target (infrastructure or truth), or a panic of the
+                # scorer itself. Either would be charged to the tool as an
+                # unscored row, so it is never published.
+                for tag, what in OUR_FAILURES.items():
+                    require(tag not in row.get("tags", []), f"row {what}: {tool} {key}")
                 seen.setdefault(tool, set()).add(key)
     require(len(scorers) == 1, f"expected one scorer ID, got {scorers}")
     require(len(seen) >= 2, "at least two tools with results are required for a leaderboard")
@@ -134,6 +139,24 @@ def validate_boundaries(dirs, binaries, registry):
                 incomplete.append(f"{tool} {variant}")
     require(not incomplete, f"incomplete boundary results: {', '.join(incomplete)}")
     return {t for t, _ in seen}
+
+
+def validate_provenance_present(dirs):
+    """Every job that contributed rows or boundary rows left its
+    `provenance.json` beside them. Reuse is checked from that file only, so a
+    job without one would publish outputs whose reuse nobody checked."""
+    jobs = missing = 0
+    for d in dirs:
+        for sub in ("rows", "boundaries"):
+            for found in sorted(Path(d).rglob(sub)):
+                if not found.is_dir() or not any(found.glob("*.jsonl")):
+                    continue
+                jobs += 1
+                if not (found.parent / "provenance.json").is_file():
+                    missing += 1
+                    print(f"no provenance.json beside {found}")
+    require(not missing, f"{missing} of {jobs} jobs with results have no provenance.json")
+    return jobs
 
 
 def reuse_key(parts):
@@ -207,6 +230,7 @@ def main():
     targets, binaries, facts = load_population(args.corpus, args.manifest)
     validate_rows(args.rows, targets, registry)
     validate_boundaries(args.boundaries, binaries, registry)
+    validate_provenance_present(args.provenance)
     validate_reuse(args.provenance, facts, registry)
     print(f"M1 publication gate passed: {REVISION}")
 
