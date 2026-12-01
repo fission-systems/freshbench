@@ -206,6 +206,8 @@ pub struct Summary {
     pub overall: BTreeMap<String, ToolSummary>,
     /// dimension -> value -> tool -> cell
     pub by: BTreeMap<String, BTreeMap<String, BTreeMap<String, Cell>>>,
+    /// bootstrap intervals clustered by function and project (`intervals`)
+    pub clustered: crate::intervals::Clustered,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -499,6 +501,7 @@ pub fn summarize(table: &Table, resamples: usize) -> Summary {
             r.finish();
         }
     }
+    s.clustered = crate::intervals::compute(table, &tools, resamples, crate::intervals::SEED);
     s.tools = tools;
     s
 }
@@ -591,7 +594,7 @@ fn pct(x: f64) -> String {
     format!("{:.1}%", 100.0 * x)
 }
 
-fn num(x: u64) -> String {
+pub fn num(x: u64) -> String {
     let s = x.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
@@ -675,7 +678,21 @@ fn dim_table(s: &Summary, dim: &str, order: &[&str]) -> String {
             match m[v].get(t) {
                 Some(c) => {
                     rows = rows.max(c.rows);
-                    let _ = write!(h, "<td>{}</td>", pct(c.rate()));
+                    let range = s
+                        .clustered
+                        .breakdown
+                        .get(dim)
+                        .and_then(|d| d.get(v))
+                        .and_then(|d| d.get(t))
+                        .map(|i| {
+                            format!(
+                                " <span class=mute>[{:.1}–{:.1}]</span>",
+                                100.0 * i.lo,
+                                100.0 * i.hi
+                            )
+                        })
+                        .unwrap_or_default();
+                    let _ = write!(h, "<td>{}{range}</td>", pct(c.rate()));
                 }
                 None => h += "<td class=mute>-</td>",
             }
@@ -683,6 +700,21 @@ fn dim_table(s: &Summary, dim: &str, order: &[&str]) -> String {
         let _ = write!(h, "<td class=mute>{}</td></tr>", num(rows));
     }
     h + "</table>"
+}
+
+/// Tools by mean distance, best first; a tool that scored nothing last.
+pub fn distance_order(s: &Summary) -> Vec<&String> {
+    let mut order: Vec<&String> = s.tools.iter().collect();
+    order.sort_by(|a, b| {
+        let d = |t: &String| {
+            s.distance
+                .get(t)
+                .filter(|d| d.scored > 0)
+                .map_or(f64::MAX, |d| d.mean)
+        };
+        d(a).total_cmp(&d(b)).then(a.cmp(b))
+    });
+    order
 }
 
 fn f1(x: Option<&crate::boundaries::Rates>) -> String {
@@ -823,8 +855,8 @@ fn render_main(s: &Summary, x: &Extras) -> String {
 ranked on its own. A row without a score is not charged into the distance: charging it the source graph made failing score better \
 than an output larger than the source (<a href=\"https://github.com/fission-systems/freshbench/issues/78\">#78</a>), so read the \
 distance next to coverage, never alone. <b>On common rows</b>: the distance over the rows every tool scored, the same functions for \
-every tool, so any two tools compare on equal ground there. Ranges show deterministic GED lower and upper bounds, not statistical \
-confidence intervals. Read the mean next to the median: a few large functions dominate the mean. <b>Rank</b>: by the mean distance \
+every tool, so any two tools compare on equal ground there. Ranges show deterministic GED lower and upper bounds; the 95% CI is a statistical interval \
+that resamples unique functions (see Uncertainty below). Read the mean next to the median: a few large functions dominate the mean. <b>Rank</b>: by the mean distance \
 as measured over scored rows (the upper bound: the best edit script found, under the same search budget for every tool). \
 <b>≈</b>: the tool's bound range overlaps the range of a tool ranked next to it, so the true distances could order the two the \
 other way. \
@@ -848,21 +880,12 @@ Lower distance and cost, higher F1 and ends are better.</p>",
     let _ = write!(
         b,
         "<table><tr><th>rank</th><th>tool</th><th>GED distance <span class=mute>(scored rows)</span></th>\
-<th>coverage</th><th>on common rows <span class=mute>({})</span></th><th>with control flow</th><th>start F1 as built</th>\
+<th>coverage</th><th>on common rows <span class=mute>({})</span></th><th>with control flow</th><th>&Delta; distance to next tool <span class=mute>(paired, 95% CI)</span></th><th>start F1 as built</th>\
 <th>start F1 no unwind</th><th>ends, no unwind</th><th>cost (CPU ms / fn)</th><th>peak memory</th><th>line mappings</th></tr>",
         num(s.common_rows)
     );
-    let mut order: Vec<&String> = s.tools.iter().collect();
-    order.sort_by(|a, b| {
-        let d = |t: &String| {
-            s.distance
-                .get(t)
-                .filter(|d| d.scored > 0)
-                .map_or(f64::MAX, |d| d.mean)
-        };
-        d(a).total_cmp(&d(b)).then(a.cmp(b))
-    });
-    for t in order {
+    let order = distance_order(s);
+    for &t in &order {
         let d = s.distance.get(t).cloned().unwrap_or_default();
         let bnd = |v: &str| {
             x.boundaries
@@ -878,13 +901,20 @@ Lower distance and cost, higher F1 and ends are better.</p>",
         // "0.0–0.0", which reads as perfect
         let ged = if d.scored > 0 {
             format!(
-                "{:.1}–{:.1} <span class=mute>med {:.0}–{:.0} · {}/{} at 0</span>",
+                "{:.1}–{:.1} <span class=mute>med {:.0}–{:.0} · {}/{} at 0{}</span>",
                 d.mean_lower_bound,
                 d.mean,
                 d.median_lower_bound,
                 d.median,
                 num(d.at_zero),
-                num(d.scored)
+                num(d.scored),
+                s.clustered
+                    .function
+                    .tools
+                    .get(t)
+                    .and_then(|i| i.micro_mean)
+                    .map(|i| format!(" · 95% CI {:.1}–{:.1}", i.lo, i.hi))
+                    .unwrap_or_default()
             )
         } else {
             "- <span class=mute>nothing scored</span>".into()
@@ -914,7 +944,7 @@ Lower distance and cost, higher F1 and ends are better.</p>",
         let _ = write!(
             b,
             "<tr><td>{rank}</td><td><a href=\"gaps-{f}.html\">{n}</a></td>\
-<td>{ged}</td><td>{} <span class=mute>rank {} · {}/{}</span></td><td>{common}</td><td>{branching}</td>\
+<td>{ged}</td><td>{} <span class=mute>rank {} · {}/{}</span></td><td>{common}</td><td>{branching}</td><td>{next}</td>\
 <td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
             pct(d.coverage),
             rank_text(cov_ranks.get(t)),
@@ -940,9 +970,11 @@ Lower distance and cost, higher F1 and ends are better.</p>",
             f = esc(&file_safe(t)),
             n = esc(t),
             rank = rank(t),
+            next = crate::intervals::next_cell(s, &order, t),
         );
     }
     b += "</table>";
+    b += &crate::intervals::render(s, &order);
     b += &render_boundaries(x);
     if s.distance_unmeasured > 0 {
         let _ = write!(
