@@ -138,6 +138,8 @@ pub struct ToolSummary {
     pub recompile_compiles: u64,
     /// perfect on every metric that applies to the row
     pub intersection_perfect: u64,
+    /// metric -> status -> rows, over the tool's rows (`rows::Statuses`)
+    pub status_counts: BTreeMap<String, BTreeMap<String, u64>>,
     pub median_normalized_ged: Option<f64>,
     /// total GED on the rows every tool scored
     pub ged_on_common_rows: f64,
@@ -204,6 +206,11 @@ pub struct Summary {
     /// `ToolSummary::ged_on_common_rows`
     pub common_rows: u64,
     pub overall: BTreeMap<String, ToolSummary>,
+    /// metric -> tool -> rows whose status is `not_measured` or
+    /// `infrastructure_error`: the metric is partial for that tool. Only
+    /// partial metrics appear; recompilation only when the table has recompile
+    /// results (otherwise it is not part of the evaluation).
+    pub partial_metrics: BTreeMap<String, BTreeMap<String, u64>>,
     /// dimension -> value -> tool -> cell
     pub by: BTreeMap<String, BTreeMap<String, BTreeMap<String, Cell>>>,
 }
@@ -398,11 +405,19 @@ pub fn summarize(table: &Table, resamples: usize) -> Summary {
                 Outcome::Abstain => o.abstain += 1,
                 Outcome::Scored => o.scored += 1,
             }
-            let perfect = r.scored_ged() == Some(0.0);
+            let perfect = r.status().ged.is_pass();
             o.perfect += u64::from(perfect);
             o.branching_perfect += u64::from(perfect && branching);
             o.perfect_parse_recovered += u64::from(perfect && recovered);
-            o.joern_perfect += u64::from(r.scored_joern_ged() == Some(0.0));
+            let st = r.status();
+            for (metric, status) in st.all() {
+                *o.status_counts
+                    .entry(metric.to_string())
+                    .or_default()
+                    .entry(status.as_str().to_string())
+                    .or_default() += 1;
+            }
+            o.joern_perfect += u64::from(st.joern_ged.is_pass());
             o.union_perfect += u64::from(r.union_perfect());
             o.strict_perfect += u64::from(r.strict_perfect());
             o.cfg_agreement += u64::from(r.cfg_agreement());
@@ -470,6 +485,24 @@ pub fn summarize(table: &Table, resamples: usize) -> Summary {
         }
     }
     s.distance_unmeasured = distances(table, &tools, &mut s.distance);
+    for (tool, o) in &s.overall {
+        for (metric, by_status) in &o.status_counts {
+            if metric == "recompile" && !recompile_measured {
+                continue;
+            }
+            let n: u64 = by_status
+                .iter()
+                .filter(|(st, _)| *st == "not_measured" || *st == "infrastructure_error")
+                .map(|(_, n)| n)
+                .sum();
+            if n > 0 {
+                s.partial_metrics
+                    .entry(metric.clone())
+                    .or_default()
+                    .insert(tool.clone(), n);
+            }
+        }
+    }
     for (tool, o) in s.overall.iter_mut() {
         o.perfect_rate = if o.rows > 0 {
             o.perfect as f64 / o.rows as f64
@@ -1157,6 +1190,33 @@ Each point's coverage is in its label.</p>",
     b
 }
 
+/// A note under the metrics table for every metric some tool has rows
+/// without a measurement for (`not_measured`: a truth gap or a step that was
+/// not run; `infrastructure_error`: FreshBench failed). Those rows are never
+/// counted as perfect; the rate of such a metric is over a partial population.
+fn render_partial(s: &Summary) -> String {
+    if s.partial_metrics.is_empty() {
+        return String::new();
+    }
+    let mut b = String::from(
+        "<p class=mute>Partial metrics (rows with no measurement, never counted as perfect): ",
+    );
+    let parts: Vec<String> = s
+        .partial_metrics
+        .iter()
+        .map(|(m, tools)| {
+            let t: Vec<String> = tools
+                .iter()
+                .map(|(t, n)| format!("{} {}", esc(t), num(*n)))
+                .collect();
+            format!("<b>{}</b> ({})", esc(m), t.join(", "))
+        })
+        .collect();
+    b += &parts.join("; ");
+    b += ".</p>";
+    b
+}
+
 pub fn render_index(s: &Summary, meta: &Meta) -> String {
     render_index_with(s, meta, &Extras::default())
 }
@@ -1237,6 +1297,7 @@ with one function per clone group, under <code>dedup/</code>). A tool's rate is 
         );
     }
     b += "</table>";
+    b += &render_partial(s);
     b += &render_recovery(s);
     let band_order: Vec<&str> = bands::labels().chain([bands::UNKNOWN]).collect();
     b += "<h2>Perfect rate by function size (source CFG nodes)</h2><p class=mute>GED grows with size; compare tools within a band.</p>";
@@ -1438,6 +1499,8 @@ mod tests {
                 ..Default::default()
             }),
             text: None,
+            row_schema: None,
+            status: None,
         }
     }
 
@@ -1950,6 +2013,64 @@ mod tests {
         };
         s.tools.truncate(1);
         assert!(render_pareto(&s, &one).is_empty());
+    }
+
+    /// A metric that is `not_measured` or `infrastructure_error` for some
+    /// tool is reported as partial and is never counted as perfect.
+    #[test]
+    fn unmeasured_metrics_are_partial_and_never_perfect() {
+        use crate::rows::{MetricStatus, Statuses};
+        let mut t = Table::new();
+        let mut put = |r: Row| {
+            t.entry(r.key.clone())
+                .or_default()
+                .insert(r.tool.clone(), r);
+        };
+        // f: both tools perfect on both CFGs, types not measured for a
+        let mut a = row("p", "x86_64", "f", "a", Some(0.0), 3);
+        a.joern_ged = a.ged.clone();
+        let mut b = a.clone();
+        b.tool = "b".into();
+        a.status = Some(Statuses {
+            ged: MetricStatus::Pass,
+            joern_ged: MetricStatus::Pass,
+            types: MetricStatus::NotMeasured,
+            recompile: MetricStatus::NotMeasured,
+            strict: MetricStatus::Pass,
+        });
+        b.status = Some(Statuses {
+            types: MetricStatus::NotApplicable,
+            ..a.status.unwrap()
+        });
+        put(a);
+        put(b);
+        // g: FreshBench failed for b
+        let mut a = row("p", "x86_64", "g", "a", Some(1.0), 3);
+        a.joern_ged = a.ged.clone();
+        let mut b = row("p", "x86_64", "g", "b", None, 3);
+        b.outcome = Outcome::Unscored;
+        b.tags = vec!["scorer_panic".into()];
+        put(a);
+        put(b);
+        let s = summarize(&t, 50);
+        let (a, b) = (&s.overall["a"], &s.overall["b"]);
+        // the unmeasured types of `a` never make it intersection perfect
+        assert_eq!(a.intersection_perfect, 0);
+        assert_eq!(b.intersection_perfect, 1);
+        assert_eq!((a.types_perfect, b.types_perfect), (0, 0));
+        assert_eq!(a.status_counts["types"]["not_measured"], 1);
+        assert_eq!(b.status_counts["ged"]["infrastructure_error"], 1);
+        // partial, per metric and tool; recompile is not part of this table
+        assert_eq!(s.partial_metrics["types"]["a"], 1);
+        // b's panicked row has no type measurement either; its f row (not
+        // applicable) adds nothing
+        assert_eq!(s.partial_metrics["types"]["b"], 1);
+        assert_eq!(s.partial_metrics["ged"]["b"], 1);
+        assert!(!s.partial_metrics.contains_key("recompile"));
+        let page = render_index(&s, &Meta::default());
+        assert!(page.contains("Partial metrics"), "{page}");
+        // nothing to be partial about
+        assert!(summarize(&Table::new(), 50).partial_metrics.is_empty());
     }
 
     #[test]

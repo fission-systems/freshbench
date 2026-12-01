@@ -102,6 +102,12 @@ def validate_rows(rows, expected, registry, count_files=False):
                 # unscored row, so it is never published.
                 for tag, what in OUR_FAILURES.items():
                     require(tag not in row.get("tags", []), f"row {what}: {tool} {key}")
+                # rows from schema 1 say it per metric (`row_schema`, `status`);
+                # the tag check above stays for rows from before it
+                broken = sorted(m for m, v in (row.get("status") or {}).items()
+                                if v == "infrastructure_error")
+                require(not broken,
+                        f"row with an infrastructure error on {', '.join(broken)}: {tool} {key}")
                 seen.setdefault(tool, set()).add(key)
     require(len(scorers) == 1, f"expected one scorer ID, got {scorers}")
     require(len(seen) >= 2, "at least two tools with results are required for a leaderboard")

@@ -457,12 +457,13 @@ impl Counts {
             .map(|g| g.nodes)
             .is_none_or(|n| bands::band(Some(n)) != bands::STRAIGHT_LINE);
         self.branching_rows += u64::from(branching);
-        let perfect = r.scored_ged() == Some(0.0);
+        let st = r.status();
+        let perfect = st.ged.is_pass();
         self.perfect += u64::from(perfect);
         self.branching_perfect += u64::from(perfect && branching);
         self.strict_perfect += u64::from(r.strict_perfect());
-        self.joern_perfect += u64::from(r.scored_joern_ged() == Some(0.0));
-        self.types_perfect += u64::from(r.types_perfect());
+        self.joern_perfect += u64::from(st.joern_ged.is_pass());
+        self.types_perfect += u64::from(st.types.is_pass());
         self.union_perfect += u64::from(r.union_perfect());
         if let Some(g) = r.scored_ged() {
             self.scored += 1;
@@ -736,6 +737,9 @@ pub fn diff(run_a: &Path, run_b: &Path, keep: usize) -> Result<Diff> {
             d.identical_outputs += 1;
             let mut x = a.clone();
             x.recompile = b.recompile.clone();
+            if let (Some(xs), Some(bs)) = (x.status.as_mut(), b.status) {
+                xs.recompile = bs.recompile;
+            }
             d.identical_output_different_score += usize::from(x != *b);
             continue;
         }
@@ -746,7 +750,7 @@ pub fn diff(run_a: &Path, run_b: &Path, keep: usize) -> Result<Diff> {
             *gained += usize::from(!pa && pb);
             *lost += usize::from(pa && !pb);
         };
-        let (pa, pb) = (a.scored_ged() == Some(0.0), b.scored_ged() == Some(0.0));
+        let (pa, pb) = (a.status().ged.is_pass(), b.status().ged.is_pass());
         flip(pa, pb, &mut d.perfect_gained, &mut d.perfect_lost);
         // one source function: either row tells whether it has control flow
         let br = branching(a) && branching(b);
@@ -757,14 +761,14 @@ pub fn diff(run_a: &Path, run_b: &Path, keep: usize) -> Result<Diff> {
             &mut d.branching_perfect_lost,
         );
         flip(
-            a.scored_joern_ged() == Some(0.0),
-            b.scored_joern_ged() == Some(0.0),
+            a.status().joern_ged.is_pass(),
+            b.status().joern_ged.is_pass(),
             &mut d.joern_perfect_gained,
             &mut d.joern_perfect_lost,
         );
         flip(
-            a.types_perfect(),
-            b.types_perfect(),
+            a.status().types.is_pass(),
+            b.status().types.is_pass(),
             &mut d.types_perfect_gained,
             &mut d.types_perfect_lost,
         );
