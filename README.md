@@ -100,8 +100,14 @@ signal against the binary.
 
 **Ranked.** The main metrics are GED distance from the source (mean, median, and
 rows at 0 over every row; a row without a score is charged the whole source
-graph) and function boundaries (start F1 and exact ends of the functions a tool
-finds by itself, with and without unwind tables). Speed is reported next to them.
+graph, nodes plus edges, its distance to an empty output) and function
+boundaries (start F1 and exact ends of the functions a tool finds by itself,
+with and without unwind tables). Speed is reported next to them.
+
+That charge is not an upper bound. An output larger than the source can be
+farther from it than nothing: in sweep a3615ac00, on 5 x86_64 projects, 8-15% of
+each tool's scored rows had a GED above the source's nodes plus edges, so failing
+on exactly those rows would have scored better (#78).
 
 **Auxiliary.** Perfect rates, Joern GED, types, recompilation (byte match) and
 recovery (constants, strings, imported calls, member accesses) are shown but not

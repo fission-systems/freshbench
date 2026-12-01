@@ -763,8 +763,9 @@ a rank (=). F1 is over every binary: a binary the tool failed on finds nothing. 
 fn render_main(s: &Summary, x: &Extras) -> String {
     let mut b = String::from(
         "<h2 id=main-metrics>Main metrics</h2><p class=mute><b>GED distance</b>: edits from the output's control-flow graph to the source's \
-(FreshBench CFG), mean, median and rows at 0, over every row; a row without a score is charged the whole source graph, so a tool \
-that skips hard functions is not rewarded. Ranges show deterministic GED lower and upper bounds (including fixed penalties), not statistical confidence intervals. \
+(FreshBench CFG), mean, median and rows at 0, over every row; a row without a score is charged the whole source graph (nodes plus edges, \
+its distance to an empty output). That charge is not an upper bound: an output larger than the source can cost more, so on such rows \
+failing scores better than a wrong output (<a href=\"https://github.com/fission-systems/freshbench/issues/78\">#78</a>). Ranges show deterministic GED lower and upper bounds (including fixed penalties), not statistical confidence intervals. \
 Read the mean next to the median: a few large functions dominate the mean. <b>Rank</b>: by the mean distance as measured (the upper \
 bound: the best edit script found, under the same search budget for every tool). <b>≈</b>: the tool's bound range overlaps the range of a \
 tool ranked next to it, so the true distances could order the two the other way. \
