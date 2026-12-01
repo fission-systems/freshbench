@@ -3,8 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ci.leaderboard_gate import (BINARY_FIELDS, KEY_FIELDS, reuse_key, truth_facts, validate_boundaries,
-                                 validate_provenance_present, validate_reuse, validate_rows)
+from ci.leaderboard_gate import (BINARY_FIELDS, KEY_FIELDS, OUR_FAILURES, reuse_key, truth_facts,
+                                 validate_boundaries, validate_provenance_present, validate_reuse,
+                                 validate_rows)
 
 
 class LeaderboardGateTest(unittest.TestCase):
@@ -226,26 +227,86 @@ class ProvenancePresentTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dl = Path(self.tmp.name) / "dl"
+        self.entry = {"key": "k", "reusable": True, "parts": {"binary": "b"}}
 
-    def job(self, name, sub, provenance=True):
+    def job(self, name, sub="rows", tool="a", rows_tool=None, provenance=True, reuse=None,
+            oom=False, took=(), nested=False):
         d = self.dl / "41" / name
-        (d / sub).mkdir(parents=True)
-        (d / sub / "t.jsonl").write_text("{}\n")
+        where = d / sub / "x" if nested else d / sub
+        where.mkdir(parents=True)
+        (where / "t.jsonl").write_text(json.dumps({"tool": rows_tool or tool}) + "\n")
         if provenance:
-            (d / "provenance.json").write_text("{}")
+            (d / "provenance.json").write_text(json.dumps(
+                {"tool": tool, "reuse": [self.entry] if reuse is None else reuse}))
+        if oom:
+            (d / "oom-kills.txt").write_text("1\n")
+        if took:
+            t = d / "results" / tool / "gcc-O0" / "p"
+            t.mkdir(parents=True)
+            (t / "timing.jsonl").write_text("".join(
+                json.dumps({"binary": b, "reused_from": "40"}) + "\n" for b in took))
+
+    def refused(self, pattern, row_files=None):
+        with self.assertRaisesRegex(ValueError, pattern):
+            validate_provenance_present([self.dl], row_files)
 
     def test_every_job_with_results_has_provenance(self):
-        self.job("eval-p-x86_64-a", "rows")
+        self.job("eval-p-x86_64-a")
         self.job("bound-p-x86_64-a", "boundaries")
-        self.assertEqual(validate_provenance_present([self.dl]), 2)
+        self.job("eval-p-x86_64-fission", tool="fission", reuse=[])
+        self.assertEqual(validate_provenance_present([self.dl], 2), 3)
+
+    def test_no_job_at_all_is_refused(self):
+        # rglob on a directory that is not there finds nothing
+        self.refused("no job with results")
 
     def test_rows_without_provenance_are_refused(self):
-        self.job("eval-p-x86_64-a", "rows")
-        self.job("eval-p-x86_64-b", "rows", provenance=False)
-        with self.assertRaisesRegex(ValueError, "1 of 2 jobs"):
-            validate_provenance_present([self.dl])
+        self.job("eval-p-x86_64-a")
+        self.job("eval-p-x86_64-b", tool="b", provenance=False)
+        self.refused("1 problems in the provenance of 2 jobs")
 
     def test_boundaries_without_provenance_are_refused(self):
         self.job("bound-p-x86_64-b", "boundaries", provenance=False)
-        with self.assertRaisesRegex(ValueError, "no provenance"):
-            validate_provenance_present([self.dl])
+        self.refused("1 problems")
+
+    def test_nested_row_files_count_like_collect_runs_finds_them(self):
+        # ci/collect_runs.sh copies */rows/*.jsonl, nested ones included
+        self.job("eval-p-x86_64-b", tool="b", provenance=False, nested=True)
+        self.refused("1 problems")
+
+    def test_provenance_of_another_tool_is_refused(self):
+        self.job("eval-p-x86_64-a", tool="a", rows_tool="b")
+        self.refused("1 problems")
+
+    def test_a_reusable_tool_must_list_its_outputs(self):
+        self.job("eval-p-x86_64-a", reuse=[])
+        self.refused("1 problems")
+
+    def test_an_oom_job_may_list_none_unless_it_took_outputs(self):
+        self.job("eval-p-x86_64-a", reuse=[], oom=True)
+        self.assertEqual(validate_provenance_present([self.dl]), 1)
+        self.job("eval-q-x86_64-a", reuse=[], oom=True, took=["b"])
+        self.refused("1 problems")
+
+    def test_rows_taken_from_earlier_runs_must_be_listed(self):
+        self.job("eval-p-x86_64-a", took=["b"])
+        self.refused("1 problems")
+        self.entry = dict(self.entry, reused_from="40", source_key="k")
+        self.tmp.cleanup()
+        self.job("eval-p-x86_64-a", took=["b"])
+        self.assertEqual(validate_provenance_present([self.dl]), 1)
+
+    def test_scored_row_files_must_all_come_from_jobs(self):
+        self.job("eval-p-x86_64-a")
+        self.refused("2 row files scored, 1 found", row_files=2)
+
+
+class OurFailuresTest(unittest.TestCase):
+    def test_every_tag_is_one_dataset_rs_writes(self):
+        # the gate refuses FreshBench's own failures by the tag dataset.rs
+        # puts on the row; a renamed tag there would make the check vacuous
+        src = (Path(__file__).parent.parent / "crates/freshbench/src/dataset.rs").read_text()
+        for tag in OUR_FAILURES:
+            self.assertIn(f'"{tag}"', src, tag)
+        self.assertIn('pub const NO_INSTRUCTION_INDEX: &str = "no_instruction_index";', src)
+        self.assertIn('tags: vec!["scorer_panic".into()]', src)

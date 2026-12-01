@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate the M1 target population and result completeness before publication."""
 import argparse
+from collections import Counter
 import gzip
 import hashlib
 import json
@@ -67,12 +68,14 @@ def load_population(root, manifest):
     return expected, binaries, facts
 
 
-def validate_rows(rows, expected, registry):
+def validate_rows(rows, expected, registry, count_files=False):
     seen = {}
     scorers = set()
+    files = 0
     for file in sorted(rows.glob("*.jsonl")):
         if file.name.endswith(".recompile.jsonl"):
             continue
+        files += 1
         with file.open() as source:
             for line in source:
                 if not line.strip():
@@ -101,7 +104,7 @@ def validate_rows(rows, expected, registry):
         if missing:
             incomplete.append(tool)
     require(not incomplete, f"incomplete result sets: {', '.join(incomplete)}")
-    return set(seen)
+    return files if count_files else set(seen)
 
 
 def validate_boundaries(dirs, binaries, registry):
@@ -141,21 +144,75 @@ def validate_boundaries(dirs, binaries, registry):
     return {t for t, _ in seen}
 
 
-def validate_provenance_present(dirs):
-    """Every job that contributed rows or boundary rows left its
-    `provenance.json` beside them. Reuse is checked from that file only, so a
-    job without one would publish outputs whose reuse nobody checked."""
-    jobs = missing = 0
+def result_dirs(d):
+    """Every `rows/` or `boundaries/` directory under `d` that holds a result
+    file at any depth, the way ci/collect_runs.sh finds row files
+    (`*/rows/*.jsonl`, nested ones included), with those files."""
+    found = {}
+    for f in sorted(Path(d).rglob("*.jsonl")):
+        parts = f.relative_to(d).parts[:-1]
+        for i in range(len(parts) - 1, -1, -1):
+            if parts[i] in ("rows", "boundaries"):
+                found.setdefault(Path(d).joinpath(*parts[:i + 1]), []).append(f)
+                break
+    return found
+
+
+def validate_provenance_present(dirs, row_files=None):
+    """Every job that contributed rows or boundary rows left a
+    `provenance.json` beside them that describes it. Reuse is checked from that
+    file only, so a job without one, or with one that lists none of its
+    outputs, would publish outputs whose reuse nobody checked.
+
+    - at least one job: a missing or empty directory is a refusal, not a pass;
+    - `row_files`, the number of row files the gate scored, matches the row
+      files found here, so no row came from outside a job;
+    - the provenance's tool is the tool of every row beside it;
+    - a job of a reusable tool (not fission) lists its outputs; an empty list
+      is accepted only from a job the memory cap hit (before #77 those jobs
+      deleted their list), and never when its timing says it took a binary
+      from an earlier run.
+    Returns the number of jobs."""
+    jobs, problems, rows_seen = 0, [], 0
     for d in dirs:
-        for sub in ("rows", "boundaries"):
-            for found in sorted(Path(d).rglob(sub)):
-                if not found.is_dir() or not any(found.glob("*.jsonl")):
+        for res, files in result_dirs(d).items():
+            jobs += 1
+            if res.name == "rows":
+                rows_seen += sum(1 for f in files if not f.name.endswith(".recompile.jsonl"))
+            prov_file = res.parent / "provenance.json"
+            if not prov_file.is_file():
+                problems.append(f"no provenance.json beside {res}")
+                continue
+            prov = json.loads(prov_file.read_text())
+            tool = prov.get("tool")
+            tools = set()
+            for f in files:
+                if f.name.endswith(".recompile.jsonl"):
                     continue
-                jobs += 1
-                if not (found.parent / "provenance.json").is_file():
-                    missing += 1
-                    print(f"no provenance.json beside {found}")
-    require(not missing, f"{missing} of {jobs} jobs with results have no provenance.json")
+                with f.open() as source:
+                    tools.update(json.loads(line)["tool"] for line in source if line.strip())
+            if tools - {tool}:
+                problems.append(f"{prov_file}: says {tool}, rows beside it are {sorted(tools)}")
+            entries = prov.get("reuse") or []
+            oom = (res.parent / "oom-kills.txt").is_file()
+            if tool != "fission" and not entries and not oom:
+                problems.append(f"{prov_file}: a {tool} job that lists no outputs")
+            took = Counter()
+            for t in sorted(res.parent.rglob("timing.jsonl")):
+                for line in t.read_text().splitlines():
+                    if line.strip() and json.loads(line).get("reused_from") is not None:
+                        took[json.loads(line)["binary"]] += 1
+            listed = Counter(e["parts"]["binary"] for e in entries if e.get("reused_from") is not None)
+            if took - listed:
+                problems.append(f"{prov_file}: timing took {sorted((took - listed).elements())} "
+                                "from earlier runs, the provenance does not list them")
+    for p in problems:
+        print(p)
+    require(jobs > 0, "no job with results")
+    require(not problems, f"{len(problems)} problems in the provenance of {jobs} jobs")
+    if row_files is not None:
+        require(row_files == rows_seen,
+                f"{row_files} row files scored, {rows_seen} found in jobs with provenance")
     return jobs
 
 
@@ -228,9 +285,9 @@ def main():
             "result provenance does not match M1 qualification run")
     registry = json.loads(args.registry.read_text())
     targets, binaries, facts = load_population(args.corpus, args.manifest)
-    validate_rows(args.rows, targets, registry)
+    row_files = validate_rows(args.rows, targets, registry, count_files=True)
     validate_boundaries(args.boundaries, binaries, registry)
-    validate_provenance_present(args.provenance)
+    validate_provenance_present(args.provenance, row_files)
     validate_reuse(args.provenance, facts, registry)
     print(f"M1 publication gate passed: {REVISION}")
 
