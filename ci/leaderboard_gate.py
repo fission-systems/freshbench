@@ -19,9 +19,17 @@ def require(condition, message):
 
 
 BINARY_FIELDS = KEY_FIELDS[:5]
-# row tags that mark FreshBench's own failure (crates/freshbench/src/dataset.rs)
+# Every tag crates/freshbench/src/dataset.rs puts on a row it does not score,
+# by whose failure it is (ci/test_leaderboard_gate.py parses dataset.rs and
+# requires exactly these):
+# - FreshBench's own: refused, never published as the tool's;
 OUR_FAILURES = {"no_instruction_index": "without an instruction index",
                 "scorer_panic": "where the scorer panicked"}
+# - a truth gap that is the same for every tool: the row has no source graph,
+#   so it is out of every tool's distance and coverage;
+TRUTH_GAPS = {"source_missing"}
+# - the tool's: the output cannot be scored.
+TOOL_FAILURES = {"no_line_mappings", "output_unparsable", "output_has_no_function"}
 VARIANTS = ("as-built", "no-unwind")
 
 
@@ -169,9 +177,9 @@ def validate_provenance_present(dirs, row_files=None):
       files found here, so no row came from outside a job;
     - the provenance's tool is the tool of every row beside it;
     - a job of a reusable tool (not fission) lists its outputs; an empty list
-      is accepted only from a job the memory cap hit (before #77 those jobs
-      deleted their list), and never when its timing says it took a binary
-      from an earlier run.
+      is accepted only from a decompile job the memory cap hit (before #77
+      those jobs deleted their list) that has its timing, and never when that
+      timing says it took a binary from an earlier run.
     Returns the number of jobs."""
     jobs, problems, rows_seen = 0, [], 0
     for d in dirs:
@@ -194,11 +202,17 @@ def validate_provenance_present(dirs, row_files=None):
             if tools - {tool}:
                 problems.append(f"{prov_file}: says {tool}, rows beside it are {sorted(tools)}")
             entries = prov.get("reuse") or []
-            oom = (res.parent / "oom-kills.txt").is_file()
-            if tool != "fission" and not entries and not oom:
+            timings = sorted(res.parent.rglob("timing.jsonl"))
+            # a decompile job's timing says per binary whether it was taken
+            # from an earlier run, so an empty list can be checked against
+            # it; a boundary job records reuse nowhere else, so its empty
+            # list cannot be, and is refused
+            legacy_oom = ((res.parent / "oom-kills.txt").is_file()
+                          and prov.get("track") == "decompile" and bool(timings))
+            if tool != "fission" and not entries and not legacy_oom:
                 problems.append(f"{prov_file}: a {tool} job that lists no outputs")
             took = Counter()
-            for t in sorted(res.parent.rglob("timing.jsonl")):
+            for t in timings:
                 for line in t.read_text().splitlines():
                     if line.strip() and json.loads(line).get("reused_from") is not None:
                         took[json.loads(line)["binary"]] += 1
