@@ -168,9 +168,13 @@ jobs:
           source ci/pins.env
           mkdir -p revng-dist && curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors -o revng-dist/revng.tar.xz "$REVNG_URL"
           echo "$REVNG_SHA256  revng-dist/revng.tar.xz" | sha256sum -c -
+      # 7 days, not 1: sweep-collect reruns a sweep's failed jobs once after
+      # every run ends (a day or more later), and the rerun downloads this
+      # artifact from the first attempt. With 1 day every armv7 revng rerun of
+      # sweep a3615ac00 failed at this download, and the gate refused the sweep.
       - if: contains(inputs.tools, 'revng')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with: { name: revng-dist, path: revng-dist, compression-level: 0, retention-days: 1 }
+        with: { name: revng-dist, path: revng-dist, compression-level: 0, retention-days: 7 }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: bins
