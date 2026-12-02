@@ -38,8 +38,8 @@ PER_FUNCTION = [
 ]
 # serial phases, in run order
 PHASES = [
-    "corpus_load", "instruction_index", "binary_imports", "cache_io",
-    "score_parallel", "rows_write", "report",
+    "corpus_load", "truth_load", "instruction_index", "binary_imports",
+    "cache_io", "score_parallel", "rows_write", "truth_build", "report",
 ]
 
 

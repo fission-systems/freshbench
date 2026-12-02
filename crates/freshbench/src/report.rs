@@ -269,10 +269,10 @@ fn spread(v: &[(f64, f64)]) -> (f64, f64, f64, f64) {
 fn distances(table: &Table, tools: &[String], out: &mut BTreeMap<String, Distance>) -> u64 {
     let mut scores: BTreeMap<&str, Scores> = BTreeMap::new();
     let mut unmeasured = 0;
-    for per in table.values() {
-        // the denominator comes from the ground truth every row carries,
-        // never from whichever tool happened to be scored
-        let Some(n) = crate::rows::source_graph_of(per).map(|g| g.nodes) else {
+    for (key, per) in table {
+        // the denominator comes from the ground truth every row carries (or
+        // the truth artifact), never from whichever tool happened to be scored
+        let Some(n) = crate::rows::source_graph_for(key, per).map(|g| g.nodes) else {
             unmeasured += 1;
             continue;
         };
@@ -349,18 +349,18 @@ pub fn summarize(table: &Table, resamples: usize) -> Summary {
         // scored by every tool, on a row whose source graph is known: the
         // same population as `Distance::common_*` (a row from an older
         // scorer can be scored without carrying its source graph)
-        let common = crate::rows::source_graph_of(per).is_some()
+        let common = crate::rows::source_graph_for(key, per).is_some()
             && tools
                 .iter()
                 .all(|t| per.get(t).and_then(|r| r.scored_ged()).is_some());
         if common {
             s.common_rows += 1;
         }
-        let band = crate::rows::source_graph_of(per)
+        let band = crate::rows::source_graph_for(key, per)
             .map(|g| bands::band(Some(g.nodes)))
             .unwrap_or(bands::UNKNOWN);
         let branching = band != bands::STRAIGHT_LINE;
-        let text_truth = crate::rows::text_truth_of(per);
+        let text_truth = crate::rows::text_truth_for(key, per);
         for tool in &tools {
             let o = s.overall.entry(tool.clone()).or_default();
             o.rows += 1;

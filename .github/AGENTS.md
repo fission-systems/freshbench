@@ -20,6 +20,8 @@ say so and fix the cause.
 ## Workflow roles
 
 - `qualify-arch.yml`, `evaluate.yml`, `image-cross.yml` and `pages.yml` are the v2 path.
+- `truth.yml` builds and verifies the ground-truth artifact of the pinned corpus (`docs/truth-artifact.md`);
+  manual, read-only on the dataset, and it publishes nothing.
 - `probe.yml` is a diagnostic. It is not a benchmark result.
 - `free-model-draft.yml` runs when an issue is labelled `agent:free`. An OpenCode Zen free model drafts
   a documentation-only fix as a draft PR (`agent:free-draft`). `ci/free_model_draft.py` refuses any

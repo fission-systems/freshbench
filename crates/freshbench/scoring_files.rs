@@ -36,6 +36,7 @@ pub const SCORING: &[&str] = &[
     "rows.rs",
     "score.rs",
     "taxonomy.rs",
+    "truth.rs",
     "types.rs",
 ];
 

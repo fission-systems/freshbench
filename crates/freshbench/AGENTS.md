@@ -14,6 +14,7 @@ Root `AGENTS.md` applies. This crate is the v2 scorer and CLI; its output is the
 | `recompile.rs` | Compile output as printed; relocation-aware instruction comparison |
 | `score.rs`, `dataset.rs`, `rows.rs` | Row contract, score cache, scorer identity, table loading |
 | `prepare.rs`, `corpus.rs`, `manifest.rs`, `provenance.rs` | Ground truth, corpus layout, hashes, run provenance |
+| `truth.rs` | The pinned ground-truth artifact (`truth build/verify`, `rescore --truth`, `report --truth`); built by the scorer's own `dataset::tu_truth`, never a second implementation |
 | `adapters.rs`, `boundaries.rs`, `callsites.rs`, `speed.rs`, `sweep.rs` | Tool execution and secondary tracks |
 | `report.rs`, `bands.rs`, `headroom.rs`, `taxonomy.rs`, `policy.rs` | Aggregation and publication policy |
 | `profile.rs` | `FRESHBENCH_PROFILE` span log (own file, never rows); see `docs/performance-baseline.md` |

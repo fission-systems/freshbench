@@ -59,6 +59,16 @@ enum Cmd {
         /// only these arch-qualified builds (`gcc-O0`, `aarch64-gcc-O0`; comma list)
         #[arg(long, value_delimiter = ',')]
         builds: Vec<String>,
+        /// read the ground truth from this artifact (`truth build`) instead of
+        /// rebuilding it; the rows are the same bytes. A target the artifact
+        /// lacks, or another scorer's artifact, is an error.
+        #[arg(long, requires = "truth_digest")]
+        truth: Option<PathBuf>,
+        /// the artifact's `digest` as `corpus/m1/README.md` pins it; required
+        /// with --truth, because everything inside an artifact can be rewritten
+        /// consistently and only a digest from outside proves which one it is
+        #[arg(long, requires = "truth", value_parser = parse_sha256)]
+        truth_digest: Option<String>,
     },
     /// Eligible functions of one build directory (build.json, tu_log.jsonl, i/, bin/).
     Eligible {
@@ -275,6 +285,15 @@ enum Cmd {
         /// and not the union of the result files
         #[arg(long)]
         corpus: Option<PathBuf>,
+        /// with --corpus: the truth artifact (`truth build`); a function no
+        /// tool has a row for then has a source graph, band and text counts
+        /// instead of being unmeasured. Refused if it does not cover exactly
+        /// the corpus's functions or disagrees with a row.
+        #[arg(long, requires_all = ["corpus", "truth_digest"])]
+        truth: Option<PathBuf>,
+        /// the artifact's pinned `digest` (see `rescore --truth-digest`)
+        #[arg(long, requires = "truth", value_parser = parse_sha256)]
+        truth_digest: Option<String>,
         /// `freshbench duplicates` reports (all groups: --top 1000000), one per
         /// architecture: keep one function per clone group
         #[arg(long, num_args = 1..)]
@@ -352,6 +371,14 @@ enum Cmd {
     IdentityMap {
         #[command(subcommand)]
         action: IdentityMapCmd,
+    },
+    /// Build or verify the ground-truth artifact of a corpus: one
+    /// content-addressed record per target (source graphs, DWARF signature,
+    /// identity, instruction-index digest), read by `rescore --truth` and
+    /// `report --truth`.
+    Truth {
+        #[command(subcommand)]
+        action: TruthCmd,
     },
     /// Call-site agreement of one function (objdump of the UNSTRIPPED binary).
     Callsites {
@@ -555,6 +582,42 @@ enum SweepCmd {
 }
 
 #[derive(Subcommand)]
+enum TruthCmd {
+    /// Write the artifact for the corpus at `<root>` to `<out>`, a path that
+    /// does not exist (artifacts are immutable; it is staged and renamed).
+    Build {
+        root: PathBuf,
+        out: PathBuf,
+        /// check every truth file, translation unit and binary against this
+        /// corpus manifest (corpus/m1/manifest.jsonl.gz)
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+        /// only these arch-qualified builds (comma list); the artifact is then
+        /// marked partial
+        #[arg(long, value_delimiter = ',')]
+        builds: Vec<String>,
+        /// worker threads (0: all cores); the bytes do not depend on it
+        #[arg(long, default_value_t = 0)]
+        jobs: usize,
+    },
+    /// Check an artifact: digests, record ids, counts, no stray files;
+    /// with --manifest every input it names against the corpus manifest;
+    /// with --corpus a rebuild from the corpus must be identical.
+    Verify {
+        artifact: PathBuf,
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+        #[arg(long)]
+        corpus: Option<PathBuf>,
+        /// the digest the corpus pins for this artifact
+        #[arg(long, value_parser = parse_sha256)]
+        digest: Option<String>,
+    },
+    /// The header of an artifact (format, scorer, digest, counts).
+    Show { artifact: PathBuf },
+}
+
+#[derive(Subcommand)]
 enum IdentityMapCmd {
     /// Write `<out>` (JSON lines, gzip when it ends in .gz) from the truth and
     /// the unstripped binaries of the corpus at `<root>`.
@@ -586,6 +649,17 @@ enum ManifestCmd {
     Summary {
         manifest: PathBuf,
     },
+}
+
+fn parse_sha256(s: &str) -> Result<String, String> {
+    if s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        Ok(s.to_string())
+    } else {
+        Err("a sha256 is 64 lowercase hex digits".into())
+    }
 }
 
 fn parse_u64(s: &str) -> Result<u64, String> {
@@ -697,6 +771,8 @@ fn run() -> Result<ExitCode> {
             budget,
             cache,
             builds,
+            truth,
+            truth_digest,
         } => {
             freshbench::profile::note("ged_budget", budget);
             let sc = {
@@ -707,7 +783,18 @@ fn run() -> Result<ExitCode> {
                 }
             };
             let t0 = std::time::Instant::now();
-            let rows = freshbench::dataset::rescore(&root, &tool, limit_tus, budget, &sc, &builds)?;
+            let rows = match &truth {
+                Some(dir) => {
+                    let store =
+                        freshbench::truth::Store::open(dir, &builds, truth_digest.as_deref())?;
+                    freshbench::dataset::rescore_with_truth(
+                        &root, &tool, limit_tus, budget, &sc, &builds, &store,
+                    )?
+                }
+                None => {
+                    freshbench::dataset::rescore(&root, &tool, limit_tus, budget, &sc, &builds)?
+                }
+            };
             let (h, m) = (
                 sc.hits.load(std::sync::atomic::Ordering::Relaxed),
                 sc.misses.load(std::sync::atomic::Ordering::Relaxed),
@@ -1409,6 +1496,8 @@ fn run() -> Result<ExitCode> {
             keep,
             matched,
             corpus,
+            truth,
+            truth_digest,
             dedup,
             dedup_level,
             boundaries,
@@ -1434,13 +1523,43 @@ fn run() -> Result<ExitCode> {
                     "{stray} result rows are not functions of the corpus at {}",
                     c.display()
                 );
+                if let Some(dir) = &truth {
+                    let store = freshbench::truth::Store::open(dir, &[], truth_digest.as_deref())?;
+                    store.check(&targets)?;
+                    anyhow::ensure!(
+                        store.len() == targets.len(),
+                        "the truth artifact has {} records for the corpus's {} functions",
+                        store.len(),
+                        targets.len()
+                    );
+                    // a row must agree with the truth it is reported against
+                    let truth_rows = store.corpus_truth();
+                    let by_key: std::collections::BTreeMap<_, _> =
+                        truth_rows.iter().map(|(k, g, _)| (k, g)).collect();
+                    for (k, per) in &table {
+                        for (tool, r) in per {
+                            if let (Some(g), Some(t)) = (r.source_graph, by_key.get(k)) {
+                                anyhow::ensure!(
+                                    g == **t,
+                                    "{k}: the row of {tool} has source graph {g:?} but the truth artifact has {t:?}"
+                                );
+                            }
+                        }
+                    }
+                    freshbench::rows::install_corpus_truth(truth_rows);
+                }
                 for t in targets {
                     table.entry(t.key).or_default();
                 }
                 meta.notes.push(format!(
-                    "denominator: the corpus's {} selected functions ({} had no result from any tool)",
+                    "denominator: the corpus's {} selected functions ({} had no result from any tool{})",
                     table.len(),
-                    table.len() - before
+                    table.len() - before,
+                    if truth.is_some() {
+                        "; their source graphs are from the truth artifact"
+                    } else {
+                        ""
+                    }
                 ));
             }
             let all = table.len();
@@ -1709,6 +1828,47 @@ fn run() -> Result<ExitCode> {
             ManifestCmd::Summary { manifest: m } => {
                 print_json(&manifest::summarize(&manifest::read(&m)?))?
             }
+        },
+        Cmd::Truth { action } => match action {
+            TruthCmd::Build {
+                root,
+                out,
+                manifest,
+                builds,
+                jobs,
+            } => {
+                let h = freshbench::truth::build(
+                    &root,
+                    &out,
+                    &freshbench::truth::BuildOptions {
+                        builds: &builds,
+                        manifest: manifest.as_deref(),
+                        jobs,
+                    },
+                )?;
+                print_json(&h)?;
+            }
+            TruthCmd::Verify {
+                artifact,
+                manifest,
+                corpus,
+                digest,
+            } => {
+                let problems = freshbench::truth::verify(
+                    &artifact,
+                    manifest.as_deref(),
+                    corpus.as_deref(),
+                    digest.as_deref(),
+                )?;
+                for p in problems.iter().take(200) {
+                    println!("{p}");
+                }
+                println!("{} problems", problems.len());
+                if !problems.is_empty() {
+                    return Ok(ExitCode::from(1));
+                }
+            }
+            TruthCmd::Show { artifact } => print_json(&freshbench::truth::read_header(&artifact)?)?,
         },
         Cmd::IdentityMap { action } => match action {
             IdentityMapCmd::Generate {

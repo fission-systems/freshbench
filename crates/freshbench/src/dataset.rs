@@ -303,6 +303,52 @@ pub fn rescore_records(
     cache: &ScoreCache,
     builds: &[String],
 ) -> Result<Vec<Row>> {
+    rescore_records_with(root, code, tool, limit_tus, budget, cache, builds, None)
+}
+
+/// [`rescore`] with the ground truth read from a truth artifact
+/// ([`crate::truth`]) instead of rebuilt from the sources and binaries. The
+/// rows are the same bytes as without it.
+pub fn rescore_with_truth(
+    root: &Path,
+    tool: &str,
+    limit_tus: Option<usize>,
+    budget: u64,
+    cache: &ScoreCache,
+    builds: &[String],
+    truth: &crate::truth::Store,
+) -> Result<Vec<Row>> {
+    let code = {
+        let _p = profile::phase(Stage::CorpusLoad);
+        records(root, tool)?
+    };
+    rescore_records_with(
+        root,
+        &code,
+        tool,
+        limit_tus,
+        budget,
+        cache,
+        builds,
+        Some(truth),
+    )
+}
+
+/// [`rescore_records`] with an optional truth artifact. The artifact must
+/// hold every target scored here, for the binaries and scorer in use
+/// ([`crate::truth::Store::check`]); otherwise this is an error, never a
+/// silent rebuild.
+#[allow(clippy::too_many_arguments)]
+pub fn rescore_records_with(
+    root: &Path,
+    code: &HashMap<RowKey, Output>,
+    tool: &str,
+    limit_tus: Option<usize>,
+    budget: u64,
+    cache: &ScoreCache,
+    builds: &[String],
+    truth: Option<&crate::truth::Store>,
+) -> Result<Vec<Row>> {
     let mut targets = {
         let _p = profile::phase(Stage::CorpusLoad);
         targets(root)?
@@ -312,6 +358,12 @@ pub fn rescore_records(
             let b = crate::rows::build_name(&t.key.arch, &t.key.compiler, &t.key.config);
             builds.contains(&b)
         });
+    }
+    if let Some(store) = truth {
+        let _p = profile::phase(Stage::TruthLoad);
+        store.check(&targets)?;
+        // before any binary is decoded: what is on disk is what was built from
+        store.check_inputs(root, &targets)?;
     }
     let mut by_tu: BTreeMap<&str, Vec<&Target>> = BTreeMap::new();
     for t in &targets {
@@ -328,11 +380,17 @@ pub fn rescore_records(
     };
     let imports = {
         let _p = profile::phase(Stage::BinaryImports);
-        binary_imports(root, &targets)?
+        match truth {
+            Some(store) => store.imports_map(&targets),
+            None => binary_imports(root, &targets)?,
+        }
     };
     let ids = {
         let _p = profile::phase(Stage::Identities);
-        identities(root, &targets)?
+        match truth {
+            Some(store) => store.identities(&targets),
+            None => identities(root, &targets)?,
+        }
     };
     // Recursive-descent parsers and the CFG builder recurse with the nesting of the
     // text; deeply nested decompiler output overflows a default thread stack.
@@ -344,7 +402,7 @@ pub fn rescore_records(
             .par_iter()
             .flat_map_iter(|(sp, ts)| {
                 score_tu(
-                    root, sp, ts, code, tool, budget, cache, &sigs, &starts, &imports, &ids,
+                    root, sp, ts, code, tool, budget, cache, &sigs, &starts, &imports, &ids, truth,
                 )
             })
             .collect()
@@ -412,7 +470,7 @@ pub fn identities(
     root: &Path,
     targets: &[Target],
 ) -> Result<HashMap<RowKey, crate::identity::FunctionIdentity>> {
-    use crate::identity::{resolve, FunctionIdentity};
+    use crate::identity::FunctionIdentity;
     let mut by_bin: BTreeMap<&str, Vec<&Target>> = BTreeMap::new();
     let mut out = HashMap::new();
     for t in targets {
@@ -448,31 +506,7 @@ pub fn identities(
             };
             let mut v = Vec::new();
             for t in ts {
-                let address = t.address.unwrap_or(0);
-                let (how, hit) = resolve(&subs, &t.key.function, address, Some(&t.source));
-                // truth that records a DIE has a function the DWARF must
-                // show: not finding exactly one is a FreshBench-side
-                // inconsistency (an error of the run), never a row of the tool
-                if t.truth_die.is_some() && hit.is_none() {
-                    anyhow::bail!(
-                        "{}: the truth records a DIE but {} resolves to {how:?} in the DWARF of {}",
-                        t.key,
-                        t.key.function,
-                        p.display()
-                    );
-                }
-                let id = match hit {
-                    Some(s) => FunctionIdentity::of(&t.binary_sha256, s),
-                    None => FunctionIdentity::base(&t.binary_sha256, address),
-                };
-                if let (Some((die, cu)), Some(found)) = (t.truth_die, id.die_offset) {
-                    anyhow::ensure!(
-                        Some(die) == id.die_offset && Some(cu) == id.cu_offset,
-                        "{}: the truth says DIE {die:#x} in unit {cu:#x}, the DWARF of {} says {found:#x}",
-                        t.key,
-                        p.display()
-                    );
-                }
+                let (id, _, _) = resolve_target(&subs, t, &p)?;
                 v.push((t.key.clone(), id));
             }
             Ok(v)
@@ -484,10 +518,62 @@ pub fn identities(
     Ok(out)
 }
 
+/// The identity of one target among the DWARF subprograms of its binary
+/// (`binary` is only named in errors), the DIE that is it and how it was
+/// found. Truth that records a DIE has a function the DWARF must show: not
+/// finding exactly one is a FreshBench-side inconsistency (an error of the
+/// run), never a row of the tool.
+pub(crate) fn resolve_target<'a>(
+    subs: &'a [crate::dwarf::Subprogram],
+    t: &Target,
+    binary: &Path,
+) -> Result<(
+    crate::identity::FunctionIdentity,
+    Option<&'a crate::dwarf::Subprogram>,
+    crate::identity::Resolved,
+)> {
+    use crate::identity::{resolve, FunctionIdentity};
+    let address = t.address.unwrap_or(0);
+    let (how, hit) = resolve(subs, &t.key.function, address, Some(&t.source));
+    if t.truth_die.is_some() && hit.is_none() {
+        anyhow::bail!(
+            "{}: the truth records a DIE but {} resolves to {how:?} in the DWARF of {}",
+            t.key,
+            t.key.function,
+            binary.display()
+        );
+    }
+    let id = match hit {
+        Some(s) => FunctionIdentity::of(&t.binary_sha256, s),
+        None => FunctionIdentity::base(&t.binary_sha256, address),
+    };
+    if let (Some((die, cu)), Some(found)) = (t.truth_die, id.die_offset) {
+        anyhow::ensure!(
+            Some(die) == id.die_offset && Some(cu) == id.cu_offset,
+            "{}: the truth says DIE {die:#x} in unit {cu:#x}, the DWARF of {} says {found:#x}",
+            t.key,
+            binary.display()
+        );
+    }
+    Ok((id, hit, how))
+}
+
 /// unstripped binary -> the functions it imports (`recovery::imports`) and a
 /// fingerprint of that list for score-cache keys.
 pub type Imports = (std::collections::BTreeSet<String>, String);
 pub type ImportsMap = HashMap<String, Imports>;
+
+/// The fingerprint of an import list that score-cache keys carry.
+pub fn imports_fingerprint(names: &std::collections::BTreeSet<String>) -> String {
+    manifest::sha256_bytes(
+        names
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+            .as_bytes(),
+    )
+}
 
 /// The imports of every target's binary, each read once. An unreadable
 /// binary is an error, as for [`instruction_starts`].
@@ -504,14 +590,7 @@ pub fn binary_imports(root: &Path, targets: &[Target]) -> Result<ImportsMap> {
                 std::fs::read(&p).with_context(|| format!("imports: read {}", p.display()))?;
             let names = crate::recovery::imports(&data)
                 .with_context(|| format!("imports: dynamic symbols of {}", p.display()))?;
-            let fp = manifest::sha256_bytes(
-                names
-                    .iter()
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join("\n")
-                    .as_bytes(),
-            );
+            let fp = imports_fingerprint(&names);
             Ok((bin.to_string(), (names, fp)))
         })
         .collect();
@@ -534,7 +613,79 @@ pub fn big_stack_pool() -> Result<rayon::ThreadPool> {
         .build()?)
 }
 
-type SourceFn = (cfg::Graph, csyntax::Features, String);
+/// A source function's ground truth: its CFG, its features and the
+/// fingerprint of its definition.
+pub type SourceFn = (cfg::Graph, csyntax::Features, String);
+
+/// The ground truth of one source translation unit that scoring reads: the
+/// FreshBench graph, features and fingerprint of each requested function, the
+/// Joern graph of each function of the unit, and the assembler names it
+/// declares. Built by [`tu_truth`] or read from a truth artifact
+/// ([`crate::truth::Store::tu_truth`]); both give the same values.
+#[derive(Default)]
+pub struct TuTruth {
+    /// assembler names declared in the TU (`csyntax::asm_labels`)
+    pub labels: BTreeMap<String, String>,
+    /// sha256 of the labels' JSON (score-cache keys)
+    pub labels_fp: String,
+    /// Joern CFG by name; a name defined more than once maps to None
+    pub joern: BTreeMap<String, Option<cfg::Graph>>,
+    /// by function name; None: no single definition (or no readable TU)
+    pub src: HashMap<String, Option<SourceFn>>,
+}
+
+/// Build the ground truth of the TU at `root/sp` for `functions`.
+pub fn tu_truth<'a>(root: &Path, sp: &str, functions: impl Iterator<Item = &'a str>) -> TuTruth {
+    let tu = std::fs::read(root.join(sp))
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .ok();
+    let parse_span = profile::span(Stage::SourceParse);
+    let tree = tu.as_deref().and_then(|t| csyntax::parse(t).ok());
+    let defs = match (&tree, &tu) {
+        (Some(tr), Some(t)) => csyntax::definitions(tr, t),
+        _ => BTreeMap::new(),
+    };
+    let labels = match (&tree, &tu) {
+        (Some(tr), Some(t)) => csyntax::asm_labels(tr, t),
+        _ => BTreeMap::new(),
+    };
+    let labels_fp = labels_fingerprint(&labels);
+    drop(parse_span);
+    let joern = {
+        let _s = profile::span(Stage::JoernSourceCfg);
+        tu.as_deref()
+            .map(crate::joern::source_cfgs)
+            .unwrap_or_default()
+    };
+    let mut src: HashMap<String, Option<SourceFn>> = HashMap::new();
+    for function in functions {
+        if src.contains_key(function) {
+            continue;
+        }
+        let built = (|| {
+            let def = defs.get(function).copied().flatten()?;
+            let t = tu.as_deref()?;
+            let _s = profile::span(Stage::SourceCfg);
+            Some((
+                cfg::build(def, t),
+                csyntax::features(def, t),
+                crate::prepare::fingerprint(def, t),
+            ))
+        })();
+        src.insert(function.to_string(), built);
+    }
+    TuTruth {
+        labels,
+        labels_fp,
+        joern,
+        src,
+    }
+}
+
+/// The fingerprint of a TU's assembler names that score-cache keys carry.
+pub fn labels_fingerprint(labels: &BTreeMap<String, String>) -> String {
+    manifest::sha256_bytes(serde_json::to_string(labels).unwrap_or_default().as_bytes())
+}
 
 /// DWARF signatures per unstripped binary, read once.
 #[derive(Default)]
@@ -580,35 +731,17 @@ fn score_tu(
     starts: &StartsMap,
     imports: &ImportsMap,
     ids: &HashMap<RowKey, crate::identity::FunctionIdentity>,
+    truth: Option<&crate::truth::Store>,
 ) -> Vec<Row> {
     let no_imports = (std::collections::BTreeSet::new(), String::new());
-    let tu = std::fs::read(root.join(sp))
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .ok();
-    let parse_span = profile::span(Stage::SourceParse);
-    let tree = tu.as_deref().and_then(|t| csyntax::parse(t).ok());
-    let defs = match (&tree, &tu) {
-        (Some(tr), Some(t)) => csyntax::definitions(tr, t),
-        _ => BTreeMap::new(),
+    // the ground truth of the translation unit: built here from the source,
+    // or read from the truth artifact (the same values, `crate::truth`)
+    let tt = match truth {
+        Some(store) => store.tu_truth(ts),
+        None => tu_truth(root, sp, ts.iter().map(|t| t.key.function.as_str())),
     };
-    let mut src_cache: HashMap<&str, Option<SourceFn>> = HashMap::new();
-    // assembler names declared in the TU (`csyntax::asm_labels`)
-    let labels = match (&tree, &tu) {
-        (Some(tr), Some(t)) => csyntax::asm_labels(tr, t),
-        _ => BTreeMap::new(),
-    };
-    let labels_fp = manifest::sha256_bytes(
-        serde_json::to_string(&labels)
-            .unwrap_or_default()
-            .as_bytes(),
-    );
-    drop(parse_span);
-    let joern_src = {
-        let _s = profile::span(Stage::JoernSourceCfg);
-        tu.as_deref()
-            .map(crate::joern::source_cfgs)
-            .unwrap_or_default()
-    };
+    let labels = &tt.labels;
+    let labels_fp = &tt.labels_fp;
     let mut out = Vec::with_capacity(ts.len());
     for t in ts {
         let mut row = Row {
@@ -634,18 +767,9 @@ fn score_tu(
         };
         // the source graph is ground truth: recorded on every row, whatever
         // the tool did, so no denominator depends on another tool's result
-        let src = src_cache.entry(t.key.function.as_str()).or_insert_with(|| {
-            let def = defs.get(&t.key.function).copied().flatten()?;
-            let t = tu.as_deref()?;
-            let _s = profile::span(Stage::SourceCfg);
-            Some((
-                cfg::build(def, t),
-                csyntax::features(def, t),
-                crate::prepare::fingerprint(def, t),
-            ))
-        });
-        let jg = joern_src.get(&t.key.function).and_then(|g| g.as_ref());
-        row.source_graph = src.as_ref().map(|(sg, _, _)| crate::rows::SourceGraph {
+        let src = tt.src.get(t.key.function.as_str()).and_then(|s| s.as_ref());
+        let jg = tt.joern.get(&t.key.function).and_then(|g| g.as_ref());
+        row.source_graph = src.map(|(sg, _, _)| crate::rows::SourceGraph {
             nodes: sg.nodes() as u32,
             edges: sg.edges.len() as u32,
             joern_nodes: jg.map(|g| g.nodes() as u32),
@@ -662,9 +786,7 @@ fn score_tu(
             imports: imp.clone(),
             labels: labels.clone(),
         };
-        row.text = src
-            .as_ref()
-            .map(|(_, sf, _)| crate::recovery::TextScore::truth_only(sf, &names));
+        row.text = src.map(|(_, sf, _)| crate::recovery::TextScore::truth_only(sf, &names));
         let Some(text) = code
             .get(&t.key)
             .map(|(c, _, _)| c)
@@ -719,18 +841,21 @@ fn score_tu(
         let ev = ev.unwrap_or_default();
         let ev_sha =
             manifest::sha256_bytes(serde_json::to_string(&ev).unwrap_or_default().as_bytes());
-        let Some((sg, sf, src_fp)) = src.as_ref() else {
+        let Some((sg, sf, src_fp)) = src else {
             row.outcome = Outcome::Unscored;
             row.tags = vec!["source_missing".into()];
             out.push(row);
             continue;
         };
-        let truth = match (&t.binary_path, t.address) {
-            (Some(b), Some(a)) => sigs.get(root, b, a),
-            _ => None,
+        let signature = match truth {
+            Some(store) => store.signature(&t.key),
+            None => match (&t.binary_path, t.address) {
+                (Some(b), Some(a)) => sigs.get(root, b, a),
+                _ => None,
+            },
         };
         let key_span = profile::span(Stage::CacheKey);
-        let truth_id = truth
+        let truth_id = signature
             .as_ref()
             .map(|s| {
                 manifest::sha256_bytes(serde_json::to_string(s).unwrap_or_default().as_bytes())
@@ -764,7 +889,7 @@ fn score_tu(
                     sg,
                     sf,
                     jg,
-                    truth.as_ref(),
+                    signature.as_ref(),
                     dm,
                     text,
                     &t.key.function,
@@ -974,7 +1099,7 @@ pub fn recompile_all(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::adapters::{write_records, Record};
     use crate::prepare::{PreparedBinary, PreparedBuild, SelectedFunction};
@@ -1121,7 +1246,7 @@ mod tests {
         assert_eq!(id.die_offset, None);
     }
 
-    fn tree(root: &Path) {
+    pub(crate) fn tree(root: &Path) {
         let src =
             "int g(int);\nint f(int a, int b)\n{\n  if (a && b) return g(a);\n  return 0;\n}\n";
         std::fs::create_dir_all(root.join("sources/p")).unwrap();
@@ -1754,5 +1879,193 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    fn lines(rows: &[Row]) -> String {
+        rows.iter()
+            .map(|r| serde_json::to_string(r).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// #42: rows scored from a truth artifact are the same bytes as rows scored
+    /// with the truth rebuilt, and the artifact verifies, is deterministic and
+    /// is never overwritten.
+    #[test]
+    fn rows_from_the_truth_artifact_equal_rows_without_it() {
+        let d = tempfile::tempdir().unwrap();
+        tree(d.path());
+        let out = d.path().join("art-a");
+        let opts = |jobs| crate::truth::BuildOptions {
+            builds: &[],
+            manifest: None,
+            jobs,
+        };
+        let h = crate::truth::build(d.path(), &out, &opts(1)).unwrap();
+        assert_eq!((h.targets, h.complete, h.packs.len()), (3, true, 3));
+        // deterministic: another thread count, another path, the same bytes
+        let again = d.path().join("art-b");
+        let h2 = crate::truth::build(d.path(), &again, &opts(3)).unwrap();
+        assert_eq!(h.digest, h2.digest);
+        for p in &h.packs {
+            assert_eq!(
+                std::fs::read(out.join(&p.path)).unwrap(),
+                std::fs::read(again.join(&p.path)).unwrap()
+            );
+        }
+        // immutable: an existing path is not written again
+        let e = format!(
+            "{:#}",
+            crate::truth::build(d.path(), &out, &opts(1)).unwrap_err()
+        );
+        assert!(e.contains("never overwritten"), "{e}");
+        assert!(crate::truth::verify(&out, None, None, None)
+            .unwrap()
+            .is_empty());
+        assert!(crate::truth::verify(&out, None, Some(d.path()), None)
+            .unwrap()
+            .is_empty());
+
+        let plain = rescore(d.path(), "t", None, 1000, &ScoreCache::default(), &[]).unwrap();
+        let store = crate::truth::Store::open(&out, &[], None).unwrap();
+        let from = rescore_with_truth(
+            d.path(),
+            "t",
+            None,
+            1000,
+            &ScoreCache::default(),
+            &[],
+            &store,
+        )
+        .unwrap();
+        assert_eq!(lines(&plain), lines(&from));
+        assert!(
+            plain.iter().any(|r| r.ged.is_some()),
+            "something was scored"
+        );
+        // the record carries what the row does
+        let r = store.record(&plain[0].key).unwrap();
+        assert_eq!(r.source_graph, plain[0].source_graph);
+        assert_eq!(
+            r.band(),
+            crate::bands::band(r.source_graph.map(|g| g.nodes))
+        );
+        assert_ne!(r.band(), crate::bands::UNKNOWN);
+        assert_eq!(r.identity, plain[0].function_id.clone().unwrap());
+        // one build only
+        let one = crate::truth::Store::open(&out, &["gcc-O3".to_string()], None).unwrap();
+        assert_eq!(one.len(), 1);
+        let part = rescore_with_truth(
+            d.path(),
+            "t",
+            None,
+            1000,
+            &ScoreCache::default(),
+            &["gcc-O3".to_string()],
+            &one,
+        )
+        .unwrap();
+        assert_eq!(part.len(), 1);
+        assert_eq!(lines(&part), lines(&plain[1..2]));
+        // an artifact that lacks a build scored here is an error, not a rebuild
+        let e = rescore_with_truth(d.path(), "t", None, 1000, &ScoreCache::default(), &[], &one)
+            .unwrap_err();
+        assert!(format!("{e:#}").contains("no record for"), "{e:#}");
+    }
+
+    /// A truth artifact is bound to its scorer and to its content.
+    #[test]
+    fn a_truth_artifact_of_another_scorer_or_edited_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        tree(d.path());
+        let out = d.path().join("art");
+        let h = crate::truth::build(
+            d.path(),
+            &out,
+            &crate::truth::BuildOptions {
+                builds: &["gcc-O2".to_string()],
+                manifest: None,
+                jobs: 1,
+            },
+        )
+        .unwrap();
+        assert!(!h.complete, "a build filter says the artifact is partial");
+        // another scorer: the header is rewritten consistently (digest too)
+        let rewrite = |scorer: &str| {
+            let dir = d.path().join("other");
+            let _ = std::fs::remove_dir_all(&dir);
+            crate::rows::walk_sorted(&out, &mut |p| {
+                let to = dir.join(p.strip_prefix(&out).unwrap());
+                std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+                std::fs::copy(p, to).unwrap();
+            })
+            .unwrap();
+            let mut x = crate::truth::read_header(&dir).unwrap();
+            x.scorer = scorer.into();
+            x.digest.clear();
+            x.digest = manifest::sha256_bytes(&serde_json::to_vec(&x).unwrap());
+            std::fs::write(
+                dir.join("TRUTH.json"),
+                serde_json::to_vec_pretty(&x).unwrap(),
+            )
+            .unwrap();
+            dir
+        };
+        let e = crate::truth::Store::open(&rewrite("freshbench-0+old"), &[], None)
+            .err()
+            .unwrap();
+        assert!(
+            format!("{e:#}").contains("never read across scorers"),
+            "{e:#}"
+        );
+        // a header edited without its digest
+        let dir = rewrite(score::SCORER);
+        let mut x: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join("TRUTH.json")).unwrap()).unwrap();
+        x["targets"] = 99.into();
+        std::fs::write(dir.join("TRUTH.json"), serde_json::to_vec(&x).unwrap()).unwrap();
+        assert!(crate::truth::read_header(&dir).is_err());
+        // a pack edited: its content hash no longer matches the header
+        let pack = out.join(&h.packs[0].path);
+        let mut raw = Vec::new();
+        std::io::Read::read_to_end(
+            &mut flate2::read::GzDecoder::new(std::fs::File::open(&pack).unwrap()),
+            &mut raw,
+        )
+        .unwrap();
+        let text = String::from_utf8(raw)
+            .unwrap()
+            .replacen("\"gcc\"", "\"gcd\"", 1);
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut enc, text.as_bytes()).unwrap();
+        std::fs::write(&pack, enc.finish().unwrap()).unwrap();
+        let problems = crate::truth::verify(&out, None, None, None).unwrap();
+        assert!(!problems.is_empty(), "{problems:?}");
+        assert!(crate::truth::Store::open(&out, &[], None).is_err());
+    }
+
+    /// `report --truth`: a function without a row has the truth's source
+    /// graph, and a row that carries one wins.
+    #[test]
+    fn corpus_truth_gives_unattempted_functions_a_source_graph() {
+        let key = |f: &str| RowKey {
+            project: "truth-fallback".into(),
+            arch: "x86_64".into(),
+            compiler: "gcc".into(),
+            config: "O0".into(),
+            binary: "b".into(),
+            function: f.into(),
+        };
+        let g = |n| crate::rows::SourceGraph {
+            nodes: n,
+            ..Default::default()
+        };
+        crate::rows::install_corpus_truth([(key("a"), g(7), None), (key("b"), g(9), None)]);
+        let none = BTreeMap::new();
+        assert_eq!(
+            crate::rows::source_graph_for(&key("a"), &none).map(|g| g.nodes),
+            Some(7)
+        );
+        assert!(crate::rows::source_graph_for(&key("zzz"), &none).is_none());
     }
 }

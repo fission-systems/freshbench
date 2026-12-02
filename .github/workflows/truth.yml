@@ -1,0 +1,57 @@
+name: truth
+# Build and verify the ground-truth artifact of the pinned corpus (docs/truth-artifact.md).
+# Manual only; it never runs on a push or pull request. It downloads about 11 GB of the corpus
+# (truth, sources, unstripped binaries) at the given dataset revision, so the runner needs that
+# much disk. The artifact is uploaded as a workflow artifact for review. Nothing is published to
+# Hugging Face by this workflow: pinning the artifact with the corpus is the owner's step.
+on:
+  workflow_dispatch:
+    inputs:
+      revision: { description: "dataset revision of sjkim1127/freshbench-v2 (the one corpus/m1/README.md pins)", required: true }
+      runner: { description: "runner label with at least 40 GB free disk", default: "ubuntu-24.04" }
+      deep: { description: "also rebuild from the corpus and compare (twice the time)", type: boolean, default: false }
+permissions: { contents: read }
+jobs:
+  truth:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-release-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release --locked -p freshbench
+      - name: fetch the corpus (read only)
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          if ! [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]; then echo "revision must be a 40-hex commit" >&2; exit 1; fi
+          python3 -m pip install -q --user 'huggingface_hub==0.36.0'
+          python3 - <<'PY'
+          import os
+          from huggingface_hub import snapshot_download
+          snapshot_download(
+              repo_id="sjkim1127/freshbench-v2", repo_type="dataset",
+              revision=os.environ["REVISION"], local_dir="data",
+              allow_patterns=["m1/truth/**", "m1/sources/**", "m1/binaries/**"],
+          )
+          PY
+      - name: build
+        run: target/release/freshbench truth build data/m1 truth-m1 --manifest corpus/m1/manifest.jsonl.gz | tee truth-header.json
+      - name: verify
+        env:
+          DEEP: ${{ inputs.deep }}
+        run: |
+          args=(--manifest corpus/m1/manifest.jsonl.gz)
+          if [ "$DEEP" = true ]; then args+=(--corpus data/m1); fi
+          target/release/freshbench truth verify truth-m1 "${args[@]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: truth-m1
+          path: |
+            truth-m1
+            truth-header.json

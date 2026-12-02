@@ -177,7 +177,7 @@ pub fn compute(
             tool_common += m;
             vbest += m.min(b);
         }
-        let sn = crate::rows::source_graph_of(per).map(|g| g.nodes);
+        let sn = crate::rows::source_graph_for(key, per).map(|g| g.nodes);
         let rid = key.to_string();
         overall.add(perfect, reachable, gap, proven, uncovered, &rid, &acc);
         by_band

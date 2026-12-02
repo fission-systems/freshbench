@@ -121,6 +121,49 @@ pub fn source_graph_of(per: &BTreeMap<String, Row>) -> Option<SourceGraph> {
     per.values().find_map(|r| r.source_graph)
 }
 
+/// Ground truth of functions read from a truth artifact (`report --truth`):
+/// what a function without any row, or with rows that lack it, still has.
+type CorpusTruth = BTreeMap<RowKey, (SourceGraph, Option<crate::recovery::TextScore>)>;
+
+static CORPUS_TRUTH: std::sync::RwLock<CorpusTruth> = std::sync::RwLock::new(BTreeMap::new());
+
+/// Make `truth` the fallback of [`source_graph_for`] and [`text_truth_for`]
+/// (added to what is installed). The report reads it; rows never do.
+pub fn install_corpus_truth(
+    truth: impl IntoIterator<Item = (RowKey, SourceGraph, Option<crate::recovery::TextScore>)>,
+) {
+    let mut g = CORPUS_TRUTH.write().unwrap_or_else(|e| e.into_inner());
+    for (k, sg, t) in truth {
+        g.insert(k, (sg, t));
+    }
+}
+
+/// [`source_graph_of`], else the installed corpus truth of `key`: a function
+/// no tool has a row for has a source graph all the same.
+pub fn source_graph_for(key: &RowKey, per: &BTreeMap<String, Row>) -> Option<SourceGraph> {
+    source_graph_of(per).or_else(|| {
+        CORPUS_TRUTH
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .map(|(g, _)| *g)
+    })
+}
+
+/// [`text_truth_of`], else the installed corpus truth of `key`.
+pub fn text_truth_for(
+    key: &RowKey,
+    per: &BTreeMap<String, Row>,
+) -> Option<crate::recovery::TextScore> {
+    text_truth_of(per).or_else(|| {
+        CORPUS_TRUTH
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .and_then(|(_, t)| t.map(|t| crate::recovery::TextScore::truth_only_from(&t)))
+    })
+}
+
 /// The source-side text counts of one function, from any of its rows (they
 /// agree: `load_table` refuses rows that do not).
 pub fn text_truth_of(per: &BTreeMap<String, Row>) -> Option<crate::recovery::TextScore> {
