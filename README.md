@@ -308,6 +308,10 @@ number on M1.
 
   Results go to `sample-run/`: `rows/<tool>.jsonl` and `report/index.html`
   (with `SAMPLE.json` marking the directory as a sample).
+  Measured once, Fission (quick-release build, `--jobs 2`) on the whole sample: 910
+  rows, 48 binaries, 26.5 minutes of wall time on a Mac that was running other
+  builds at a load average of ~150, 9.5 minutes of CPU (decompile 24 min, scoring 2.4
+  min). On an idle machine expect about the CPU time divided by `--jobs`.
 * **Next to other tools.** Download the `eval-*` artifacts of the last sweep
   (`gh run download <run> -p 'eval-*' -D sweep/`) and add `--others sweep/`: their
   outputs for the sample's binaries are rescored by the same scorer (so every tool is
