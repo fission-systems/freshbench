@@ -239,6 +239,12 @@ enum Cmd {
         #[command(subcommand)]
         action: SweepCmd,
     },
+    /// The pinned M1 sample set: a small tool-blind subset to check one tool
+    /// in minutes. Never a ranking.
+    Sample {
+        #[command(subcommand)]
+        action: SampleCmd,
+    },
     /// Merge a prepared tree (`prepare --out`) into a corpus root with
     /// arch-qualified builds: binaries/ stripped/ truth/ sources/<arch>/ projects/.
     Assemble {
@@ -400,6 +406,87 @@ enum ProvCmd {
         note: Vec<String>,
         #[arg(long)]
         out: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum SampleCmd {
+    /// Write the sample file from an M1 download (truth and the sources of the
+    /// chosen binaries) and the checked-in clone audits.
+    Generate {
+        corpus: PathBuf,
+        /// corpus/m1/manifest.jsonl.gz: the truth files are checked against it
+        #[arg(long)]
+        manifest: PathBuf,
+        #[arg(long)]
+        revision: String,
+        /// `duplicates-<arch>.json`, one per architecture
+        #[arg(long, num_args = 1.., required = true)]
+        duplicates: Vec<PathBuf>,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Corpus-relative files a sample run needs (one per line). Without
+    /// --corpus: truth and binaries; with a corpus that has the truth: also sources.
+    Files {
+        sample: PathBuf,
+        #[arg(long)]
+        corpus: Option<PathBuf>,
+    },
+    /// Build a corpus-shaped root that holds only the sample's targets.
+    Prepare {
+        corpus: PathBuf,
+        #[arg(long, default_value = "corpus/m1/sample.jsonl")]
+        sample: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Decompile the sample with one tool, score it with the normal scorer,
+    /// and report it next to other tools' outputs taken from earlier runs.
+    Run {
+        corpus: PathBuf,
+        #[arg(long, default_value = "corpus/m1/sample.jsonl")]
+        sample: PathBuf,
+        /// where the sample root, rows and report go
+        #[arg(long, default_value = "sample-run")]
+        work: PathBuf,
+        #[arg(long)]
+        tool: String,
+        #[arg(long)]
+        fission_cli: Option<PathBuf>,
+        #[arg(long)]
+        resource_root: Option<PathBuf>,
+        #[arg(long, default_value_t = 1)]
+        jobs: usize,
+        #[arg(long, default_value_t = 1800)]
+        binary_timeout_s: u64,
+        #[arg(long, default_value_t = 300)]
+        function_timeout_s: u64,
+        /// downloaded `eval-*` artifacts of an earlier sweep: other tools'
+        /// outputs are rescored from them, not run again
+        #[arg(long, num_args = 1..)]
+        others: Vec<PathBuf>,
+        /// adapter command (other tools), as for `decompile`
+        #[arg(long, num_args = 1.., allow_hyphen_values = true)]
+        adapter: Vec<String>,
+    },
+    /// Report the rows under WORK/rows (written by `run`).
+    Report {
+        work: PathBuf,
+        #[arg(long, default_value = "corpus/m1/sample.jsonl")]
+        sample: PathBuf,
+    },
+    /// Record one tool's sample rows as a baseline for `check`.
+    Baseline {
+        rows: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Fail when a run has fewer perfect or fewer scored rows than a baseline.
+    Check {
+        rows: PathBuf,
+        #[arg(long)]
+        baseline: PathBuf,
     },
 }
 
@@ -1401,6 +1488,7 @@ fn run() -> Result<ExitCode> {
                 out.display()
             );
         }
+        Cmd::Sample { action } => return sample_cmd(action),
         Cmd::Signature { binary, address } => {
             let sigs = freshbench::dwarf::signatures(&std::fs::read(&binary)?)?;
             print_json(&sigs.get(&address))?;
@@ -1670,6 +1758,245 @@ fn render_gaps(h: &headroom::Headroom) -> String {
     }
     s += "\nSimilarity gaps (GED), not correctness defects.";
     s
+}
+
+fn read_rows_file(p: &std::path::Path) -> Result<Vec<freshbench::rows::Row>> {
+    use std::io::BufRead;
+    let mut v = Vec::new();
+    for l in freshbench::rows::open_lines(p)?.lines() {
+        let l = l?;
+        if !l.trim().is_empty() {
+            v.push(serde_json::from_str(&l)?);
+        }
+    }
+    Ok(v)
+}
+
+fn sample_report(
+    work: &std::path::Path,
+    s: &freshbench::sample::Sample,
+    tool_note: &str,
+) -> Result<()> {
+    let root = work.join("root");
+    let mut table = rows::load_table(&work.join("rows"))?;
+    // units every tool has an output for (from the files in the sample root)
+    let mut covered: BTreeMap<String, std::collections::BTreeSet<(String, String)>> =
+        BTreeMap::new();
+    for t in table
+        .values()
+        .flat_map(|m| m.keys())
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        for (build, project) in s.units() {
+            if root
+                .join("results")
+                .join(t)
+                .join(&build)
+                .join(&project)
+                .join("records.jsonl.gz")
+                .is_file()
+            {
+                covered
+                    .entry(t.clone())
+                    .or_default()
+                    .insert((build, project));
+            }
+        }
+    }
+    let left_out = freshbench::sample::restrict_to_common_units(&mut table, &covered);
+    let mut extra = Vec::new();
+    if left_out > 0 {
+        extra.push(format!(
+            "PARTIAL: {left_out} of {} sample rows are left out for every tool because a tool shown has no output for their binary; the {} rows left are the same for all tools.",
+            s.rows.len(),
+            table.len()
+        ));
+    }
+    anyhow::ensure!(
+        !table.is_empty(),
+        "no sample row has an output from every tool"
+    );
+    // where the other tools' outputs came from (written by `sample run`)
+    if let Ok(b) = std::fs::read(work.join("others.json")) {
+        let others: BTreeMap<String, freshbench::sample::Imported> = serde_json::from_slice(&b)?;
+        if !others.is_empty() {
+            extra.push(format!(
+                "Other tools' outputs were taken from earlier sweep artifacts and rescored by this build's scorer: {}.",
+                others.iter().map(|(t, i)| i.describe(t)).collect::<Vec<_>>().join("; ")
+            ));
+            extra.push(
+                "Not like for like in one respect: the tool under test was asked only for the sample's addresses (about 20 per binary), while the other tools' outputs come from sweep jobs that asked for every selected function of the binary (up to 300). A tool's output for one function can depend on which others were requested."
+                    .to_string(),
+            );
+        }
+    }
+    let meta = freshbench::sample::meta(s, tool_note, extra);
+    let files = freshbench::report::site_with(&table, &meta, 2000, 5, &Default::default());
+    let out = work.join("report");
+    std::fs::create_dir_all(&out)?;
+    for (n, b) in &files {
+        std::fs::write(out.join(n), b)?;
+    }
+    std::fs::write(
+        work.join(freshbench::sample::MARKER),
+        serde_json::to_vec_pretty(&serde_json::json!({"sample": true, "label": s.label()}))?,
+    )?;
+    let sm = freshbench::report::summarize(&table, 2000);
+    println!("{}", meta.title);
+    for n in &meta.notes[3..] {
+        println!("{n}");
+    }
+    if left_out > 0 {
+        println!(
+            "PARTIAL: {} of {} sample rows (outputs missing for the rest)",
+            table.len(),
+            s.rows.len()
+        );
+    }
+    println!(
+        "{:<12} {:>11} {:>8} {:>16} {:>9} {:>9}",
+        "tool", "scored/rows", "perfect", "95% interval", "mean GED", "median"
+    );
+    for t in &sm.tools {
+        let (o, d) = (&sm.overall[t], &sm.distance[t]);
+        println!(
+            "{:<12} {:>5}/{:<5} {:>8} {:>7.1}-{:<7.1}% {:>9.2} {:>9.2}",
+            t,
+            o.scored,
+            o.rows,
+            o.perfect,
+            100.0 * o.perfect_rate_ci95.0,
+            100.0 * o.perfect_rate_ci95.1,
+            d.mean,
+            d.median
+        );
+    }
+    println!("report: {}", out.join("index.html").display());
+    Ok(())
+}
+
+fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
+    use freshbench::sample::{self, Sample};
+    match action {
+        SampleCmd::Generate {
+            corpus,
+            manifest,
+            revision,
+            duplicates,
+            out,
+        } => {
+            let audits: Vec<freshbench::clones::Report> = duplicates
+                .iter()
+                .map(|p| Ok(serde_json::from_str(&read(p)?)?))
+                .collect::<Result<_>>()?;
+            let s = sample::generate(&sample::Inputs {
+                root: &corpus,
+                manifest: Some(&manifest),
+                revision: &revision,
+                clone_audits: &audits,
+            })?;
+            std::fs::write(&out, s.render()?)?;
+            eprintln!("{} ({} binaries)", s.label(), s.header.binaries);
+        }
+        SampleCmd::Files { sample, corpus } => {
+            for f in sample::needed_files(&Sample::read(&sample)?, corpus.as_deref())? {
+                println!("{f}");
+            }
+        }
+        SampleCmd::Prepare {
+            corpus,
+            sample,
+            out,
+        } => {
+            sample::prepare(&corpus, &Sample::read(&sample)?, &out)?;
+        }
+        SampleCmd::Run {
+            corpus,
+            sample,
+            work,
+            tool,
+            fission_cli,
+            resource_root,
+            jobs,
+            binary_timeout_s,
+            function_timeout_s,
+            others,
+            adapter,
+        } => {
+            let s = Sample::read(&sample)?;
+            eprintln!("{}", s.label());
+            let root = work.join("root");
+            sample::prepare(&corpus, &s, &root)?;
+            // the normal decompile command, on the sample root
+            let exe = std::env::current_exe()?;
+            let mut cmd = std::process::Command::new(exe);
+            cmd.arg("decompile")
+                .arg(&root)
+                .args(["--tool", &tool])
+                .args(["--jobs", &jobs.to_string()])
+                .args(["--binary-timeout-s", &binary_timeout_s.to_string()])
+                .args(["--function-timeout-s", &function_timeout_s.to_string()]);
+            if let Some(c) = &fission_cli {
+                cmd.arg("--fission-cli").arg(c);
+            }
+            if let Some(r) = &resource_root {
+                cmd.arg("--resource-root").arg(r);
+            }
+            if !adapter.is_empty() {
+                cmd.arg("--adapter").args(&adapter);
+            }
+            let t0 = std::time::Instant::now();
+            let st = cmd.status()?;
+            anyhow::ensure!(st.success(), "decompile failed: {st}");
+            let decompile_s = t0.elapsed().as_secs_f64();
+            let imported = sample::import_outputs(&others, &s, &root, &tool)?;
+            let t1 = std::time::Instant::now();
+            // every tool under root/results is rescored by the normal scorer;
+            // stale rows of an earlier run are replaced
+            let _ = std::fs::remove_dir_all(work.join("rows"));
+            let tools = sample::rescore_all(&root, &work.join("rows"))?;
+            eprintln!(
+                "decompile {decompile_s:.1} s, scoring {:.1} s ({} tools: {})",
+                t1.elapsed().as_secs_f64(),
+                tools.len(),
+                tools.join(", ")
+            );
+            std::fs::write(
+                work.join("others.json"),
+                serde_json::to_vec_pretty(&imported)?,
+            )?;
+            let note = format!("Tool under test: {tool} (a run of your build).");
+            sample_report(&work, &s, &note)?;
+        }
+        SampleCmd::Report { work, sample } => {
+            sample_report(
+                &work,
+                &Sample::read(&sample)?,
+                "Rows rescored from the outputs under the sample root.",
+            )?;
+        }
+        SampleCmd::Baseline { rows, out } => {
+            let r = read_rows_file(&rows)?;
+            let tool = r.first().map(|x| x.tool.clone()).unwrap_or_default();
+            std::fs::write(
+                &out,
+                serde_json::to_vec_pretty(&sample::baseline_of(&r, &tool)?)?,
+            )?;
+        }
+        SampleCmd::Check { rows, baseline } => {
+            let r = read_rows_file(&rows)?;
+            let tool = r.first().map(|x| x.tool.clone()).unwrap_or_default();
+            let base: sample::Baseline = serde_json::from_str(&read(&baseline)?)?;
+            match sample::check(&base, &sample::baseline_of(&r, &tool)?) {
+                Ok(m) => print!("sample check passed ({tool})\n{m}"),
+                Err(m) => {
+                    print!("sample check FAILED ({tool})\n{m}");
+                    return Ok(ExitCode::from(1));
+                }
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]
