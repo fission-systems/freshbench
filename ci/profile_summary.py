@@ -117,7 +117,8 @@ def summarise(run):
                 "stage": s, "count": a["count"], "busy_s": a[key] / 1e9,
                 "share": a[key] / busy if busy else 0,
                 "mean_ms": a[key] / a["count"] / 1e6,
-                "max_ms": a["max_ns"] / 1e6,
+                "max_ms": (a["max_cpu_ns"] if key == "cpu_ns" and "max_cpu_ns" in a
+                           else a["max_ns"]) / 1e6,
             })
     par = run["phase"].get("score_parallel", 0) / 1e9
     out["busy_s"] = busy / 1e9
@@ -160,7 +161,7 @@ def render(sums, tool):
         if s["parallel_efficiency"] is not None:
             o.append("")
             o.append(f"busy {s['busy_s']:.2f} s ({s.get('time_basis', 'thread wall')}); "
-                     f"wall-based parallel efficiency "
+                     f"parallel efficiency "
                      f"{s['parallel_efficiency']*100:.0f}% (busy / (score_parallel wall x jobs))")
         a = amdahl(s["total_wall_s"], tool)
         if a:

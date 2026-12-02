@@ -44,6 +44,31 @@ class Summary(unittest.TestCase):
             self.assertAlmostEqual(a["scoring_share"], 0.1)
             self.assertAlmostEqual(a["table"][-1]["end_to_end_s"], 90.0)
 
+    def test_cpu_path_is_used_when_the_log_has_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "p.jsonl")
+            lines = [
+                {"kind": "meta", "command": "rescore", "jobs": 2, "total_wall_ns": 10_000_000_000},
+                {"kind": "phase", "stage": "score_parallel", "start_ns": 0, "wall_ns": 8_000_000_000},
+                # wall time inflated by load; CPU time is what the shares must use
+                {"kind": "agg", "stage": "ged", "count": 2, "busy_ns": 9_000_000_000,
+                 "cpu_ns": 3_000_000_000, "max_ns": 5_000_000_000, "max_cpu_ns": 2_000_000_000},
+                {"kind": "agg", "stage": "output_parse", "count": 2, "busy_ns": 1_000_000_000,
+                 "cpu_ns": 1_000_000_000, "max_ns": 1, "max_cpu_ns": 1},
+            ]
+            with open(p, "w") as f:
+                for r in lines:
+                    f.write(json.dumps(r) + "\n")
+            out = io.StringIO()
+            with redirect_stdout(out):
+                ps.main([p, "--json"])
+            s = json.loads(out.getvalue())["runs"][0]
+            self.assertEqual(s["time_basis"], "thread CPU")
+            ged = s["per_function"][[x["stage"] for x in s["per_function"]].index("ged")]
+            self.assertAlmostEqual(ged["share"], 0.75)  # 3 / (3 + 1), not 9 / 10
+            self.assertAlmostEqual(ged["max_ms"], 2000.0)  # CPU, not the 5 s wall
+            self.assertAlmostEqual(s["parallel_efficiency"], 4.0 / (8.0 * 2))
+
     def test_text_render(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "p.jsonl")

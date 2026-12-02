@@ -21,7 +21,7 @@ python3 ci/profile_summary.py --median run-r1.jsonl run-r2.jsonl run-r3.jsonl   
   CPU seconds, load average at the end), `phase` records (serial sections: wall time and the
   process peak RSS when the phase ended; `VmHWM` on Linux, `ru_maxrss` on macOS) and `agg`
   records (stages that run per function or file on many threads: call count, summed thread
-  wall time `busy_ns`, summed thread CPU time `cpu_ns`, longest call).
+  wall time `busy_ns`, summed thread CPU time `cpu_ns`, longest call as `max_ns` wall and `max_cpu_ns` CPU).
 * **Peak RSS is a process high-water mark.** It cannot say which stage owns the peak, only
   that the peak had been reached by the end of that phase.
 * `jobs` is the size of the scoring pool. `rescore` has no `--jobs` flag; the pool is rayon's
@@ -34,7 +34,7 @@ python3 ci/profile_summary.py --median run-r1.jsonl run-r2.jsonl run-r3.jsonl   
 
 ## What was measured, and what could not be
 
-Machine: Apple M4 Pro, 14 cores (10 performance + 4 efficiency), 24 GiB, macOS 25.5, rustc 1.100.0,
+Machine: Apple M4 Pro, 14 cores (10 performance + 4 efficiency), 24 GiB, macOS 26.5.1 (Darwin 25.5.0), rustc 1.100.0,
 `--release`. CI runners are different (4 vCPU Linux, 16 GB): absolute numbers do not transfer,
 shares and shapes mostly do.
 
@@ -90,8 +90,8 @@ Median of 3 repetitions. Large workload at 14 threads; small and medium agree to
 
 | stage | share of per-function CPU | note |
 |---|---:|---|
-| ged (FreshBench CFG) | 36.1% | mean 10.9 ms, longest single call 3.0 s |
-| joern_ged | 58.3% | mean 17.6 ms, longest 2.7 s |
+| ged (FreshBench CFG) | 36.1% | mean 10.9 ms, longest single call 70-80 ms CPU |
+| joern_ged | 58.3% | mean 17.6 ms, longest 60-80 ms CPU |
 | joern_output_cfg | 2.8% | |
 | output_cfg | 0.8% | |
 | output_parse | 0.8% | |
@@ -108,11 +108,16 @@ Serial phases of the large cold run: `corpus_load` 0.1%, `instruction_index` 0.0
 **GED is about 94% of cold scoring CPU** (both graph families together). Everything else the issue
 lists (parsing, DWARF, CFG building, types, cache, rows) is under 6% together in this workload.
 
-Two properties of GED matter more than its mean. First, the longest single call is 3 s against a
-mean of 11 ms: scoring parallelises over source translation units, so one slow function inside a
-TU is a straggler that no extra thread can help with. Second, the GED search budget counts work,
-not time, so these tails are deterministic, but they bound how well `--jobs` can scale on a
-corpus with few TUs per project.
+Two properties of GED matter more than its mean. First, the longest single call is 70-80 ms of
+thread CPU against a mean of 11 ms (about 7x), so within this synthetic workload there is no
+single-call straggler; the tail is a few calls several times the mean, not seconds. An earlier
+draft of this document reported a 3 s longest call. That was the wall-clock maximum, which includes
+time spent waiting for a core while the machine was heavily loaded (load average above 150); the
+log now records `max_cpu_ns` beside `max_ns`, and the summary uses the CPU value. Re-measured
+with the CPU maximum, 3 repetitions, large workload, 14 threads: wall maximum 3.1-3.7 s, CPU
+maximum 0.06-0.08 s. Whether real corpora have a longer CPU tail is not measured here. Second,
+the GED search budget counts work, not time, so per-call cost is deterministic and the tail does
+not depend on load.
 
 ### Warm cache
 
@@ -203,8 +208,8 @@ CFG builder recurse with the nesting of the text. Measured by building the same 
 
 1. GED (both families) is about 94% of cold scoring CPU; the rest of scoring is under 6%.
 2. A warm cache removes all of it except the source side (about 1% of cold CPU).
-3. GED has a heavy tail (3 s single call against an 11 ms mean), which limits scaling when a
-   project has few TUs; thread count alone cannot fix that.
+3. GED's longest single call is about 7x its mean in CPU time (70-80 ms against 11 ms) on the
+   synthetic workload; no straggler of seconds exists there. Real-corpus tails are not measured.
 4. Corpus load (285,875 targets) is about 2 s of CPU and 135 MiB; instruction index, DWARF,
    imports, types and rows writing are negligible.
 5. Memory is small (tens of MiB per run on the synthetic workloads) and the 512 MiB stacks are

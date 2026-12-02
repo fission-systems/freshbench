@@ -14,7 +14,8 @@
 //!   so it can only grow from one phase to the next).
 //! * `agg`: a stage that runs once per function or file on many threads. Its
 //!   `busy_ns` is the sum of the time spent in it over all threads (thread
-//!   time, not wall time), with the call count and the longest single call.
+//!   time, not wall time), with the call count and the longest single call (`max_ns`
+//!   wall, which includes waiting for a core; `max_cpu_ns` thread CPU).
 //!
 //! Tool execution is not measured here; `timing.jsonl` already has it.
 
@@ -105,6 +106,7 @@ static ON: AtomicBool = AtomicBool::new(false);
 static COUNT: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 static BUSY_NS: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 static MAX_NS: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
+static MAX_CPU_NS: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 static CPU_NS: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 
 struct State {
@@ -150,6 +152,7 @@ pub fn start(out: &std::path::Path, command: &str) {
         BUSY_NS[i].store(0, Ordering::Relaxed);
         MAX_NS[i].store(0, Ordering::Relaxed);
         CPU_NS[i].store(0, Ordering::Relaxed);
+        MAX_CPU_NS[i].store(0, Ordering::Relaxed);
     }
     if let Ok(mut s) = STATE.lock() {
         *s = Some(State {
@@ -241,6 +244,7 @@ fn thread_cpu_ns() -> u64 {
 fn add(s: Stage, ns: u64, cpu: u64) {
     let i = s as usize;
     CPU_NS[i].fetch_add(cpu, Ordering::Relaxed);
+    MAX_CPU_NS[i].fetch_max(cpu, Ordering::Relaxed);
     COUNT[i].fetch_add(1, Ordering::Relaxed);
     BUSY_NS[i].fetch_add(ns, Ordering::Relaxed);
     MAX_NS[i].fetch_max(ns, Ordering::Relaxed);
@@ -276,6 +280,7 @@ pub fn finish() {
                 "busy_ns": BUSY_NS[i].load(Ordering::Relaxed),
                 "cpu_ns": CPU_NS[i].load(Ordering::Relaxed),
                 "max_ns": MAX_NS[i].load(Ordering::Relaxed),
+                "max_cpu_ns": MAX_CPU_NS[i].load(Ordering::Relaxed),
             }));
         }
     }
@@ -286,9 +291,14 @@ pub fn finish() {
         .open(&st.out);
     match w {
         Ok(mut f) => {
+            // one write call for the whole log, so two processes appending to
+            // one file cannot interleave inside a line
+            let mut buf = String::new();
             for l in lines {
-                let _ = writeln!(f, "{l}");
+                buf.push_str(&l.to_string());
+                buf.push('\n');
             }
+            let _ = f.write_all(buf.as_bytes());
         }
         // profiling must never fail a run
         Err(e) => eprintln!("profile: cannot write {}: {e}", st.out.display()),
