@@ -740,50 +740,29 @@ tools scored.</p>";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rows::{GedScore, Outcome, SourceGraph};
 
     fn row(project: &str, f: &str, config: &str, tool: &str, ged: Option<f64>) -> Row {
-        Row {
-            key: RowKey {
-                project: project.into(),
-                arch: "x86_64".into(),
-                compiler: "gcc".into(),
-                config: config.into(),
-                binary: "b".into(),
-                function: f.into(),
+        serde_json::from_value(serde_json::json!({
+            "project": project,
+            "arch": "x86_64",
+            "compiler": "gcc",
+            "config": config,
+            "binary": "b",
+            "function": f,
+            "tool": tool,
+            "outcome": if ged.is_some() { "scored" } else { "no_output" },
+            "ged": ged.map(|value| serde_json::json!({
+                "value": value,
+                "exact": true,
+                "source_nodes": 8,
+                "source_edges": 8,
+            })),
+            "source_graph": {
+                "nodes": 8,
+                "edges": 8,
             },
-            tool: tool.into(),
-            outcome: if ged.is_some() {
-                Outcome::Scored
-            } else {
-                Outcome::NoOutput
-            },
-            address: None,
-            code_sha256: None,
-            ged: ged.map(|value| GedScore {
-                value,
-                exact: true,
-                source_nodes: Some(8),
-                source_edges: Some(8),
-                ..Default::default()
-            }),
-            joern_ged: None,
-            types: None,
-            recompile: None,
-            tags: vec![],
-            scorer: String::new(),
-            failure: None,
-            source: None,
-            evidence: None,
-            source_graph: Some(SourceGraph {
-                nodes: 8,
-                edges: 8,
-                ..Default::default()
-            }),
-            text: None,
-            row_schema: None,
-            status: None,
-        }
+        }))
+        .expect("valid test row")
     }
 
     /// (project, function, config, [distance per tool])
