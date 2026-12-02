@@ -509,6 +509,32 @@ enum SampleCmd {
         #[arg(long, default_value = "corpus/m1/sample.jsonl")]
         sample: PathBuf,
     },
+    /// Write the sample section of the site (`index.html`, `results.json`) from
+    /// a `run` directory. It is a section of its own: the official report
+    /// refuses sample data, and this command writes no leaderboard content.
+    Site {
+        work: PathBuf,
+        #[arg(long, default_value = "corpus/m1/sample.jsonl")]
+        sample: PathBuf,
+        /// JSON written by the sample workflow: run id and date, freshbench
+        /// commit, the tools it ran with their versions, the sweep and the
+        /// dates of the evaluate runs the other outputs came from
+        #[arg(long)]
+        info: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        /// tool registry (ci/tools.json), with --last-commits and --now: only
+        /// the registered, maintained, non-LLM tools the leaderboard publishes
+        /// are shown (same policy as `report`)
+        #[arg(long)]
+        tools: Option<PathBuf>,
+        #[arg(long)]
+        last_commits: Option<PathBuf>,
+        #[arg(long)]
+        now: Option<String>,
+        #[arg(long, default_value_t = 365)]
+        max_idle_days: i64,
+    },
     /// Record one tool's sample rows as a baseline for `check`.
     Baseline {
         rows: PathBuf,
@@ -1511,6 +1537,11 @@ fn run() -> Result<ExitCode> {
                 Some(p) => serde_json::from_str(&read(&p)?)?,
                 None => Default::default(),
             };
+            // the official report never takes sample-set results: they have
+            // their own section (`sample site`)
+            for d in std::iter::once(&root).chain(&boundaries).chain(&speed) {
+                freshbench::sample::refuse_sample_input(d)?;
+            }
             let mut table = rows::load_table(&root)?;
             if let Some(c) = &corpus {
                 let before = table.len();
@@ -2000,33 +2031,7 @@ fn sample_report(
     s: &freshbench::sample::Sample,
     tool_note: &str,
 ) -> Result<()> {
-    let root = work.join("root");
-    let mut table = rows::load_table(&work.join("rows"))?;
-    // units every tool has an output for (from the files in the sample root)
-    let mut covered: BTreeMap<String, std::collections::BTreeSet<(String, String)>> =
-        BTreeMap::new();
-    for t in table
-        .values()
-        .flat_map(|m| m.keys())
-        .collect::<std::collections::BTreeSet<_>>()
-    {
-        for (build, project) in s.units() {
-            if root
-                .join("results")
-                .join(t)
-                .join(&build)
-                .join(&project)
-                .join("records.jsonl.gz")
-                .is_file()
-            {
-                covered
-                    .entry(t.clone())
-                    .or_default()
-                    .insert((build, project));
-            }
-        }
-    }
-    let left_out = freshbench::sample::restrict_to_common_units(&mut table, &covered);
+    let (table, left_out, _) = freshbench::sample::load_common(work, s, None)?;
     let mut extra = Vec::new();
     if left_out > 0 {
         extra.push(format!(
@@ -2035,10 +2040,6 @@ fn sample_report(
             table.len()
         ));
     }
-    anyhow::ensure!(
-        !table.is_empty(),
-        "no sample row has an output from every tool"
-    );
     // where the other tools' outputs came from (written by `sample run`)
     if let Ok(b) = std::fs::read(work.join("others.json")) {
         let others: BTreeMap<String, freshbench::sample::Imported> = serde_json::from_slice(&b)?;
@@ -2197,6 +2198,48 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
                 &Sample::read(&sample)?,
                 "Rows rescored from the outputs under the sample root.",
             )?;
+        }
+        SampleCmd::Site {
+            work,
+            sample,
+            info,
+            out,
+            tools,
+            last_commits,
+            now,
+            max_idle_days,
+        } => {
+            let s = Sample::read(&sample)?;
+            let info: sample::SiteInfo = serde_json::from_str(&read(&info)?)?;
+            let others: BTreeMap<String, sample::Imported> =
+                match std::fs::read(work.join("others.json")) {
+                    Ok(b) => serde_json::from_slice(&b)?,
+                    Err(_) => BTreeMap::new(),
+                };
+            let registry: Option<BTreeMap<String, freshbench::policy::ToolInfo>> = match &tools {
+                Some(p) => Some(serde_json::from_str(&read(p)?)?),
+                None => None,
+            };
+            let last: BTreeMap<String, String> = match &last_commits {
+                Some(p) => serde_json::from_str(&read(p)?)?,
+                None => Default::default(),
+            };
+            let now = match (&registry, now) {
+                (Some(_), Some(n)) => n,
+                (Some(_), None) => anyhow::bail!("--now is required with --tools"),
+                (None, n) => n.unwrap_or_default(),
+            };
+            let policy = |present: &std::collections::BTreeSet<String>| match &registry {
+                Some(r) => freshbench::policy::publishable(present, r, &last, &now, max_idle_days),
+                None => Ok((present.clone(), Vec::new())),
+            };
+            let (table, left_out, notes) = sample::load_common(&work, &s, Some(&policy))?;
+            let files = sample::site(&table, left_out, &notes, &s, &others, &info)?;
+            std::fs::create_dir_all(&out)?;
+            for (n, b) in &files {
+                std::fs::write(out.join(n), b)?;
+            }
+            eprintln!("{} files written to {}", files.len(), out.display());
         }
         SampleCmd::Baseline { rows, out } => {
             let r = read_rows_file(&rows)?;

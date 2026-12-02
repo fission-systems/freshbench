@@ -139,6 +139,12 @@ jobs:
             [ -n "$d" ] && jq --arg t "$t" --arg d "$d" '.[$t]=$d' last.json > last.tmp && mv last.tmp last.json
           done
           cat last.json
+      # The sample section (sample.yml) is carried into every deploy: a Pages deploy
+      # replaces the whole site. It is fetched here, after the gate, straight into
+      # site/sample/ (never dl/ or site-src/, the gate's and the report's inputs).
+      - name: sample section, if one was published
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: python3 ci/fetch_sample_section.py site/sample
       - name: report, all rows and one function per renamed-clone group
         run: |
           POLICY="--tools ci/tools.json --last-commits last.json --now $(date -u +%F)"
@@ -155,13 +161,18 @@ jobs:
           # Link both populations without depending on an absolute site URL.
           python - <<'PY'
           from pathlib import Path
-          for filename, nav in [
-              ("site/index.html", '<nav><b>All M1 rows</b> · <a href="dedup/index.html">Renamed-clone-deduplicated</a> · <a href="summary.json">JSON</a> · <a href="speed.md">Speed</a></nav>'),
-              ("site/dedup/index.html", '<nav><a href="../index.html">All M1 rows</a> · <b>Renamed-clone-deduplicated</b> · <a href="summary.json">JSON</a></nav>'),
+          # a link only: the sample set has its own page and no number of it is on these
+          sample = Path("site/sample/index.html").is_file()
+          for filename, nav, href in [
+              ("site/index.html", '<nav><b>All M1 rows</b> · <a href="dedup/index.html">Renamed-clone-deduplicated</a> · <a href="summary.json">JSON</a> · <a href="speed.md">Speed</a></nav>', "sample/index.html"),
+              ("site/dedup/index.html", '<nav><a href="../index.html">All M1 rows</a> · <b>Renamed-clone-deduplicated</b> · <a href="summary.json">JSON</a></nav>', "../sample/index.html"),
           ]:
+              if sample:
+                  nav = nav.replace("</nav>", f' · <a href="{href}">Sample set (not a ranking)</a></nav>')
               p = Path(filename)
               p.write_text(p.read_text().replace("<!-- publication-nav -->", nav.replace("<nav>", '<nav class="section-nav" aria-label="Population">'), 1))
           PY
+
           # what each tool cost: CPU and wall time and memory per binary and per function
           target/release/freshbench speed dl > site/speed.md
           target/release/freshbench speed dl --json > site/speed.json

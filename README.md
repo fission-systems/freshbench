@@ -282,7 +282,7 @@ number on M1.
   cost minutes for fast tools, tens of minutes for Ghidra or angr and hours for
   rev.ng, while 20 rows per binary is as few as still fills every size band.
   Project CDP8 has no binary with 60 selected functions and is not in the sample.
-* **Biases to know before reading a number.**
+* <a id="sample-biases"></a>**Biases to know before reading a number.**
   * *Size bands.* The fixed quotas over-weight large functions and under-weight
     straight-line ones relative to M1. Shares of rows by source CFG nodes, M1 against
     the sample (M1's from the 17,990 x86-64 rows of five projects in sweep a3615ac00,
@@ -353,6 +353,29 @@ number on M1.
   artifacts are refused. Outputs left in `sample-run/root/results` by an earlier
   run are deleted when `run` starts. If the artifacts lack some binaries, the report is
   restricted to the rows every tool has and says PARTIAL.
+* **On the site.** The sample has a section of its own, `/sample/` (linked from the leaderboard's
+  navigation as "Sample set (not a ranking)"), headed "Sample set (m1-sample-v1: 910 rows, 786
+  distinct functions, 48 builds) — not a ranking". It is never part of the leaderboard: no row of it is in the
+  official table, its ranking, its Pareto chart or the dedup view, tools are listed alphabetically, and
+  `freshbench report` refuses sample data (a `SAMPLE.json` marker or `"sample": true` provenance), as
+  does the publication gate (`refuse_sample`, unchanged). The page shows, for each tool, its version, the
+  run and date its output is from, the scorer id, scored/rows and the perfect rate and mean GED with
+  their 95% intervals over unique functions (#84), and it separates two kinds of tool:
+  1. *run on the sample*: Fission, started by the workflow on the sample's addresses (about 20 per binary);
+  2. *rescored from sweep outputs*: the other tools, taken from the newest fully successful sweep's `eval-*`
+     artifacts with `--others` and rescored by the same scorer. Their sweep jobs asked for every selected
+     function of the binary (up to 300), so the two kinds are not like for like (see above).
+
+  It is produced by the manually dispatched [sample](../../actions/workflows/sample.yml) workflow
+  (`sample run` and `sample site`; no schedule, no pull-request trigger), which uploads the
+  `sample-preview` artifact and, with `publish`, `sample-site`. It never deploys and never dispatches
+  `pages.yml`: the section appears with the **next official deploy** (a sweep's publication, or any
+  `pages.yml` run). Every `pages.yml` build, after the gate, copies the `sample-site` of the newest
+  successful `sample.yml` run on main into `site/sample/` (`ci/fetch_sample_section.py`; the run's workflow
+  file, branch, event and head repository are checked and the artifact must be exactly `index.html`,
+  `results.json` and `SAMPLE.json`), because a Pages deploy replaces the whole site. A section older
+  than its artifact's 90 days drops out of the next deploy.
+  Locally: `freshbench sample site sample-run --info info.json --out DIR`.
 * **A regression gate for your tool** (optional, no baseline is checked in, since one
   would pin a tool version): `sample baseline sample-run/rows/<tool>.jsonl --out base.json`
   on a good build, then `sample check <rows> --baseline base.json` fails when

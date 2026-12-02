@@ -339,6 +339,69 @@ class SampleSetIsNeverPublishedTest(unittest.TestCase):
             refuse_sample(self.work / "dl")
 
 
+class SampleSectionIsKeptApartTest(unittest.TestCase):
+    """The sample section (`/sample/`, sample.yml) reaches the site beside the
+    leaderboard, never through its inputs."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def test_the_published_section_is_refused_wherever_the_gate_looks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # the files `freshbench sample site` writes, fed in as official inputs
+            section = Path(tmp) / "dl" / "sample-site"
+            section.mkdir(parents=True)
+            (section / "SAMPLE.json").write_text('{"sample": true}')
+            (section / "results.json").write_text('{"sample": true, "tools": []}')
+            (section / "index.html").write_text("<!doctype html>")
+            refuse_sample(Path(tmp) / "elsewhere")  # nothing there: nothing to refuse
+            with self.assertRaisesRegex(ValueError, "never published"):
+                refuse_sample(Path(tmp) / "dl")
+            with self.assertRaisesRegex(ValueError, "never published"):
+                refuse_sample(section)
+
+    @staticmethod
+    def load(name):
+        import yaml
+        return yaml.safe_load((SampleSectionIsKeptApartTest.ROOT / ".github" / "workflows" / name).read_text())
+
+    def test_pages_fetches_the_section_after_the_gate_straight_into_the_site(self):
+        steps = self.load("pages.yml")["jobs"]["build"]["steps"]
+        runs = [s.get("run", "") for s in steps]
+        index = lambda needle: next(i for i, r in enumerate(runs) if needle in r)
+        gate, fetch, report = index("ci/collect_runs.sh"), index("fetch_sample_section"), index("freshbench report site-src --out site")
+        self.assertLess(gate, fetch)
+        self.assertLess(fetch, report)
+        # the fetch writes into site/sample/ and nowhere else
+        self.assertEqual(runs[fetch].strip(), "python3 ci/fetch_sample_section.py site/sample")
+        for r in runs:
+            if "fetch_sample_section" not in r:
+                self.assertNotIn("site/sample", r.replace("Path(\"site/sample/index.html\")", ""))
+        # the gate's and the report's inputs never name the section
+        self.assertNotIn("sample", (self.ROOT / "ci" / "collect_runs.sh").read_text())
+        for r in runs:
+            if "freshbench report" in r:
+                self.assertNotIn("site/sample", "\n".join(l for l in r.splitlines() if "freshbench report" in l))
+
+    def test_publish_never_deploys(self):
+        wf = self.load("sample.yml")
+        self.assertEqual(set(wf["jobs"]), {"run"})
+        jobs = json.dumps(wf["jobs"])  # no comments
+        for forbidden in ("pages.yml", "gh workflow run", "actions\": \"write", "deploy-pages"):
+            self.assertNotIn(forbidden, jobs, forbidden)
+
+    def test_the_sample_job_is_guarded_to_main_and_a_trusted_trigger(self):
+        wf = self.load("sample.yml")
+        self.assertEqual(wf["jobs"]["run"]["if"], "github.ref == 'refs/heads/main'")
+        self.assertEqual(wf["permissions"], {})
+        self.assertEqual(wf["jobs"]["run"]["permissions"], {"contents": "read", "actions": "read"})
+        trigger = wf[True] if True in wf else wf["on"]  # PyYAML reads `on` as True
+        self.assertEqual(set(trigger), {"workflow_dispatch"})
+        text = (self.ROOT / ".github" / "workflows" / "sample.yml").read_text()
+        # inputs reach a shell only through env, never expanded into a script
+        for step in wf["jobs"]["run"]["steps"]:
+            self.assertNotIn("${{", step.get("run", ""))
+
+
 class BoundaryGateTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

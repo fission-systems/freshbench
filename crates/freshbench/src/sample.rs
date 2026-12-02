@@ -859,6 +859,512 @@ pub fn meta(s: &Sample, tool_note: &str, extra: Vec<String>) -> crate::report::M
     }
 }
 
+// ---------------------------------------------------------------------------
+// The sample section of the site (`/sample/`).
+//
+// Everything below is a one-way route: sample results are read from a sample
+// work directory and written to a directory of their own. Nothing here is
+// reachable from the official `report` path, and that path refuses sample data
+// (`refuse_sample_input`), so a sample row cannot be rendered in, ranked in or
+// counted by the leaderboard.
+// ---------------------------------------------------------------------------
+
+/// The README text the section links to for what the sample is biased towards.
+pub const BIAS_URL: &str =
+    "https://github.com/fission-systems/freshbench/blob/main/README.md#sample-biases";
+pub const README_URL: &str =
+    "https://github.com/fission-systems/freshbench/blob/main/README.md#sample-set";
+
+/// Refuse an input directory of the official report that is, holds or sits in
+/// a sample run: a `SAMPLE.json` marker in it, its parent or grandparent, or
+/// anywhere below it, or a `provenance.json` that says `"sample": true`.
+/// `ci/leaderboard_gate.py::refuse_sample` is the same rule for the
+/// publication gate; the official `report` command applies it too, so the
+/// table cannot be built from sample rows even without the gate.
+pub fn refuse_sample_input(dir: &Path) -> Result<()> {
+    let abs = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let mut found: Option<PathBuf> = None;
+    for d in abs.ancestors().take(3) {
+        let m = d.join(MARKER);
+        if m.is_file() {
+            found = Some(m);
+            break;
+        }
+    }
+    if found.is_none() && abs.is_dir() {
+        crate::rows::walk_sorted(&abs, &mut |p| {
+            if found.is_some() {
+                return;
+            }
+            match p.file_name().and_then(|n| n.to_str()) {
+                Some(MARKER) => found = Some(p.to_path_buf()),
+                Some("provenance.json") => {
+                    let says_sample = std::fs::read(p)
+                        .ok()
+                        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                        .and_then(|v| v.get("sample").and_then(|s| s.as_bool()))
+                        .unwrap_or(false);
+                    if says_sample {
+                        found = Some(p.to_path_buf());
+                    }
+                }
+                _ => {}
+            }
+        })?;
+    }
+    match found {
+        Some(f) => bail!(
+            "sample-set results are never part of the official report: {}",
+            f.display()
+        ),
+        None => Ok(()),
+    }
+}
+
+/// The rows of a sample work directory restricted to the units every tool has
+/// an output for, and how many rows that left out.
+///
+/// `policy` decides which of the tools present may be shown (the
+/// leaderboard's publication policy: registered, maintained, not LLM-based)
+/// and returns one note per tool left out. Tools it drops take no part in the
+/// restriction. `None` shows every tool.
+pub fn load_common(
+    work: &Path,
+    s: &Sample,
+    policy: Option<PolicyFn>,
+) -> Result<(Table, usize, Vec<String>)> {
+    let root = work.join("root");
+    let mut table = crate::rows::load_table(&work.join("rows"))?;
+    let mut notes = Vec::new();
+    if let Some(policy) = policy {
+        let present: BTreeSet<String> = table.values().flat_map(|m| m.keys().cloned()).collect();
+        let (keep, n) = policy(&present)?;
+        notes = n;
+        for m in table.values_mut() {
+            m.retain(|t, _| keep.contains(t));
+        }
+        table.retain(|_, m| !m.is_empty());
+    }
+    let mut covered: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
+    for t in table
+        .values()
+        .flat_map(|m| m.keys())
+        .collect::<BTreeSet<_>>()
+    {
+        for (build, project) in s.units() {
+            if root
+                .join("results")
+                .join(t)
+                .join(&build)
+                .join(&project)
+                .join("records.jsonl.gz")
+                .is_file()
+            {
+                covered
+                    .entry(t.clone())
+                    .or_default()
+                    .insert((build, project));
+            }
+        }
+    }
+    let left_out = restrict_to_common_units(&mut table, &covered);
+    anyhow::ensure!(
+        !table.is_empty(),
+        "no sample row has an output from every tool"
+    );
+    Ok((table, left_out, notes))
+}
+
+/// See [`load_common`]: (tools present) -> (tools to show, notes on the others).
+pub type PolicyFn<'a> = &'a dyn Fn(&BTreeSet<String>) -> Result<(BTreeSet<String>, Vec<String>)>;
+
+/// A tool the workflow ran on the sample itself.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rerun {
+    /// the version provenance records for the tool (Fission: its commit)
+    pub version: String,
+}
+
+/// What the page says about this run of the sample, from the workflow that
+/// made it (`freshbench sample site --info`). Dates are given, never read
+/// from the clock, so the page is a function of its inputs.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SiteInfo {
+    /// the workflow run that produced the section
+    pub run_id: String,
+    /// UTC date of that run
+    pub run_date: String,
+    /// the freshbench commit that built and scored it
+    pub freshbench_commit: String,
+    /// the sweep whose artifacts the other tools' outputs came from
+    #[serde(default)]
+    pub sweep: Option<String>,
+    /// tools run on the sample, by name
+    #[serde(default)]
+    pub rerun: BTreeMap<String, Rerun>,
+    /// UTC creation date of each evaluate run that supplied an imported
+    /// output (the date of the output), by run id
+    #[serde(default)]
+    pub evaluate_run_dates: BTreeMap<String, String>,
+}
+
+/// "Sample set (m1-sample-v1: 910 rows, 786 distinct functions, 48 builds) — not a ranking"
+pub fn banner(s: &Sample) -> String {
+    format!(
+        "Sample set ({}: {} rows, {} distinct functions, {} builds) \u{2014} not a ranking",
+        s.header.rule, s.header.rows, s.header.distinct_functions, s.header.builds
+    )
+}
+
+fn interval_pct(i: Option<crate::intervals::Interval>) -> String {
+    match i {
+        Some(i) => format!(
+            "{:.1}% <span class=mute>[{:.1}\u{2013}{:.1}]</span>",
+            100.0 * i.est,
+            100.0 * i.lo,
+            100.0 * i.hi
+        ),
+        None => "-".into(),
+    }
+}
+
+fn interval_num(i: Option<crate::intervals::Interval>) -> String {
+    match i {
+        Some(i) => format!(
+            "{:.1} <span class=mute>[{:.1}\u{2013}{:.1}]</span>",
+            i.est, i.lo, i.hi
+        ),
+        None => "-".into(),
+    }
+}
+
+/// Where a tool's rows on the page came from.
+enum Origin<'a> {
+    Rerun(&'a Rerun),
+    Rescored(&'a Imported),
+}
+
+/// The files of the sample section: `index.html`, `results.json` and the
+/// `SAMPLE.json` marker. `table` is what [`load_common`] returns.
+pub fn site(
+    table: &Table,
+    left_out: usize,
+    policy_notes: &[String],
+    s: &Sample,
+    others: &BTreeMap<String, Imported>,
+    info: &SiteInfo,
+) -> Result<BTreeMap<String, Vec<u8>>> {
+    use crate::report::{esc, num};
+    use std::fmt::Write as _;
+
+    let scorers: BTreeSet<&str> = table
+        .values()
+        .flat_map(|m| m.values())
+        .map(|r| r.scorer.as_str())
+        .collect();
+    anyhow::ensure!(
+        scorers.len() == 1,
+        "the sample rows come from {} scorers",
+        scorers.len()
+    );
+    let scorer = scorers.iter().next().copied().unwrap_or_default();
+    let sum = crate::report::summarize(table, 2000);
+    let mut tools = sum.tools.clone();
+    tools.sort();
+    let mut origins: BTreeMap<&str, Origin> = BTreeMap::new();
+    for t in &tools {
+        let origin = match (others.get(t), info.rerun.get(t)) {
+            (Some(_), Some(_)) => bail!("{t} is both run on the sample and imported"),
+            (Some(i), None) => Origin::Rescored(i),
+            (None, Some(r)) => Origin::Rerun(r),
+            (None, None) => bail!(
+                "{t} has rows but neither an imported provenance (others.json) nor a re-run entry in the site info"
+            ),
+        };
+        origins.insert(t.as_str(), origin);
+    }
+    let label = banner(s);
+    let mut b = String::new();
+    let _ = write!(
+        b,
+        "<p class=eyebrow>Research benchmark / sample set</p><h1 id=sample-label>{}</h1>\n\
+<div class=note role=note><p><b>This is not the leaderboard and not a ranking.</b> The sample set is a small, fixed part of M1 \
+({} rows in {} binaries of {} projects) for checking a tool in minutes. Its rows are chosen without any tool's output or score, \
+but not to resemble M1: its numbers are not M1's, and nothing here enters the official table, its ranking or its Pareto chart. \
+Tools are listed alphabetically, not by score. \
+<a href=\"../index.html\">Official leaderboard</a> \u{00b7} <a href=\"{}\">How the sample is made</a> \u{00b7} <a href=\"{}\">Biases to know before reading a number</a>.</p></div>\n",
+        esc(&label),
+        num(s.header.rows as u64),
+        num(s.header.binaries as u64),
+        num(s.header.projects as u64),
+        README_URL,
+        BIAS_URL,
+    );
+    if left_out > 0 {
+        let _ = writeln!(
+            b,
+            "<div class=note><p><b>Partial.</b> {} of {} sample rows are left out for every tool because a tool shown has no output for their binary; the {} rows left are the same for all tools.</p></div>",
+            num(left_out as u64),
+            num(s.rows.len() as u64),
+            num(table.len() as u64)
+        );
+    }
+    for n in policy_notes {
+        let _ = writeln!(b, "<p class=mute>{}</p>", esc(n));
+    }
+    let _ = writeln!(
+        b,
+        "<div class=stats><div class=stat><span>Rows</span><strong>{}</strong></div>\
+<div class=stat><span>Distinct functions</span><strong>{}</strong></div>\
+<div class=stat><span>Builds</span><strong>{}</strong></div>\
+<div class=stat><span>Scored by every tool</span><strong>{}</strong></div></div>",
+        num(table.len() as u64),
+        // the header's count holds for the whole sample only
+        if left_out == 0 {
+            num(s.header.distinct_functions as u64)
+        } else {
+            "partial".into()
+        },
+        num(table
+            .keys()
+            .map(|k| k.build())
+            .collect::<BTreeSet<_>>()
+            .len() as u64),
+        num(sum.common_rows)
+    );
+
+    let table_head = "<table><tr><th>tool</th><th>version</th><th>output from</th><th>scored / rows</th>\
+<th>perfect <span class=mute>[95% CI]</span></th><th>mean GED <span class=mute>[95% CI]</span></th><th>median GED</th><th>mean GED on common rows</th></tr>";
+    let tool_cells = |t: &str| -> String {
+        let o = sum.overall.get(t).cloned().unwrap_or_default();
+        let d = sum.distance.get(t).cloned().unwrap_or_default();
+        let iv = sum.clustered.function.tools.get(t);
+        format!(
+            "<td>{}/{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td>",
+            num(o.scored),
+            num(o.rows),
+            interval_pct(iv.and_then(|i| i.micro_perfect)),
+            if d.scored > 0 {
+                interval_num(iv.and_then(|i| i.micro_mean))
+            } else {
+                "-".into()
+            },
+            if d.scored > 0 {
+                format!("{:.0}", d.median)
+            } else {
+                "-".into()
+            },
+            if d.scored > 0 && sum.common_rows > 0 {
+                format!("{:.1}", d.common_mean)
+            } else {
+                "-".into()
+            },
+        )
+    };
+    let run_date = |run: &str, fallback: &str| -> String {
+        match info.evaluate_run_dates.get(run) {
+            Some(d) => esc(d),
+            None => format!(
+                "{} <span class=mute>(artifact file date)</span>",
+                esc(fallback)
+            ),
+        }
+    };
+
+    // tools run on the sample
+    b += "<h2 id=rerun>Run on the sample</h2><p class=mute>The tool was started by this workflow on the sample only: it was asked for \
+the sample's addresses (about 20 per binary).</p>";
+    let reruns: Vec<&String> = tools
+        .iter()
+        .filter(|t| matches!(origins[t.as_str()], Origin::Rerun(_)))
+        .collect();
+    if reruns.is_empty() {
+        b += "<p class=mute>No tool was run on the sample in this publication.</p>";
+    } else {
+        b += table_head;
+        for t in &reruns {
+            let Origin::Rerun(r) = &origins[t.as_str()] else {
+                continue;
+            };
+            let _ = write!(
+                b,
+                "<tr><td>{}</td><td><code>{}</code></td><td>workflow run {}, {}<br><span class=mute>freshbench <code>{}</code></span></td>{}</tr>",
+                esc(t),
+                esc(&r.version),
+                esc(&info.run_id),
+                esc(&info.run_date),
+                esc(&info.freshbench_commit.chars().take(9).collect::<String>()),
+                tool_cells(t)
+            );
+        }
+        b += "</table>";
+    }
+
+    // outputs of an earlier sweep, rescored
+    b += "<h2 id=rescored>Rescored from sweep outputs</h2><p class=mute><b>Not like for like with the table above.</b> These tools were not run on the sample. \
+Their outputs for the sample's binaries come from a full-M1 sweep, whose jobs asked for every selected function of the binary (up to 300), \
+not the sample's ~20 addresses; a tool's output for one function can depend on which others were requested. Only the scoring was redone, \
+by the scorer shown below, so every row on this page has one scorer. The date is that of the sweep's evaluate run; \
+the run's own provenance.json says when a job took an output from an earlier run.</p>";
+    let rescored: Vec<&String> = tools
+        .iter()
+        .filter(|t| matches!(origins[t.as_str()], Origin::Rescored(_)))
+        .collect();
+    if rescored.is_empty() {
+        b += "<p class=mute>No sweep outputs were imported in this publication.</p>";
+    } else {
+        b += table_head;
+        for t in &rescored {
+            let Origin::Rescored(i) = &origins[t.as_str()] else {
+                continue;
+            };
+            let runs: Vec<String> = i
+                .evaluate_runs
+                .iter()
+                .map(|r| format!("{} ({})", esc(r), run_date(r, &i.provenance_date)))
+                .collect();
+            let _ = write!(
+                b,
+                "<tr><td>{}</td><td><code>{}</code></td><td>sweep evaluate run{} {}<br><span class=mute>outputs for {} of the {} sample binaries; freshbench {}</span></td>{}</tr>",
+                esc(t),
+                esc(&i.tool_version),
+                if i.evaluate_runs.len() == 1 { "" } else { "s" },
+                runs.join(", "),
+                num(i.units.len() as u64),
+                num(s.units().len() as u64),
+                esc(
+                    &i.freshbench_commits
+                        .iter()
+                        .map(|c| c.chars().take(9).collect::<String>())
+                        .collect::<Vec<_>>()
+                        .join("+")
+                ),
+                tool_cells(t)
+            );
+        }
+        b += "</table>";
+    }
+    let _ = write!(
+        b,
+        "<p class=mute>Intervals are 95% percentile bootstrap intervals that resample unique functions ({} clusters), as on the leaderboard (<a href=\"https://github.com/fission-systems/freshbench/issues/84\">#84</a>). \
+They describe the sample's {} rows, not M1. Scorer <code>{}</code>.</p>",
+        num(sum.clustered.function.clusters),
+        num(table.len() as u64),
+        esc(scorer)
+    );
+
+    // what the sample over-weights, from its own rows
+    b += "<h2 id=biases>What the sample is biased towards</h2><p>Quotas per source size band and the choice of each build's largest binary \
+(at least 60 selected functions) make the sample harder and larger than M1: its perfect rate and mean distance are not M1's. Compare tools \
+on the same rows, or one tool against its own earlier run; never read it as an estimate of M1. \
+The README states M1's band shares next to the sample's and the other biases (large programs, absent projects, few rows per binary): \
+<a href=\"";
+    b += BIAS_URL;
+    b += "\">README, sample-set biases</a>.</p>";
+    b += "<table><tr><th>source CFG size band</th><th>sample rows</th><th>share of the sample</th></tr>";
+    let mut by_band: BTreeMap<&str, usize> = BTreeMap::new();
+    for r in &s.rows {
+        *by_band.entry(r.band.as_str()).or_default() += 1;
+    }
+    for l in crate::bands::labels().chain([crate::bands::UNKNOWN]) {
+        let n = by_band.get(l).copied().unwrap_or(0);
+        if n == 0 && l == crate::bands::UNKNOWN {
+            continue;
+        }
+        let _ = write!(
+            b,
+            "<tr><td>{}</td><td>{}</td><td>{:.1}%</td></tr>",
+            esc(l),
+            num(n as u64),
+            100.0 * n as f64 / s.rows.len().max(1) as f64
+        );
+    }
+    b += "</table>";
+
+    let h = &s.header;
+    let _ = write!(
+        b,
+        "<h2 id=provenance>Provenance</h2><table>\
+<tr><td>sample rule</td><td class=ex><code>{}</code>, {} binaries, {} projects, corpus {} at <code>{}</code></td></tr>\
+<tr><td>manifest sha256</td><td class=ex><code>{}</code></td></tr>\
+<tr><td>sample run</td><td class=ex>workflow run {}, {}</td></tr>\
+<tr><td>freshbench commit</td><td class=ex><code>{}</code></td></tr>\
+<tr><td>scorer</td><td class=ex><code>{}</code></td></tr>\
+<tr><td>sweep of the imported outputs</td><td class=ex>{}</td></tr></table>\n\
+<p><a href=\"../index.html\">\u{2190} Official leaderboard</a> \u{00b7} <a href=\"results.json\">results.json</a></p>",
+        esc(&h.rule),
+        num(h.binaries as u64),
+        num(h.projects as u64),
+        esc(&h.corpus),
+        esc(&h.corpus_revision),
+        esc(&h.manifest_sha256),
+        esc(&info.run_id),
+        esc(&info.run_date),
+        esc(&info.freshbench_commit),
+        esc(scorer),
+        info.sweep
+            .as_deref()
+            .map(|x| format!("<code>{}</code>", esc(x)))
+            .unwrap_or_else(|| "none".into()),
+    );
+
+    // the same facts, machine-readable
+    let per_tool: Vec<serde_json::Value> = tools
+        .iter()
+        .map(|t| {
+            let o = sum.overall.get(t).cloned().unwrap_or_default();
+            let d = sum.distance.get(t).cloned().unwrap_or_default();
+            let iv = sum.clustered.function.tools.get(t);
+            let (kind, version, runs): (&str, String, Vec<String>) = match &origins[t.as_str()] {
+                Origin::Rerun(r) => ("rerun", r.version.clone(), vec![info.run_id.clone()]),
+                Origin::Rescored(i) => (
+                    "rescored",
+                    i.tool_version.clone(),
+                    i.evaluate_runs.iter().cloned().collect(),
+                ),
+            };
+            serde_json::json!({
+                "tool": t,
+                "kind": kind,
+                "version": version,
+                "runs": runs,
+                "rows": o.rows,
+                "scored": o.scored,
+                "perfect": o.perfect,
+                "perfect_rate": iv.and_then(|i| i.micro_perfect),
+                "mean_ged": iv.and_then(|i| i.micro_mean),
+                "median_ged": d.median,
+                "mean_ged_common_rows": d.common_mean,
+            })
+        })
+        .collect();
+    let json = serde_json::json!({
+        "sample": true,
+        "label": label,
+        "not_a_ranking": true,
+        "header": s.header,
+        "scorer": scorer,
+        "rows": table.len(),
+        "common_rows": sum.common_rows,
+        "clusters": sum.clustered.function.clusters,
+        "left_out_rows": left_out,
+        "info": info,
+        "tools": per_tool,
+    });
+    let marker = serde_json::json!({"sample": true, "label": label});
+    let mut out = BTreeMap::new();
+    out.insert(
+        "index.html".to_string(),
+        crate::report::section_page(&label, &b).into_bytes(),
+    );
+    out.insert(
+        "results.json".to_string(),
+        serde_json::to_vec_pretty(&json)?,
+    );
+    out.insert(MARKER.to_string(), serde_json::to_vec_pretty(&marker)?);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1385,5 +1891,165 @@ mod tests {
         .into();
         assert_eq!(restrict_to_common_units(&mut table, &covered), 1);
         assert_eq!(table.len(), 1);
+    }
+
+    // ---- the sample section of the site ----
+
+    fn checked_in() -> Sample {
+        Sample::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/m1/sample.jsonl"))
+            .unwrap()
+    }
+
+    /// Rows of the first `n` sample rows for `tools`; the first one scores 0.
+    fn section_table(s: &Sample, tools: &[&str], n: usize) -> Table {
+        let mut table = Table::new();
+        for (i, sr) in s.rows.iter().take(n).enumerate() {
+            for t in tools {
+                let ged = if i % 2 == 0 { 0.0 } else { 3.0 };
+                let r: Row = serde_json::from_value(serde_json::json!({
+                    "project": sr.project, "arch": sr.arch, "compiler": sr.compiler,
+                    "config": sr.config, "binary": sr.binary, "function": sr.function,
+                    "tool": t, "outcome": "scored", "scorer": "scorer-under-test",
+                    "ged": {"value": ged, "exact": true, "source_nodes": sr.source_nodes,
+                            "source_edges": sr.source_nodes},
+                    "source_graph": {"nodes": sr.source_nodes, "edges": sr.source_nodes}
+                }))
+                .unwrap();
+                table.entry(sr.key()).or_default().insert(t.to_string(), r);
+            }
+        }
+        table
+    }
+
+    fn imported(version: &str) -> Imported {
+        Imported {
+            tool_version: version.into(),
+            evaluate_runs: ["111".to_string(), "222".to_string()].into(),
+            freshbench_commits: ["0123456789abcdef".to_string()].into(),
+            provenance_date: "2026-12-01".into(),
+            units: [("gcc-O0".to_string(), "p".to_string())].into(),
+        }
+    }
+
+    fn info() -> SiteInfo {
+        SiteInfo {
+            run_id: "999".into(),
+            run_date: "2026-12-03".into(),
+            freshbench_commit: "fedcba9876543210".into(),
+            sweep: Some("abcdef012-555".into()),
+            rerun: [(
+                "alpha".to_string(),
+                Rerun {
+                    version: "24ecf5b2cff1".into(),
+                },
+            )]
+            .into(),
+            evaluate_run_dates: [("111".to_string(), "2026-11-20".to_string())].into(),
+        }
+    }
+
+    #[test]
+    fn the_section_says_it_is_not_a_ranking_and_separates_rerun_from_rescored_tools() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha", "zulu", "beta"], 8);
+        let others: BTreeMap<_, _> = [
+            ("zulu".to_string(), imported("1.2.3")),
+            ("beta".to_string(), imported("9.9")),
+        ]
+        .into();
+        let files = site(&table, 0, &[], &s, &others, &info()).unwrap();
+        let html = String::from_utf8(files["index.html"].clone()).unwrap();
+        // the label, built from the sample's header
+        assert!(html.contains(
+            "Sample set (m1-sample-v1: 910 rows, 786 distinct functions, 48 builds) \u{2014} not a ranking"
+        ));
+        assert!(html.contains(BIAS_URL) && html.contains("../index.html"));
+        // re-run tools and rescored tools are in different tables, in this order
+        let rerun = html.find("id=rerun").unwrap();
+        let rescored = html.find("id=rescored").unwrap();
+        let (alpha, beta, zulu) = (
+            html.find("<td>alpha</td>").unwrap(),
+            html.find("<td>beta</td>").unwrap(),
+            html.find("<td>zulu</td>").unwrap(),
+        );
+        assert!(rerun < alpha && alpha < rescored && rescored < beta && beta < zulu);
+        // the difference in address lists is stated
+        assert!(html.contains("Not like for like"));
+        assert!(html.contains("up to 300"));
+        // provenance: versions, runs, dates, scorer, sample size, intervals
+        for needle in [
+            "24ecf5b2cff1",
+            "1.2.3",
+            "111 (2026-11-20)",
+            "222 (2026-12-01 <span class=mute>(artifact file date)",
+            "workflow run 999, 2026-12-03",
+            "scorer-under-test",
+            "abcdef012-555",
+            "[",
+            "8/8",
+        ] {
+            assert!(html.contains(needle), "page lacks {needle}");
+        }
+        // no leaderboard content: no rank column, no Pareto chart, no gap pages
+        let body = html
+            .split("</style>")
+            .nth(1)
+            .unwrap()
+            .split("<script>")
+            .next()
+            .unwrap();
+        for banned in ["<th>rank</th>", "<svg", "gaps-", "summary.json"] {
+            assert!(!body.to_lowercase().contains(banned), "page has {banned}");
+        }
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        assert_eq!(json["not_a_ranking"], true);
+        assert_eq!(json["tools"][0]["tool"], "alpha");
+        assert_eq!(json["tools"][0]["kind"], "rerun");
+        assert_eq!(json["tools"][1]["kind"], "rescored");
+        let marker: serde_json::Value = serde_json::from_slice(&files[MARKER]).unwrap();
+        assert_eq!(marker["sample"], true);
+        // deterministic
+        assert_eq!(files, site(&table, 0, &[], &s, &others, &info()).unwrap());
+    }
+
+    #[test]
+    fn a_tool_without_provenance_is_refused_not_guessed() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha", "mystery"], 4);
+        let err = site(&table, 0, &[], &s, &BTreeMap::new(), &info()).unwrap_err();
+        assert!(err.to_string().contains("mystery"), "{err}");
+        // a tool that is both run and imported is ambiguous
+        let both: BTreeMap<_, _> = [("alpha".to_string(), imported("1"))].into();
+        let table = section_table(&s, &["alpha"], 4);
+        assert!(site(&table, 0, &[], &s, &both, &info()).is_err());
+    }
+
+    #[test]
+    fn sample_data_is_refused_by_the_official_report_input() {
+        let d = tempfile::tempdir().unwrap();
+        let work = d.path().join("sample-run");
+        let rows = work.join("rows");
+        std::fs::create_dir_all(&rows).unwrap();
+        std::fs::write(rows.join("a.jsonl"), "{}\n").unwrap();
+        // no marker: nothing to refuse
+        refuse_sample_input(&rows).unwrap();
+        // the marker `sample run` leaves next to rows/
+        std::fs::write(work.join(MARKER), "{\"sample\":true}").unwrap();
+        let e = refuse_sample_input(&rows).unwrap_err().to_string();
+        assert!(e.contains("never part of the official report"), "{e}");
+        assert!(refuse_sample_input(&work).is_err());
+        // a marker below the directory, as in the downloaded section
+        let site_dir = d.path().join("dl");
+        std::fs::create_dir_all(site_dir.join("x")).unwrap();
+        refuse_sample_input(&site_dir).unwrap();
+        std::fs::write(site_dir.join("x").join(MARKER), "{}").unwrap();
+        assert!(refuse_sample_input(&site_dir).is_err());
+        // a provenance that says sample
+        let prov = d.path().join("prov");
+        std::fs::create_dir_all(&prov).unwrap();
+        std::fs::write(prov.join("provenance.json"), "{\"sample\":false}").unwrap();
+        refuse_sample_input(&prov).unwrap();
+        std::fs::write(prov.join("provenance.json"), "{\"sample\":true}").unwrap();
+        assert!(refuse_sample_input(&prov).is_err());
     }
 }
