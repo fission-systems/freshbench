@@ -628,8 +628,14 @@ clusters differ from the small ones.</p>",
             .collect()
     };
     let (overlapping, reversed) = (named(Order::Overlap), named(Order::Reversed));
+    // no interval at all: no row both scored, or fewer than 2 clusters
+    let untested: Vec<String> = r
+        .windows(2)
+        .filter(|w| neighbour_order(s, w[0], w[1]).is_none())
+        .map(|w| format!("{} / {}", esc(w[0]), esc(w[1])))
+        .collect();
     if r.len() > 1 {
-        if overlapping.is_empty() && reversed.is_empty() {
+        if overlapping.is_empty() && reversed.is_empty() && untested.is_empty() {
             b += "<p>Every pair of neighbouring tools in the ranking is separated: on the rows both scored, the first tool is closer \
 to the source, and the interval of the paired difference of the mean distance lies below 0 when resampling functions and \
 when resampling projects.</p>";
@@ -640,6 +646,14 @@ when resampling projects.</p>";
                 "<p><b>Ranking caveat.</b> Neighbouring tools whose paired difference does not exclude 0, so the data do not \
 establish their order: {}.</p>",
                 overlapping.join("; ")
+            );
+        }
+        if !untested.is_empty() {
+            let _ = write!(
+                b,
+                "<p><b>No interval.</b> Neighbouring tools with no common rows (no row both scored) or fewer than 2 \
+clusters of them, so nothing establishes their order: {}.</p>",
+                untested.join("; ")
             );
         }
         if !reversed.is_empty() {
@@ -1014,6 +1028,31 @@ mod tests {
         assert!(html.contains("Reversed on common rows."));
         assert!(!html.contains("is separated"));
         assert!(!html.contains(">separated<") && !html.contains("<td>separated</td>"));
+    }
+
+    /// Two neighbours that never scored the same row have no paired
+    /// difference: the page must not call them separated.
+    #[test]
+    fn neighbours_without_common_rows_are_not_called_separated() {
+        let owned: Vec<(String, String, Vec<Option<f64>>)> = (0..20)
+            .map(|i| {
+                let v = if i < 10 {
+                    vec![Some(1.0), None]
+                } else {
+                    vec![None, Some(5.0)]
+                };
+                (format!("p{}", i % 3), format!("f{i}"), v)
+            })
+            .collect();
+        let refs: Vec<(&str, &str, &str, &[Option<f64>])> = owned
+            .iter()
+            .map(|(p, f, v)| (p.as_str(), f.as_str(), "O2", v.as_slice()))
+            .collect();
+        let s = crate::report::summarize(&table(&refs, &["a", "b"]), 200);
+        assert_eq!(neighbour_order(&s, "a", "b"), None);
+        let html = crate::report::render_index(&s, &crate::report::Meta::default());
+        assert!(!html.contains("is separated"));
+        assert!(html.contains("No interval.") && html.contains("a / b"));
     }
 
     #[test]
