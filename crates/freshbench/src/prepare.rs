@@ -272,6 +272,14 @@ pub struct Candidate {
     pub high_pc: Option<u64>,
     pub tu_sha256: String,
     pub fingerprint: String,
+    /// the subprogram DIE's `.debug_info` offset, its unit's, and its full
+    /// range list: the stable identity (`identity`), recorded with the truth
+    #[serde(default)]
+    pub die_offset: u64,
+    #[serde(default)]
+    pub cu_offset: u64,
+    #[serde(default)]
+    pub ranges: Vec<(u64, u64)>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -285,6 +293,9 @@ struct DwarfFn {
     low: u64,
     high: Option<u64>,
     decl: Option<PathBuf>,
+    die_offset: u64,
+    cu_offset: u64,
+    ranges: Vec<(u64, u64)>,
 }
 
 /// Every subprogram with a low_pc in C compile units: (cu primary source, producer, fns).
@@ -376,11 +387,23 @@ fn dwarf_functions(data: &[u8]) -> Result<Vec<(PathBuf, String, Vec<DwarfFn>)>> 
                 }
             }
             if let Some(name) = name {
+                // the full range list (`DW_AT_ranges` included) and the DIE
+                // that is this function: recorded, never a reason to select
+                // or drop a function
+                let mut ranges = Vec::new();
+                if let Ok(mut it) = dwarf.die_ranges(&unit, die) {
+                    while let Ok(Some(r)) = it.next() {
+                        ranges.push((r.begin, r.end));
+                    }
+                }
                 fns.push(DwarfFn {
                     name,
                     low,
                     high,
                     decl,
+                    die_offset: unit.header.offset().0 as u64 + die.offset().0 as u64,
+                    cu_offset: unit.header.offset().0 as u64,
+                    ranges: crate::dwarf::normalize_ranges(ranges),
                 });
             }
         }
@@ -520,6 +543,9 @@ pub fn analyse_binary(data: &[u8], cx: &BuildContext, cache: &mut TuCache) -> Re
                 high_pc: f.high,
                 tu_sha256: sha.clone(),
                 fingerprint: fp,
+                die_offset: f.die_offset,
+                cu_offset: f.cu_offset,
+                ranges: f.ranges,
             });
         }
     }
@@ -760,6 +786,19 @@ pub struct SelectedFunction {
     pub tu_sha256: String,
     /// dataset-relative path of the TU text (`sources/<project>/<tu16>.<stem>.c`)
     pub source_path: String,
+    /// The stable identity (`identity`): the subprogram DIE's offset in
+    /// `.debug_info` and its compilation unit's. Absent from truth written
+    /// before the identity existed (all of M1): the scorer then reads them
+    /// from the unstripped binary's DWARF.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub die_offset: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cu_offset: Option<u64>,
+    /// The function's full address-range list (`DW_AT_ranges` included, hot
+    /// and cold parts), sorted and merged; `[address, high_pc)` when the DIE
+    /// has no list. Absent from older truth.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<(u64, u64)>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -923,6 +962,9 @@ pub fn prepare(
                         thumb: marks.as_deref().is_some_and(|m| is_thumb(m, c.address)),
                         tu_sha256: c.tu_sha256.clone(),
                         source_path: rel,
+                        die_offset: Some(c.die_offset),
+                        cu_offset: Some(c.cu_offset),
+                        ranges: c.ranges.clone(),
                     });
                 }
                 pb.binaries.insert(

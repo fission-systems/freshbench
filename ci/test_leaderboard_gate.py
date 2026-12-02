@@ -4,8 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ci.leaderboard_gate import (BINARY_FIELDS, KEY_FIELDS, OUR_FAILURES, TOOL_FAILURES, TRUTH_GAPS,
-                                 reuse_key, truth_facts, validate_boundaries,
+from ci.leaderboard_gate import (BINARY_FIELDS, IDENTITY_MAP_FORMAT, KEY_FIELDS, OUR_FAILURES,
+                                 TOOL_FAILURES, TRUTH_GAPS, Identities, identity_key,
+                                 load_identity_map, reuse_key, truth_facts, validate_boundaries,
                                  validate_provenance_present, validate_reuse, validate_rows)
 
 
@@ -82,6 +83,172 @@ class LeaderboardGateTest(unittest.TestCase):
         self.write("llm", self.keys)
         with self.assertRaisesRegex(ValueError, "LLM tool"):
             validate_rows(self.rows, self.keys, self.registry)
+
+
+SHA = "ab" * 32
+
+
+class IdentityGateTest(unittest.TestCase):
+    """Rows keyed by name, by name and identity, or by identity alone (#43)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.rows = Path(self.tmp.name)
+        self.registry = {"a": {}, "b": {}}
+        self.f, self.g, self.h = (("p", "x86_64", "gcc", "O0", "b", n) for n in ("f", "g", "h"))
+        self.keys = {self.f, self.g, self.h}
+        # g and h are folded to one address: one (sha256, entry), two DIEs
+        self.bases = {self.f: {"binary_sha256": SHA, "entry": 0x1000},
+                      self.g: {"binary_sha256": SHA, "entry": 0x2000},
+                      self.h: {"binary_sha256": SHA, "entry": 0x2000}}
+        self.dies = {self.f: 0x30, self.g: 0x60, self.h: 0x90}
+
+    def identity(self, key, die=True):
+        base = self.bases[key]
+        return dict(base, **({"die_offset": self.dies[key], "cu_offset": 0xb} if die else {}))
+
+    def write(self, tool, name="name", identity=True, only=None, mutate=None):
+        out = []
+        for key in sorted(only or self.keys):
+            row = {"tool": tool, "scorer": "s", "outcome": "no_output", "tags": []}
+            if name == "name":
+                row.update(dict(zip(KEY_FIELDS, key)))
+            if identity:
+                row["identity"] = self.identity(key)
+            if mutate:
+                mutate(key, row)
+            out.append(row)
+        (self.rows / f"{tool}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in out))
+
+    def validate(self, identities="truth"):
+        ids = Identities(self.bases) if identities == "truth" else identities
+        return validate_rows(self.rows, self.keys, self.registry, identities=ids)
+
+    def full_ids(self):
+        ids = Identities(self.bases)
+        ids.with_map({k: self.identity(k) for k in self.keys})
+        return ids
+
+    def test_old_rows_new_rows_and_identity_only_rows_in_one_table(self):
+        self.write("a", identity=False)             # before schema 2: name key only
+        self.write("b", name="identity")            # keyed by identity alone
+        self.assertEqual(self.validate(self.full_ids()), {"a", "b"})
+        self.write("b", name="name")                # both
+        self.assertEqual(self.validate(self.full_ids()), {"a", "b"})
+
+    def test_identity_alone_without_identities_cannot_be_joined(self):
+        self.write("a", name="identity")
+        self.write("b", name="identity")
+        with self.assertRaisesRegex(ValueError, "needs the identities"):
+            validate_rows(self.rows, self.keys, self.registry)
+
+    def test_one_name_never_carries_two_identities(self):
+        def other_entry(key, row):
+            if key == self.f:
+                row["identity"]["entry"] = 0x1004
+        self.write("a")
+        self.write("b", mutate=other_entry)
+        with self.assertRaisesRegex(ValueError, "is not the truth's"):
+            self.validate()
+        # the truth cannot catch it (no identities given): two tools disagree
+        def other_die(key, row):
+            if key == self.f:
+                row["identity"]["die_offset"] = 0x31
+        self.write("b", mutate=other_die)
+        with self.assertRaisesRegex(ValueError, "two different identities under one name"):
+            validate_rows(self.rows, self.keys, self.registry)
+
+    def test_a_row_with_the_wrong_die_is_refused_against_the_map(self):
+        def other_die(key, row):
+            if key == self.g:
+                row["identity"]["die_offset"] = self.dies[self.h]  # h's DIE under g's name
+        self.write("a")
+        self.write("b", mutate=other_die)
+        with self.assertRaisesRegex(ValueError, "die_offset .* is not the truth's"):
+            self.validate(self.full_ids())
+
+    def test_one_identity_never_two_names(self):
+        def g_claims_h(key, row):
+            if key == self.g:
+                row["identity"] = self.identity(self.h)
+        self.write("a", identity=False)
+        self.write("b", mutate=g_claims_h)
+        with self.assertRaisesRegex(ValueError, "one identity under two names"):
+            validate_rows(self.rows, self.keys, self.registry)
+
+    def test_a_target_is_not_counted_twice_by_its_two_keys(self):
+        self.write("a")
+        self.write("b")
+        # tool a again, this time keyed by identity alone
+        row = {"tool": "a", "scorer": "s", "outcome": "no_output", "tags": [],
+               "identity": self.identity(self.f)}
+        (self.rows / "a2.jsonl").write_text(json.dumps(row) + "\n")
+        with self.assertRaisesRegex(ValueError, "counted twice"):
+            self.validate(self.full_ids())
+        # the same row twice, keyed the same way, is kept once as before
+        (self.rows / "a2.jsonl").write_text(
+            json.dumps(dict(zip(KEY_FIELDS, self.f), tool="a", scorer="s", outcome="no_output",
+                            tags=[], identity=self.identity(self.f))) + "\n")
+        self.assertEqual(self.validate(self.full_ids()), {"a", "b"})
+
+    def test_folded_functions_share_sha256_and_entry_and_are_two_targets(self):
+        # (sha256, entry) alone cannot tell g from h
+        self.assertEqual(identity_key(self.identity(self.g)) != identity_key(self.identity(self.h)), True)
+        row = {"tool": "a", "scorer": "s", "outcome": "no_output", "tags": [],
+               "identity": self.identity(self.g, die=False)}
+        self.write("b")
+        (self.rows / "a.jsonl").write_text(json.dumps(row) + "\n")
+        with self.assertRaisesRegex(ValueError, "without a DIE names 2 targets"):
+            self.validate(self.full_ids())
+        # with the DIE it is g
+        row["identity"] = self.identity(self.g)
+        (self.rows / "a.jsonl").write_text(json.dumps(row) + "\n")
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            self.validate(self.full_ids())  # only g: f and h are missing
+
+    def test_the_truth_cannot_name_one_identity_twice(self):
+        bases = dict(self.bases)
+        bases[self.h] = dict(bases[self.g])
+        bases[self.g]["die_offset"] = bases[self.h]["die_offset"] = 0x60
+        with self.assertRaisesRegex(ValueError, "is claimed by"):
+            Identities(bases)
+
+    def map_file(self, entries=None, **header):
+        entries = entries if entries is not None else {k: self.identity(k) for k in sorted(self.keys)}
+        head = dict(format=IDENTITY_MAP_FORMAT, truth_sha256="", targets=len(entries),
+                    resolved={}, complete=True)
+        head.update(header)
+        path = self.rows / "map.jsonl"
+        lines = [json.dumps(head)] + [json.dumps(dict(zip(KEY_FIELDS, k), **i, resolved="name"))
+                                      for k, i in sorted(entries.items())]
+        path.write_text("\n".join(lines) + "\n")
+        return path
+
+    def test_the_identity_map_must_be_complete_and_of_the_targets(self):
+        self.assertEqual(set(load_identity_map(self.map_file(), self.keys)), self.keys)
+        with self.assertRaisesRegex(ValueError, "not complete"):
+            load_identity_map(self.map_file(complete=False), self.keys)
+        with self.assertRaisesRegex(ValueError, "format"):
+            load_identity_map(self.map_file(format="other/2"), self.keys)
+        part = {k: self.identity(k) for k in (self.f, self.g)}
+        with self.assertRaisesRegex(ValueError, "not of the M1 targets"):
+            load_identity_map(self.map_file(part), self.keys)
+        nodie = {k: self.identity(k, die=(k != self.f)) for k in self.keys}
+        with self.assertRaisesRegex(ValueError, "without a DIE"):
+            load_identity_map(self.map_file(nodie), self.keys)
+
+    def test_a_map_that_disagrees_with_the_truth_is_refused(self):
+        moved = {k: self.identity(k) for k in self.keys}
+        moved[self.f] = dict(moved[self.f], entry=0x1004)
+        with self.assertRaisesRegex(ValueError, "disagrees with the truth"):
+            Identities(self.bases).with_map(moved)
+        # a truth that records a DIE and a map that says another
+        bases = {k: dict(v, die_offset=self.dies[k]) for k, v in self.bases.items()}
+        wrong = {k: self.identity(k) for k in self.keys}
+        wrong[self.f] = dict(wrong[self.f], die_offset=0x99)
+        with self.assertRaisesRegex(ValueError, "die_offset"):
+            Identities(bases).with_map(wrong)
 
 
 class BoundaryGateTest(unittest.TestCase):

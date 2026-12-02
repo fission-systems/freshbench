@@ -203,6 +203,9 @@ mod tests {
                 thumb: arch == "armv7",
                 tu_sha256: "ab".into(),
                 source_path: "sources/o__p/abcd.main.c".into(),
+                die_offset: None,
+                cu_offset: None,
+                ranges: Vec::new(),
             };
             let pb = PreparedBuild {
                 project: "o__p".into(),

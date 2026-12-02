@@ -182,11 +182,18 @@ pub struct Row {
     /// What happened on each metric, written by the scorer ([`ROW_SCHEMA`] 1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<Statuses>,
+    /// Who the function is, beside the name key above ([`ROW_SCHEMA`] 2):
+    /// binary sha256, entry address and the DIE. Rows from before it have none
+    /// and join by their name key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<crate::identity::FunctionIdentity>,
 }
 
 /// The row schema this build writes and the newest it reads. Schema 1 adds
-/// `row_schema` and `status`; rows without them are read by deriving the status.
-pub const ROW_SCHEMA: u32 = 1;
+/// `row_schema` and `status`; rows without them are read by deriving the
+/// status. Schema 2 adds `identity` (the stable function identity beside the
+/// name key); a schema 1 row, or a row without a schema, has none.
+pub const ROW_SCHEMA: u32 = 2;
 
 /// What happened to one metric on one row. Aggregates are defined over this
 /// and nothing else: only `Pass` counts as perfect, and a metric that is
@@ -465,6 +472,10 @@ pub fn parse_row(line: &str) -> Result<Row> {
             v == 0 || row.status.is_some(),
             "row schema {v} without a status"
         );
+        anyhow::ensure!(
+            v < 2 || row.identity.is_some(),
+            "row schema {v} without an identity"
+        );
     }
     Ok(row)
 }
@@ -581,6 +592,23 @@ pub fn load_table(root: &Path) -> Result<Table> {
     })?;
     if scorers.len() > 1 {
         anyhow::bail!("rows from different scorers: {scorers:?}");
+    }
+    // one function has one identity whoever scored it, and one identity is
+    // one function: two names for it would count it twice
+    let mut claimed: BTreeMap<String, &RowKey> = BTreeMap::new();
+    for (k, per) in &t {
+        let mut seen = per.values().filter_map(|r| r.identity.as_ref());
+        let Some(first) = seen.next() else { continue };
+        if seen.any(|i| i != first) {
+            conflicts.push(format!("identity of {k:?}"));
+        }
+        if let Some(id) = first.key() {
+            if let Some(other) = claimed.insert(id, k) {
+                if other != k {
+                    conflicts.push(format!("identity shared by {other:?} and {k:?}"));
+                }
+            }
+        }
     }
     // the source graph is ground truth: every tool's row of a function must
     // carry the same one
@@ -723,6 +751,59 @@ mod tests {
         // another tool scored by another scorer version
         std::fs::write(rows.join("b.jsonl"), line("u", 2.0, "s2")).unwrap();
         assert!(format!("{:#}", load_table(d.path()).unwrap_err()).contains("scorers"));
+    }
+
+    /// #43: rows of every schema load together; one name never carries two
+    /// identities and one identity never two names.
+    #[test]
+    fn load_table_joins_old_and_new_rows_and_refuses_identity_conflicts() {
+        use crate::identity::FunctionIdentity;
+        let id = |entry: u64, die: u64| FunctionIdentity {
+            binary_sha256: "ab".into(),
+            entry,
+            die_offset: Some(die),
+            cu_offset: Some(0),
+        };
+        let line = |tool: &str, function: &str, identity: Option<FunctionIdentity>| {
+            let mut r = native_row();
+            r.tool = tool.into();
+            r.key.function = function.into();
+            if identity.is_some() {
+                r.identity = identity;
+                r.finalize_status();
+            }
+            serde_json::to_string(&r).unwrap() + "\n"
+        };
+        let d = tempfile::tempdir().unwrap();
+        let rows = d.path().join("rows");
+        std::fs::create_dir_all(&rows).unwrap();
+        let write = |a: String, b: String| {
+            std::fs::write(rows.join("a.jsonl"), a).unwrap();
+            std::fs::write(rows.join("b.jsonl"), b).unwrap();
+        };
+        // a row from before schema 2 and one with an identity join by name
+        write(line("t", "f", None), line("u", "f", Some(id(0x10, 0x30))));
+        let t = load_table(d.path()).unwrap();
+        assert_eq!(t.len(), 1);
+        assert_eq!(t.values().next().unwrap().len(), 2);
+        // two tools, two identities for one name
+        write(
+            line("t", "f", Some(id(0x10, 0x30))),
+            line("u", "f", Some(id(0x10, 0x60))),
+        );
+        assert!(format!("{:#}", load_table(d.path()).unwrap_err()).contains("identity of"));
+        // one identity under two names would count a function twice
+        write(
+            line("t", "f", Some(id(0x10, 0x30))),
+            line("t", "g", Some(id(0x10, 0x30))),
+        );
+        assert!(format!("{:#}", load_table(d.path()).unwrap_err()).contains("identity shared"));
+        // two DIEs at one address are two functions
+        write(
+            line("t", "f", Some(id(0x10, 0x30))),
+            line("t", "g", Some(id(0x10, 0x60))),
+        );
+        assert_eq!(load_table(d.path()).unwrap().len(), 2);
     }
 
     /// A recompile side file from an older decompilation of the same row is refused.
@@ -1020,6 +1101,8 @@ mod tests {
                                 assert!(!line.contains("row_schema") && !line.contains("status"));
                                 let old = parse_row(&line).unwrap();
                                 let mut new = old.clone();
+                                new.identity =
+                                    Some(crate::identity::FunctionIdentity::base("ab", 1));
                                 new.finalize_status();
                                 let new = parse_row(&serde_json::to_string(&new).unwrap()).unwrap();
                                 assert_eq!(new.row_schema, Some(ROW_SCHEMA));
@@ -1101,16 +1184,24 @@ mod tests {
     #[test]
     fn row_schema_is_checked_and_a_status_serializes_by_name() {
         let mut r = native_row();
+        r.identity = Some(crate::identity::FunctionIdentity::base("ab", 1));
         r.finalize_status();
         let j = serde_json::to_value(&r).unwrap();
-        assert_eq!(j["row_schema"], 1);
+        assert_eq!(j["row_schema"], 2);
         assert_eq!(j["status"]["ged"], "fail");
         assert_eq!(j["status"]["types"], "not_applicable");
         assert_eq!(j["status"]["recompile"], "not_measured");
         // a newer schema than this reader knows is refused
         let mut newer = j.clone();
-        newer["row_schema"] = 2.into();
+        newer["row_schema"] = 3.into();
         assert!(parse_row(&newer.to_string()).is_err());
+        // a schema 2 row without its identity is refused
+        let mut noid = j.clone();
+        noid.as_object_mut().unwrap().remove("identity");
+        assert!(format!("{:#}", parse_row(&noid.to_string()).unwrap_err()).contains("identity"));
+        // a schema 1 row (status, no identity) is still read, and has none
+        noid["row_schema"] = 1.into();
+        assert_eq!(parse_row(&noid.to_string()).unwrap().identity, None);
         // a versioned row without its status is refused
         let mut nostatus = j;
         nostatus.as_object_mut().unwrap().remove("status");
@@ -1122,6 +1213,7 @@ mod tests {
     fn a_recompile_side_file_updates_the_stored_status() {
         let mut r = native_row();
         r.code_sha256 = Some("x".into());
+        r.identity = Some(crate::identity::FunctionIdentity::base("ab", 1));
         r.finalize_status();
         assert_eq!(r.status().recompile, NotMeasured);
         let d = tempfile::tempdir().unwrap();

@@ -104,6 +104,50 @@ Results that report a single score over M1 must also report it on one
 representative per renamed-clone group (`report --dedup` with the four
 files; a row of an architecture no file covers is an error).
 
+## Function identity
+
+A target used to be named by `(project, arch, compiler, config, binary,
+function name)`. From row schema 2 a row also carries `identity`:
+
+| field | meaning |
+|---|---|
+| `binary_sha256` | sha256 of the unstripped binary (the truth's `sha256`) |
+| `entry` | entry address as the truth records it (no Thumb bit) |
+| `die_offset` | `.debug_info` offset of the function's `DW_TAG_subprogram` DIE |
+| `cu_offset` | `.debug_info` offset of the DIE's compilation unit |
+
+The identity's key is `<sha256>:<entry>:<die_offset>`; the name stays on the
+row as an attribute. `(sha256, entry)` alone is a consistency check, never a
+join: aliases and folded functions share it. A function's range is the DIE's
+full address-range list (`DW_AT_ranges` included), not only
+`[low_pc, high_pc)` (`dwarf::subprograms`; newly prepared truth records it as
+`ranges`).
+
+M1's truth files are pinned and carry no DIE, so the scorer reads it from the
+unstripped binary's DWARF when it scores (`address` and name, then the source
+file for same-name statics folded to one address). The versioned mapping from
+M1's name keys to identities is generated, not edited:
+
+```bash
+freshbench identity-map generate data/m1 identity-map.jsonl.gz   # needs data/m1/binaries
+freshbench identity-map verify data/m1 identity-map.jsonl.gz     # regenerate and compare
+```
+
+It is JSON lines, header first (`freshbench-identity-map/1`, the digest of the
+truth it was generated from, counts per resolution, `complete`), then one
+entry per target in name-key order: key, identity, how the DIE was found
+(`name`, `address` for an alias, `ambiguous`, `missing`, `no_binary`), the
+unit's name and the DIE's ranges. `ci/leaderboard_gate.py --identity-map`
+checks rows against it; without it the gate checks identities against the
+truth's sha256 and address and for agreement across rows. The full map needs
+all 8,594 unstripped binaries (7.4 GB), so it is generated where they are, not
+committed.
+
+M1 still selects exactly the functions it did: the identity can tell apart
+same-name statics, aliases, ICF/COMDAT folds, `.isra`/`.constprop`/`.part`
+clones and `.cold` fragments (fixture tests in `identity.rs`), but a corpus
+revision has to choose to select them.
+
 ## Projects
 
 Every project ships its license file(s) under `projects/<project>/`. GPL

@@ -341,6 +341,12 @@ enum Cmd {
         #[command(subcommand)]
         action: ManifestCmd,
     },
+    /// Generate or verify the map from every target's name key to its stable
+    /// identity (binary sha256, entry address, DWARF DIE, compilation unit).
+    IdentityMap {
+        #[command(subcommand)]
+        action: IdentityMapCmd,
+    },
     /// Call-site agreement of one function (objdump of the UNSTRIPPED binary).
     Callsites {
         #[arg(long)]
@@ -459,6 +465,22 @@ enum SweepCmd {
         #[arg(long, default_value_t = 15)]
         keep: usize,
     },
+}
+
+#[derive(Subcommand)]
+enum IdentityMapCmd {
+    /// Write `<out>` (JSON lines, gzip when it ends in .gz) from the truth and
+    /// the unstripped binaries of the corpus at `<root>`.
+    Generate {
+        root: PathBuf,
+        out: PathBuf,
+        /// accept targets whose binary is not under the root or whose DIE is
+        /// not unique (the map says so in its header and is not `complete`)
+        #[arg(long)]
+        allow_partial: bool,
+    },
+    /// Regenerate the map from the corpus and compare it with `<map>`.
+    Verify { root: PathBuf, map: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -1584,6 +1606,47 @@ fn run() -> Result<ExitCode> {
             }
             ManifestCmd::Summary { manifest: m } => {
                 print_json(&manifest::summarize(&manifest::read(&m)?))?
+            }
+        },
+        Cmd::IdentityMap { action } => match action {
+            IdentityMapCmd::Generate {
+                root,
+                out,
+                allow_partial,
+            } => {
+                let m = freshbench::identity::build_map(&root)?;
+                print_json(&m.header)?;
+                if !m.header.complete && !allow_partial {
+                    anyhow::bail!(
+                        "{} of {} targets have no unique DIE (binaries missing or ambiguous); \
+                         --allow-partial writes the map anyway",
+                        m.header.targets
+                            - m.entries
+                                .iter()
+                                .filter(|e| e.resolved.is_resolved())
+                                .count(),
+                        m.header.targets
+                    );
+                }
+                let gz = out.extension().is_some_and(|e| e == "gz");
+                std::fs::write(&out, m.to_bytes(gz)?)
+                    .with_context(|| format!("write {}", out.display()))?;
+            }
+            IdentityMapCmd::Verify { root, map } => {
+                let now = freshbench::identity::build_map(&root)?;
+                let had = freshbench::identity::IdentityMap::read(&map)?;
+                if now != had {
+                    println!(
+                        "{}: differs from the map generated from {}",
+                        map.display(),
+                        root.display()
+                    );
+                    return Ok(ExitCode::from(1));
+                }
+                println!(
+                    "{}: identical to the map generated from the corpus",
+                    map.display()
+                );
             }
         },
         Cmd::Callsites {
