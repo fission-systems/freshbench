@@ -362,6 +362,8 @@ pub fn rescore_records_with(
     if let Some(store) = truth {
         let _p = profile::phase(Stage::TruthLoad);
         store.check(&targets)?;
+        // before any binary is decoded: what is on disk is what was built from
+        store.check_inputs(root, &targets)?;
     }
     let mut by_tu: BTreeMap<&str, Vec<&Target>> = BTreeMap::new();
     for t in &targets {
@@ -1097,7 +1099,7 @@ pub fn recompile_all(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::adapters::{write_records, Record};
     use crate::prepare::{PreparedBinary, PreparedBuild, SelectedFunction};
@@ -1244,7 +1246,7 @@ mod tests {
         assert_eq!(id.die_offset, None);
     }
 
-    fn tree(root: &Path) {
+    pub(crate) fn tree(root: &Path) {
         let src =
             "int g(int);\nint f(int a, int b)\n{\n  if (a && b) return g(a);\n  return 0;\n}\n";
         std::fs::create_dir_all(root.join("sources/p")).unwrap();
@@ -1917,13 +1919,15 @@ mod tests {
             crate::truth::build(d.path(), &out, &opts(1)).unwrap_err()
         );
         assert!(e.contains("never overwritten"), "{e}");
-        assert!(crate::truth::verify(&out, None, None).unwrap().is_empty());
-        assert!(crate::truth::verify(&out, None, Some(d.path()))
+        assert!(crate::truth::verify(&out, None, None, None)
+            .unwrap()
+            .is_empty());
+        assert!(crate::truth::verify(&out, None, Some(d.path()), None)
             .unwrap()
             .is_empty());
 
         let plain = rescore(d.path(), "t", None, 1000, &ScoreCache::default(), &[]).unwrap();
-        let store = crate::truth::Store::open(&out, &[]).unwrap();
+        let store = crate::truth::Store::open(&out, &[], None).unwrap();
         let from = rescore_with_truth(
             d.path(),
             "t",
@@ -1942,11 +1946,14 @@ mod tests {
         // the record carries what the row does
         let r = store.record(&plain[0].key).unwrap();
         assert_eq!(r.source_graph, plain[0].source_graph);
-        assert_eq!(r.band, crate::bands::band(r.source_graph.map(|g| g.nodes)));
-        assert_ne!(r.band, crate::bands::UNKNOWN);
+        assert_eq!(
+            r.band(),
+            crate::bands::band(r.source_graph.map(|g| g.nodes))
+        );
+        assert_ne!(r.band(), crate::bands::UNKNOWN);
         assert_eq!(r.identity, plain[0].function_id.clone().unwrap());
         // one build only
-        let one = crate::truth::Store::open(&out, &["gcc-O3".to_string()]).unwrap();
+        let one = crate::truth::Store::open(&out, &["gcc-O3".to_string()], None).unwrap();
         assert_eq!(one.len(), 1);
         let part = rescore_with_truth(
             d.path(),
@@ -2004,7 +2011,7 @@ mod tests {
             .unwrap();
             dir
         };
-        let e = crate::truth::Store::open(&rewrite("freshbench-0+old"), &[])
+        let e = crate::truth::Store::open(&rewrite("freshbench-0+old"), &[], None)
             .err()
             .unwrap();
         assert!(
@@ -2032,9 +2039,9 @@ mod tests {
         let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         std::io::Write::write_all(&mut enc, text.as_bytes()).unwrap();
         std::fs::write(&pack, enc.finish().unwrap()).unwrap();
-        let problems = crate::truth::verify(&out, None, None).unwrap();
+        let problems = crate::truth::verify(&out, None, None, None).unwrap();
         assert!(!problems.is_empty(), "{problems:?}");
-        assert!(crate::truth::Store::open(&out, &[]).is_err());
+        assert!(crate::truth::Store::open(&out, &[], None).is_err());
     }
 
     /// `report --truth`: a function without a row has the truth's source

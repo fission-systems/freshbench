@@ -62,8 +62,13 @@ enum Cmd {
         /// read the ground truth from this artifact (`truth build`) instead of
         /// rebuilding it; the rows are the same bytes. A target the artifact
         /// lacks, or another scorer's artifact, is an error.
-        #[arg(long)]
+        #[arg(long, requires = "truth_digest")]
         truth: Option<PathBuf>,
+        /// the artifact's `digest` as `corpus/m1/README.md` pins it; required
+        /// with --truth, because everything inside an artifact can be rewritten
+        /// consistently and only a digest from outside proves which one it is
+        #[arg(long, requires = "truth", value_parser = parse_sha256)]
+        truth_digest: Option<String>,
     },
     /// Eligible functions of one build directory (build.json, tu_log.jsonl, i/, bin/).
     Eligible {
@@ -284,8 +289,11 @@ enum Cmd {
         /// tool has a row for then has a source graph, band and text counts
         /// instead of being unmeasured. Refused if it does not cover exactly
         /// the corpus's functions or disagrees with a row.
-        #[arg(long, requires = "corpus")]
+        #[arg(long, requires_all = ["corpus", "truth_digest"])]
         truth: Option<PathBuf>,
+        /// the artifact's pinned `digest` (see `rescore --truth-digest`)
+        #[arg(long, requires = "truth", value_parser = parse_sha256)]
+        truth_digest: Option<String>,
         /// `freshbench duplicates` reports (all groups: --top 1000000), one per
         /// architecture: keep one function per clone group
         #[arg(long, num_args = 1..)]
@@ -601,6 +609,9 @@ enum TruthCmd {
         manifest: Option<PathBuf>,
         #[arg(long)]
         corpus: Option<PathBuf>,
+        /// the digest the corpus pins for this artifact
+        #[arg(long, value_parser = parse_sha256)]
+        digest: Option<String>,
     },
     /// The header of an artifact (format, scorer, digest, counts).
     Show { artifact: PathBuf },
@@ -638,6 +649,17 @@ enum ManifestCmd {
     Summary {
         manifest: PathBuf,
     },
+}
+
+fn parse_sha256(s: &str) -> Result<String, String> {
+    if s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        Ok(s.to_string())
+    } else {
+        Err("a sha256 is 64 lowercase hex digits".into())
+    }
 }
 
 fn parse_u64(s: &str) -> Result<u64, String> {
@@ -750,6 +772,7 @@ fn run() -> Result<ExitCode> {
             cache,
             builds,
             truth,
+            truth_digest,
         } => {
             freshbench::profile::note("ged_budget", budget);
             let sc = {
@@ -762,7 +785,8 @@ fn run() -> Result<ExitCode> {
             let t0 = std::time::Instant::now();
             let rows = match &truth {
                 Some(dir) => {
-                    let store = freshbench::truth::Store::open(dir, &builds)?;
+                    let store =
+                        freshbench::truth::Store::open(dir, &builds, truth_digest.as_deref())?;
                     freshbench::dataset::rescore_with_truth(
                         &root, &tool, limit_tus, budget, &sc, &builds, &store,
                     )?
@@ -1473,6 +1497,7 @@ fn run() -> Result<ExitCode> {
             matched,
             corpus,
             truth,
+            truth_digest,
             dedup,
             dedup_level,
             boundaries,
@@ -1499,7 +1524,7 @@ fn run() -> Result<ExitCode> {
                     c.display()
                 );
                 if let Some(dir) = &truth {
-                    let store = freshbench::truth::Store::open(dir, &[])?;
+                    let store = freshbench::truth::Store::open(dir, &[], truth_digest.as_deref())?;
                     store.check(&targets)?;
                     anyhow::ensure!(
                         store.len() == targets.len(),
@@ -1827,9 +1852,14 @@ fn run() -> Result<ExitCode> {
                 artifact,
                 manifest,
                 corpus,
+                digest,
             } => {
-                let problems =
-                    freshbench::truth::verify(&artifact, manifest.as_deref(), corpus.as_deref())?;
+                let problems = freshbench::truth::verify(
+                    &artifact,
+                    manifest.as_deref(),
+                    corpus.as_deref(),
+                    digest.as_deref(),
+                )?;
                 for p in problems.iter().take(200) {
                     println!("{p}");
                 }

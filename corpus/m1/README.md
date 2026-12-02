@@ -208,7 +208,7 @@ run it are in the top-level README (Sample set). It changes only with a new rule
 The ground truth scoring needs (source graphs, DWARF signatures, identities) can be built once
 from this corpus with `freshbench truth build` and pinned beside it; see
 [`docs/truth-artifact.md`](../../docs/truth-artifact.md). No M1 truth artifact is published yet:
-when it is, its dataset revision and `digest` are recorded here. It is bound to the scorer id, so
+when it is, its dataset revision and `digest` are recorded here, and that `digest` is what every `--truth-digest` is checked against. It is bound to the scorer id, so
 it is rebuilt when the scorer changes.
 
 ## What M1 is and is not

@@ -15,14 +15,14 @@ without it (checked below). Without `--truth`, scoring behaves as before.
 # build (a path that does not exist; the artifact is staged and renamed into place)
 freshbench truth build data/m1 truth-m1 --manifest corpus/m1/manifest.jsonl.gz [--jobs N]
 # check it, alone / against the manifest / by rebuilding it from the corpus
-freshbench truth verify truth-m1
+freshbench truth verify truth-m1 [--digest <digest>]
 freshbench truth verify truth-m1 --manifest corpus/m1/manifest.jsonl.gz
 freshbench truth verify truth-m1 --manifest corpus/m1/manifest.jsonl.gz --corpus data/m1
 freshbench truth show truth-m1
 
 # use it
-freshbench rescore data/m1 --tool ghidra --truth truth-m1 --out rows.jsonl [--builds ...]
-freshbench report runs/ --corpus data/m1 --truth truth-m1 --out report
+freshbench rescore data/m1 --tool ghidra --truth truth-m1 --truth-digest <digest> --out rows.jsonl [--builds ...]
+freshbench report runs/ --corpus data/m1 --truth truth-m1 --truth-digest <digest> --out report
 ```
 
 `build` reads every truth file, translation unit and unstripped binary of the corpus (about
@@ -55,7 +55,7 @@ A record holds, for one target:
 |---|---|
 | `key`, `identity`, `resolved` | the name key; `function_id` (`<binary sha256>:<entry>:<DIE offset>`, #89) and how the DIE was found |
 | `source`, `source_path`, `source_truth.fingerprint` | the function's file, the TU scored from, the token fingerprint of its definition |
-| `source_graph`, `band` | node and edge counts of the FreshBench and Joern source graphs; the size band |
+| `source_graph` | node and edge counts of the FreshBench and Joern source graphs (the size band is derived from the node count when read, `Record::band`, not stored: `bands.rs` is policy, not truth) |
 | `source_truth.graph`, `joern_graph` | the two source CFGs (labels and sorted edges) |
 | `source_truth.features`, `text_truth` | the features scoring uses and the source-side text counts |
 | `signature` | the DWARF signature at the target's address |
@@ -74,8 +74,17 @@ A record holds, for one target:
 * **Bound to the scorer.** The graphs are what this scorer's parsers build. `Store::open` refuses
   an artifact whose `scorer` or `metrics_rev` is not the running build's. After any change to a
   SCORING file the artifact must be rebuilt (and republished); a stale one is an error, never read.
-* **No silent rebuild.** With `--truth`, a target the artifact lacks, or whose binary sha256,
-  address or source differs from the corpus's truth, stops the run.
+* **No silent rebuild, and nothing the plain path refuses is accepted.** With `--truth`, a target
+  the artifact lacks, or whose binary sha256, address or source differs from the corpus's truth,
+  stops the run. So does a binary or translation unit on disk whose sha256 is not the one the
+  artifact was built from (checked before any binary is decoded, as the plain scorer refuses a
+  swapped binary), a record that does not decode (an artifact fault, never a `source_missing`
+  row), and records of one function of one TU that disagree (no "last record wins").
+* **Pinned digest.** Records, ids, content hashes and the header's `digest` can all be rewritten
+  consistently, so nothing inside an artifact proves which artifact it is. `--truth-digest` (a
+  pin, required with `--truth` on `rescore` and `report`) is checked in `Store::open`; its value
+  is the `digest` recorded in `corpus/m1/README.md` next to the dataset revision, never one read
+  from the artifact itself.
 * **Instruction starts are a digest only.** The scoring type `evidence::Starts` cannot be
   serialised without changing `evidence.rs` (whose hash decides output reuse), so scoring still
   decodes each function's bytes from the binary; the digest lets `verify --corpus` prove the
@@ -93,7 +102,8 @@ This repository does not publish the artifact. To pin it with the corpus:
    dataset revision.
 3. Record in `corpus/m1/README.md`: the dataset revision, the artifact's `digest`, `scorer` and
    `manifest_sha256`. Fetch and check with
-   `hf download ... --include "m1-truth/**"` then `freshbench truth verify`.
+   `hf download ... --include "m1-truth/**"` then `freshbench truth verify --digest <digest>`.
+   Every `--truth` use takes that digest as `--truth-digest`.
 4. Rebuild and re-pin whenever the scorer id changes.
 
 ## Evidence (real M1 data, 2026-12-02)
@@ -104,18 +114,19 @@ Slice: 6 builds (x86-64 gcc/clang O0 and O2, i686 gcc O2, AArch64 gcc O2), all 2
 sessions** (one-minute load average 10 to 38 throughout), so wall times are inflated and noisy;
 CPU time is the usable number.
 
-* **Byte identity.** `rescore` with and without `--truth`: all 35,659 rows identical (`cmp`,
-  sha256 `88bcb9cf...` of the final build), three more repetitions identical. The same rows from the previous
-  build (origin/main before this change) differ only in the `scorer` field. On a 113-row subset
-  of the pinned sample set (the part whose files were local) rows are identical as well.
+* **Byte identity.** `rescore` with and without `--truth`: all 35,659 rows identical (`cmp`) in
+  3 runs of the final build (sha256 `34096cf7...`). Run on the first commit's build and not
+  repeated on this one (the later changes add checks and do not touch scoring): the same rows
+  from main's binary (before this change) differ only in the `scorer` field, and a 113-row
+  subset of the pinned sample set (the part whose files were local) is identical as well.
   `report --corpus`: unmeasured functions 33,259 without `--truth`, 0 with it.
-* **Build** (`truth build`, with and without `--manifest`): 24 to 40 s wall, about 250 s CPU, peak
-  RSS 1.4 to 1.5 GB, artifact 12 MB. `verify --manifest` 0 problems (every input hash equals
-  the pinned manifest), `verify --corpus` 0 problems.
-* **Scoring** (`rescore`, one tool, 3 alternating repetitions): without the artifact 38 to 44 s
-  wall, 273 to 277 s CPU, peak RSS 1.5 GB; with it 4.7 to 6.2 s wall, 30 to 32 s CPU, peak RSS
-  1.0 GB. With `FRESHBENCH_PROFILE=1` the saved time is source parse (94 s) and Joern source CFG
+* **Build** (`truth build`, with and without `--manifest`; first commit's build): 24 to 40 s wall,
+  about 250 s CPU, peak RSS 1.4 to 1.5 GB, artifact 12 MB. `verify --manifest --corpus --digest`
+  on the final build: 0 problems (every input hash equals the pinned manifest).
+* **Scoring** (`rescore`, one tool, 3 alternating repetitions of the final build, which now also
+  hashes every binary and TU): without the artifact 28 to 37 s wall, 282 to 299 s CPU; with it
+  5.3 to 7.5 s wall, 36 to 38 s CPU. Peak RSS (first commit's build) 1.5 GB against 1.0 GB. With `FRESHBENCH_PROFILE=1` the saved time is source parse (94 s) and Joern source CFG
   (146 s) of 4,222 TUs; what remains is GED, output parse and the instruction index.
 * What this does not show: M1 tool decompile time, or a speed-up of a whole sweep. The saving is
   per scoring run of one tool on the same corpus: truth is built once (about 250 CPU-s on this
-  slice) and each later run saves about 240 CPU-s, so it pays for itself on the second tool.
+  slice) and each later run saves about 245 CPU-s, so it pays for itself on the second tool.

@@ -160,8 +160,6 @@ pub struct Record {
     pub source_truth: Option<SourceTruth>,
     /// node and edge counts of the FreshBench and Joern source graphs
     pub source_graph: Option<SourceGraph>,
-    /// size band of the source graph (`bands::band`)
-    pub band: String,
     /// the Joern source CFG; None when Joern gave none for the name
     pub joern_graph: Option<GraphRec>,
     /// what the source prints: constants, strings, imported calls, members
@@ -349,6 +347,15 @@ impl FeaturesRec {
     }
 }
 
+impl Record {
+    /// The size band of the source graph. Derived when read, not stored: the
+    /// band table (`bands.rs`) is aggregation policy, and truth does not
+    /// depend on it.
+    pub fn band(&self) -> &'static str {
+        bands::band(self.source_graph.map(|g| g.nodes))
+    }
+}
+
 /// The id of a record: sha256 of its JSON.
 pub fn record_id(r: &Record) -> Result<String> {
     Ok(sha256_bytes(&serde_json::to_vec(r)?))
@@ -477,9 +484,23 @@ impl Store {
     /// empty). Refused: another format, a header whose digest does not match,
     /// a scorer or metrics revision other than this build's, a pack whose
     /// content or record ids do not match the header.
-    pub fn open(dir: &Path, builds: &[String]) -> Result<Store> {
+    ///
+    /// `pin` is the artifact's `digest` as the corpus pins it
+    /// (`corpus/m1/README.md`). Everything inside an artifact can be rewritten
+    /// consistently (ids, content hashes, the header's digest), so only a
+    /// digest that comes from outside proves it is the published one; the CLI
+    /// requires it.
+    pub fn open(dir: &Path, builds: &[String], pin: Option<&str>) -> Result<Store> {
         let _p = profile::phase(Stage::TruthLoad);
         let header = read_header(dir)?;
+        if let Some(pin) = pin {
+            ensure!(
+                header.digest == pin,
+                "the truth artifact at {} has digest {} but {pin} is pinned",
+                dir.display(),
+                header.digest
+            );
+        }
         ensure!(
             header.scorer == score::SCORER,
             "the truth artifact at {} was built by scorer {} but this is {}: rebuild it \
@@ -608,6 +629,43 @@ impl Store {
                 }
             }
         }
+        // a record that does not decode is an artifact fault, never a source
+        // that is missing (a row `source_missing`, charged to the tool)
+        let mut seen: HashMap<(&str, &str), &Record> = HashMap::new();
+        for t in targets {
+            let Some(r) = self.records.get(&t.key) else {
+                continue;
+            };
+            if let Some(st) = &r.source_truth {
+                if let Err(e) = st.graph.graph().and(st.features.features().map(|_| ())) {
+                    problems.push(format!("{}: the record does not decode: {e:#}", t.key));
+                }
+            }
+            if let Some(Err(e)) = r.joern_graph.as_ref().map(GraphRec::graph) {
+                problems.push(format!("{}: the Joern graph does not decode: {e:#}", t.key));
+            }
+            // one function of one TU has one truth, whatever build it is in
+            let name = (t.source_path.as_str(), t.key.function.as_str());
+            if let Some(prev) = seen.insert(name, r) {
+                // (not `text_truth`: it counts imports, which are the binary's)
+                if prev.source_truth != r.source_truth || prev.joern_graph != r.joern_graph {
+                    problems.push(format!(
+                        "{}: {} has two different truths in {} (records of {} and {} disagree)",
+                        t.source_path, t.key.function, t.source_path, prev.key, r.key
+                    ));
+                }
+            }
+            let pinned = self
+                .packs
+                .get(&(t.key.build(), t.key.project.clone()))
+                .and_then(|p| p.binaries.get(&t.key.binary));
+            if pinned.is_none_or(|b| b.sha256 != t.binary_sha256) {
+                problems.push(format!(
+                    "{}: the pack's binary entry is not the corpus's truth's",
+                    t.key
+                ));
+            }
+        }
         // one TU is one TU: its assembler names must agree across packs
         let mut tus: BTreeMap<&str, &BTreeMap<String, String>> = BTreeMap::new();
         for t in targets {
@@ -632,6 +690,73 @@ impl Store {
             problems.truncate(8);
             bail!(
                 "the truth artifact does not match the corpus ({n} problems):\n  {}",
+                problems.join("\n  ")
+            );
+        }
+        Ok(())
+    }
+
+    /// What is on disk must be what the artifact was built from: every binary
+    /// the targets name has the sha256 the corpus's truth and the artifact
+    /// say, and every translation unit the artifact's. The plain scorer
+    /// refuses a swapped binary (`dataset::identities`); with an artifact
+    /// nothing else would, so this does, before any binary is decoded. A TU
+    /// that changed would score against stale graphs.
+    pub fn check_inputs(&self, root: &Path, targets: &[Target]) -> Result<()> {
+        let mut bins: BTreeMap<&str, &str> = BTreeMap::new();
+        let mut tus: BTreeMap<&str, Vec<&Target>> = BTreeMap::new();
+        for t in targets {
+            if let Some(b) = &t.binary_path {
+                bins.insert(b.as_str(), t.binary_sha256.as_str());
+            }
+            tus.entry(t.source_path.as_str()).or_default().push(t);
+        }
+        let bins: Vec<(&str, &str)> = bins.into_iter().collect();
+        let mut problems: Vec<String> = bins
+            .par_iter()
+            .filter_map(|(rel, want)| {
+                match crate::manifest::sha256_file(&root.join(rel)) {
+                    Ok(got) if got == *want => None,
+                    Ok(got) => Some(format!(
+                        "{rel}: sha256 {got}, the corpus's truth says {want}"
+                    )),
+                    // the plain scorer cannot read it either
+                    Err(e) => Some(format!("{rel}: {e:#}")),
+                }
+            })
+            .collect();
+        let tus: Vec<(&str, Vec<&Target>)> = tus.into_iter().collect();
+        let from_tus: Vec<String> = tus
+            .par_iter()
+            .flat_map_iter(|(sp, ts)| {
+                let got = std::fs::read(root.join(sp)).ok().map(|b| sha256_bytes(&b));
+                let mut out = Vec::new();
+                let mut seen = BTreeSet::new();
+                for t in ts {
+                    let key = (t.key.build(), t.key.project.clone());
+                    let Some(info) = self.packs.get(&key).and_then(|p| p.tus.get(*sp)) else {
+                        out.push(format!("{sp}: no unit entry in the pack of {}", t.key));
+                        continue;
+                    };
+                    if got != info.sha256 && seen.insert(key) {
+                        out.push(format!(
+                            "{sp}: sha256 {} but the artifact was built from {}",
+                            got.as_deref().unwrap_or("(unreadable)"),
+                            info.sha256.as_deref().unwrap_or("(unreadable)")
+                        ));
+                    }
+                }
+                out
+            })
+            .collect();
+        problems.extend(from_tus);
+        if !problems.is_empty() {
+            problems.sort();
+            problems.dedup();
+            let n = problems.len();
+            problems.truncate(8);
+            bail!(
+                "the corpus on disk is not the one the truth artifact was built from ({n} problems):\n  {}",
                 problems.join("\n  ")
             );
         }
@@ -691,8 +816,8 @@ impl Store {
             if tt.src.contains_key(name) {
                 continue;
             }
-            // a record that does not decode is a source that is not there:
-            // the row then reads `source_missing`, never a made-up graph
+            // `check` refused records that do not decode, so `ok()` here only
+            // unwraps; a record cannot turn into a `source_missing` row
             let src = r.source_truth.as_ref().and_then(|s| {
                 Some((
                     s.graph.graph().ok()?,
@@ -979,11 +1104,14 @@ fn build_into(root: &Path, dir: &Path, opts: &BuildOptions) -> Result<Header> {
             .collect()
     });
     let tus: HashMap<&str, TuBuilt> = built.into_iter().collect();
-    if let Some(p) = &pins {
-        for (sp, t) in &tus {
-            if let Some(sha) = &t.sha256 {
-                p.check(sp, sha)?;
-            }
+    // an unreadable translation unit is a corpus that is not what the manifest
+    // pins (and would make every function of it a gap): never recorded as one
+    for (sp, t) in &tus {
+        let Some(sha) = &t.sha256 else {
+            bail!("truth: cannot read the translation unit {sp}");
+        };
+        if let Some(p) = &pins {
+            p.check(sp, sha)?;
         }
     }
 
@@ -1072,7 +1200,6 @@ fn build_into(root: &Path, dir: &Path, opts: &BuildOptions) -> Result<Header> {
                             graph: GraphRec::of(sg),
                             features: FeaturesRec::of(sf),
                         }),
-                        band: bands::band(source_graph.map(|g| g.nodes)).to_string(),
                         source_graph,
                         joern_graph: jg.map(GraphRec::of),
                         text_truth: src.map(|(_, sf, _)| TextScore::truth_only(sf, &names)),
@@ -1169,9 +1296,19 @@ fn build_into(root: &Path, dir: &Path, opts: &BuildOptions) -> Result<Header> {
 ///   truth file of the manifest;
 /// * `corpus`: the artifact is rebuilt from the corpus and must be identical
 ///   (the instruction-start digests included).
-pub fn verify(dir: &Path, manifest: Option<&Path>, corpus: Option<&Path>) -> Result<Vec<String>> {
+pub fn verify(
+    dir: &Path,
+    manifest: Option<&Path>,
+    corpus: Option<&Path>,
+    pin: Option<&str>,
+) -> Result<Vec<String>> {
     let mut problems = Vec::new();
     let header = read_header(dir)?;
+    if let Some(pin) = pin {
+        if header.digest != pin {
+            problems.push(format!("digest {} but {pin} is pinned", header.digest));
+        }
+    }
     if header.scorer != score::SCORER {
         problems.push(format!(
             "built by scorer {}, this is {} (still verified as written)",
@@ -1220,6 +1357,14 @@ pub fn verify(dir: &Path, manifest: Option<&Path>, corpus: Option<&Path>) -> Res
             if r.scorer != header.scorer || r.metrics_rev != header.metrics_rev {
                 problems.push(format!("{}: {} was built by another scorer", e.path, r.key));
             }
+            if let Some(st) = &r.source_truth {
+                if let Err(err) = st.features.features() {
+                    problems.push(format!("{}: {} features: {err:#}", e.path, r.key));
+                }
+            }
+            if let Some(Err(err)) = r.joern_graph.as_ref().map(GraphRec::graph) {
+                problems.push(format!("{}: {} Joern graph: {err:#}", e.path, r.key));
+            }
             // the redundant fields must agree with what they summarise
             if let Some(st) = &r.source_truth {
                 match (st.graph.graph(), r.source_graph) {
@@ -1232,9 +1377,6 @@ pub fn verify(dir: &Path, manifest: Option<&Path>, corpus: Option<&Path>) -> Res
                 }
             } else if r.source_graph.is_some() {
                 problems.push(format!("{}: {} has counts without a graph", e.path, r.key));
-            }
-            if r.band != bands::band(r.source_graph.map(|g| g.nodes)) {
-                problems.push(format!("{}: {} band differs from its graph", e.path, r.key));
             }
             if r.identity.binary_sha256 != r.binary.sha256 {
                 problems.push(format!(
@@ -1346,6 +1488,9 @@ pub fn verify(dir: &Path, manifest: Option<&Path>, corpus: Option<&Path>) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dataset::tests::tree;
+    use crate::dataset::{rescore, rescore_with_truth, ScoreCache};
+    use std::path::PathBuf;
 
     #[test]
     fn graph_roundtrip_is_debug_identical() {
@@ -1394,5 +1539,319 @@ mod tests {
             .unwrap();
         assert_eq!(f, back);
         assert_eq!(format!("{f:?}"), format!("{back:?}"));
+    }
+
+    fn opts() -> BuildOptions<'static> {
+        BuildOptions {
+            builds: &[],
+            manifest: None,
+            jobs: 1,
+        }
+    }
+
+    /// A fixture corpus and its artifact.
+    fn built(d: &Path) -> (PathBuf, Header) {
+        tree(d);
+        let out = d.join("art");
+        let h = build(d, &out, &opts()).unwrap();
+        (out, h)
+    }
+
+    fn open(dir: &Path) -> Store {
+        Store::open(dir, &[], None).unwrap()
+    }
+
+    fn score_with(d: &Path, s: &Store) -> Result<Vec<crate::rows::Row>> {
+        rescore_with_truth(d, "t", None, 1000, &ScoreCache::default(), &[], s)
+    }
+
+    /// Rewrite one pack and the header around it consistently: ids, content
+    /// hash and digest all recomputed, as a forger would.
+    fn forge(dir: &Path, which: usize, f: impl FnOnce(&mut Pack)) -> String {
+        let mut h = read_header(dir).unwrap();
+        let path = dir.join(&h.packs[which].path);
+        let mut pack = read_pack(&path).unwrap();
+        f(&mut pack);
+        let bytes = pack_bytes(&pack.header, &pack.records).unwrap();
+        std::fs::write(&path, gz(&bytes).unwrap()).unwrap();
+        h.packs[which].content_sha256 = sha256_bytes(&bytes);
+        h.digest = header_digest(&h).unwrap();
+        std::fs::write(
+            dir.join(HEADER_FILE),
+            serde_json::to_vec_pretty(&h).unwrap(),
+        )
+        .unwrap();
+        h.digest
+    }
+
+    /// A binary that is not the truth's is refused by the plain scorer and
+    /// so must be with an artifact, before it is decoded.
+    #[test]
+    fn a_swapped_binary_is_refused_with_and_without_the_artifact() {
+        let d = tempfile::tempdir().unwrap();
+        let (out, _) = built(d.path());
+        let store = open(&out);
+        let other = crate::evidence::test_elf(0x10, &[0x55, 0xb8, 2, 0, 0, 0, 0xc3]);
+        std::fs::write(d.path().join("gcc-O2/binaries/bin"), other).unwrap();
+        let plain = rescore(d.path(), "t", None, 1000, &ScoreCache::default(), &[]);
+        assert!(plain.is_err(), "the plain scorer refuses it");
+        let e = score_with(d.path(), &store).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("the corpus's truth says"),
+            "{e:#}"
+        );
+    }
+
+    /// An edited translation unit scores against stale graphs: refused.
+    #[test]
+    fn a_stale_translation_unit_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let (out, _) = built(d.path());
+        let store = open(&out);
+        let tu = d.path().join("sources/p/0000.f.c");
+        std::fs::write(
+            &tu,
+            "int g(int);\nint f(int a, int b)\n{\n  while (a) a--;\n  return b;\n}\n",
+        )
+        .unwrap();
+        let plain = rescore(d.path(), "t", None, 1000, &ScoreCache::default(), &[]).unwrap();
+        let e = score_with(d.path(), &store).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("the artifact was built from"),
+            "{e:#}"
+        );
+        // the same edit read from the artifact would have given other rows
+        assert!(plain.iter().any(|r| r.source_graph.is_some()));
+        // and a TU that cannot be read is refused too, not a gap
+        std::fs::remove_file(&tu).unwrap();
+        assert!(score_with(d.path(), &store).is_err());
+    }
+
+    /// A record that does not decode is the artifact's fault: an error, never
+    /// a `source_missing` row charged to a tool.
+    #[test]
+    fn a_record_that_does_not_decode_is_an_error() {
+        let d = tempfile::tempdir().unwrap();
+        let (out, _) = built(d.path());
+        forge(&out, 0, |p| {
+            p.records[0].source_truth.as_mut().unwrap().graph.labels[0] = 9;
+        });
+        let store = open(&out);
+        let e = score_with(d.path(), &store).unwrap_err();
+        assert!(format!("{e:#}").contains("does not decode"), "{e:#}");
+        let problems = verify(&out, None, None, None).unwrap();
+        assert!(!problems.is_empty());
+        // the Joern graph and the features too
+        let d2 = tempfile::tempdir().unwrap();
+        let (out2, _) = built(d2.path());
+        forge(&out2, 0, |p| {
+            p.records[0]
+                .source_truth
+                .as_mut()
+                .unwrap()
+                .features
+                .int_constants = vec![("not a number".into(), 1)];
+        });
+        assert!(score_with(d2.path(), &open(&out2)).is_err());
+    }
+
+    /// Records, ids, content hashes and the header's digest can all be
+    /// rewritten consistently; only the digest the corpus pins tells.
+    #[test]
+    fn only_the_pinned_digest_catches_a_consistent_forgery() {
+        let d = tempfile::tempdir().unwrap();
+        let (out, h) = built(d.path());
+        assert!(Store::open(&out, &[], Some(&h.digest)).is_ok());
+        assert!(Store::open(&out, &[], Some(&"0".repeat(64))).is_err());
+        let forged = forge(&out, 0, |p| {
+            p.records[0]
+                .source_truth
+                .as_mut()
+                .unwrap()
+                .graph
+                .edges
+                .pop();
+        });
+        assert_ne!(forged, h.digest);
+        // internally consistent: nothing inside it objects
+        assert!(Store::open(&out, &[], None).is_ok());
+        assert!(
+            verify(&out, None, None, None).unwrap().is_empty()
+                || verify(&out, None, None, None)
+                    .unwrap()
+                    .iter()
+                    .all(|p| p.contains("counts"))
+        );
+        // the pin does
+        let e = Store::open(&out, &[], Some(&h.digest)).err().unwrap();
+        assert!(format!("{e:#}").contains("is pinned"), "{e:#}");
+        let v = verify(&out, None, None, Some(&h.digest)).unwrap();
+        assert!(v.iter().any(|p| p.contains("is pinned")), "{v:?}");
+    }
+
+    /// The band is not stored, so a change to `bands.rs` cannot make `verify`
+    /// disagree with `open`.
+    #[test]
+    fn the_band_is_derived_not_stored() {
+        let d = tempfile::tempdir().unwrap();
+        let (out, _) = built(d.path());
+        let pack = read_pack(
+            &d.path()
+                .join("art")
+                .join(&read_header(&out).unwrap().packs[0].path),
+        )
+        .unwrap();
+        let line = serde_json::to_string(&pack.records[0]).unwrap();
+        assert!(!line.contains("\"band\""));
+        assert_ne!(pack.records[0].band(), bands::UNKNOWN);
+    }
+
+    /// An unreadable translation unit is an error of the build.
+    #[test]
+    fn an_unreadable_translation_unit_stops_the_build() {
+        let d = tempfile::tempdir().unwrap();
+        tree(d.path());
+        std::fs::remove_file(d.path().join("sources/p/0000.f.c")).unwrap();
+        let e = build(d.path(), &d.path().join("art"), &opts()).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("cannot read the translation unit"),
+            "{e:#}"
+        );
+        assert!(!d.path().join("art").exists(), "nothing is left behind");
+    }
+
+    /// `check` compares the record with the corpus's truth, field by field.
+    #[test]
+    fn check_refuses_a_target_the_record_does_not_describe() {
+        let d = tempfile::tempdir().unwrap();
+        let (out, _) = built(d.path());
+        let store = open(&out);
+        let ts = dataset::targets(d.path()).unwrap();
+        store.check(&ts).unwrap();
+        let refused = |edit: &dyn Fn(&mut Target), what: &str| {
+            let mut t = ts.clone();
+            edit(&mut t[0]);
+            let e = format!("{:#}", store.check(&t).unwrap_err());
+            assert!(e.contains(what), "{e}");
+        };
+        refused(
+            &|t| t.binary_sha256 = "0".repeat(64),
+            "the record is for binary",
+        );
+        refused(
+            &|t| t.address = Some(0x99),
+            "address, source or source path",
+        );
+        refused(
+            &|t| t.source = "other.c".into(),
+            "address, source or source path",
+        );
+        refused(
+            &|t| t.source_path = "sources/p/other.c".into(),
+            "address, source or source path",
+        );
+        // a target with no record
+        let mut t = ts.clone();
+        t[0].key.function = "nope".into();
+        assert!(format!("{:#}", store.check(&t).unwrap_err()).contains("no record for"));
+    }
+
+    /// One function of one TU has one truth: records that disagree are an
+    /// error, not "the last one wins".
+    #[test]
+    fn records_of_one_function_must_agree() {
+        let d = tempfile::tempdir().unwrap();
+        let (out, _) = built(d.path());
+        let mut store = open(&out);
+        let ts = dataset::targets(d.path()).unwrap();
+        store.check(&ts).unwrap();
+        let k = ts[1].key.clone();
+        store
+            .records
+            .get_mut(&k)
+            .unwrap()
+            .source_truth
+            .as_mut()
+            .unwrap()
+            .fingerprint = "forged".into();
+        let e = format!("{:#}", store.check(&ts).unwrap_err());
+        assert!(e.contains("two different truths"), "{e}");
+    }
+
+    /// The unit's assembler names come from the artifact, and rows scored with
+    /// them are the rows scored without.
+    #[test]
+    fn assembler_names_come_from_the_artifact() {
+        let d = tempfile::tempdir().unwrap();
+        tree(d.path());
+        std::fs::write(
+            d.path().join("sources/p/0000.f.c"),
+            "int g(int) __asm__(\"g_asm\");\nint f(int a, int b)\n{\n  if (a && b) return g(a);\n  return 0;\n}\n",
+        )
+        .unwrap();
+        let out = d.path().join("art");
+        build(d.path(), &out, &opts()).unwrap();
+        let store = open(&out);
+        let ts = dataset::targets(d.path()).unwrap();
+        let refs: Vec<&Target> = ts.iter().collect();
+        let want = dataset::tu_truth(
+            d.path(),
+            &ts[0].source_path,
+            ts.iter().map(|t| t.key.function.as_str()),
+        );
+        assert!(!want.labels.is_empty(), "the fixture declares an asm name");
+        let got = store.tu_truth(&refs);
+        assert_eq!(got.labels, want.labels);
+        assert_eq!(got.labels_fp, want.labels_fp);
+        let plain = rescore(d.path(), "t", None, 1000, &ScoreCache::default(), &[]).unwrap();
+        let from = score_with(d.path(), &store).unwrap();
+        let j = |r: &[crate::rows::Row]| serde_json::to_string(r).unwrap();
+        assert_eq!(j(&plain), j(&from));
+    }
+
+    /// A row's own source graph wins over the corpus truth.
+    #[test]
+    fn a_row_wins_over_the_corpus_truth() {
+        let d = tempfile::tempdir().unwrap();
+        tree(d.path());
+        let mut row = rescore(d.path(), "t", None, 1000, &ScoreCache::default(), &[])
+            .unwrap()
+            .remove(0);
+        row.key.project = "row-precedence".into();
+        let g = |n| SourceGraph {
+            nodes: n,
+            ..Default::default()
+        };
+        row.source_graph = Some(g(3));
+        let recovery = |n| crate::recovery::Recovery {
+            truth: n,
+            output: 0,
+            matched: 0,
+        };
+        let text = |n| TextScore {
+            members: recovery(n),
+            ..Default::default()
+        };
+        row.text = Some(text(1));
+        crate::rows::install_corpus_truth([(row.key.clone(), g(7), Some(text(5)))]);
+        let per: BTreeMap<String, crate::rows::Row> = [("t".to_string(), row.clone())].into();
+        assert_eq!(
+            crate::rows::source_graph_for(&row.key, &per).map(|g| g.nodes),
+            Some(3)
+        );
+        assert_eq!(
+            crate::rows::text_truth_for(&row.key, &per).map(|t| t.members.truth),
+            Some(1)
+        );
+        // without a row it is the corpus truth
+        let none = BTreeMap::new();
+        assert_eq!(
+            crate::rows::source_graph_for(&row.key, &none).map(|g| g.nodes),
+            Some(7)
+        );
+        assert_eq!(
+            crate::rows::text_truth_for(&row.key, &none).map(|t| t.members.truth),
+            Some(5)
+        );
     }
 }
