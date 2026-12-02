@@ -17,9 +17,11 @@ class LeaderboardGateTest(unittest.TestCase):
         self.keys = {("p", "x86_64", "gcc", "O0", "b", f) for f in ("f", "g")}
         self.registry = {"a": {}, "b": {}, "llm": {"llm": True}}
 
-    def write(self, tool, keys, scorer="test", tags=()):
+    def write(self, tool, keys, scorer="test", tags=(), status=None):
         rows = [dict(zip(KEY_FIELDS, key), tool=tool, scorer=scorer,
-                     outcome="no_output", tags=list(tags)) for key in sorted(keys)]
+                     outcome="no_output", tags=list(tags),
+                     **({"row_schema": 1, "status": status} if status else {}))
+                for key in sorted(keys)]
         (self.rows / f"{tool}.jsonl").write_text(
             "".join(json.dumps(row) + "\n" for row in rows))
 
@@ -62,6 +64,18 @@ class LeaderboardGateTest(unittest.TestCase):
         # the tool's own failure tags still pass
         self.write("b", self.keys, tags=["no_line_mappings"])
         self.assertEqual(validate_rows(self.rows, self.keys, self.registry), {"a", "b"})
+
+    def test_an_infrastructure_error_status_is_never_published(self):
+        ok = dict(ged="fail", joern_ged="fail", types="fail", recompile="fail", strict="fail")
+        self.write("a", self.keys)
+        self.write("b", self.keys, status=ok)
+        self.assertEqual(validate_rows(self.rows, self.keys, self.registry), {"a", "b"})
+        # not_measured is a truth gap, equal for every tool: published (partial)
+        self.write("b", self.keys, status=dict(ok, types="not_measured"))
+        self.assertEqual(validate_rows(self.rows, self.keys, self.registry), {"a", "b"})
+        self.write("b", self.keys, status=dict(ok, joern_ged="infrastructure_error"))
+        with self.assertRaisesRegex(ValueError, "infrastructure error on joern_ged"):
+            validate_rows(self.rows, self.keys, self.registry)
 
     def test_llm_excluded(self):
         self.write("a", self.keys)

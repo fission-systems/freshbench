@@ -508,6 +508,8 @@ fn score_tu(
             evidence: None,
             source_graph: None,
             text: None,
+            row_schema: None,
+            status: None,
         };
         // the source graph is ground truth: recorded on every row, whatever
         // the tool did, so no denominator depends on another tool's result
@@ -663,6 +665,11 @@ fn score_tu(
             row.text = c.text;
         }
         out.push(row);
+    }
+    // the status of every metric, on every row (a recompile score is attached
+    // later from its side file, which sets the recompile status)
+    for row in &mut out {
+        row.finalize_status();
     }
     out
 }
@@ -920,6 +927,22 @@ mod tests {
         let by = |c: &str| rows.iter().find(|r| r.key.config == c).unwrap();
         assert_eq!(by("O2").outcome, Outcome::Scored);
         assert_eq!(by("O3").outcome, Outcome::Unscored);
+        // the scorer writes the status of every metric on every row, and it
+        // is what the reader derives from the row's other fields
+        for r in &rows {
+            let mut bare = r.clone();
+            bare.status = None;
+            bare.row_schema = None;
+            assert_eq!(r.row_schema, Some(crate::rows::ROW_SCHEMA));
+            assert_eq!(r.status, Some(bare.status()));
+        }
+        assert_eq!(
+            by("O2").status().types,
+            crate::rows::MetricStatus::NotApplicable
+        );
+        // no line mapping: the tool's failure on every metric
+        assert_eq!(by("O3").status().ged, crate::rows::MetricStatus::Fail);
+        assert_eq!(by("O3").status().types, crate::rows::MetricStatus::Fail);
         let five = crate::recovery::Recovery {
             truth: 1,
             output: 0,
@@ -1092,6 +1115,10 @@ mod tests {
         let o3 = rows.iter().find(|r| r.key.config == "O3").unwrap();
         assert_eq!(o3.outcome, Outcome::Unscored);
         assert_eq!(o3.tags, [NO_INSTRUCTION_INDEX]);
+        assert_eq!(
+            o3.status().ged,
+            crate::rows::MetricStatus::InfrastructureError
+        );
         // the binary is gone: an error, not a column of unscored rows
         std::fs::remove_file(d.path().join("gcc-Os/binaries/bin")).unwrap();
         let e = format!(

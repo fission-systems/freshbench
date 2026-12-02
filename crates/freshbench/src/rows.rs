@@ -175,6 +175,209 @@ pub struct Row {
     /// exists, the output side zero when nothing was scored
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<crate::recovery::TextScore>,
+    /// Row schema version. Absent: a row from before explicit statuses, whose
+    /// [`Row::status`] is derived from its other fields ([`Statuses::derive`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_schema: Option<u32>,
+    /// What happened on each metric, written by the scorer ([`ROW_SCHEMA`] 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<Statuses>,
+}
+
+/// The row schema this build writes and the newest it reads. Schema 1 adds
+/// `row_schema` and `status`; rows without them are read by deriving the status.
+pub const ROW_SCHEMA: u32 = 1;
+
+/// What happened to one metric on one row. Aggregates are defined over this
+/// and nothing else: only `Pass` counts as perfect, and a metric that is
+/// `NotMeasured` or `InfrastructureError` is never a pass and is reported as
+/// partial.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MetricStatus {
+    /// measured and perfect
+    Pass,
+    /// measured, not perfect (including the tool's own failure to produce
+    /// something scorable, and a GED whose lower bound proves it above 0)
+    Fail,
+    /// the ground truth gives nothing to measure here, for every tool alike
+    NotApplicable,
+    /// the ground truth or the evaluation has no value for it (a truth gap,
+    /// or a step that was not run), for every tool alike
+    NotMeasured,
+    /// a GED that is not exact and whose lower bound is 0: perfect or not is
+    /// undecided (never counted as perfect)
+    Unknown,
+    /// FreshBench failed, not the tool; refused by the publication gate
+    InfrastructureError,
+}
+
+impl MetricStatus {
+    pub fn is_pass(self) -> bool {
+        self == Self::Pass
+    }
+    /// A metric that should have a value and has none, for lack of
+    /// measurement: what makes a table partial for it.
+    pub fn lacks_measurement(self) -> bool {
+        matches!(self, Self::NotMeasured | Self::InfrastructureError)
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pass => "pass",
+            Self::Fail => "fail",
+            Self::NotApplicable => "not_applicable",
+            Self::NotMeasured => "not_measured",
+            Self::Unknown => "unknown",
+            Self::InfrastructureError => "infrastructure_error",
+        }
+    }
+}
+
+/// The status of each metric of one row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Statuses {
+    /// GED 0 on the FreshBench CFG
+    pub ged: MetricStatus,
+    /// GED 0 on the Joern-compatible CFG
+    pub joern_ged: MetricStatus,
+    /// signature and local type classes against DWARF
+    pub types: MetricStatus,
+    /// recompiles to the same instructions
+    pub recompile: MetricStatus,
+    /// GED 0 from an output parsed without error recovery
+    pub strict: MetricStatus,
+}
+
+/// Metric names in `Statuses`, in a fixed order.
+pub const METRICS: [&str; 5] = ["ged", "joern_ged", "types", "recompile", "strict"];
+
+/// Whose problem a row without a score is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Class {
+    Scored,
+    /// FreshBench's own failure: `no_instruction_index`, `scorer_panic`
+    Ours,
+    /// the truth has no source graph (`source_missing`): the same for every tool
+    TruthGap,
+    /// the tool's: no output, abstained, output that cannot be scored
+    Tool,
+    /// unscored for a reason this reader does not know
+    Other,
+}
+
+fn class(r: &Row) -> Class {
+    let has = |t: &str| r.tags.iter().any(|x| x == t);
+    match r.outcome {
+        Outcome::Scored => Class::Scored,
+        _ if has(crate::dataset::NO_INSTRUCTION_INDEX) || has("scorer_panic") => Class::Ours,
+        _ if has("source_missing") => Class::TruthGap,
+        Outcome::NoOutput | Outcome::Abstain => Class::Tool,
+        Outcome::Unscored
+            if has(crate::dataset::NO_LINE_MAPPINGS)
+                || has("output_unparsable")
+                || has("output_has_no_function") =>
+        {
+            Class::Tool
+        }
+        Outcome::Unscored => Class::Other,
+    }
+}
+
+impl Class {
+    /// The status of every metric of a row without a score.
+    fn unscored(self) -> MetricStatus {
+        match self {
+            Class::Ours => MetricStatus::InfrastructureError,
+            Class::TruthGap => MetricStatus::NotMeasured,
+            Class::Tool => MetricStatus::Fail,
+            Class::Other | Class::Scored => MetricStatus::Unknown,
+        }
+    }
+}
+
+fn ged_status(g: &GedScore) -> MetricStatus {
+    if g.value == 0.0 {
+        MetricStatus::Pass
+    } else if g.exact || g.lower_bound.is_some_and(|l| l > 0.0) {
+        // exactly above 0, or a lower bound that proves it
+        MetricStatus::Fail
+    } else {
+        MetricStatus::Unknown
+    }
+}
+
+impl Statuses {
+    /// The status of each metric from a row's other fields: what the scorer
+    /// writes, and how a row without `status` is read. The pass/not-pass
+    /// outcome of every metric is exactly what the aggregates computed from
+    /// the fields before statuses existed.
+    pub fn derive(r: &Row) -> Statuses {
+        let c = class(r);
+        let recompile = match &r.recompile {
+            Some(rc) if rc.exact => MetricStatus::Pass,
+            Some(_) => MetricStatus::Fail,
+            None if c == Class::Scored => MetricStatus::NotMeasured,
+            None => c.unscored(),
+        };
+        if c != Class::Scored {
+            let u = c.unscored();
+            return Statuses {
+                ged: u,
+                joern_ged: u,
+                types: u,
+                recompile,
+                strict: u,
+            };
+        }
+        let ged = r.ged.as_ref().map_or(MetricStatus::NotMeasured, ged_status);
+        let joern_ged = match &r.joern_ged {
+            Some(g) => ged_status(g),
+            // no Joern graph of the source: nothing to compare, for every
+            // tool; a source graph without one for the output is the tool's
+            None if r.source_graph.is_some_and(|g| g.joern_nodes.is_some()) => MetricStatus::Fail,
+            None => MetricStatus::NotMeasured,
+        };
+        let types = match &r.types {
+            Some(t) if t.perfect => MetricStatus::Pass,
+            Some(_) => MetricStatus::Fail,
+            // `Signature::type_checkable` decided on the DWARF alone
+            None => MetricStatus::NotApplicable,
+        };
+        let recovered = r.tags.iter().any(|t| t == crate::dataset::PARSE_RECOVERED);
+        let strict = if recovered { MetricStatus::Fail } else { ged };
+        Statuses {
+            ged,
+            joern_ged,
+            types,
+            recompile,
+            strict,
+        }
+    }
+
+    /// (metric, status) in the order of [`METRICS`].
+    pub fn all(&self) -> [(&'static str, MetricStatus); 5] {
+        [
+            (METRICS[0], self.ged),
+            (METRICS[1], self.joern_ged),
+            (METRICS[2], self.types),
+            (METRICS[3], self.recompile),
+            (METRICS[4], self.strict),
+        ]
+    }
+}
+
+impl Row {
+    /// The row's metric statuses: written by the scorer, or derived for a row
+    /// from before the field existed (identical for the same row either way).
+    pub fn status(&self) -> Statuses {
+        self.status.unwrap_or_else(|| Statuses::derive(self))
+    }
+
+    /// Set the schema and status the scorer writes.
+    pub fn finalize_status(&mut self) {
+        self.row_schema = Some(ROW_SCHEMA);
+        self.status = Some(Statuses::derive(self));
+    }
 }
 
 impl Row {
@@ -207,34 +410,34 @@ impl Row {
 
     /// Perfect on at least one metric family.
     pub fn union_perfect(&self) -> bool {
-        self.scored_ged() == Some(0.0)
-            || self.scored_joern_ged() == Some(0.0)
-            || self.types_perfect()
-            || self.recompile.as_ref().is_some_and(|r| r.exact)
+        let s = self.status();
+        s.ged.is_pass() || s.joern_ged.is_pass() || s.types.is_pass() || s.recompile.is_pass()
     }
 
     /// GED 0 from an output whose function parsed without error recovery.
     pub fn strict_perfect(&self) -> bool {
-        self.scored_ged() == Some(0.0) && !self.tags.iter().any(|t| t == "parse_recovered")
+        self.status().strict.is_pass()
     }
 
     /// GED 0 on both CFG families.
     pub fn cfg_agreement(&self) -> bool {
-        self.scored_ged() == Some(0.0) && self.scored_joern_ged() == Some(0.0)
+        let s = self.status();
+        s.ged.is_pass() && s.joern_ged.is_pass()
     }
 
     /// Perfect on every metric that applies to the row: both CFG families,
-    /// types where DWARF gives something to check (`types` is None only then:
-    /// `Signature::type_checkable`), and recompilation when it is part of the
-    /// evaluation (`recompile_measured`: the table has recompile results). A
-    /// metric that applies and was not measured is not a pass.
+    /// types unless the DWARF gives nothing to check (`NotApplicable`), and
+    /// recompilation when it is part of the evaluation (`recompile_measured`:
+    /// the table has recompile results). A metric that applies and was not
+    /// measured is not a pass.
     pub fn intersection_perfect_in(&self, recompile_measured: bool) -> bool {
+        let s = self.status();
         self.cfg_agreement()
-            && self.types.as_ref().is_none_or(|t| t.perfect)
+            && matches!(s.types, MetricStatus::Pass | MetricStatus::NotApplicable)
             && if recompile_measured {
-                self.recompile.as_ref().is_some_and(|r| r.exact)
+                s.recompile.is_pass()
             } else {
-                self.recompile.as_ref().is_none_or(|r| r.exact)
+                s.recompile != MetricStatus::Fail
             }
     }
 
@@ -245,7 +448,7 @@ impl Row {
     }
 
     pub fn types_perfect(&self) -> bool {
-        self.outcome == Outcome::Scored && self.types.as_ref().is_some_and(|t| t.perfect)
+        self.status().types.is_pass()
     }
 }
 
@@ -253,6 +456,16 @@ impl Row {
 pub fn parse_row(line: &str) -> Result<Row> {
     let row: Row = serde_json::from_str(line)?;
     anyhow::ensure!(!row.scorer.is_empty(), "missing scorer identity");
+    if let Some(v) = row.row_schema {
+        anyhow::ensure!(
+            v <= ROW_SCHEMA,
+            "row schema {v} is newer than this reader ({ROW_SCHEMA})"
+        );
+        anyhow::ensure!(
+            v == 0 || row.status.is_some(),
+            "row schema {v} without a status"
+        );
+    }
     Ok(row)
 }
 
@@ -423,6 +636,10 @@ pub fn load_table(root: &Path) -> Result<Table> {
                 }
                 _ => r.recompile = Some(l.recompile),
             }
+            // the scorer wrote `not_measured`: the side file measured it
+            if r.status.is_some() {
+                r.status = Some(Statuses::derive(r));
+            }
         }
     }
     if !stale.is_empty() {
@@ -588,5 +805,346 @@ mod tests {
         std::fs::write(rows.join("b.jsonl"), line("b", 5) + "\n").unwrap();
         let e = format!("{:#}", load_table(d.path()).unwrap_err());
         assert!(e.contains("source graph"), "{e}");
+    }
+
+    // ---- metric statuses ----
+
+    use MetricStatus::*;
+
+    fn ged(value: f64, exact: bool, lb: Option<f64>) -> GedScore {
+        GedScore {
+            value,
+            exact,
+            lower_bound: lb,
+            ..Default::default()
+        }
+    }
+
+    fn bare(outcome: Outcome, tags: &[&str]) -> Row {
+        let mut r = native_row();
+        r.outcome = outcome;
+        r.ged = None;
+        r.tags = tags.iter().map(|t| t.to_string()).collect();
+        r
+    }
+
+    fn tscore(perfect: bool) -> crate::types::TypeScore {
+        crate::types::TypeScore {
+            perfect,
+            ..Default::default()
+        }
+    }
+
+    fn rscore(exact: bool) -> crate::recompile::RecompileScore {
+        crate::recompile::RecompileScore {
+            compiles: true,
+            exact,
+            ..Default::default()
+        }
+    }
+
+    fn all_of(s: Statuses) -> Vec<MetricStatus> {
+        vec![s.ged, s.joern_ged, s.types, s.strict]
+    }
+
+    /// Every way a row goes unscored, and whose failure it is.
+    #[test]
+    fn unscored_rows_map_to_the_status_of_whoever_failed() {
+        let cases: [(Outcome, &[&str], MetricStatus); 9] = [
+            // FreshBench's own
+            (
+                Outcome::Unscored,
+                &["no_instruction_index"],
+                InfrastructureError,
+            ),
+            (Outcome::Unscored, &["scorer_panic"], InfrastructureError),
+            // a truth gap, the same for every tool
+            (Outcome::Unscored, &["source_missing"], NotMeasured),
+            // the tool's
+            (Outcome::Unscored, &["no_line_mappings"], Fail),
+            (Outcome::Unscored, &["output_unparsable"], Fail),
+            (Outcome::Unscored, &["output_has_no_function"], Fail),
+            (Outcome::NoOutput, &[], Fail),
+            (Outcome::Abstain, &[], Fail),
+            // a reason this reader does not know
+            (Outcome::Unscored, &["something_new"], Unknown),
+        ];
+        for (outcome, tags, want) in cases {
+            let s = bare(outcome, tags).status();
+            for m in all_of(s) {
+                assert_eq!(m, want, "{outcome:?} {tags:?}");
+            }
+            assert!(!bare(outcome, tags).union_perfect());
+            assert!(!bare(outcome, tags).intersection_perfect());
+        }
+        // the failures a tool can have (`failure`) are no_output rows
+        for f in ["no_record", "tool_error", "timeout", "crash", "empty"] {
+            let mut r = bare(Outcome::NoOutput, &[]);
+            r.failure = Some(f.into());
+            assert_eq!(r.status().ged, Fail, "{f}");
+        }
+        // no recompile result on an unscored row: the same class
+        assert_eq!(
+            bare(Outcome::Unscored, &["scorer_panic"])
+                .status()
+                .recompile,
+            InfrastructureError
+        );
+        // a recompile result is a result whatever the row
+        let mut r = bare(Outcome::NoOutput, &[]);
+        r.recompile = Some(rscore(true));
+        assert_eq!(r.status().recompile, Pass);
+    }
+
+    #[test]
+    fn ged_status_follows_exactness_and_the_lower_bound() {
+        let mut r = native_row();
+        for (g, want) in [
+            (ged(0.0, true, Some(0.0)), Pass),
+            (ged(3.0, true, Some(3.0)), Fail),
+            // not exact, but the lower bound proves the distance is above 0
+            (ged(5.0, false, Some(2.0)), Fail),
+            // not exact and the lower bound is 0: perfect is undecided
+            (ged(5.0, false, Some(0.0)), Unknown),
+            (ged(5.0, false, None), Unknown),
+        ] {
+            r.ged = Some(g.clone());
+            assert_eq!(r.status().ged, want, "{g:?}");
+            assert_eq!(r.status().strict, want, "strict follows it: {g:?}");
+            // an undecided GED is never perfect
+            assert_eq!(r.union_perfect(), want == Pass);
+        }
+        // parse recovery fails strict only
+        r.ged = Some(ged(0.0, true, Some(0.0)));
+        r.tags = vec![crate::dataset::PARSE_RECOVERED.into()];
+        assert_eq!((r.status().ged, r.status().strict), (Pass, Fail));
+        assert!(!r.strict_perfect());
+    }
+
+    #[test]
+    fn joern_types_and_recompile_statuses() {
+        let mut r = native_row();
+        // scored, no Joern graph, source without one: nothing to compare
+        assert_eq!(r.status().joern_ged, NotMeasured);
+        // the source has one and the output does not: the tool's
+        r.source_graph = Some(SourceGraph {
+            nodes: 1,
+            edges: 0,
+            joern_nodes: Some(1),
+            joern_edges: Some(0),
+        });
+        assert_eq!(r.status().joern_ged, Fail);
+        r.joern_ged = Some(ged(0.0, true, Some(0.0)));
+        assert_eq!(r.status().joern_ged, Pass);
+        // types: DWARF decides applicability
+        assert_eq!(r.status().types, NotApplicable);
+        r.types = Some(tscore(false));
+        assert_eq!(r.status().types, Fail);
+        r.types = Some(tscore(true));
+        assert_eq!(r.status().types, Pass);
+        // recompile: not run on a scored row until a side file says so
+        assert_eq!(r.status().recompile, NotMeasured);
+        r.recompile = Some(rscore(false));
+        assert_eq!(r.status().recompile, Fail);
+        r.recompile = Some(rscore(true));
+        assert_eq!(r.status().recompile, Pass);
+    }
+
+    /// The aggregates as they were computed from the fields before statuses
+    /// existed.
+    fn old_union(r: &Row) -> bool {
+        r.scored_ged() == Some(0.0)
+            || r.scored_joern_ged() == Some(0.0)
+            || (r.outcome == Outcome::Scored && r.types.as_ref().is_some_and(|t| t.perfect))
+            || r.recompile.as_ref().is_some_and(|x| x.exact)
+    }
+    fn old_cfg(r: &Row) -> bool {
+        r.scored_ged() == Some(0.0) && r.scored_joern_ged() == Some(0.0)
+    }
+    fn old_strict(r: &Row) -> bool {
+        r.scored_ged() == Some(0.0) && !r.tags.iter().any(|t| t == "parse_recovered")
+    }
+    fn old_intersection(r: &Row, measured: bool) -> bool {
+        old_cfg(r)
+            && r.types.as_ref().is_none_or(|t| t.perfect)
+            && if measured {
+                r.recompile.as_ref().is_some_and(|x| x.exact)
+            } else {
+                r.recompile.as_ref().is_none_or(|x| x.exact)
+            }
+    }
+
+    /// Rows written before statuses existed (no `row_schema`, no `status`) and
+    /// the same rows with the scorer's status give identical aggregates, and
+    /// both equal the pre-status definitions, on every combination of fields.
+    #[test]
+    fn old_rows_and_new_rows_aggregate_identically() {
+        let geds = [
+            None,
+            Some(ged(0.0, true, Some(0.0))),
+            Some(ged(2.0, true, Some(2.0))),
+            Some(ged(2.0, false, Some(0.0))),
+            Some(ged(2.0, false, Some(1.0))),
+        ];
+        let outcomes = [
+            Outcome::Scored,
+            Outcome::NoOutput,
+            Outcome::Unscored,
+            Outcome::Abstain,
+        ];
+        let tagsets: [&[&str]; 5] = [
+            &[],
+            &["parse_recovered"],
+            &["source_missing"],
+            &["scorer_panic"],
+            &["no_line_mappings"],
+        ];
+        let types = [None, Some(tscore(true)), Some(tscore(false))];
+        let rcs = [None, Some(rscore(true)), Some(rscore(false))];
+        let mut n = 0;
+        for outcome in outcomes {
+            for tags in tagsets {
+                for g in &geds {
+                    for jg in &geds {
+                        for t in &types {
+                            for rc in &rcs {
+                                let mut old = native_row();
+                                old.outcome = outcome;
+                                old.tags = tags.iter().map(|t| t.to_string()).collect();
+                                old.ged = g.clone();
+                                old.joern_ged = jg.clone();
+                                old.types = t.clone();
+                                old.recompile = rc.clone();
+                                // as the row reader would see it
+                                let line = serde_json::to_string(&old).unwrap();
+                                assert!(!line.contains("row_schema") && !line.contains("status"));
+                                let old = parse_row(&line).unwrap();
+                                let mut new = old.clone();
+                                new.finalize_status();
+                                let new = parse_row(&serde_json::to_string(&new).unwrap()).unwrap();
+                                assert_eq!(new.row_schema, Some(ROW_SCHEMA));
+                                for r in [&old, &new] {
+                                    assert_eq!(r.union_perfect(), old_union(&old));
+                                    assert_eq!(r.cfg_agreement(), old_cfg(&old));
+                                    assert_eq!(r.strict_perfect(), old_strict(&old));
+                                    assert_eq!(
+                                        r.types_perfect(),
+                                        old.outcome == Outcome::Scored
+                                            && old.types.as_ref().is_some_and(|t| t.perfect)
+                                    );
+                                    for m in [false, true] {
+                                        assert_eq!(r.intersection_perfect_in(m), old_intersection(&old, m), "{outcome:?} {tags:?} {g:?} {jg:?} {t:?} {rc:?} measured={m}");
+                                    }
+                                }
+                                assert_eq!(old.status(), new.status());
+                                n += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(n, 4 * 5 * 25 * 9);
+    }
+
+    /// A metric that was not measured is no pass, in every aggregate.
+    #[test]
+    fn a_metric_that_was_not_measured_is_never_counted_as_passing() {
+        let all_pass = Statuses {
+            ged: Pass,
+            joern_ged: Pass,
+            types: Pass,
+            recompile: Pass,
+            strict: Pass,
+        };
+        let mut r = native_row();
+        r.status = Some(all_pass);
+        assert!(r.union_perfect() && r.intersection_perfect_in(true) && r.strict_perfect());
+        for bad in [NotMeasured, InfrastructureError, Unknown, Fail] {
+            // a missing type or recompile measurement is not a pass
+            let mut s = all_pass;
+            s.types = bad;
+            r.status = Some(s);
+            assert!(!r.intersection_perfect_in(true), "types {bad:?}");
+            assert!(!r.intersection_perfect_in(false), "types {bad:?}");
+            assert!(!r.types_perfect());
+            let mut s = all_pass;
+            s.recompile = bad;
+            r.status = Some(s);
+            assert!(!r.intersection_perfect_in(true), "recompile {bad:?}");
+            // either CFG family
+            let mut s = all_pass;
+            s.ged = bad;
+            r.status = Some(s);
+            assert!(!r.cfg_agreement() && !r.intersection_perfect_in(true));
+            let mut s = all_pass;
+            s.joern_ged = bad;
+            r.status = Some(s);
+            assert!(!r.cfg_agreement() && !r.intersection_perfect_in(true));
+            // nothing passes at all
+            r.status = Some(Statuses {
+                ged: bad,
+                joern_ged: bad,
+                types: bad,
+                recompile: bad,
+                strict: bad,
+            });
+            assert!(!r.union_perfect() && !r.strict_perfect());
+        }
+        // not applicable is not a failure, for types
+        let mut s = all_pass;
+        s.types = NotApplicable;
+        r.status = Some(s);
+        assert!(r.intersection_perfect_in(true));
+    }
+
+    #[test]
+    fn row_schema_is_checked_and_a_status_serializes_by_name() {
+        let mut r = native_row();
+        r.finalize_status();
+        let j = serde_json::to_value(&r).unwrap();
+        assert_eq!(j["row_schema"], 1);
+        assert_eq!(j["status"]["ged"], "fail");
+        assert_eq!(j["status"]["types"], "not_applicable");
+        assert_eq!(j["status"]["recompile"], "not_measured");
+        // a newer schema than this reader knows is refused
+        let mut newer = j.clone();
+        newer["row_schema"] = 2.into();
+        assert!(parse_row(&newer.to_string()).is_err());
+        // a versioned row without its status is refused
+        let mut nostatus = j;
+        nostatus.as_object_mut().unwrap().remove("status");
+        assert!(parse_row(&nostatus.to_string()).is_err());
+    }
+
+    /// A side file measures recompilation: the stored status follows it.
+    #[test]
+    fn a_recompile_side_file_updates_the_stored_status() {
+        let mut r = native_row();
+        r.code_sha256 = Some("x".into());
+        r.finalize_status();
+        assert_eq!(r.status().recompile, NotMeasured);
+        let d = tempfile::tempdir().unwrap();
+        let rows = d.path().join("rows");
+        std::fs::create_dir_all(&rows).unwrap();
+        std::fs::write(
+            rows.join("t.jsonl"),
+            serde_json::to_string(&r).unwrap() + "\n",
+        )
+        .unwrap();
+        let line = serde_json::to_string(&RecompileLine {
+            key: r.key.clone(),
+            tool: "t".into(),
+            code_sha256: Some("x".into()),
+            recompile: rscore(true),
+        })
+        .unwrap();
+        std::fs::write(rows.join("t.recompile.jsonl"), line + "\n").unwrap();
+        let t = load_table(d.path()).unwrap();
+        assert_eq!(t[&r.key]["t"].status().recompile, Pass);
+        assert_eq!(
+            t[&r.key]["t"].status,
+            Some(Statuses::derive(&t[&r.key]["t"]))
+        );
     }
 }
