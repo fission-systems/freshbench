@@ -20,6 +20,7 @@ pub mod dwarf;
 pub mod evidence;
 pub mod ged;
 pub mod headroom;
+pub mod intervals;
 pub mod joern;
 pub mod manifest;
 pub mod policy;
