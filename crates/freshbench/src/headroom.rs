@@ -302,6 +302,8 @@ mod tests {
                 ..Default::default()
             }),
             text: None,
+            row_schema: None,
+            status: None,
         }
     }
 
