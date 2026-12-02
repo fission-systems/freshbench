@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ci.sample_sweep import fetch, resolve
+from ci.sample_sweep import fetch, manifest_reader, resolve
 
 REPO = "fission-systems/freshbench"
 SAMPLE = ['{"sample_set": {}}', json.dumps({"project": "a__b", "arch": "x86_64"})]
@@ -129,6 +129,67 @@ class Download(unittest.TestCase):
         f = Fake({"bbbbbbbbb-200": {201: ok(), 202: ok("armv7", c="failure")}}, {201: ART[101]})
         st, _ = self.run_fetch(f, "bbbbbbbbb-200")
         self.assertEqual((st["status"], len(st["missing"])), ("partial", 1))
+
+
+class ManifestReader(unittest.TestCase):
+    """None only for an artifact that is really gone; everything else raises."""
+
+    def reader(self, listing=None, download=None, get_error=None):
+        def get(args):
+            if get_error:
+                raise RuntimeError(get_error)
+            return {"artifacts": listing or []}
+
+        def dl(run, repo, name, dest):
+            if download == "fail":
+                raise RuntimeError("HTTP 503 Egress is over the account limit")
+            if download == "empty":
+                return
+            (Path(dest) / "sweep.json").write_text(json.dumps({"runs": [1]}))
+        return manifest_reader(REPO, get, dl)
+
+    NAME = "sweep-aaaaaaaaa-100"
+
+    def test_present_gives_the_manifest(self):
+        self.assertEqual(self.reader([{"name": self.NAME, "expired": False}])("aaaaaaaaa-100"), {"runs": [1]})
+
+    def test_absent_and_expired_are_none(self):
+        self.assertIsNone(self.reader([])("aaaaaaaaa-100"))
+        self.assertIsNone(self.reader([{"name": "other", "expired": False}])("aaaaaaaaa-100"))
+        self.assertIsNone(self.reader([{"name": self.NAME, "expired": True}])("aaaaaaaaa-100"))
+
+    def test_a_503_or_any_download_failure_raises_never_none(self):
+        live = [{"name": self.NAME, "expired": False}]
+        with self.assertRaisesRegex(RuntimeError, "503"):
+            self.reader(live, download="fail")("aaaaaaaaa-100")
+        with self.assertRaisesRegex(RuntimeError, "no sweep.json"):  # partial / empty download
+            self.reader(live, download="empty")("aaaaaaaaa-100")
+        with self.assertRaisesRegex(RuntimeError, "503"):  # the listing itself fails
+            self.reader(get_error="HTTP 503 Egress is over the account limit")("aaaaaaaaa-100")
+
+    def test_a_failed_newest_manifest_never_falls_back_to_an_older_sweep(self):
+        sweeps = {"aaaaaaaaa-100": {101: ok()}, "bbbbbbbbb-200": {201: ok()}}
+        f = Fake(sweeps, {101: ART[101]})
+        listing = [{"name": "sweep-bbbbbbbbb-200", "expired": False}, {"name": "sweep-aaaaaaaaa-100", "expired": False}]
+
+        def dl(run, repo, name, dest):
+            if name == "sweep-bbbbbbbbb-200":
+                raise RuntimeError("HTTP 503 Egress is over the account limit")
+            (Path(dest) / "sweep.json").write_text(json.dumps({"runs": [101]}))
+        reader = manifest_reader(REPO, lambda a: f.get(a) if "matching-refs" in a[0] or "/runs/" in a[0] and "/artifacts" not in a[0]
+                                 else {"artifacts": [x for x in listing if x["name"].endswith(a[0].split("name=")[1])]}, dl)
+        with tempfile.TemporaryDirectory() as t:
+            st = fetch("latest", REPO, SAMPLE, REGISTRY, Path(t) / "sweep", f.get, reader, f.download)
+        self.assertEqual((st["status"], st["sweep"]), ("none", None))
+        self.assertIn("Egress is over the account limit", st["reason"])
+        self.assertEqual(f.downloaded, [])
+
+    def test_an_expired_newest_manifest_is_passed_over_and_listed(self):
+        f = Fake({"aaaaaaaaa-100": {101: ok()}, "bbbbbbbbb-200": {201: ok()}})
+        reader = lambda sweep: None if sweep.startswith("bbb") else {"runs": [101]}  # noqa: E731
+        r = resolve("latest", REPO, f.get, reader)
+        self.assertEqual((r["status"], r["sweep"]), ("complete", "aaaaaaaaa-100"))
+        self.assertEqual(r["skipped"], ["bbbbbbbbb-200 (no manifest)"])
 
 
 if __name__ == "__main__":

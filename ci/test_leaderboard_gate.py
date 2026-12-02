@@ -423,11 +423,23 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         run = build[guard]["run"]
         self.assertIn('if [ "$rc" = 0 ]; then echo "ok=true"', run)
         self.assertEqual(run.count("ok=true"), 1)
+        # the deploy job's own guard sets `ok` only on a passing guard as well
+        run2 = deploy[g2]["run"]
+        self.assertIn('if [ "$rc" = 0 ]; then echo "ok=true"', run2)
+        self.assertEqual(run2.count("ok=true"), 1)
+        self.assertIn('elif [ "$rc" = 3 ]', run2)
         # pages are written only by the job that deploys
         self.assertNotIn("pages", {k for k, v in wf["jobs"]["build"]["permissions"].items() if v == "write"})
         self.assertEqual(wf["jobs"]["deploy"]["permissions"]["pages"], "write")
         for job in wf["jobs"].values():
             self.assertNotIn("${{", "".join(s.get("run", "") for s in job["steps"]))
+
+    def test_the_bootstrap_history_check_counts_push_triggered_deploys_too(self):
+        steps = self.load("pages.yml")["jobs"]["bootstrap"]["steps"]
+        guard = next(s for s in steps if s.get("id") == "guard")["run"]
+        self.assertIn("workflows/pages.yml/runs?", guard)
+        self.assertNotIn("event=", guard)  # a push-triggered run is a deploy too
+        self.assertIn("filter=all", guard)  # and so is an earlier attempt of a re-run
 
     def test_the_official_workflows_still_carry_the_section_and_pages_has_no_new_deploy_path(self):
         pages = self.load("pages.yml")

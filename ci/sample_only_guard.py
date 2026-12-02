@@ -62,7 +62,7 @@ def refusals(repo, base_url, get, status=summary_status):
         why.append(f"the live summary.json cannot be checked (answer {code})")
     try:
         for run in runs_of(repo, "pages.yml", get):
-            jobs = get([f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100"]).get("jobs", [])
+            jobs = get([f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100&filter=all"]).get("jobs", [])
             if any(j.get("name") == "deploy" and j.get("conclusion") == "success" for j in jobs):
                 why.append(f"pages.yml run {run['id']} deployed an official leaderboard")
                 break

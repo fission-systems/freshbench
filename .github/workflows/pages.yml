@@ -72,9 +72,9 @@ jobs:
           test -n "$BASE_URL"
           # A previous successful ranking deployment is sufficient reason to
           # skip even if the public CDN is temporarily returning a 404.
-          runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/runs?event=workflow_dispatch&status=success&per_page=100" --jq '.workflow_runs[].id')
+          runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/runs?status=success&per_page=100" --jq '.workflow_runs[].id')
           for id in $runs; do
-            deployed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | select(.name == "deploy" and .conclusion == "success") | .id')
+            deployed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100&filter=all" --jq '.jobs[] | select(.name == "deploy" and .conclusion == "success") | .id')
             if [ -n "$deployed" ]; then
               echo "Verified ranking deployment exists; refusing to replace it."
               echo "publish=false" >> "$GITHUB_OUTPUT"

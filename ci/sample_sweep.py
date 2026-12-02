@@ -15,8 +15,9 @@ and writes FILE:
 * an explicit id: that sweep only, never another. Only its successful runs are
   used; the others are listed in `missing` (arch and track) and the status is
   "partial". No fallback to an older sweep.
-* any failure to list or download (the "Egress is over the account limit" 503
-  included) discards what was fetched and gives status "none" with the reason:
+* a sweep whose manifest artifact is absent or expired is passed over (`latest`)
+  or "none" (explicit id); any *other* failure to list or download (the
+  "Egress is over the account limit" 503 included) discards what was fetched and gives status "none" with the reason:
   the caller then runs the tool under test alone, and the page says why. It
   never uses a part of the outputs it could not fetch.
 The exit status is 0 unless WANT is malformed.
@@ -124,14 +125,25 @@ def gh_get(args):
     return json.loads(r.stdout)
 
 
-def gh_manifest(repo):
+def manifest_reader(repo, get, download):
+    """`manifest(sweep)` for resolve(): the sweep's manifest, or None only when the
+    artifact is genuinely gone (not listed, or listed as expired). Every other
+    failure (503, network, auth, a download that fails or leaves no manifest)
+    raises, so the run ends in status none with the reason and never mistakes
+    "could not fetch" for "does not exist"."""
+    import tempfile
+
     def manifest(sweep):
-        import tempfile
+        name = f"sweep-{sweep}"
+        listing = get([f"repos/{repo}/actions/runs/{sweep.split('-')[1]}/artifacts?name={name}"]).get("artifacts", [])
+        if not any(a.get("name") == name and not a.get("expired") for a in listing):
+            return None
         with tempfile.TemporaryDirectory() as tmp:
-            done = subprocess.run(["gh", "run", "download", sweep.split("-")[1], "-R", repo, "-n", f"sweep-{sweep}", "-D", tmp],
-                                  capture_output=True)
+            download(sweep.split("-")[1], repo, name, tmp)
             f = Path(tmp) / "sweep.json"
-            return json.loads(f.read_text()) if done.returncode == 0 and f.is_file() else None
+            if not f.is_file():
+                raise RuntimeError(f"the artifact {name} has no sweep.json")
+            return json.loads(f.read_text())
     return manifest
 
 
@@ -159,7 +171,7 @@ def main(argv):
         return 1
     repo = os.environ["GITHUB_REPOSITORY"]
     status = fetch(a.want, repo, Path(a.sample).read_text().splitlines(), json.loads(Path(a.registry).read_text()),
-                   a.out, gh_get, gh_manifest(repo), gh_download)
+                   a.out, gh_get, manifest_reader(repo, gh_get, gh_download), gh_download)
     Path(a.status).write_text(json.dumps(status, indent=1, sort_keys=True) + "\n")
     print(f"other tools' outputs: {status['status']}"
           + (f" (sweep {status['sweep']})" if status["sweep"] else "") + (f": {status['reason']}" if status["reason"] else ""))
