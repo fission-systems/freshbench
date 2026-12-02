@@ -264,6 +264,195 @@ pub fn ranges(data: &[u8]) -> Result<HashMap<u64, u64>> {
     Ok(out)
 }
 
+/// A subprogram DIE that has code: where it is and what it is called.
+///
+/// One DIE is one definition. Two names at one address, the same name in two
+/// compilation units, a function and its `.isra`/`.constprop`/`.part` clones,
+/// a function and its cold fragment: each of these is told apart by the DIE
+/// (and its compilation unit), which `low_pc` and the name alone cannot do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Subprogram {
+    /// offset of the DIE in `.debug_info` (uncompressed section)
+    pub die_offset: u64,
+    /// offset of its unit's header in `.debug_info`
+    pub cu_offset: u64,
+    /// `DW_AT_name` of the unit's root DIE
+    pub cu_name: String,
+    /// `DW_AT_name`, through `DW_AT_abstract_origin` / `DW_AT_specification`
+    pub name: Option<String>,
+    /// `DW_AT_linkage_name`, through the same chain
+    pub linkage_name: Option<String>,
+    /// `.debug_info` offset of the DIE this one is an instance or definition of
+    /// (`DW_AT_abstract_origin`, else `DW_AT_specification`): a clone and the
+    /// function it was cloned from share it
+    pub origin: Option<u64>,
+    /// `DW_AT_low_pc`, when the DIE has one
+    pub low_pc: Option<u64>,
+    /// the entry address: `DW_AT_low_pc`; else `DW_AT_entry_pc` as an address;
+    /// else the first address of the first range listed (DWARF 5, 2.18)
+    pub entry: u64,
+    /// every address range of the function (`DW_AT_low_pc`/`DW_AT_high_pc`, or
+    /// the full `DW_AT_ranges` list, hot and cold parts alike): sorted,
+    /// non-empty, overlapping and adjacent ranges merged
+    pub ranges: Vec<(u64, u64)>,
+}
+
+/// Sort, drop empty ranges, merge overlapping and adjacent ones.
+pub fn normalize_ranges(mut v: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    v.retain(|(a, b)| a < b);
+    v.sort_unstable();
+    let mut out: Vec<(u64, u64)> = Vec::with_capacity(v.len());
+    for (a, b) in v {
+        match out.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
+impl<'a> Cx<'a, '_> {
+    /// A string attribute of an entry, following `DW_AT_abstract_origin` and
+    /// `DW_AT_specification` (also across units) when the entry has none.
+    fn chained_string(
+        &self,
+        unit: usize,
+        off: UnitOffset,
+        attrs: &[gimli::DwAt],
+    ) -> Option<String> {
+        let (mut ui, mut off) = (unit, off);
+        for _ in 0..8 {
+            let d = self.units[ui].entry(off).ok()?;
+            for at in attrs {
+                if let Some(v) = d.attr_value(*at) {
+                    let u = self.units[ui].unit_ref(self.dwarf);
+                    if let Ok(s) = u.attr_string(v) {
+                        let s = s.to_string_lossy();
+                        if !s.is_empty() {
+                            return Some(s.into_owned());
+                        }
+                    }
+                }
+            }
+            match self.origin_of(ui, &d) {
+                Ref::At(u, o) => (ui, off) = (u, o),
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    fn origin_of(&self, unit: usize, d: &gimli::DebuggingInformationEntry<R<'a>>) -> Ref {
+        let origin = d
+            .attr_value(gimli::DW_AT_abstract_origin)
+            .or_else(|| d.attr_value(gimli::DW_AT_specification));
+        self.resolve(unit, origin)
+    }
+}
+
+/// Every subprogram DIE with code in the binary, in `.debug_info` order.
+///
+/// A DIE has code when it has `DW_AT_low_pc` or `DW_AT_ranges`: unlike
+/// [`ranges`], which keeps only `low_pc` + `high_pc`, a function split into a
+/// hot and a cold part (one DIE, `DW_AT_ranges`) is returned with all of its
+/// ranges.
+pub fn subprograms(data: &[u8]) -> Result<Vec<Subprogram>> {
+    let file = object::File::parse(data)?;
+    let endian = if file.is_little_endian() {
+        RunTimeEndian::Little
+    } else {
+        RunTimeEndian::Big
+    };
+    let load = |id: gimli::SectionId| -> Result<Cow<[u8]>, object::Error> {
+        match file.section_by_name(id.name()) {
+            Some(s) => s.uncompressed_data(),
+            None => Ok(Cow::Borrowed(&[][..])),
+        }
+    };
+    let owned = gimli::DwarfSections::load(load)?;
+    let dwarf = owned.borrow(|s| EndianSlice::new(s, endian));
+    let mut all = Vec::new();
+    let mut headers = dwarf.units();
+    while let Some(header) = headers.next()? {
+        all.push(dwarf.unit(header)?);
+    }
+    let cx = Cx {
+        dwarf: &dwarf,
+        units: all,
+    };
+    let mut out = Vec::new();
+    for (ui, unit) in cx.units.iter().enumerate() {
+        let u = unit.unit_ref(&dwarf);
+        let cu_offset = unit.header.offset().0 as u64;
+        let mut cu_name = String::new();
+        let mut cursor = unit.entries();
+        let mut first = true;
+        while let Some(die) = cursor.next_dfs()? {
+            if first {
+                first = false;
+                if let Some(n) = die.attr_value(gimli::DW_AT_name) {
+                    if let Ok(s) = u.attr_string(n) {
+                        cu_name = s.to_string_lossy().into_owned();
+                    }
+                }
+            }
+            if die.tag() != gimli::DW_TAG_subprogram {
+                continue;
+            }
+            let has_low = die.attr_value(gimli::DW_AT_low_pc).is_some();
+            if !has_low && die.attr_value(gimli::DW_AT_ranges).is_none() {
+                continue;
+            }
+            let mut listed = Vec::new();
+            let mut it = dwarf.die_ranges(unit, die)?;
+            while let Some(r) = it.next()? {
+                listed.push((r.begin, r.end));
+            }
+            let low_pc = match die.attr_value(gimli::DW_AT_low_pc) {
+                Some(v) => u.attr_address(v).ok().flatten(),
+                None => None,
+            };
+            let entry_pc = match die.attr_value(gimli::DW_AT_entry_pc) {
+                Some(v @ AttributeValue::Addr(_)) | Some(v @ AttributeValue::DebugAddrIndex(_)) => {
+                    u.attr_address(v).ok().flatten()
+                }
+                _ => None,
+            };
+            let Some(entry) = low_pc
+                .or(entry_pc)
+                .or_else(|| listed.iter().find(|(a, b)| a < b).map(|(a, _)| *a))
+            else {
+                continue;
+            };
+            let ranges = normalize_ranges(listed);
+            if ranges.is_empty() {
+                continue;
+            }
+            let origin = match cx.origin_of(ui, die) {
+                Ref::At(u, o) => Some(cx.units[u].header.offset().0 as u64 + o.0 as u64),
+                _ => None,
+            };
+            let die_offset = cu_offset + die.offset().0 as u64;
+            out.push(Subprogram {
+                die_offset,
+                cu_offset,
+                cu_name: cu_name.clone(),
+                name: cx.chained_string(ui, die.offset(), &[gimli::DW_AT_name]),
+                linkage_name: cx.chained_string(
+                    ui,
+                    die.offset(),
+                    &[gimli::DW_AT_linkage_name, gimli::DW_AT_MIPS_linkage_name],
+                ),
+                origin,
+                low_pc,
+                entry,
+                ranges,
+            });
+        }
+    }
+    Ok(out)
+}
+
 /// low_pc -> signature for every subprogram with a low_pc in the binary.
 pub fn signatures(data: &[u8]) -> Result<HashMap<u64, Signature>> {
     let file = object::File::parse(data)?;

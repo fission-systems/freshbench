@@ -26,6 +26,8 @@ pub const SCORING: &[&str] = &[
     "dwarf.rs",
     "evidence.rs",
     "ged.rs",
+    // the identity a row carries and the map from name keys to it
+    "identity.rs",
     "joern.rs",
     "manifest.rs",
     "prepare.rs",

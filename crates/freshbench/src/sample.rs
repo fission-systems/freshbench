@@ -918,6 +918,9 @@ mod tests {
                     thumb: false,
                     tu_sha256: "ab".into(),
                     source_path: tu.clone(),
+                    die_offset: None,
+                    cu_offset: None,
+                    ranges: Vec::new(),
                 };
                 std::fs::create_dir_all(dir.join(format!("sources/{arch}/{p}"))).unwrap();
                 std::fs::write(dir.join(&tu), text).unwrap();

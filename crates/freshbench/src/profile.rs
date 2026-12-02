@@ -39,6 +39,8 @@ pub enum Stage {
     DwarfSignatures,
     /// imported function names of one binary
     BinaryImports,
+    /// stable function identities (DIE of every target, from DWARF)
+    Identities,
     /// parse of a source translation unit
     SourceParse,
     /// FreshBench CFG and features of a source function
@@ -79,6 +81,7 @@ const NAMES: [&str; N] = [
     "dwarf_ranges",
     "dwarf_signatures",
     "binary_imports",
+    "identities",
     "source_parse",
     "source_cfg",
     "joern_source_cfg",

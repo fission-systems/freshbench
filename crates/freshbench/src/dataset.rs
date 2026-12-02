@@ -28,6 +28,10 @@ pub struct Target {
     pub binary_path: Option<String>,
     /// the build's optimization flags (recompilation)
     pub flags: String,
+    /// sha256 of the unstripped binary, as the truth records it
+    pub binary_sha256: String,
+    /// the DIE and unit offsets the truth recorded (newer truth only)
+    pub truth_die: Option<(u64, u64)>,
 }
 
 /// Targets in an assembled corpus or per-project prepared tree.
@@ -64,6 +68,8 @@ fn prepared_targets(root: &Path) -> Result<Vec<Target>> {
                         source: f.source.clone(),
                         binary_path: Some(format!("{}/{bin}", u.binaries)),
                         flags: pb.flags.clone(),
+                        binary_sha256: b.sha256.clone(),
+                        truth_die: f.die_offset.zip(f.cu_offset),
                     },
                 );
             }
@@ -324,6 +330,10 @@ pub fn rescore_records(
         let _p = profile::phase(Stage::BinaryImports);
         binary_imports(root, &targets)?
     };
+    let ids = {
+        let _p = profile::phase(Stage::Identities);
+        identities(root, &targets)?
+    };
     // Recursive-descent parsers and the CFG builder recurse with the nesting of the
     // text; deeply nested decompiler output overflows a default thread stack.
     let pool = big_stack_pool()?;
@@ -334,7 +344,7 @@ pub fn rescore_records(
             .par_iter()
             .flat_map_iter(|(sp, ts)| {
                 score_tu(
-                    root, sp, ts, code, tool, budget, cache, &sigs, &starts, &imports,
+                    root, sp, ts, code, tool, budget, cache, &sigs, &starts, &imports, &ids,
                 )
             })
             .collect()
@@ -384,6 +394,90 @@ pub fn instruction_starts(root: &Path, targets: &[Target]) -> Result<StartsMap> 
         })
         .collect();
     let mut out = StartsMap::new();
+    for r in per_bin {
+        out.extend(r?);
+    }
+    Ok(out)
+}
+
+/// The stable identity of every target ([`crate::identity`]): the truth's
+/// binary sha256 and address, and the DIE and unit of the subprogram that is
+/// the function, from the unstripped binary's DWARF.
+///
+/// A target with no single DIE (none at its address, or several the name and
+/// source file cannot tell apart) keeps the truth's sha256 and address only;
+/// such an identity joins by its name key. Truth that records a DIE must agree
+/// with the DWARF: a disagreement is an error, not a choice.
+pub fn identities(
+    root: &Path,
+    targets: &[Target],
+) -> Result<HashMap<RowKey, crate::identity::FunctionIdentity>> {
+    use crate::identity::{resolve, FunctionIdentity};
+    let mut by_bin: BTreeMap<&str, Vec<&Target>> = BTreeMap::new();
+    let mut out = HashMap::new();
+    for t in targets {
+        let base = FunctionIdentity::base(&t.binary_sha256, t.address.unwrap_or(0));
+        match (&t.binary_path, t.address) {
+            (Some(b), Some(_)) => by_bin.entry(b.as_str()).or_default().push(t),
+            _ => {
+                out.insert(t.key.clone(), base);
+            }
+        }
+    }
+    let per_bin: Vec<Result<Vec<(RowKey, FunctionIdentity)>>> = by_bin
+        .par_iter()
+        .map(|(bin, ts)| {
+            let p = root.join(bin);
+            let subs = match std::fs::read(&p) {
+                Ok(data) => {
+                    // a DIE offset means something only in the binary the
+                    // truth describes
+                    let got = manifest::sha256_bytes(&data);
+                    if let Some(t) = ts.iter().find(|t| t.binary_sha256 != got) {
+                        anyhow::bail!(
+                            "identity: {} has sha256 {got}, the truth says {}",
+                            p.display(),
+                            t.binary_sha256
+                        );
+                    }
+                    crate::dwarf::subprograms(&data).with_context(|| {
+                        format!("identity: DWARF subprograms of {}", p.display())
+                    })?
+                }
+                Err(_) => Vec::new(),
+            };
+            let mut v = Vec::new();
+            for t in ts {
+                let address = t.address.unwrap_or(0);
+                let (how, hit) = resolve(&subs, &t.key.function, address, Some(&t.source));
+                // truth that records a DIE has a function the DWARF must
+                // show: not finding exactly one is a FreshBench-side
+                // inconsistency (an error of the run), never a row of the tool
+                if t.truth_die.is_some() && hit.is_none() {
+                    anyhow::bail!(
+                        "{}: the truth records a DIE but {} resolves to {how:?} in the DWARF of {}",
+                        t.key,
+                        t.key.function,
+                        p.display()
+                    );
+                }
+                let id = match hit {
+                    Some(s) => FunctionIdentity::of(&t.binary_sha256, s),
+                    None => FunctionIdentity::base(&t.binary_sha256, address),
+                };
+                if let (Some((die, cu)), Some(found)) = (t.truth_die, id.die_offset) {
+                    anyhow::ensure!(
+                        Some(die) == id.die_offset && Some(cu) == id.cu_offset,
+                        "{}: the truth says DIE {die:#x} in unit {cu:#x}, the DWARF of {} says {found:#x}",
+                        t.key,
+                        p.display()
+                    );
+                }
+                v.push((t.key.clone(), id));
+            }
+            Ok(v)
+        })
+        .collect();
     for r in per_bin {
         out.extend(r?);
     }
@@ -485,6 +579,7 @@ fn score_tu(
     sigs: &SignatureCache,
     starts: &StartsMap,
     imports: &ImportsMap,
+    ids: &HashMap<RowKey, crate::identity::FunctionIdentity>,
 ) -> Vec<Row> {
     let no_imports = (std::collections::BTreeSet::new(), String::new());
     let tu = std::fs::read(root.join(sp))
@@ -535,6 +630,7 @@ fn score_tu(
             text: None,
             row_schema: None,
             status: None,
+            function_id: ids.get(&t.key).cloned(),
         };
         // the source graph is ground truth: recorded on every row, whatever
         // the tool did, so no denominator depends on another tool's result
@@ -884,6 +980,147 @@ mod tests {
     use crate::prepare::{PreparedBinary, PreparedBuild, SelectedFunction};
     use std::sync::atomic::Ordering;
 
+    /// #43: identities come from the unstripped binary's DWARF; truth that
+    /// records a DIE must agree with it.
+    #[test]
+    fn identities_read_the_die_and_check_it_against_the_truth() {
+        use crate::identity::fixtures::*;
+        let d = tempfile::tempdir().unwrap();
+        let (elf, offs) = elf(
+            &[
+                Unit {
+                    name: "src/a.c",
+                    dies: vec![Die {
+                        label: "f",
+                        name: Some("f"),
+                        code: Code::Pc(0x1000, 0x20),
+                        origin: None,
+                    }],
+                },
+                Unit {
+                    name: "src/b.c",
+                    dies: vec![Die {
+                        label: "f",
+                        name: Some("f"),
+                        code: Code::Pc(0x1100, 0x20),
+                        origin: None,
+                    }],
+                },
+            ],
+            &[],
+        );
+        std::fs::create_dir_all(d.path().join("bins")).unwrap();
+        std::fs::write(d.path().join("bins/b"), &elf).unwrap();
+        let sha = manifest::sha256_bytes(&elf);
+        let target = |source: &str, address: u64, truth_die: Option<(u64, u64)>| Target {
+            key: RowKey {
+                project: "p".into(),
+                arch: "x86_64".into(),
+                compiler: "gcc".into(),
+                config: format!("O{address}"),
+                binary: "b".into(),
+                function: "f".into(),
+            },
+            address: Some(address),
+            source_path: String::new(),
+            source: source.into(),
+            binary_path: Some("bins/b".into()),
+            flags: String::new(),
+            binary_sha256: sha.clone(),
+            truth_die,
+        };
+        let subs = crate::dwarf::subprograms(&elf).unwrap();
+        let cu_of = |die: u64| subs.iter().find(|s| s.die_offset == die).unwrap().cu_offset;
+        let ts = [
+            target("src/a.c", 0x1000, None),
+            target("src/b.c", 0x1100, Some((offs[1][0].1, cu_of(offs[1][0].1)))),
+        ];
+        let ids = identities(d.path(), &ts).unwrap();
+        // one name, two functions: told apart by address and DIE
+        let (a, b) = (&ids[&ts[0].key], &ids[&ts[1].key]);
+        assert_eq!(a.die_offset, Some(offs[0][0].1));
+        assert_eq!(b.die_offset, Some(offs[1][0].1));
+        assert_ne!(a.key(), b.key());
+        assert_eq!(a.binary_sha256, sha);
+        // truth that names another DIE is an inconsistency, not a choice
+        let bad = [target("src/b.c", 0x1100, Some((offs[0][0].1, 0)))];
+        let e = format!("{:#}", identities(d.path(), &bad).unwrap_err());
+        assert!(e.contains("the truth says DIE"), "{e}");
+        // an address no DIE has keeps the truth's sha256 and address ...
+        let none = [target("src/a.c", 0x9000, None)];
+        let id = &identities(d.path(), &none).unwrap()[&none[0].key];
+        assert_eq!((id.entry, id.die_offset), (0x9000, None));
+        // ... unless the truth records a DIE: then the function must be there
+        // (missing, or ambiguous between two units), an error of the run
+        let gone = [target("src/a.c", 0x9000, Some((offs[0][0].1, 0)))];
+        let e = format!("{:#}", identities(d.path(), &gone).unwrap_err());
+        assert!(
+            e.contains("truth records a DIE") && e.contains("Missing"),
+            "{e}"
+        );
+        // a binary that is not the truth's is refused before its DIEs are used
+        let mut other = ts[0].clone();
+        other.binary_sha256 = "0".repeat(64);
+        let e = format!("{:#}", identities(d.path(), &[other]).unwrap_err());
+        assert!(e.contains("the truth says"), "{e}");
+    }
+
+    /// Two units define one name at one address: the truth's DIE alone does
+    /// not make it unique, and the source file is what picks one.
+    #[test]
+    fn a_recorded_die_that_is_ambiguous_is_an_error() {
+        use crate::identity::fixtures::*;
+        let d = tempfile::tempdir().unwrap();
+        let die = |at| Die {
+            label: "f",
+            name: Some("f"),
+            code: Code::Pc(at, 0x20),
+            origin: None,
+        };
+        let (elf, offs) = elf(
+            &[
+                Unit {
+                    name: "/w/a.c",
+                    dies: vec![die(0x1000)],
+                },
+                Unit {
+                    name: "/w/b.c",
+                    dies: vec![die(0x1000)],
+                },
+            ],
+            &[],
+        );
+        std::fs::create_dir_all(d.path().join("bins")).unwrap();
+        std::fs::write(d.path().join("bins/b"), &elf).unwrap();
+        let t = Target {
+            key: RowKey {
+                project: "p".into(),
+                arch: "x86_64".into(),
+                compiler: "gcc".into(),
+                config: "O0".into(),
+                binary: "b".into(),
+                function: "f".into(),
+            },
+            address: Some(0x1000),
+            source_path: String::new(),
+            source: "other.c".into(),
+            binary_path: Some("bins/b".into()),
+            flags: String::new(),
+            binary_sha256: manifest::sha256_bytes(&elf),
+            truth_die: Some((offs[0][0].1, 0)),
+        };
+        let e = format!(
+            "{:#}",
+            identities(d.path(), std::slice::from_ref(&t)).unwrap_err()
+        );
+        assert!(e.contains("Ambiguous"), "{e}");
+        // without a recorded DIE the same target keeps the truth's identity
+        let mut plain = t;
+        plain.truth_die = None;
+        let id = &identities(d.path(), std::slice::from_ref(&plain)).unwrap()[&plain.key];
+        assert_eq!(id.die_offset, None);
+    }
+
     fn tree(root: &Path) {
         let src =
             "int g(int);\nint f(int a, int b)\n{\n  if (a && b) return g(a);\n  return 0;\n}\n";
@@ -905,7 +1142,10 @@ mod tests {
                 binaries: [(
                     "bin".to_string(),
                     PreparedBinary {
-                        sha256: String::new(),
+                        sha256: manifest::sha256_bytes(&crate::evidence::test_elf(
+                            0x10,
+                            &[0x55, 0xb8, 1, 0, 0, 0, 0xc3],
+                        )),
                         stripped_sha256: String::new(),
                         strip_tool: String::new(),
                         functions: vec![SelectedFunction {
@@ -917,6 +1157,9 @@ mod tests {
                             thumb: false,
                             tu_sha256: "0000".into(),
                             source_path: "sources/p/0000.f.c".into(),
+                            die_offset: None,
+                            cu_offset: None,
+                            ranges: Vec::new(),
                         }],
                     },
                 )]
@@ -1114,6 +1357,9 @@ mod tests {
                                     thumb: false,
                                     tu_sha256: "0000".into(),
                                     source_path: sp.clone(),
+                                    die_offset: None,
+                                    cu_offset: None,
+                                    ranges: Vec::new(),
                                 })
                                 .collect(),
                         },
@@ -1187,6 +1433,12 @@ mod tests {
         let by = |c: &str| rows.iter().find(|r| r.key.config == c).unwrap();
         assert_eq!(by("O2").outcome, Outcome::Scored);
         assert_eq!(by("O3").outcome, Outcome::Unscored);
+        // every row carries the stable identity beside the name key; this
+        // binary has no DWARF, so it is the truth's sha256 and address
+        for r in &rows {
+            let id = r.function_id.as_ref().unwrap();
+            assert_eq!((id.entry, id.die_offset), (0x10, None));
+        }
         // the scorer writes the status of every metric on every row, and it
         // is what the reader derives from the row's other fields
         for r in &rows {

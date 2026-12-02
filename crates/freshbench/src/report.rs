@@ -1534,6 +1534,7 @@ mod tests {
             text: None,
             row_schema: None,
             status: None,
+            function_id: None,
         }
     }
 
