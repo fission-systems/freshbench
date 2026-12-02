@@ -48,6 +48,7 @@ pub const NON_SCORING: &[&str] = &[
     "lib.rs",
     "main.rs",
     "policy.rs",
+    "profile.rs",
     "provenance.rs",
     "recompile.rs",
     "report.rs",

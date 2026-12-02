@@ -13,6 +13,7 @@ use anyhow::{Context, Result};
 use rayon::prelude::*;
 use serde::Deserialize;
 
+use crate::profile::{self, Stage};
 use crate::rows::{open_lines, split_build, GedScore, Outcome, Row, RowKey};
 use crate::{cfg, csyntax, ged, manifest, score, taxonomy};
 
@@ -279,7 +280,10 @@ pub fn rescore(
     cache: &ScoreCache,
     builds: &[String],
 ) -> Result<Vec<Row>> {
-    let code = records(root, tool)?;
+    let code = {
+        let _p = profile::phase(Stage::CorpusLoad);
+        records(root, tool)?
+    };
     rescore_records(root, &code, tool, limit_tus, budget, cache, builds)
 }
 
@@ -293,7 +297,10 @@ pub fn rescore_records(
     cache: &ScoreCache,
     builds: &[String],
 ) -> Result<Vec<Row>> {
-    let mut targets = targets(root)?;
+    let mut targets = {
+        let _p = profile::phase(Stage::CorpusLoad);
+        targets(root)?
+    };
     if !builds.is_empty() {
         targets.retain(|t| {
             let b = crate::rows::build_name(&t.key.arch, &t.key.compiler, &t.key.config);
@@ -309,11 +316,19 @@ pub fn rescore_records(
         .take(limit_tus.unwrap_or(usize::MAX))
         .collect();
     let sigs = SignatureCache::default();
-    let starts = instruction_starts(root, &targets)?;
-    let imports = binary_imports(root, &targets)?;
+    let starts = {
+        let _p = profile::phase(Stage::InstructionIndex);
+        instruction_starts(root, &targets)?
+    };
+    let imports = {
+        let _p = profile::phase(Stage::BinaryImports);
+        binary_imports(root, &targets)?
+    };
     // Recursive-descent parsers and the CFG builder recurse with the nesting of the
     // text; deeply nested decompiler output overflows a default thread stack.
     let pool = big_stack_pool()?;
+    profile::note("jobs", pool.current_num_threads());
+    let _parallel = profile::phase(Stage::ScoreParallel);
     let mut rows: Vec<Row> = pool.install(|| {
         groups
             .par_iter()
@@ -324,6 +339,7 @@ pub fn rescore_records(
             })
             .collect()
     });
+    drop(_parallel);
     rows.sort_by(|a, b| a.key.cmp(&b.key));
     Ok(rows)
 }
@@ -351,8 +367,12 @@ pub fn instruction_starts(root: &Path, targets: &[Target]) -> Result<StartsMap> 
             let p = root.join(bin);
             let data = std::fs::read(&p)
                 .with_context(|| format!("instruction index: read {}", p.display()))?;
-            let ranges = crate::dwarf::ranges(&data)
-                .with_context(|| format!("instruction index: DWARF ranges of {}", p.display()))?;
+            let ranges = {
+                let _s = profile::span(Stage::DwarfRanges);
+                crate::dwarf::ranges(&data).with_context(|| {
+                    format!("instruction index: DWARF ranges of {}", p.display())
+                })?
+            };
             Ok(fns
                 .iter()
                 .filter_map(|(arch, low)| {
@@ -434,6 +454,7 @@ impl SignatureCache {
         let m = match existing {
             Some(m) => m,
             None => {
+                let _s = profile::span(Stage::DwarfSignatures);
                 let m = std::sync::Arc::new(
                     std::fs::read(root.join(rel))
                         .ok()
@@ -469,6 +490,7 @@ fn score_tu(
     let tu = std::fs::read(root.join(sp))
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .ok();
+    let parse_span = profile::span(Stage::SourceParse);
     let tree = tu.as_deref().and_then(|t| csyntax::parse(t).ok());
     let defs = match (&tree, &tu) {
         (Some(tr), Some(t)) => csyntax::definitions(tr, t),
@@ -485,10 +507,13 @@ fn score_tu(
             .unwrap_or_default()
             .as_bytes(),
     );
-    let joern_src = tu
-        .as_deref()
-        .map(crate::joern::source_cfgs)
-        .unwrap_or_default();
+    drop(parse_span);
+    let joern_src = {
+        let _s = profile::span(Stage::JoernSourceCfg);
+        tu.as_deref()
+            .map(crate::joern::source_cfgs)
+            .unwrap_or_default()
+    };
     let mut out = Vec::with_capacity(ts.len());
     for t in ts {
         let mut row = Row {
@@ -514,6 +539,7 @@ fn score_tu(
         let src = src_cache.entry(t.key.function.as_str()).or_insert_with(|| {
             let def = defs.get(&t.key.function).copied().flatten()?;
             let t = tu.as_deref()?;
+            let _s = profile::span(Stage::SourceCfg);
             Some((
                 cfg::build(def, t),
                 csyntax::features(def, t),
@@ -577,10 +603,12 @@ fn score_tu(
             out.push(row);
             continue;
         }
+        let evidence_span = profile::span(Stage::Evidence);
         let checked = match (&mut ev, st) {
             (Some(e), Some(st)) => crate::evidence::validate(e, st, text),
             _ => crate::evidence::Checked::default(),
         };
+        drop(evidence_span);
         let mut checked = checked;
         checked.code_lines = text.lines().filter(|l| !l.trim().is_empty()).count() as u32;
         row.evidence = Some(checked.clone());
@@ -603,6 +631,7 @@ fn score_tu(
             (Some(b), Some(a)) => sigs.get(root, b, a),
             _ => None,
         };
+        let key_span = profile::span(Stage::CacheKey);
         let truth_id = truth
             .as_ref()
             .map(|s| {
@@ -629,6 +658,7 @@ fn score_tu(
             ),
             &format!("{out_sha}|{ev_sha}"),
         );
+        drop(key_span);
         let c = cache.get_or_compute(key, || {
             // a parser or builder panic on one output costs that row only
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -689,21 +719,31 @@ pub fn score_output(
         tags: vec![tag.to_string()],
         text: None,
     };
+    let parse_span = profile::span(Stage::OutputParse);
     let Ok(ot) = csyntax::parse(text) else {
         return unscored("output_unparsable");
     };
     let Some(odef) = csyntax::output_function(&ot, text, function) else {
         return unscored("output_has_no_function");
     };
+    drop(parse_span);
     // tree-sitter recovered from a syntax error inside the function: the CFG
     // may be built from a partly misread body, so the score is flagged
     let recovered = odef.has_error();
+    let cfg_span = profile::span(Stage::OutputCfg);
     let og = cfg::build(odef, text);
     let of = csyntax::features(odef, text);
+    drop(cfg_span);
+    let ged_span = profile::span(Stage::Ged);
     let d = ged::distance_with_budget(sg, &og, budget);
+    drop(ged_span);
     let (sn, on) = (sg.nodes() as u32, og.nodes() as u32);
     let joern_ged = joern_source.and_then(|jsg| {
-        let jog = crate::joern::output_cfg(text, function)?;
+        let jog = {
+            let _s = profile::span(Stage::JoernOutputCfg);
+            crate::joern::output_cfg(text, function)?
+        };
+        let _s = profile::span(Stage::JoernGed);
         let jd = ged::distance_with_budget(jsg, &jog, budget);
         Some(GedScore {
             value: jd.value as f64,
@@ -720,10 +760,12 @@ pub fn score_output(
     // the metric applies is the ground truth's call: a tool that reports no
     // variables is scored like any other (and is not perfect), and a signature
     // with nothing to check is not applicable to anyone
+    let types_span = profile::span(Stage::Types);
     let types = truth
         .filter(|t| t.type_checkable())
         .map(|t| crate::types::compare_evidence(t, ev, dm));
     let text = Some(crate::recovery::score(sf, &of, names));
+    drop(types_span);
     Cached {
         outcome: Outcome::Scored,
         joern_ged,
@@ -888,6 +930,224 @@ mod tests {
             };
             let rec = Record { binary: "bin".into(), function: "f".into(), address: 0x10, code: Some(code.into()), error: None, evidence: Some(ev) };
             write_records(&root.join("results/t").join(&build).join("p/records.jsonl.gz"), &[rec]).unwrap();
+        }
+    }
+
+    /// `FRESHBENCH_PROFILE` writes its own file and cannot change a row; the
+    /// log names every stage of a scored function.
+    #[test]
+    fn profiling_does_not_change_rows() {
+        let d = tempfile::tempdir().unwrap();
+        tree(d.path());
+        let score = || {
+            let rows = rescore(d.path(), "t", None, 1000, &ScoreCache::default(), &[]).unwrap();
+            rows.iter()
+                .map(|r| serde_json::to_string(r).unwrap())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let plain = score();
+        let log = d.path().join("profile.jsonl");
+        crate::profile::start(&log, "rescore");
+        let profiled = score();
+        crate::profile::finish();
+        assert_eq!(plain, profiled, "rows must not depend on profiling");
+        assert!(!plain.contains("busy_ns"));
+        let lines: Vec<serde_json::Value> = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let meta = lines.iter().find(|l| l["kind"] == "meta").unwrap();
+        for k in [
+            "rustc",
+            "cargo_lock_sha256",
+            "scorer",
+            "os",
+            "cores",
+            "jobs",
+        ] {
+            assert!(!meta[k].is_null(), "meta lacks {k}");
+        }
+        let stages: std::collections::BTreeSet<&str> = lines
+            .iter()
+            .filter(|l| l["kind"] != "meta")
+            .map(|l| l["stage"].as_str().unwrap())
+            .collect();
+        for s in [
+            "corpus_load",
+            "instruction_index",
+            "dwarf_ranges",
+            "source_parse",
+            "source_cfg",
+            "joern_source_cfg",
+            "output_parse",
+            "output_cfg",
+            "ged",
+            "types",
+            "cache_key",
+            "score_parallel",
+        ] {
+            assert!(stages.contains(s), "no span for {s}: {stages:?}");
+        }
+        // one phase line carries the peak RSS
+        assert!(lines
+            .iter()
+            .any(|l| l["kind"] == "phase" && l["rss_hwm_kib"].as_u64().is_some_and(|k| k > 0)));
+    }
+
+    /// Writes a synthetic prepared tree for the performance baseline
+    /// (docs/performance-baseline.md). Not a test: run with
+    /// `FRESHBENCH_WORKLOAD_DIR=<dir> [FB_WL_BUILDS=n FB_WL_PROJECTS=n FB_WL_FUNCS=n FB_WL_PER_TU=n]
+    ///  cargo test --release -p freshbench generate_profile_workload -- --ignored`,
+    /// then `freshbench rescore <dir> --tool t --out rows.jsonl`.
+    #[test]
+    #[ignore]
+    fn generate_profile_workload() {
+        let Some(dir) = std::env::var_os("FRESHBENCH_WORKLOAD_DIR") else {
+            return;
+        };
+        let root = Path::new(&dir);
+        let env = |k: &str, d: usize| -> usize {
+            std::env::var(k)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(d)
+        };
+        let (builds, projects, funcs) = (
+            env("FB_WL_BUILDS", 1),
+            env("FB_WL_PROJECTS", 1),
+            env("FB_WL_FUNCS", 60),
+        );
+        // functions per source translation unit: scoring parallelises over TUs
+        let per_tu = env("FB_WL_PER_TU", 10).max(1);
+        // if-blocks per function: many small, a few large
+        let sizes = [2, 3, 4, 6, 8, 12, 16, 24, 40];
+        let configs = ["O0", "O1", "O2", "O3", "Os", "O2-noinline"];
+        let src_fn = |k: usize, blocks: usize| -> String {
+            let mut b = format!("int f{k}(int a, int b)\n{{\n  int r = 0;\n");
+            for i in 0..blocks {
+                b += &format!("  if (a > {i} && b) {{ r += g(a + {i}); }} else {{ r -= {i}; }}\n");
+            }
+            b + "  return r;\n}\n"
+        };
+        let out_fn = |addr: u64, blocks: usize, variant: usize| -> String {
+            let mut b = format!("int sub_{addr:x}(int param_1, int param_2)\n{{\n  int r = 0;\n");
+            for i in 0..blocks {
+                b += &match variant % 3 {
+                    0 => format!(
+                        "  if (param_1 > {i} && param_2) {{ r += g(param_1 + {i}); }} else {{ r -= {i}; }}\n"
+                    ),
+                    1 => format!(
+                        "  if (param_1 > {i}) {{ if (param_2) {{ r += g(param_1 + {i}); }} else {{ r -= {i}; }} }} else {{ r -= {i}; }}\n"
+                    ),
+                    _ => format!(
+                        "  if (param_1 <= {i}) goto L{i}a;\n  if (param_2 == 0) goto L{i}a;\n  r += g(param_1 + {i});\n  goto L{i}b;\nL{i}a:\n  r -= {i};\nL{i}b:\n"
+                    ),
+                };
+            }
+            b + "  return r;\n}\n"
+        };
+        for pi in 0..projects {
+            let project = format!("p{pi}");
+            std::fs::create_dir_all(root.join("sources").join(&project)).unwrap();
+            let mut specs = Vec::new();
+            let mut tus: Vec<String> = Vec::new();
+            for k in 0..funcs {
+                let blocks = sizes[(k * 7 + pi) % sizes.len()];
+                if k % per_tu == 0 {
+                    tus.push(String::from("int g(int);\n"));
+                }
+                tus.last_mut().unwrap().push_str(&src_fn(k, blocks));
+                let sp = format!("sources/{project}/{:04}.f.c", k / per_tu);
+                specs.push((k, blocks, 0x10 + 16 * k as u64, sp));
+            }
+            for (i, tu) in tus.iter().enumerate() {
+                std::fs::write(root.join(format!("sources/{project}/{i:04}.f.c")), tu).unwrap();
+            }
+            // every function: push rbp; mov eax, 1; ret, padded to 16 bytes
+            let mut code = Vec::new();
+            for _ in 0..funcs {
+                code.extend_from_slice(&[0x55, 0xb8, 1, 0, 0, 0, 0xc3]);
+                code.extend(std::iter::repeat_n(0x90, 9));
+            }
+            let elf = crate::evidence::test_elf(0x10, &code);
+            for bi in 0..builds {
+                let config = configs[bi % configs.len()];
+                let compiler = if (bi / configs.len()).is_multiple_of(2) {
+                    "gcc"
+                } else {
+                    "clang"
+                };
+                let build = format!("{compiler}-{config}");
+                let dir = root.join(format!("{build}-{project}"));
+                std::fs::create_dir_all(dir.join("binaries")).unwrap();
+                std::fs::write(dir.join("binaries/bin"), &elf).unwrap();
+                let pb = PreparedBuild {
+                    project: project.clone(),
+                    arch: "x86_64".into(),
+                    compiler: compiler.into(),
+                    config: config.into(),
+                    flags: String::new(),
+                    compiler_version: String::new(),
+                    binaries: [(
+                        "bin".to_string(),
+                        PreparedBinary {
+                            sha256: String::new(),
+                            stripped_sha256: String::new(),
+                            strip_tool: String::new(),
+                            functions: specs
+                                .iter()
+                                .map(|(k, _, addr, sp)| SelectedFunction {
+                                    name: format!("f{k}"),
+                                    source: "f.c".into(),
+                                    address: *addr,
+                                    high_pc: None,
+                                    selection_key: String::new(),
+                                    thumb: false,
+                                    tu_sha256: "0000".into(),
+                                    source_path: sp.clone(),
+                                })
+                                .collect(),
+                        },
+                    )]
+                    .into(),
+                };
+                std::fs::write(dir.join("manifest.json"), serde_json::to_vec(&pb).unwrap())
+                    .unwrap();
+                let recs: Vec<Record> = specs
+                    .iter()
+                    .map(|&(k, blocks, addr, _)| Record {
+                        binary: "bin".into(),
+                        function: format!("f{k}"),
+                        address: addr,
+                        code: Some(out_fn(addr, blocks, k + bi)),
+                        error: None,
+                        evidence: Some(crate::evidence::Evidence {
+                            line_mappings: vec![
+                                crate::evidence::LineMap {
+                                    line: 3,
+                                    addresses: vec![addr + 1],
+                                },
+                                crate::evidence::LineMap {
+                                    line: 4,
+                                    addresses: vec![addr + 2],
+                                },
+                            ],
+                            ..Default::default()
+                        }),
+                    })
+                    .collect();
+                write_records(
+                    &root
+                        .join("results/t")
+                        .join(&build)
+                        .join(&project)
+                        .join("records.jsonl.gz"),
+                    &recs,
+                )
+                .unwrap();
+            }
         }
     }
 

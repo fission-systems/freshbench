@@ -24,6 +24,7 @@ pub mod joern;
 pub mod manifest;
 pub mod policy;
 pub mod prepare;
+pub mod profile;
 pub mod provenance;
 pub mod recompile;
 pub mod recovery;
