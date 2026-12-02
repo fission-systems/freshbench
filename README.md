@@ -26,6 +26,7 @@ prove it. FreshBench has its own ground truth and metrics, written in Rust in
 - [Corpus M1](#corpus-m1)
 - [Publication](#publication)
 - [Sample set](#sample-set)
+- [Truth artifact](#truth-artifact)
 - [Improvement targets](#improvement-targets-freshbench-gaps)
 - [Sweep and speed](#sweep-and-speed)
 - [Layout](#layout)
@@ -359,6 +360,15 @@ number on M1.
   distance on the rows both scored next to the perfect count.
 * `freshbench sweep run sample-run/root ...` also works on the sample root for the
   Fission loop (resume, `sweep diff`).
+
+## Truth artifact
+
+`freshbench truth build` writes the ground truth of the corpus (source graphs, DWARF signature,
+identity, instruction-index digest) once, as a content-addressed artifact that is verified
+against the corpus manifest. `rescore --truth` reads it instead of rebuilding it per tool (rows
+are byte-identical), and `report --corpus --truth` gives a function no tool attempted its source
+graph instead of leaving it unmeasured. Format, rules, measurements and how to publish and pin
+it: [docs/truth-artifact.md](docs/truth-artifact.md).
 
 ## Improvement targets: `freshbench gaps`
 

@@ -1,0 +1,121 @@
+# Truth artifact (issue #42)
+
+Ground truth used to be rebuilt inside every scoring run, per tool and per artifact, and was
+kept only on result rows. A function no tool had a row for therefore had no source graph and
+read as "unmeasured". `freshbench truth build` computes it once over the pinned corpus and
+writes one content-addressed record per target; `rescore --truth` reads it and
+`report --corpus --truth` takes the denominator from it.
+
+Nothing about a score changes: rows scored from the artifact are byte-identical to rows scored
+without it (checked below). Without `--truth`, scoring behaves as before.
+
+## Commands
+
+```bash
+# build (a path that does not exist; the artifact is staged and renamed into place)
+freshbench truth build data/m1 truth-m1 --manifest corpus/m1/manifest.jsonl.gz [--jobs N]
+# check it, alone / against the manifest / by rebuilding it from the corpus
+freshbench truth verify truth-m1
+freshbench truth verify truth-m1 --manifest corpus/m1/manifest.jsonl.gz
+freshbench truth verify truth-m1 --manifest corpus/m1/manifest.jsonl.gz --corpus data/m1
+freshbench truth show truth-m1
+
+# use it
+freshbench rescore data/m1 --tool ghidra --truth truth-m1 --out rows.jsonl [--builds ...]
+freshbench report runs/ --corpus data/m1 --truth truth-m1 --out report
+```
+
+`build` reads every truth file, translation unit and unstripped binary of the corpus (about
+11 GB for M1: `truth/`, `sources/`, `binaries/`; the stripped binaries are not needed), hashes
+them and, with `--manifest`, refuses any whose sha256 is not the manifest's. Static only: no
+corpus binary is executed. `--builds` writes a partial artifact (`complete: false`).
+
+## Format `freshbench-truth/1`
+
+```text
+TRUTH.json                          Header, pretty JSON
+packs/<build>/<project>.jsonl.gz    one pack per (build, project), gzip without a timestamp
+```
+
+`TRUTH.json`: `format`, `scorer` (`score::SCORER` of the build that wrote it), `metrics_rev`,
+`corpus_truth_sha256` (path and sha256 of every truth file), `manifest_sha256` (uncompressed
+manifest, if `--manifest`), `complete` (every unit of the corpus, and with a manifest every truth
+file it lists), `builds`, `targets`, `packs` (path, record count, `content_sha256` of the
+uncompressed pack, the truth file it came from and its sha256) and `digest`: the sha256 of the
+header with `digest` empty. **`digest` is the one value to pin with the corpus.**
+
+A pack's first line is its header: per binary the path, sha256 and imported functions; per
+translation unit its sha256 and assembler names. Every other line is
+`{"id": "<sha256>", "record": {...}}`, sorted by name key; `id` is the sha256 of the record's JSON,
+so a record is its own address and an edit shows.
+
+A record holds, for one target:
+
+| field | |
+|---|---|
+| `key`, `identity`, `resolved` | the name key; `function_id` (`<binary sha256>:<entry>:<DIE offset>`, #89) and how the DIE was found |
+| `source`, `source_path`, `source_truth.fingerprint` | the function's file, the TU scored from, the token fingerprint of its definition |
+| `source_graph`, `band` | node and edge counts of the FreshBench and Joern source graphs; the size band |
+| `source_truth.graph`, `joern_graph` | the two source CFGs (labels and sorted edges) |
+| `source_truth.features`, `text_truth` | the features scoring uses and the source-side text counts |
+| `signature` | the DWARF signature at the target's address |
+| `binary` | sha256, entry as the truth records it, the DIE's full range list |
+| `instruction_starts` | digest, count and end of the instruction-start index (see below) |
+| `arch`, `data_model` | architecture and LP64/ILP32 sizes |
+| `scorer`, `metrics_rev` | what built the record |
+
+## Rules
+
+* **Independent of tools.** Built from the corpus only; no result row or output is read.
+* **Deterministic.** The same corpus and scorer give the same bytes whatever `--jobs`
+  (checked: `--jobs 3` and the default give identical files).
+* **Immutable, atomic.** `build` writes into a staging directory beside `<out>` and renames it;
+  it never overwrites an existing path.
+* **Bound to the scorer.** The graphs are what this scorer's parsers build. `Store::open` refuses
+  an artifact whose `scorer` or `metrics_rev` is not the running build's. After any change to a
+  SCORING file the artifact must be rebuilt (and republished); a stale one is an error, never read.
+* **No silent rebuild.** With `--truth`, a target the artifact lacks, or whose binary sha256,
+  address or source differs from the corpus's truth, stops the run.
+* **Instruction starts are a digest only.** The scoring type `evidence::Starts` cannot be
+  serialised without changing `evidence.rs` (whose hash decides output reuse), so scoring still
+  decodes each function's bytes from the binary; the digest lets `verify --corpus` prove the
+  index did not change. Binaries are therefore still read when scoring.
+
+## Publishing and pinning (owner step)
+
+This repository does not publish the artifact. To pin it with the corpus:
+
+1. Build on a machine with the M1 `truth/`, `sources/` and `binaries/` (the
+   [truth workflow](../.github/workflows/truth.yml) does this on a runner with enough disk and
+   uploads the result as a workflow artifact for review), then run
+   `truth verify truth-m1 --manifest corpus/m1/manifest.jsonl.gz --corpus data/m1`.
+2. Upload `truth-m1/` to the dataset repository beside `m1/` (for example `m1-truth/`), as a new
+   dataset revision.
+3. Record in `corpus/m1/README.md`: the dataset revision, the artifact's `digest`, `scorer` and
+   `manifest_sha256`. Fetch and check with
+   `hf download ... --include "m1-truth/**"` then `freshbench truth verify`.
+4. Rebuild and re-pin whenever the scorer id changes.
+
+## Evidence (real M1 data, 2026-12-02)
+
+Slice: 6 builds (x86-64 gcc/clang O0 and O2, i686 gcc O2, AArch64 gcc O2), all 20 projects,
+35,659 targets, binaries and sources from the pinned revision; revng outputs for two projects
+(2,400 records, 1,276 scored). Machine: Apple M4 Pro, 14 cores, **heavily loaded by other
+sessions** (one-minute load average 10 to 38 throughout), so wall times are inflated and noisy;
+CPU time is the usable number.
+
+* **Byte identity.** `rescore` with and without `--truth`: all 35,659 rows identical (`cmp`,
+  sha256 `88bcb9cf...` of the final build), three more repetitions identical. The same rows from the previous
+  build (origin/main before this change) differ only in the `scorer` field. On a 113-row subset
+  of the pinned sample set (the part whose files were local) rows are identical as well.
+  `report --corpus`: unmeasured functions 33,259 without `--truth`, 0 with it.
+* **Build** (`truth build`, with and without `--manifest`): 24 to 40 s wall, about 250 s CPU, peak
+  RSS 1.4 to 1.5 GB, artifact 12 MB. `verify --manifest` 0 problems (every input hash equals
+  the pinned manifest), `verify --corpus` 0 problems.
+* **Scoring** (`rescore`, one tool, 3 alternating repetitions): without the artifact 38 to 44 s
+  wall, 273 to 277 s CPU, peak RSS 1.5 GB; with it 4.7 to 6.2 s wall, 30 to 32 s CPU, peak RSS
+  1.0 GB. With `FRESHBENCH_PROFILE=1` the saved time is source parse (94 s) and Joern source CFG
+  (146 s) of 4,222 TUs; what remains is GED, output parse and the instruction index.
+* What this does not show: M1 tool decompile time, or a speed-up of a whole sweep. The saving is
+  per scoring run of one tool on the same corpus: truth is built once (about 250 CPU-s on this
+  slice) and each later run saves about 240 CPU-s, so it pays for itself on the second tool.

@@ -1,0 +1,1398 @@
+//! Ground truth as a pinned artifact.
+//!
+//! Scoring needs, for every target, the source function's two CFGs, its
+//! features, the DWARF signature, the binary's imports, the unit's assembler
+//! names and the function's identity. They depend on the corpus alone, never on
+//! a tool, yet every scoring run used to rebuild them (per tool, per artifact)
+//! and keep them only on result rows, so a function no tool had a row for had
+//! none. `freshbench truth build` computes them once over the pinned corpus and
+//! writes one content-addressed [`Record`] per target; `rescore --truth` reads
+//! them instead of rebuilding, and `report --corpus --truth` takes the
+//! denominator's source graphs from them.
+//!
+//! # Layout (`freshbench-truth/1`)
+//!
+//! ```text
+//! TRUTH.json                          header: Header (pretty JSON, sorted)
+//! packs/<build>/<project>.jsonl.gz    one pack per (build, project)
+//! ```
+//!
+//! A pack is JSON lines, gzip without a timestamp. Line 1 is the
+//! [`PackHeader`] (what the pack's records share: per binary its sha256 and
+//! imports, per translation unit its sha256 and assembler names). Every other
+//! line is `{"id": "<sha256>", "record": {...}}`, sorted by name key; `id` is
+//! the sha256 of the record's JSON as [`serde_json`] writes it, so a record
+//! is its own address and any edit shows.
+//!
+//! The header's pack entries hold the sha256 of each pack's *uncompressed*
+//! bytes (the gzip bytes may differ between zlib builds), and `digest` is the
+//! sha256 of the header with `digest` empty: the one value to pin with the
+//! corpus.
+//!
+//! # Rules
+//!
+//! * Built only from the corpus (truth files, translation units, unstripped
+//!   binaries); no tool's output is read. Every input is hashed, and with
+//!   `--manifest` checked against the corpus manifest.
+//! * Deterministic: the same corpus and scorer give the same bytes, whatever
+//!   `--jobs`.
+//! * Immutable and atomic: written to a staging directory and renamed into
+//!   place; an existing artifact is never overwritten.
+//! * Bound to the scorer: the graphs are what this scorer's parsers build, so
+//!   the header's `scorer` must be the reader's [`score::SCORER`]. Another
+//!   scorer is refused, never read as if it matched.
+//! * Scoring never rebuilds silently: a target the artifact lacks, or whose
+//!   binary or source differs from the record, is an error.
+//!
+//! The instruction-start index is recorded as a digest only: the scoring type
+//! (`evidence::Starts`) is not serialisable, so scoring still decodes the
+//! function's bytes from the binary. The digest lets `truth verify --corpus`
+//! prove the index has not changed.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::{Read, Write};
+use std::path::Path;
+
+use anyhow::{bail, ensure, Context, Result};
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::cfg::{Graph, Label};
+use crate::csyntax::Features;
+use crate::dataset::{self, Target, TuTruth};
+use crate::identity::{FunctionIdentity, Resolved};
+use crate::manifest::sha256_bytes;
+use crate::profile::{self, Stage};
+use crate::recovery::TextScore;
+use crate::rows::{RowKey, SourceGraph};
+use crate::types::{DataModel, Signature};
+use crate::{bands, score};
+
+/// Format tag of `TRUTH.json` and of every pack's first line.
+pub const FORMAT: &str = "freshbench-truth/1";
+/// The header file of an artifact.
+pub const HEADER_FILE: &str = "TRUTH.json";
+
+/// `TRUTH.json`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Header {
+    pub format: String,
+    /// [`score::SCORER`] of the build that wrote the artifact
+    pub scorer: String,
+    /// [`dataset::METRICS_REV`] of that build
+    pub metrics_rev: String,
+    /// sha256 over the corpus's truth files (path and sha256, sorted)
+    pub corpus_truth_sha256: String,
+    /// sha256 of the uncompressed corpus manifest the inputs were checked
+    /// against (`--manifest`), if one was given
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_sha256: Option<String>,
+    /// every (build, project) of the corpus is in the artifact
+    pub complete: bool,
+    /// the builds the artifact covers, sorted
+    pub builds: Vec<String>,
+    pub targets: usize,
+    /// sorted by path
+    pub packs: Vec<PackEntry>,
+    /// sha256 of this header with `digest` empty: what to pin
+    pub digest: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PackEntry {
+    pub build: String,
+    pub project: String,
+    /// relative to the artifact
+    pub path: String,
+    pub records: usize,
+    /// sha256 of the uncompressed pack
+    pub content_sha256: String,
+    /// the corpus truth file the pack's targets are from, and its sha256
+    pub truth_file: String,
+    pub truth_sha256: String,
+}
+
+/// What a pack's records share.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PackHeader {
+    pub format: String,
+    pub build: String,
+    pub project: String,
+    /// by the binary's name in the truth
+    pub binaries: BTreeMap<String, BinaryInfo>,
+    /// by the TU's path under the corpus root
+    pub tus: BTreeMap<String, TuInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BinaryInfo {
+    /// path under the corpus root
+    pub path: String,
+    /// sha256 of the unstripped binary
+    pub sha256: String,
+    /// imported function names (`recovery::imports`)
+    pub imports: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TuInfo {
+    /// sha256 of the TU; None when it could not be read
+    pub sha256: Option<String>,
+    /// assembler names declared in the TU (`csyntax::asm_labels`)
+    pub labels: BTreeMap<String, String>,
+}
+
+/// One target's ground truth.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Record {
+    /// the name key
+    pub key: RowKey,
+    /// the stable identity (`<sha256>:<entry>:<DIE offset>` is its key)
+    pub identity: FunctionIdentity,
+    /// how the DIE was found
+    pub resolved: Resolved,
+    pub arch: String,
+    pub data_model: DataModelRec,
+    /// the function's source file in the project, and the TU scored from
+    pub source: String,
+    pub source_path: String,
+    /// None: the TU has no single definition of the function (or no TU)
+    pub source_truth: Option<SourceTruth>,
+    /// node and edge counts of the FreshBench and Joern source graphs
+    pub source_graph: Option<SourceGraph>,
+    /// size band of the source graph (`bands::band`)
+    pub band: String,
+    /// the Joern source CFG; None when Joern gave none for the name
+    pub joern_graph: Option<GraphRec>,
+    /// what the source prints: constants, strings, imported calls, members
+    pub text_truth: Option<TextScore>,
+    /// the DWARF signature at the target's address
+    pub signature: Option<Signature>,
+    pub binary: BinaryRec,
+    /// None: the address is in no section of the binary
+    pub instruction_starts: Option<StartsRec>,
+    /// [`score::SCORER`] and [`dataset::METRICS_REV`] that built the record
+    pub scorer: String,
+    pub metrics_rev: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DataModelRec {
+    pub long: u8,
+    pub ptr: u8,
+    pub long_double: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BinaryRec {
+    pub sha256: String,
+    /// the truth's address for the target (no Thumb bit is added or removed)
+    pub entry: u64,
+    /// the DIE's full address-range list; empty when no DIE was found
+    pub ranges: Vec<(u64, u64)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StartsRec {
+    /// sha256 of the instruction starts in `[entry, end)`, each as 8 bytes
+    /// little endian, ascending
+    pub digest: String,
+    pub count: u32,
+    /// the end of the indexed range: the DWARF range's end, else the end of
+    /// the section
+    pub end: u64,
+}
+
+/// The FreshBench source function: fingerprint, graph and features.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SourceTruth {
+    /// token fingerprint of the definition (`prepare::fingerprint`)
+    pub fingerprint: String,
+    pub graph: GraphRec,
+    pub features: FeaturesRec,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GraphRec {
+    /// 0 entry, 1 exit, 2 block
+    pub labels: Vec<u8>,
+    pub edges: Vec<(u32, u32)>,
+}
+
+impl GraphRec {
+    pub fn of(g: &Graph) -> GraphRec {
+        GraphRec {
+            labels: g
+                .labels
+                .iter()
+                .map(|l| match l {
+                    Label::Entry => 0,
+                    Label::Exit => 1,
+                    Label::Block => 2,
+                })
+                .collect(),
+            edges: g.edges.clone(),
+        }
+    }
+
+    pub fn graph(&self) -> Result<Graph> {
+        let labels = self
+            .labels
+            .iter()
+            .map(|l| {
+                Ok(match l {
+                    0 => Label::Entry,
+                    1 => Label::Exit,
+                    2 => Label::Block,
+                    n => bail!("graph label {n}"),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Graph {
+            labels,
+            edges: self.edges.clone(),
+        })
+    }
+}
+
+/// [`Features`] with every field written (the scorer's own serialisation
+/// skips three of them), maps as sorted lists.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FeaturesRec {
+    pub counts: [u32; 13],
+    pub calls: Vec<(String, u32)>,
+    /// integer and character literals: (decimal value, count)
+    pub int_constants: Vec<(String, u32)>,
+    /// string literals: (hex of the decoded bytes, count)
+    pub strings: Vec<(String, u32)>,
+    pub call_args: Vec<(String, u32, u32)>,
+}
+
+impl FeaturesRec {
+    pub fn of(f: &Features) -> FeaturesRec {
+        FeaturesRec {
+            counts: [
+                f.goto,
+                f.labels,
+                f.returns,
+                f.ifs,
+                f.loops,
+                f.switches,
+                f.cases,
+                f.logical_and,
+                f.logical_or,
+                f.ternary,
+                f.indirect_calls,
+                f.parse_errors,
+                f.members,
+            ],
+            calls: f.calls.iter().map(|(k, v)| (k.clone(), *v)).collect(),
+            int_constants: f
+                .int_constants
+                .iter()
+                .map(|(k, v)| (k.to_string(), *v))
+                .collect(),
+            strings: f
+                .strings
+                .iter()
+                .map(|(k, v)| (crate::manifest::hex(k), *v))
+                .collect(),
+            call_args: f
+                .call_args
+                .iter()
+                .map(|((n, a), v)| (n.clone(), *a, *v))
+                .collect(),
+        }
+    }
+
+    pub fn features(&self) -> Result<Features> {
+        let c = self.counts;
+        let unhex = |s: &str| -> Result<Vec<u8>> {
+            ensure!(s.len().is_multiple_of(2), "odd hex string");
+            (0..s.len() / 2)
+                .map(|i| {
+                    u8::from_str_radix(&s[2 * i..2 * i + 2], 16).context("hex digit in a string")
+                })
+                .collect()
+        };
+        Ok(Features {
+            goto: c[0],
+            labels: c[1],
+            returns: c[2],
+            ifs: c[3],
+            loops: c[4],
+            switches: c[5],
+            cases: c[6],
+            logical_and: c[7],
+            logical_or: c[8],
+            ternary: c[9],
+            indirect_calls: c[10],
+            parse_errors: c[11],
+            members: c[12],
+            calls: self.calls.iter().cloned().collect(),
+            int_constants: self
+                .int_constants
+                .iter()
+                .map(|(k, v)| Ok((k.parse::<i128>().context("integer constant")?, *v)))
+                .collect::<Result<_>>()?,
+            strings: self
+                .strings
+                .iter()
+                .map(|(k, v)| Ok((unhex(k)?, *v)))
+                .collect::<Result<_>>()?,
+            call_args: self
+                .call_args
+                .iter()
+                .map(|(n, a, v)| ((n.clone(), *a), *v))
+                .collect(),
+        })
+    }
+}
+
+/// The id of a record: sha256 of its JSON.
+pub fn record_id(r: &Record) -> Result<String> {
+    Ok(sha256_bytes(&serde_json::to_vec(r)?))
+}
+
+#[derive(Serialize)]
+struct LineOut<'a> {
+    id: &'a str,
+    record: &'a Record,
+}
+
+#[derive(Deserialize)]
+struct LineIn {
+    id: String,
+    record: Record,
+}
+
+fn gz(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut enc = flate2::GzBuilder::new()
+        .mtime(0)
+        .write(Vec::new(), flate2::Compression::default());
+    enc.write_all(bytes)?;
+    Ok(enc.finish()?)
+}
+
+/// A pack's uncompressed bytes: header line, then record lines.
+fn pack_bytes(h: &PackHeader, records: &[Record]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    serde_json::to_writer(&mut out, h)?;
+    out.push(b'\n');
+    for r in records {
+        let id = record_id(r)?;
+        serde_json::to_writer(&mut out, &LineOut { id: &id, record: r })?;
+        out.push(b'\n');
+    }
+    Ok(out)
+}
+
+/// A pack read back: the uncompressed sha256, header and records, every
+/// record's id checked.
+pub struct Pack {
+    pub content_sha256: String,
+    pub header: PackHeader,
+    pub records: Vec<Record>,
+}
+
+pub fn read_pack(path: &Path) -> Result<Pack> {
+    let mut raw = Vec::new();
+    flate2::read::GzDecoder::new(
+        std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?,
+    )
+    .read_to_end(&mut raw)
+    .with_context(|| format!("decompress {}", path.display()))?;
+    let content_sha256 = sha256_bytes(&raw);
+    let mut lines = raw.split(|b| *b == b'\n').filter(|l| !l.is_empty());
+    let header: PackHeader = serde_json::from_slice(
+        lines
+            .next()
+            .with_context(|| format!("{}: empty pack", path.display()))?,
+    )
+    .with_context(|| format!("{}: pack header", path.display()))?;
+    ensure!(
+        header.format == FORMAT,
+        "{}: pack format {:?}, this reader reads {FORMAT}",
+        path.display(),
+        header.format
+    );
+    let mut records = Vec::new();
+    for l in lines {
+        let l: LineIn =
+            serde_json::from_slice(l).with_context(|| format!("{}: record", path.display()))?;
+        let id = record_id(&l.record)?;
+        ensure!(
+            id == l.id,
+            "{}: record {} has id {} but its content is {id}",
+            path.display(),
+            l.record.key,
+            l.id
+        );
+        records.push(l.record);
+    }
+    Ok(Pack {
+        content_sha256,
+        header,
+        records,
+    })
+}
+
+fn header_digest(h: &Header) -> Result<String> {
+    let mut x = h.clone();
+    x.digest.clear();
+    Ok(sha256_bytes(&serde_json::to_vec(&x)?))
+}
+
+pub fn read_header(dir: &Path) -> Result<Header> {
+    let p = dir.join(HEADER_FILE);
+    let h: Header = serde_json::from_slice(
+        &std::fs::read(&p).with_context(|| format!("read {}", p.display()))?,
+    )
+    .with_context(|| format!("parse {}", p.display()))?;
+    ensure!(
+        h.format == FORMAT,
+        "{}: truth format {:?}, this reader reads {FORMAT}",
+        p.display(),
+        h.format
+    );
+    ensure!(
+        header_digest(&h)? == h.digest,
+        "{}: the header does not match its digest",
+        p.display()
+    );
+    Ok(h)
+}
+
+// ---------------------------------------------------------------- reading
+
+/// An artifact opened for scoring: the records of the wanted builds.
+pub struct Store {
+    pub header: Header,
+    records: HashMap<RowKey, Record>,
+    packs: HashMap<(String, String), PackHeader>,
+}
+
+impl Store {
+    /// Open the artifact at `dir`, reading the packs of `builds` (all when
+    /// empty). Refused: another format, a header whose digest does not match,
+    /// a scorer or metrics revision other than this build's, a pack whose
+    /// content or record ids do not match the header.
+    pub fn open(dir: &Path, builds: &[String]) -> Result<Store> {
+        let _p = profile::phase(Stage::TruthLoad);
+        let header = read_header(dir)?;
+        ensure!(
+            header.scorer == score::SCORER,
+            "the truth artifact at {} was built by scorer {} but this is {}: rebuild it \
+             (`freshbench truth build`), a truth artifact is never read across scorers",
+            dir.display(),
+            header.scorer,
+            score::SCORER
+        );
+        ensure!(
+            header.metrics_rev == dataset::METRICS_REV,
+            "the truth artifact at {} has metrics revision {} but this is {}",
+            dir.display(),
+            header.metrics_rev,
+            dataset::METRICS_REV
+        );
+        for b in builds {
+            ensure!(
+                header.builds.contains(b),
+                "the truth artifact at {} does not cover build {b}",
+                dir.display()
+            );
+        }
+        let wanted: Vec<&PackEntry> = header
+            .packs
+            .iter()
+            .filter(|p| builds.is_empty() || builds.contains(&p.build))
+            .collect();
+        let read: Vec<Result<Pack>> = wanted
+            .par_iter()
+            .map(|e| {
+                let pack = read_pack(&dir.join(&e.path))?;
+                ensure!(
+                    pack.content_sha256 == e.content_sha256,
+                    "{}: content sha256 {} but the header says {}",
+                    e.path,
+                    pack.content_sha256,
+                    e.content_sha256
+                );
+                ensure!(
+                    pack.records.len() == e.records
+                        && pack.header.build == e.build
+                        && pack.header.project == e.project,
+                    "{}: does not describe the {} records of {}/{} the header lists",
+                    e.path,
+                    e.records,
+                    e.build,
+                    e.project
+                );
+                for r in &pack.records {
+                    ensure!(
+                        r.scorer == header.scorer && r.metrics_rev == header.metrics_rev,
+                        "{}: record {} was built by another scorer",
+                        e.path,
+                        r.key
+                    );
+                }
+                Ok(pack)
+            })
+            .collect();
+        let mut records = HashMap::new();
+        let mut packs = HashMap::new();
+        for p in read {
+            let p = p?;
+            for r in p.records {
+                if let Some(old) = records.insert(r.key.clone(), r) {
+                    bail!("target {} is in two packs", old.key);
+                }
+            }
+            packs.insert((p.header.build.clone(), p.header.project.clone()), p.header);
+        }
+        Ok(Store {
+            header,
+            records,
+            packs,
+        })
+    }
+
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    pub fn record(&self, key: &RowKey) -> Option<&Record> {
+        self.records.get(key)
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &RowKey> {
+        self.records.keys()
+    }
+
+    /// What scoring is about to use must be what the corpus in hand has: every
+    /// target has a record, and the record names the same binary (sha256),
+    /// address and source as the truth the scorer reads. Anything else is an
+    /// error, never a silent rebuild.
+    pub fn check(&self, targets: &[Target]) -> Result<()> {
+        let mut problems = Vec::new();
+        for t in targets {
+            let Some(r) = self.records.get(&t.key) else {
+                problems.push(format!("no record for {}", t.key));
+                continue;
+            };
+            if r.binary.sha256 != t.binary_sha256 {
+                problems.push(format!(
+                    "{}: the record is for binary {} but the corpus's truth says {}",
+                    t.key, r.binary.sha256, t.binary_sha256
+                ));
+            }
+            if Some(r.binary.entry) != t.address
+                || r.source != t.source
+                || r.source_path != t.source_path
+            {
+                problems.push(format!(
+                    "{}: address, source or source path differ from the corpus's truth",
+                    t.key
+                ));
+            }
+            if let (Some((die, cu)), Some(d)) = (t.truth_die, r.identity.die_offset) {
+                if Some(die) != Some(d) || Some(cu) != r.identity.cu_offset {
+                    problems.push(format!(
+                        "{}: the record's DIE differs from the truth's",
+                        t.key
+                    ));
+                }
+            }
+        }
+        // one TU is one TU: its assembler names must agree across packs
+        let mut tus: BTreeMap<&str, &BTreeMap<String, String>> = BTreeMap::new();
+        for t in targets {
+            let Some(pack) = self.packs.get(&(t.key.build(), t.key.project.clone())) else {
+                continue;
+            };
+            if let Some(info) = pack.tus.get(&t.source_path) {
+                if let Some(prev) = tus.insert(t.source_path.as_str(), &info.labels) {
+                    if prev != &info.labels {
+                        problems.push(format!(
+                            "{}: packs disagree about the assembler names of the unit",
+                            t.source_path
+                        ));
+                    }
+                }
+            }
+        }
+        if !problems.is_empty() {
+            problems.sort();
+            problems.dedup();
+            let n = problems.len();
+            problems.truncate(8);
+            bail!(
+                "the truth artifact does not match the corpus ({n} problems):\n  {}",
+                problems.join("\n  ")
+            );
+        }
+        Ok(())
+    }
+
+    /// The stable identity of every target, as the record has it.
+    pub fn identities(&self, targets: &[Target]) -> HashMap<RowKey, FunctionIdentity> {
+        targets
+            .iter()
+            .filter_map(|t| Some((t.key.clone(), self.records.get(&t.key)?.identity.clone())))
+            .collect()
+    }
+
+    /// `dataset::binary_imports` from the packs.
+    pub fn imports_map(&self, targets: &[Target]) -> dataset::ImportsMap {
+        let mut out = dataset::ImportsMap::new();
+        for t in targets {
+            let Some(bin) = &t.binary_path else { continue };
+            if out.contains_key(bin) {
+                continue;
+            }
+            let info = self
+                .packs
+                .get(&(t.key.build(), t.key.project.clone()))
+                .and_then(|p| p.binaries.get(&t.key.binary));
+            if let Some(i) = info {
+                let fp = dataset::imports_fingerprint(&i.imports);
+                out.insert(bin.clone(), (i.imports.clone(), fp));
+            }
+        }
+        out
+    }
+
+    pub fn signature(&self, key: &RowKey) -> Option<Signature> {
+        self.records.get(key)?.signature.clone()
+    }
+
+    /// `dataset::tu_truth` for the targets `ts` of one TU, from the records.
+    pub fn tu_truth(&self, ts: &[&Target]) -> TuTruth {
+        let mut tt = TuTruth::default();
+        for (i, t) in ts.iter().enumerate() {
+            let Some(r) = self.records.get(&t.key) else {
+                continue;
+            };
+            if i == 0 {
+                if let Some(info) = self
+                    .packs
+                    .get(&(t.key.build(), t.key.project.clone()))
+                    .and_then(|p| p.tus.get(&t.source_path))
+                {
+                    tt.labels = info.labels.clone();
+                    tt.labels_fp = dataset::labels_fingerprint(&tt.labels);
+                }
+            }
+            let name = t.key.function.as_str();
+            if tt.src.contains_key(name) {
+                continue;
+            }
+            // a record that does not decode is a source that is not there:
+            // the row then reads `source_missing`, never a made-up graph
+            let src = r.source_truth.as_ref().and_then(|s| {
+                Some((
+                    s.graph.graph().ok()?,
+                    s.features.features().ok()?,
+                    s.fingerprint.clone(),
+                ))
+            });
+            tt.src.insert(name.to_string(), src);
+            tt.joern.insert(
+                name.to_string(),
+                r.joern_graph.as_ref().and_then(|g| g.graph().ok()),
+            );
+        }
+        tt
+    }
+
+    /// The truth a report's denominator needs, without the heavy parts.
+    pub fn corpus_truth(&self) -> Vec<(RowKey, SourceGraph, Option<TextScore>)> {
+        let mut v: Vec<_> = self
+            .records
+            .values()
+            .filter_map(|r| Some((r.key.clone(), r.source_graph?, r.text_truth)))
+            .collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    }
+}
+
+// --------------------------------------------------------------- building
+
+/// Where a unit's truth file is, relative to the corpus root (what the corpus
+/// manifest names).
+fn truth_rel(root: &Path, u: &crate::corpus::Unit) -> String {
+    if root.join("truth").is_dir() {
+        format!("truth/{}/{}/targets.json", u.build, u.targets.project)
+    } else {
+        let dir = u.binaries.strip_suffix("/binaries").unwrap_or(&u.binaries);
+        format!("{dir}/manifest.json")
+    }
+}
+
+/// sha256 of the uncompressed manifest.
+pub fn manifest_sha256(path: &Path) -> Result<String> {
+    let mut raw = Vec::new();
+    let mut r = crate::rows::open_lines(path)?;
+    r.read_to_end(&mut raw)?;
+    Ok(sha256_bytes(&raw))
+}
+
+/// The manifest's sha256 by path, for checking the inputs.
+struct Pins {
+    by_path: HashMap<String, String>,
+    /// the manifest's truth files: what a complete artifact has a pack for
+    truth_files: BTreeSet<String>,
+}
+
+impl Pins {
+    fn read(manifest: &Path) -> Result<Pins> {
+        let entries = crate::manifest::read(manifest)?;
+        Ok(Pins {
+            truth_files: entries
+                .iter()
+                .filter(|e| e.kind == "ground_truth")
+                .map(|e| e.path.clone())
+                .collect(),
+            by_path: entries.into_iter().map(|e| (e.path, e.sha256)).collect(),
+        })
+    }
+
+    fn check(&self, rel: &str, got: &str) -> Result<()> {
+        match self.by_path.get(rel) {
+            None => bail!("{rel} is not in the corpus manifest"),
+            Some(want) if want != got => {
+                bail!("{rel}: sha256 {got} is not the manifest's {want}")
+            }
+            Some(_) => Ok(()),
+        }
+    }
+}
+
+/// The end of the indexed range of a function: its DWARF range, else the end of
+/// the section that holds `low` (what `evidence::starts_in` indexes to).
+fn starts_end(file: &object::File, low: u64, dwarf_high: Option<u64>) -> Option<u64> {
+    use object::{Object, ObjectSection};
+    let s = file
+        .sections()
+        .find(|s| s.file_range().is_some() && s.address() <= low && low < s.address() + s.size())?;
+    let end = s.address() + s.size();
+    Some(dwarf_high.unwrap_or(end).min(end).max(low))
+}
+
+struct BinaryTruth {
+    info: BinaryInfo,
+    per: Vec<PerTarget>,
+}
+
+/// What a binary says about one target.
+struct PerTarget {
+    key: RowKey,
+    identity: FunctionIdentity,
+    resolved: Resolved,
+    ranges: Vec<(u64, u64)>,
+    signature: Option<Signature>,
+    starts: Option<StartsRec>,
+}
+
+/// Everything the unstripped binary says about its targets, from one read.
+fn binary_truth(root: &Path, rel: &str, ts: &[&Target]) -> Result<BinaryTruth> {
+    let p = root.join(rel);
+    let data = std::fs::read(&p).with_context(|| format!("truth: read {}", p.display()))?;
+    let got = sha256_bytes(&data);
+    if let Some(t) = ts.iter().find(|t| t.binary_sha256 != got) {
+        bail!(
+            "truth: {} has sha256 {got}, the corpus's truth says {}",
+            p.display(),
+            t.binary_sha256
+        );
+    }
+    let subs = crate::dwarf::subprograms(&data)
+        .with_context(|| format!("truth: DWARF subprograms of {}", p.display()))?;
+    let sigs = {
+        let _s = profile::span(Stage::DwarfSignatures);
+        crate::dwarf::signatures(&data).unwrap_or_default()
+    };
+    let ranges = {
+        let _s = profile::span(Stage::DwarfRanges);
+        crate::dwarf::ranges(&data)
+            .with_context(|| format!("truth: DWARF ranges of {}", p.display()))?
+    };
+    let imports = crate::recovery::imports(&data)
+        .with_context(|| format!("truth: dynamic symbols of {}", p.display()))?;
+    let file = object::File::parse(&*data).ok();
+    let mut per = Vec::new();
+    for t in ts {
+        let address = t.address.unwrap_or(0);
+        let (id, hit, how) = dataset::resolve_target(&subs, t, &p)?;
+        let starts = t.address.and_then(|low| {
+            let high = ranges.get(&low).copied();
+            let st = crate::evidence::starts_in(&data, &t.key.arch, low, high)?;
+            let end = starts_end(file.as_ref()?, low, high)?;
+            let mut bytes = Vec::new();
+            let mut count = 0u32;
+            for a in low..end {
+                if st.contains(a) {
+                    bytes.extend_from_slice(&a.to_le_bytes());
+                    count += 1;
+                }
+            }
+            Some(StartsRec {
+                digest: sha256_bytes(&bytes),
+                count,
+                end,
+            })
+        });
+        per.push(PerTarget {
+            key: t.key.clone(),
+            identity: id,
+            resolved: how,
+            ranges: hit.map(|s| s.ranges.clone()).unwrap_or_default(),
+            signature: sigs.get(&address).cloned(),
+            starts,
+        });
+    }
+    Ok(BinaryTruth {
+        info: BinaryInfo {
+            path: rel.to_string(),
+            sha256: got,
+            imports,
+        },
+        per,
+    })
+}
+
+/// A TU's truth, built by the scorer's own code (`dataset::tu_truth`).
+struct TuBuilt {
+    sha256: Option<String>,
+    truth: TuTruth,
+}
+
+/// Options of [`build`].
+#[derive(Default)]
+pub struct BuildOptions<'a> {
+    /// only these arch-qualified builds (all when empty); the artifact then
+    /// says it is not complete
+    pub builds: &'a [String],
+    /// check every input's sha256 against this corpus manifest
+    pub manifest: Option<&'a Path>,
+    /// worker threads (0: all cores); the bytes do not depend on it
+    pub jobs: usize,
+}
+
+/// Build the artifact for the corpus at `root` into `out` (which must not
+/// exist). Returns its header.
+pub fn build(root: &Path, out: &Path, opts: &BuildOptions) -> Result<Header> {
+    ensure!(
+        !out.exists(),
+        "{} exists: a truth artifact is immutable and never overwritten; write to a new path",
+        out.display()
+    );
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let stage = tempfile::Builder::new()
+        .prefix(".truth-partial-")
+        .tempdir_in(parent)
+        .context("create the staging directory")?;
+    let header = build_into(root, stage.path(), opts)?;
+    // the staging directory becomes the artifact in one rename
+    let kept = stage.keep();
+    std::fs::rename(&kept, out).with_context(|| {
+        format!(
+            "move {} to {} (the staged artifact stays in the first)",
+            kept.display(),
+            out.display()
+        )
+    })?;
+    Ok(header)
+}
+
+fn build_into(root: &Path, dir: &Path, opts: &BuildOptions) -> Result<Header> {
+    let pins = match opts.manifest {
+        Some(m) => Some(Pins::read(m)?),
+        None => None,
+    };
+    let all_units = crate::corpus::units(root)?;
+    let mut units: Vec<&crate::corpus::Unit> = all_units
+        .iter()
+        .filter(|u| opts.builds.is_empty() || opts.builds.contains(&u.build))
+        .collect();
+    ensure!(!units.is_empty(), "no unit of the corpus matches --builds");
+    units.sort_by(|a, b| (&a.build, &a.targets.project).cmp(&(&b.build, &b.targets.project)));
+    for b in opts.builds {
+        ensure!(
+            all_units.iter().any(|u| &u.build == b),
+            "build {b} is not in the corpus"
+        );
+    }
+    let mut targets = dataset::targets(root)?;
+    if !opts.builds.is_empty() {
+        targets.retain(|t| opts.builds.contains(&t.key.build()));
+    }
+    // the truth files as they are on disk (what the manifest records)
+    let mut truth_files: BTreeMap<(String, String), (String, String)> = BTreeMap::new();
+    let mut truth_lines = Vec::new();
+    for u in &all_units {
+        let rel = truth_rel(root, u);
+        let bytes = std::fs::read(root.join(&rel)).with_context(|| format!("read {rel}"))?;
+        let sha = sha256_bytes(&bytes);
+        if let Some(p) = &pins {
+            p.check(&rel, &sha)?;
+        }
+        truth_lines.push(format!("{rel} {sha}"));
+        truth_files.insert((u.build.clone(), u.targets.project.clone()), (rel, sha));
+    }
+    truth_lines.sort();
+    let corpus_truth_sha256 = sha256_bytes(truth_lines.join("\n").as_bytes());
+
+    // deep source nesting overflows a default thread stack (as in scoring)
+    let pool = rayon::ThreadPoolBuilder::new()
+        .stack_size(512 << 20)
+        .num_threads(opts.jobs)
+        .build()?;
+    let _t = profile::phase(Stage::TruthBuild);
+
+    // 1. every translation unit once, whatever builds share it
+    let mut by_tu: BTreeMap<&str, Vec<&Target>> = BTreeMap::new();
+    for t in &targets {
+        by_tu.entry(t.source_path.as_str()).or_default().push(t);
+    }
+    let built: Vec<(&str, TuBuilt)> = pool.install(|| {
+        by_tu
+            .par_iter()
+            .map(|(sp, ts)| {
+                let sha256 = std::fs::read(root.join(sp)).ok().map(|b| sha256_bytes(&b));
+                let mut truth =
+                    dataset::tu_truth(root, sp, ts.iter().map(|t| t.key.function.as_str()));
+                // the Joern graphs of the TU's other functions are not needed
+                let wanted: BTreeSet<&str> = ts.iter().map(|t| t.key.function.as_str()).collect();
+                truth.joern.retain(|k, _| wanted.contains(k.as_str()));
+                (*sp, TuBuilt { sha256, truth })
+            })
+            .collect()
+    });
+    let tus: HashMap<&str, TuBuilt> = built.into_iter().collect();
+    if let Some(p) = &pins {
+        for (sp, t) in &tus {
+            if let Some(sha) = &t.sha256 {
+                p.check(sp, sha)?;
+            }
+        }
+    }
+
+    // 2. one pack per (build, project)
+    let mut by_pack: BTreeMap<(String, String), Vec<&Target>> = BTreeMap::new();
+    for t in &targets {
+        by_pack
+            .entry((t.key.build(), t.key.project.clone()))
+            .or_default()
+            .push(t);
+    }
+    let scorer = score::SCORER.to_string();
+    let metrics_rev = dataset::METRICS_REV.to_string();
+    let entries: Vec<Result<PackEntry>> = pool.install(|| {
+        by_pack
+            .par_iter()
+            .map(|((build, project), ts)| {
+                let mut by_bin: BTreeMap<&str, Vec<&Target>> = BTreeMap::new();
+                for t in ts {
+                    let Some(b) = &t.binary_path else {
+                        bail!("{}: the target has no binary", t.key);
+                    };
+                    by_bin.entry(b.as_str()).or_default().push(t);
+                }
+                let mut binaries = BTreeMap::new();
+                let mut per_target: HashMap<RowKey, _> = HashMap::new();
+                for (rel, bts) in &by_bin {
+                    let bt = binary_truth(root, rel, bts)?;
+                    if let Some(p) = &pins {
+                        p.check(rel, &bt.info.sha256)?;
+                    }
+                    binaries.insert(bts[0].key.binary.clone(), bt.info);
+                    for x in bt.per {
+                        per_target.insert(x.key.clone(), x);
+                    }
+                }
+                let mut tu_info = BTreeMap::new();
+                let mut records = Vec::new();
+                for t in ts {
+                    let tu = &tus[t.source_path.as_str()];
+                    tu_info
+                        .entry(t.source_path.clone())
+                        .or_insert_with(|| TuInfo {
+                            sha256: tu.sha256.clone(),
+                            labels: tu.truth.labels.clone(),
+                        });
+                    let PerTarget {
+                        identity: id,
+                        resolved: how,
+                        ranges,
+                        signature,
+                        starts,
+                        ..
+                    } = per_target
+                        .remove(&t.key)
+                        .with_context(|| format!("no binary truth for {}", t.key))?;
+                    let name = t.key.function.as_str();
+                    let src = tu.truth.src.get(name).and_then(|s| s.as_ref());
+                    let jg = tu.truth.joern.get(name).and_then(|g| g.as_ref());
+                    let info = &binaries[&t.key.binary];
+                    let names = crate::recovery::Names {
+                        imports: info.imports.clone(),
+                        labels: tu.truth.labels.clone(),
+                    };
+                    let source_graph = src.map(|(sg, _, _)| SourceGraph {
+                        nodes: sg.nodes() as u32,
+                        edges: sg.edges.len() as u32,
+                        joern_nodes: jg.map(|g| g.nodes() as u32),
+                        joern_edges: jg.map(|g| g.edges.len() as u32),
+                    });
+                    let dm = DataModel::for_arch(&t.key.arch);
+                    records.push(Record {
+                        key: t.key.clone(),
+                        identity: id,
+                        resolved: how,
+                        arch: t.key.arch.clone(),
+                        data_model: DataModelRec {
+                            long: dm.long,
+                            ptr: dm.ptr,
+                            long_double: dm.long_double,
+                        },
+                        source: t.source.clone(),
+                        source_path: t.source_path.clone(),
+                        source_truth: src.map(|(sg, sf, fp)| SourceTruth {
+                            fingerprint: fp.clone(),
+                            graph: GraphRec::of(sg),
+                            features: FeaturesRec::of(sf),
+                        }),
+                        band: bands::band(source_graph.map(|g| g.nodes)).to_string(),
+                        source_graph,
+                        joern_graph: jg.map(GraphRec::of),
+                        text_truth: src.map(|(_, sf, _)| TextScore::truth_only(sf, &names)),
+                        signature,
+                        binary: BinaryRec {
+                            sha256: t.binary_sha256.clone(),
+                            entry: t.address.unwrap_or(0),
+                            ranges,
+                        },
+                        instruction_starts: starts,
+                        scorer: scorer.clone(),
+                        metrics_rev: metrics_rev.clone(),
+                    });
+                }
+                records.sort_by(|a, b| a.key.cmp(&b.key));
+                let header = PackHeader {
+                    format: FORMAT.to_string(),
+                    build: build.clone(),
+                    project: project.clone(),
+                    binaries,
+                    tus: tu_info,
+                };
+                let bytes = pack_bytes(&header, &records)?;
+                let path = format!("packs/{build}/{project}.jsonl.gz");
+                let full = dir.join(&path);
+                std::fs::create_dir_all(full.parent().unwrap())?;
+                std::fs::write(&full, gz(&bytes)?)
+                    .with_context(|| format!("write {}", full.display()))?;
+                let (truth_file, truth_sha256) = truth_files
+                    .get(&(build.clone(), project.clone()))
+                    .cloned()
+                    .with_context(|| format!("no truth file for {build}/{project}"))?;
+                Ok(PackEntry {
+                    build: build.clone(),
+                    project: project.clone(),
+                    path,
+                    records: records.len(),
+                    content_sha256: sha256_bytes(&bytes),
+                    truth_file,
+                    truth_sha256,
+                })
+            })
+            .collect()
+    });
+    let mut packs = Vec::new();
+    for e in entries {
+        packs.push(e?);
+    }
+    packs.sort_by(|a, b| a.path.cmp(&b.path));
+    let builds: Vec<String> = units
+        .iter()
+        .map(|u| u.build.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut header = Header {
+        format: FORMAT.to_string(),
+        scorer,
+        metrics_rev,
+        corpus_truth_sha256,
+        manifest_sha256: opts.manifest.map(manifest_sha256).transpose()?,
+        // every unit of the root, and with a manifest every truth file of the
+        // corpus it pins (a partial download is not the corpus)
+        complete: units.len() == all_units.len()
+            && pins.as_ref().is_none_or(|p| {
+                p.truth_files
+                    == truth_files
+                        .values()
+                        .map(|(rel, _)| rel.clone())
+                        .collect::<BTreeSet<_>>()
+            }),
+        builds,
+        targets: packs.iter().map(|p| p.records).sum(),
+        packs,
+        digest: String::new(),
+    };
+    header.digest = header_digest(&header)?;
+    let mut text = serde_json::to_vec_pretty(&header)?;
+    text.push(b'\n');
+    std::fs::write(dir.join(HEADER_FILE), text)?;
+    Ok(header)
+}
+
+// -------------------------------------------------------------- verifying
+
+/// Check an artifact on its own and, as far as given, against the corpus
+/// manifest and the corpus itself. Returns the problems, sorted; empty means
+/// verified.
+///
+/// * always: the header's digest, every pack's content hash and record ids,
+///   record counts, the scorer, no file that is not listed;
+/// * `manifest`: every truth file, translation unit and binary the packs name
+///   has the manifest's sha256, and a `complete` artifact has a pack for every
+///   truth file of the manifest;
+/// * `corpus`: the artifact is rebuilt from the corpus and must be identical
+///   (the instruction-start digests included).
+pub fn verify(dir: &Path, manifest: Option<&Path>, corpus: Option<&Path>) -> Result<Vec<String>> {
+    let mut problems = Vec::new();
+    let header = read_header(dir)?;
+    if header.scorer != score::SCORER {
+        problems.push(format!(
+            "built by scorer {}, this is {} (still verified as written)",
+            header.scorer,
+            score::SCORER
+        ));
+    }
+    let mut listed: BTreeSet<String> = BTreeSet::new();
+    listed.insert(HEADER_FILE.to_string());
+    let mut targets = 0;
+    let mut packs = Vec::new();
+    for e in &header.packs {
+        listed.insert(e.path.clone());
+        let pack = match read_pack(&dir.join(&e.path)) {
+            Ok(p) => p,
+            Err(err) => {
+                problems.push(format!("{}: {err:#}", e.path));
+                continue;
+            }
+        };
+        if pack.content_sha256 != e.content_sha256 {
+            problems.push(format!(
+                "{}: content sha256 differs from the header",
+                e.path
+            ));
+        }
+        if pack.records.len() != e.records {
+            problems.push(format!(
+                "{}: {} records, the header says {}",
+                e.path,
+                pack.records.len(),
+                e.records
+            ));
+        }
+        if pack.header.build != e.build || pack.header.project != e.project {
+            problems.push(format!("{}: describes another build or project", e.path));
+        }
+        let mut keys = BTreeSet::new();
+        for r in &pack.records {
+            if !keys.insert(&r.key) {
+                problems.push(format!("{}: {} twice", e.path, r.key));
+            }
+            if r.key.build() != e.build || r.key.project != e.project {
+                problems.push(format!("{}: {} belongs to another pack", e.path, r.key));
+            }
+            if r.scorer != header.scorer || r.metrics_rev != header.metrics_rev {
+                problems.push(format!("{}: {} was built by another scorer", e.path, r.key));
+            }
+            // the redundant fields must agree with what they summarise
+            if let Some(st) = &r.source_truth {
+                match (st.graph.graph(), r.source_graph) {
+                    (Ok(g), Some(sg))
+                        if g.nodes() as u32 == sg.nodes && g.edges.len() as u32 == sg.edges => {}
+                    _ => problems.push(format!(
+                        "{}: {} counts differ from its graph",
+                        e.path, r.key
+                    )),
+                }
+            } else if r.source_graph.is_some() {
+                problems.push(format!("{}: {} has counts without a graph", e.path, r.key));
+            }
+            if r.band != bands::band(r.source_graph.map(|g| g.nodes)) {
+                problems.push(format!("{}: {} band differs from its graph", e.path, r.key));
+            }
+            if r.identity.binary_sha256 != r.binary.sha256 {
+                problems.push(format!(
+                    "{}: {} identity is of another binary",
+                    e.path, r.key
+                ));
+            }
+        }
+        targets += pack.records.len();
+        packs.push((e, pack));
+    }
+    if targets != header.targets {
+        problems.push(format!(
+            "{targets} records, the header says {}",
+            header.targets
+        ));
+    }
+    let mut files = Vec::new();
+    crate::rows::walk_sorted(dir, &mut |p| files.push(p.to_path_buf()))?;
+    for f in files {
+        let rel = f
+            .strip_prefix(dir)
+            .unwrap_or(&f)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !listed.contains(&rel) {
+            problems.push(format!("unlisted {rel}"));
+        }
+    }
+    if let Some(m) = manifest {
+        let pins = Pins::read(m)?;
+        let msha = manifest_sha256(m)?;
+        if header.manifest_sha256.as_deref().is_some_and(|h| h != msha) {
+            problems.push(format!(
+                "built against manifest {}, this one is {msha}",
+                header.manifest_sha256.as_deref().unwrap_or_default()
+            ));
+        }
+        for (e, pack) in &packs {
+            if let Err(err) = pins.check(&e.truth_file, &e.truth_sha256) {
+                problems.push(format!("{}: {err:#}", e.path));
+            }
+            for b in pack.header.binaries.values() {
+                if let Err(err) = pins.check(&b.path, &b.sha256) {
+                    problems.push(format!("{}: {err:#}", e.path));
+                }
+            }
+            for (sp, tu) in &pack.header.tus {
+                match &tu.sha256 {
+                    Some(sha) => {
+                        if let Err(err) = pins.check(sp, sha) {
+                            problems.push(format!("{}: {err:#}", e.path));
+                        }
+                    }
+                    None => problems.push(format!("{}: unit {sp} was unreadable", e.path)),
+                }
+            }
+        }
+        let have: BTreeSet<&str> = header.packs.iter().map(|p| p.truth_file.as_str()).collect();
+        let want: BTreeSet<&str> = pins.truth_files.iter().map(String::as_str).collect();
+        for missing in want.difference(&have) {
+            if header.complete {
+                problems.push(format!("complete, but no pack for {missing}"));
+            }
+        }
+        for extra in have.difference(&want) {
+            problems.push(format!(
+                "a pack for {extra}, which the manifest does not list"
+            ));
+        }
+    }
+    if let Some(root) = corpus {
+        let tmp = tempfile::tempdir()?;
+        let out = tmp.path().join("rebuilt");
+        let builds = if header.complete {
+            Vec::new()
+        } else {
+            header.builds.clone()
+        };
+        let again = build(
+            root,
+            &out,
+            &BuildOptions {
+                builds: &builds,
+                manifest,
+                jobs: 0,
+            },
+        )?;
+        if again.digest != header.digest {
+            for (a, b) in again.packs.iter().zip(&header.packs) {
+                if a.content_sha256 != b.content_sha256 {
+                    problems.push(format!(
+                        "{}: differs from the pack rebuilt from the corpus",
+                        a.path
+                    ));
+                }
+            }
+            problems.push(format!(
+                "digest {} but the corpus gives {}",
+                header.digest, again.digest
+            ));
+        }
+    }
+    problems.sort();
+    problems.dedup();
+    Ok(problems)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn graph_roundtrip_is_debug_identical() {
+        let g = Graph {
+            labels: vec![Label::Entry, Label::Block, Label::Exit],
+            edges: vec![(0, 1), (1, 2)],
+        };
+        let back = GraphRec::of(&g).graph().unwrap();
+        assert_eq!(format!("{g:?}"), format!("{back:?}"));
+        assert!(GraphRec {
+            labels: vec![9],
+            edges: vec![]
+        }
+        .graph()
+        .is_err());
+    }
+
+    #[test]
+    fn features_roundtrip_keeps_the_fields_the_scorer_json_skips() {
+        let mut f = Features {
+            goto: 1,
+            labels: 2,
+            returns: 3,
+            ifs: 4,
+            loops: 5,
+            switches: 6,
+            cases: 7,
+            logical_and: 8,
+            logical_or: 9,
+            ternary: 10,
+            indirect_calls: 11,
+            parse_errors: 12,
+            members: 13,
+            ..Default::default()
+        };
+        f.calls.insert("memcpy".into(), 2);
+        f.int_constants.insert(-5, 1);
+        f.int_constants.insert(i128::from(u64::MAX) + 7, 2);
+        f.strings.insert(b"a\0\xffb".to_vec(), 3);
+        f.call_args.insert(("memcpy".into(), 3), 2);
+        let rec = FeaturesRec::of(&f);
+        let json = serde_json::to_string(&rec).unwrap();
+        let back = serde_json::from_str::<FeaturesRec>(&json)
+            .unwrap()
+            .features()
+            .unwrap();
+        assert_eq!(f, back);
+        assert_eq!(format!("{f:?}"), format!("{back:?}"));
+    }
+}

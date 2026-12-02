@@ -38,4 +38,5 @@ pub mod score;
 pub mod speed;
 pub mod sweep;
 pub mod taxonomy;
+pub mod truth;
 pub mod types;

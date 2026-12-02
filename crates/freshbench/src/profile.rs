@@ -69,6 +69,10 @@ pub enum Stage {
     CacheIo,
     /// row serialisation and writing
     RowsWrite,
+    /// reading a truth artifact (`rescore --truth`, `report --truth`)
+    TruthLoad,
+    /// `truth build`, the whole command
+    TruthBuild,
     /// report/aggregation commands
     Report,
 }
@@ -96,6 +100,8 @@ const NAMES: [&str; N] = [
     "score_parallel",
     "cache_io",
     "rows_write",
+    "truth_load",
+    "truth_build",
     "report",
 ];
 

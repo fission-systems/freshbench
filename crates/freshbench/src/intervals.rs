@@ -281,7 +281,7 @@ fn build(table: &Table, tools: &[String], g: Grouping) -> (Matrix, Vec<(usize, u
         }
         // the distance population is the rows with a known source graph, like
         // `Distance`; the perfect rate counts every row, like `ToolSummary`
-        let known = crate::rows::source_graph_of(per).is_some();
+        let known = crate::rows::source_graph_for(key, per).is_some();
         let row = &mut data[c * k..(c + 1) * k];
         let ged: Vec<Option<f64>> = tools
             .iter()
@@ -380,7 +380,7 @@ fn breakdown(table: &Table, tools: &[String], resamples: usize, seed: u64) -> (B
     let k = n * 2;
     let mut slices: BTreeMap<(&'static str, String), Slice> = BTreeMap::new();
     for (key, per) in table {
-        let band = crate::rows::source_graph_of(per)
+        let band = crate::rows::source_graph_for(key, per)
             .map(|g| bands::band(Some(g.nodes)))
             .unwrap_or(bands::UNKNOWN);
         let fkey = cluster_key(Grouping::Function, 0, key, per);
