@@ -1802,6 +1802,20 @@ fn sample_report(
         !table.is_empty(),
         "no sample row has an output from every tool"
     );
+    // where the other tools' outputs came from (written by `sample run`)
+    if let Ok(b) = std::fs::read(work.join("others.json")) {
+        let others: BTreeMap<String, freshbench::sample::Imported> = serde_json::from_slice(&b)?;
+        if !others.is_empty() {
+            extra.push(format!(
+                "Other tools' outputs were taken from earlier sweep artifacts and rescored by this build's scorer: {}.",
+                others.iter().map(|(t, i)| i.describe(t)).collect::<Vec<_>>().join("; ")
+            ));
+            extra.push(
+                "Not like for like in one respect: the tool under test was asked only for the sample's addresses (about 20 per binary), while the other tools' outputs come from sweep jobs that asked for every selected function of the binary (up to 300). A tool's output for one function can depend on which others were requested."
+                    .to_string(),
+            );
+        }
+    }
     let meta = freshbench::sample::meta(s, tool_note, extra);
     let files = freshbench::report::site_with(&table, &meta, 2000, 5, &Default::default());
     let out = work.join("report");
@@ -1815,6 +1829,9 @@ fn sample_report(
     )?;
     let sm = freshbench::report::summarize(&table, 2000);
     println!("{}", meta.title);
+    for n in &meta.notes[3..] {
+        println!("{n}");
+    }
     if left_out > 0 {
         println!(
             "PARTIAL: {} of {} sample rows (outputs missing for the rest)",
@@ -1930,10 +1947,11 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
                 tools.len(),
                 tools.join(", ")
             );
-            let note = format!(
-                "Tool under test: {tool} (a run of your build). Other tools' outputs ({}) were taken from earlier runs and rescored by this build's scorer.",
-                imported.keys().cloned().collect::<Vec<_>>().join(", ")
-            );
+            std::fs::write(
+                work.join("others.json"),
+                serde_json::to_vec_pretty(&imported)?,
+            )?;
+            let note = format!("Tool under test: {tool} (a run of your build).");
             sample_report(&work, &s, &note)?;
         }
         SampleCmd::Report { work, sample } => {

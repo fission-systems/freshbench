@@ -62,8 +62,10 @@ pub struct Header {
     pub rows: usize,
     /// distinct (project, source file, function) of the rows
     pub distinct_functions: usize,
-    /// the same after dropping renamed-clone copies (by construction equal
-    /// when clone audits were given: copies are never selected)
+    /// the same after dropping identities that are a renamed-clone copy in
+    /// any architecture's audit. Copies are never selected for their own
+    /// architecture's rows, but one can be a copy in another architecture's
+    /// audit, so this can be below `distinct_functions` (786 vs 784 in v1)
     pub distinct_functions_after_clone_dedup: usize,
     /// functions of the chosen binaries with no readable source definition
     pub unbanded_functions: usize,
@@ -278,11 +280,13 @@ fn choose_binaries(us: &[Unit]) -> Result<BTreeMap<String, (String, String)>> {
 
 /// Source CFG node count of every function of `binary`, by name; None when the
 /// TU or the definition cannot be read.
+/// Source CFG node count of every function of `binary`, by (translation unit
+/// file, name): two statics of one name in two TUs have their own counts.
 fn source_nodes(
     root: &Path,
     pb: &PreparedBuild,
     binary: &str,
-) -> Result<BTreeMap<String, Option<u32>>> {
+) -> Result<BTreeMap<(String, String), Option<u32>>> {
     let mut out = BTreeMap::new();
     let mut by_tu: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for f in &pb.binaries[binary].functions {
@@ -309,7 +313,7 @@ fn source_nodes(
                 .copied()
                 .flatten()
                 .map(|d| crate::cfg::build(d, &text).nodes() as u32);
-            out.insert(n.to_string(), nodes);
+            out.insert((sp.to_string(), n.to_string()), nodes);
         }
     }
     Ok(out)
@@ -371,7 +375,7 @@ pub fn generate(inp: &Inputs) -> Result<Sample> {
                 let mut unbanded = 0;
                 let mut bands: Vec<Vec<(String, SampleRow)>> = vec![Vec::new(); BANDS.len()];
                 for f in &pb.binaries[bin.as_str()].functions {
-                    let Some(Some(n)) = nodes.get(&f.name) else {
+                    let Some(Some(n)) = nodes.get(&(f.source_path.clone(), f.name.clone())) else {
                         unbanded += 1;
                         continue;
                     };
@@ -528,6 +532,11 @@ fn put(src: &Path, dst: &Path) -> Result<()> {
 /// Build a corpus-shaped root holding only the sample's targets. `decompile`,
 /// `rescore`, `sweep run` and `report --corpus` work on it as on the corpus.
 pub fn prepare(corpus: &Path, s: &Sample, out: &Path) -> Result<()> {
+    // outputs left by an earlier run or import are never rescored silently
+    let old = out.join("results");
+    if old.is_dir() {
+        std::fs::remove_dir_all(&old)?;
+    }
     for (_, cut) in filtered_truth(corpus, s)? {
         let build = crate::rows::build_name(&cut.arch, &cut.compiler, &cut.config);
         let dir = out.join("truth").join(&build).join(&cut.project);
@@ -554,16 +563,72 @@ pub fn prepare(corpus: &Path, s: &Sample, out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Where an imported tool's outputs came from: read from the `provenance.json`
+/// of each artifact that supplied them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Imported {
+    pub tool_version: String,
+    /// evaluate runs of the artifacts, sorted
+    pub evaluate_runs: BTreeSet<String>,
+    pub freshbench_commits: BTreeSet<String>,
+    /// date (UTC) of the newest provenance file: a file date, which is the
+    /// download time when the artifact was fetched with `gh run download`
+    pub provenance_date: String,
+    pub units: BTreeSet<(String, String)>,
+}
+
+impl Imported {
+    pub fn describe(&self, tool: &str) -> String {
+        format!(
+            "{tool} {} (evaluate run {}, freshbench {}, artifact files dated {})",
+            self.tool_version,
+            self.evaluate_runs
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("+"),
+            self.freshbench_commits
+                .iter()
+                .map(|c| c.chars().take(9).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("+"),
+            self.provenance_date
+        )
+    }
+}
+
+/// UTC calendar date of a Unix time.
+fn civil_date(secs: u64) -> String {
+    let z = (secs / 86400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// The artifact root of a `records.jsonl.gz` under `results/`: the directory
+/// that holds `results/` and its `provenance.json`.
+fn artifact_root(records: &Path) -> Option<PathBuf> {
+    records.ancestors().nth(5).map(Path::to_path_buf)
+}
+
 /// Copy other tools' outputs from downloaded `eval-*` artifacts into the
-/// sample root for the units of the sample. Returns tool -> units covered.
+/// sample root for the units of the sample, and record where each tool's
+/// outputs came from. Two versions of one tool are refused: a table must not
+/// mix them. An artifact without a provenance file is refused too.
 pub fn import_outputs(
     artifacts: &[PathBuf],
     s: &Sample,
     root: &Path,
     skip_tool: &str,
-) -> Result<BTreeMap<String, BTreeSet<(String, String)>>> {
+) -> Result<BTreeMap<String, Imported>> {
     let wanted = s.units();
-    let mut covered: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
+    let mut got: BTreeMap<String, Imported> = BTreeMap::new();
     for a in artifacts {
         let mut files = Vec::new();
         crate::rows::walk_sorted(a, &mut |p| {
@@ -587,6 +652,49 @@ pub fn import_outputs(
             if tool == skip_tool || !wanted.contains(&(build.clone(), project.clone())) {
                 continue;
             }
+            let prov_path = artifact_root(&f)
+                .map(|r| r.join("provenance.json"))
+                .filter(|p| p.is_file())
+                .with_context(|| format!("{}: no provenance.json beside results/", f.display()))?;
+            let prov: serde_json::Value = serde_json::from_slice(&std::fs::read(&prov_path)?)
+                .with_context(|| prov_path.display().to_string())?;
+            let field = |k: &str| {
+                prov.get(k)
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .with_context(|| format!("{}: no {k}", prov_path.display()))
+            };
+            anyhow::ensure!(
+                field("tool")? == tool,
+                "{}: provenance names another tool than {tool}",
+                prov_path.display()
+            );
+            let version = field("tool_version")?;
+            let run = field("evaluate_run")?;
+            let commit = field("freshbench_commit")?;
+            let date = std::fs::metadata(&prov_path)?
+                .modified()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| civil_date(d.as_secs()))
+                .unwrap_or_default();
+            let e = got.entry(tool.clone()).or_insert_with(|| Imported {
+                tool_version: version.clone(),
+                evaluate_runs: BTreeSet::new(),
+                freshbench_commits: BTreeSet::new(),
+                provenance_date: String::new(),
+                units: BTreeSet::new(),
+            });
+            anyhow::ensure!(
+                e.tool_version == version,
+                "the artifacts hold two versions of {tool} ({} and {version}); \
+                 download the artifacts of one sweep only",
+                e.tool_version
+            );
+            e.evaluate_runs.insert(run);
+            e.freshbench_commits.insert(commit);
+            if date > e.provenance_date {
+                e.provenance_date = date;
+            }
             let dst = root
                 .join("results")
                 .join(&tool)
@@ -597,10 +705,10 @@ pub fn import_outputs(
                 bail!("two artifacts hold different {tool} outputs for {build}/{project}");
             }
             put(&f, &dst)?;
-            covered.entry(tool).or_default().insert((build, project));
+            e.units.insert((build, project));
         }
     }
-    Ok(covered)
+    Ok(got)
 }
 
 /// Rescore every tool under `root/results` with the normal scorer; one rows
@@ -754,80 +862,96 @@ pub fn meta(s: &Sample, tool_note: &str, extra: Vec<String>) -> crate::report::M
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pinned on the fixture of `corpus`: a change here is a change of the rule
+    /// and needs a new rule version (and a regenerated sample.jsonl).
+    const GOLDEN_PICKS: [&str; 4] = [
+        "aarch64-clang-O2=a__a/big",
+        "aarch64-gcc-O0=a__a/big",
+        "clang-O2=b__b/big",
+        "gcc-O0=c__c/big",
+    ];
+    const GOLDEN_ROWS: usize = 48;
+    const GOLDEN_SHA: &str = "09aee4f19e6b45fb10257d3d273c5790185fb7d1c23ec1153412048fa1e16856";
+
     use crate::prepare::{PreparedBinary, SelectedFunction};
 
     /// A synthetic corpus: 2 archs x 2 builds, 3 projects, one big binary each.
     fn corpus(dir: &Path) {
-        let projects = ["a__a", "b__b", "c__c"];
-        for (arch, builds) in [
-            ("x86_64", ["gcc-O0", "clang-O2"]),
-            ("aarch64", ["gcc-O0", "clang-O2"]),
-        ] {
-            for b in builds {
-                let (compiler, config) = b.split_once('-').unwrap();
-                let bn = crate::rows::build_name(arch, compiler, config);
-                for p in projects {
-                    let tu = format!("sources/{arch}/{p}/0123.main.c");
-                    let mut text = String::new();
-                    let mut fns = Vec::new();
-                    for i in 0..70 {
-                        let body = match i % 3 {
-                            0 => "return 1;".to_string(),
-                            1 => format!("if (x > {i}) {{ return 2; }} return 3;"),
-                            _ => "while (x) { if (x & 1) { x--; } else { x -= 2; } } return x;"
-                                .to_string(),
-                        };
-                        text.push_str(&format!("int f{i}(int x) {{ {body} }}\n"));
-                        fns.push(SelectedFunction {
-                            name: format!("f{i}"),
-                            source: "main.c".into(),
-                            address: 0x1000 + i as u64 * 16,
-                            high_pc: None,
-                            selection_key: String::new(),
-                            thumb: false,
-                            tu_sha256: "ab".into(),
-                            source_path: tu.clone(),
-                        });
-                    }
-                    std::fs::create_dir_all(dir.join(format!("sources/{arch}/{p}"))).unwrap();
-                    std::fs::write(dir.join(&tu), text).unwrap();
-                    let pb = PreparedBuild {
-                        project: p.into(),
-                        arch: arch.into(),
-                        compiler: compiler.into(),
-                        config: config.into(),
-                        flags: format!("-{config}"),
-                        compiler_version: "x".into(),
-                        binaries: [
-                            (
-                                "big".to_string(),
-                                PreparedBinary {
-                                    sha256: "x".into(),
-                                    stripped_sha256: "y".into(),
-                                    strip_tool: "s".into(),
-                                    functions: fns,
-                                },
-                            ),
-                            (
-                                "tiny".to_string(),
-                                PreparedBinary {
-                                    sha256: "x".into(),
-                                    stripped_sha256: "y".into(),
-                                    strip_tool: "s".into(),
-                                    functions: vec![],
-                                },
-                            ),
-                        ]
-                        .into(),
+        corpus_of(
+            dir,
+            &[
+                ("x86_64", "gcc-O0"),
+                ("x86_64", "clang-O2"),
+                ("aarch64", "gcc-O0"),
+                ("aarch64", "clang-O2"),
+            ],
+            &["a__a", "b__b", "c__c"],
+            &[("big", 70), ("tiny", 0)],
+        );
+    }
+
+    /// Every (arch, build) x project gets the binaries `bins` (name, number of
+    /// selected functions); function `i` of a TU has 1, 2 or 4+ CFG nodes.
+    fn corpus_of(dir: &Path, builds: &[(&str, &str)], projects: &[&str], bins: &[(&str, usize)]) {
+        for (arch, b) in builds {
+            let (compiler, config) = b.split_once('-').unwrap();
+            let bn = crate::rows::build_name(arch, compiler, config);
+            for p in projects {
+                let tu = format!("sources/{arch}/{p}/0123.main.c");
+                let mut text = String::new();
+                for i in 0..100 {
+                    let body = match i % 3 {
+                        0 => "return 1;".to_string(),
+                        1 => format!("if (x > {i}) {{ return 2; }} return 3;"),
+                        _ => "while (x) { if (x & 1) { x--; } else { x -= 2; } } return x;"
+                            .to_string(),
                     };
-                    let d = dir.join("truth").join(&bn).join(p);
+                    text.push_str(&format!("int f{i}(int x) {{ {body} }}\n"));
+                }
+                let mk = |i: usize| SelectedFunction {
+                    name: format!("f{i}"),
+                    source: "main.c".into(),
+                    address: 0x1000 + i as u64 * 16,
+                    high_pc: None,
+                    selection_key: String::new(),
+                    thumb: false,
+                    tu_sha256: "ab".into(),
+                    source_path: tu.clone(),
+                };
+                std::fs::create_dir_all(dir.join(format!("sources/{arch}/{p}"))).unwrap();
+                std::fs::write(dir.join(&tu), text).unwrap();
+                let binaries = bins
+                    .iter()
+                    .map(|(name, n)| {
+                        (
+                            name.to_string(),
+                            PreparedBinary {
+                                sha256: "x".into(),
+                                stripped_sha256: "y".into(),
+                                strip_tool: "s".into(),
+                                functions: (0..*n).map(mk).collect(),
+                            },
+                        )
+                    })
+                    .collect();
+                let pb = PreparedBuild {
+                    project: p.to_string(),
+                    arch: arch.to_string(),
+                    compiler: compiler.into(),
+                    config: config.into(),
+                    flags: format!("-{config}"),
+                    compiler_version: "x".into(),
+                    binaries,
+                };
+                let d = dir.join("truth").join(&bn).join(p);
+                std::fs::create_dir_all(&d).unwrap();
+                std::fs::write(d.join("targets.json"), serde_json::to_vec(&pb).unwrap()).unwrap();
+                for kind in ["stripped", "binaries"] {
+                    let d = dir.join(kind).join(&bn).join(p);
                     std::fs::create_dir_all(&d).unwrap();
-                    std::fs::write(d.join("targets.json"), serde_json::to_vec(&pb).unwrap())
-                        .unwrap();
-                    for kind in ["stripped", "binaries"] {
-                        let d = dir.join(kind).join(&bn).join(p);
-                        std::fs::create_dir_all(&d).unwrap();
-                        std::fs::write(d.join("big"), b"elf").unwrap();
+                    for (name, _) in bins {
+                        std::fs::write(d.join(name), b"elf").unwrap();
                     }
                 }
             }
@@ -992,6 +1116,200 @@ mod tests {
             got.render().unwrap(),
             std::fs::read_to_string(dir.join("sample.jsonl")).unwrap()
         );
+    }
+
+    fn chosen(s: &Sample) -> BTreeMap<String, (String, String)> {
+        s.rows
+            .iter()
+            .map(|r| (r.build(), (r.project.clone(), r.binary.clone())))
+            .collect()
+    }
+
+    #[test]
+    fn golden_selection_on_a_small_fixture() {
+        let d = tempfile::tempdir().unwrap();
+        corpus(d.path());
+        let s = gen(d.path());
+        let picks: Vec<String> = chosen(&s)
+            .into_iter()
+            .map(|(b, (p, bin))| format!("{b}={p}/{bin}"))
+            .collect();
+        assert_eq!(picks, GOLDEN_PICKS);
+        assert_eq!(s.rows.len(), GOLDEN_ROWS);
+        assert_eq!(sha256_bytes(s.render().unwrap().as_bytes()), GOLDEN_SHA);
+    }
+
+    #[test]
+    fn the_largest_eligible_binary_is_picked_and_ties_go_by_name() {
+        let d = tempfile::tempdir().unwrap();
+        corpus_of(
+            d.path(),
+            &[("x86_64", "gcc-O0")],
+            &["a__a"],
+            &[
+                ("small", 65),
+                ("large", 90),
+                ("alsolarge", 90),
+                ("under_floor", 59),
+            ],
+        );
+        let s = gen(d.path());
+        assert!(
+            s.rows.iter().all(|r| r.binary == "alsolarge"),
+            "{:?}",
+            chosen(&s)
+        );
+        // a smaller binary wins nothing, and one under the floor is never eligible
+        let d = tempfile::tempdir().unwrap();
+        corpus_of(
+            d.path(),
+            &[("x86_64", "gcc-O0")],
+            &["a__a"],
+            &[("small", 65), ("large", 90), ("under_floor", 59)],
+        );
+        assert!(gen(d.path()).rows.iter().all(|r| r.binary == "large"));
+        let d = tempfile::tempdir().unwrap();
+        corpus_of(
+            d.path(),
+            &[("x86_64", "gcc-O0")],
+            &["a__a"],
+            &[("under_floor", 59)],
+        );
+        let e = generate(&Inputs {
+            root: d.path(),
+            manifest: None,
+            revision: "rev",
+            clone_audits: &[],
+        })
+        .unwrap_err();
+        assert!(e.to_string().contains("no eligible binary"), "{e}");
+    }
+
+    #[test]
+    fn a_project_is_used_in_at_most_the_cap_many_builds() {
+        let builds = [
+            ("x86_64", "gcc-O0"),
+            ("x86_64", "gcc-O1"),
+            ("x86_64", "clang-O0"),
+            ("x86_64", "clang-O1"),
+        ];
+        let d = tempfile::tempdir().unwrap();
+        corpus_of(d.path(), &builds, &["a__a", "b__b"], &[("big", 70)]);
+        let s = gen(d.path());
+        assert_eq!(s.header.builds, 4);
+        let mut per: BTreeMap<String, usize> = BTreeMap::new();
+        for (p, _) in chosen(&s).values() {
+            *per.entry(p.clone()).or_default() += 1;
+        }
+        assert_eq!(per.len(), 2, "both projects are needed to fill 4 builds");
+        assert!(per.values().all(|n| *n <= PROJECT_CAP), "{per:?}");
+        // one project cannot fill four builds under a cap of three
+        let d = tempfile::tempdir().unwrap();
+        corpus_of(d.path(), &builds, &["a__a"], &[("big", 70)]);
+        let e = generate(&Inputs {
+            root: d.path(),
+            manifest: None,
+            revision: "rev",
+            clone_audits: &[],
+        })
+        .unwrap_err();
+        assert!(e.to_string().contains("no eligible binary left"), "{e}");
+    }
+
+    fn artifact(
+        dir: &Path,
+        name: &str,
+        tool: &str,
+        version: &str,
+        run: &str,
+        unit: &(String, String),
+    ) {
+        let a = dir.join(name);
+        let d = a.join("results").join(tool).join(&unit.0).join(&unit.1);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("records.jsonl.gz"), format!("{tool}{run}")).unwrap();
+        std::fs::write(
+            a.join("provenance.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "tool": tool, "tool_version": version, "evaluate_run": run,
+                "freshbench_commit": "a3615ac00d154903d2ab1b94e254ddbc626889d2"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn imported_outputs_record_their_provenance_and_refuse_mixed_versions() {
+        let d = tempfile::tempdir().unwrap();
+        corpus(d.path());
+        let s = gen(d.path());
+        let units: Vec<_> = s.units().into_iter().collect();
+        let art = tempfile::tempdir().unwrap();
+        artifact(art.path(), "e1", "ghidra", "ghidra 12.2", "111", &units[0]);
+        artifact(art.path(), "e2", "ghidra", "ghidra 12.2", "222", &units[1]);
+        artifact(art.path(), "e3", "mine", "mine 1", "333", &units[0]);
+        artifact(
+            art.path(),
+            "e4",
+            "angr",
+            "angr 9",
+            "444",
+            &("gcc-O0".into(), "not_in_the_sample".into()),
+        );
+        let root = tempfile::tempdir().unwrap();
+        let got = import_outputs(&[art.path().to_path_buf()], &s, root.path(), "mine").unwrap();
+        // the tool under test and units outside the sample are not imported
+        assert_eq!(got.keys().collect::<Vec<_>>(), ["ghidra"]);
+        let g = &got["ghidra"];
+        assert_eq!(g.tool_version, "ghidra 12.2");
+        assert_eq!(
+            g.evaluate_runs,
+            ["111".to_string(), "222".to_string()].into()
+        );
+        assert_eq!(g.units.len(), 2);
+        assert!(
+            g.describe("ghidra").contains("run 111+222"),
+            "{}",
+            g.describe("ghidra")
+        );
+        assert!(root
+            .path()
+            .join("results/ghidra")
+            .join(&units[0].0)
+            .join(&units[0].1)
+            .join("records.jsonl.gz")
+            .is_file());
+        assert!(!root.path().join("results/mine").exists());
+        // a second version of the same tool is refused, not mixed
+        artifact(art.path(), "e5", "ghidra", "ghidra 12.3", "555", &units[2]);
+        let root2 = tempfile::tempdir().unwrap();
+        let e = import_outputs(&[art.path().to_path_buf()], &s, root2.path(), "mine").unwrap_err();
+        assert!(e.to_string().contains("two versions of ghidra"), "{e}");
+        // an artifact without provenance is refused
+        let bare = tempfile::tempdir().unwrap();
+        artifact(bare.path(), "x", "kuna", "kuna 1", "9", &units[0]);
+        std::fs::remove_file(bare.path().join("x/provenance.json")).unwrap();
+        assert!(import_outputs(&[bare.path().to_path_buf()], &s, root2.path(), "mine").is_err());
+    }
+
+    #[test]
+    fn prepare_clears_outputs_left_by_an_earlier_run() {
+        let d = tempfile::tempdir().unwrap();
+        corpus(d.path());
+        let s = gen(d.path());
+        let out = tempfile::tempdir().unwrap();
+        let stale = out.path().join("results/old_tool/gcc-O0/a__a");
+        std::fs::create_dir_all(&stale).unwrap();
+        std::fs::write(stale.join("records.jsonl.gz"), b"x").unwrap();
+        prepare(d.path(), &s, out.path()).unwrap();
+        assert!(!out.path().join("results").exists());
+    }
+
+    #[test]
+    fn civil_dates() {
+        assert_eq!(civil_date(0), "1970-01-01");
+        assert_eq!(civil_date(1_785_000_000), "2026-07-25");
     }
 
     fn base(tool: &str, v: &[(&str, f64)], scorer: &str) -> Baseline {

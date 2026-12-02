@@ -281,6 +281,33 @@ number on M1.
   cost minutes for fast tools, tens of minutes for Ghidra or angr and hours for
   rev.ng, while 20 rows per binary is as few as still fills every size band.
   Project CDP8 has no binary with 60 selected functions and is not in the sample.
+* **Biases to know before reading a number.**
+  * *Size bands.* The fixed quotas over-weight large functions and under-weight
+    straight-line ones relative to M1. Shares of rows by source CFG nodes, M1 against
+    the sample (M1's from the 17,990 x86-64 rows of five projects in sweep a3615ac00,
+    the only rows with source graphs at hand; all of M1 was not measured):
+
+    | band | M1 (5 projects, x86-64) | sample |
+    |---|---:|---:|
+    | straight-line (<=2) | 43.5% | 10.5% |
+    | 3-5 | 19.8% | 21.1% |
+    | 6-20 | 29.7% | 31.6% |
+    | 21-50 | 5.9% | 21.1% |
+    | 51-100 | 0.9% | 9.7% |
+    | >100 | 0.2% | 5.9% |
+
+    So the sample's perfect rate and mean distance are not M1's: it is dominated by
+    harder functions. Compare tools, or one tool against its own baseline, on it; never
+    read it as an estimate of M1.
+  * *Large programs.* Taking each build's binary with the most selected functions and
+    requiring at least 60 favours big programs (a project's main binary or library)
+    over small tools, in every build.
+  * *Absent projects.* CDP8 has no binary with 60 selected functions.
+    Matroska-Org__foundation-source is eligible in all 48 builds and is absent only
+    because the hash order never reached it before the per-project cap of 3 filled other
+    builds; 18 of 20 projects are in, and which ones is a consequence of the hash, not a
+    judgement.
+  * *Few rows per binary* (at most 20): per-binary and per-project differences are noisy.
 * **Pinned and reproducible.** The file records the corpus revision and the
   manifest hash. `freshbench sample generate` rebuilds it from an M1 download; the
   test `checked_in_sample_regenerates_byte_for_byte` does so when
@@ -297,8 +324,10 @@ number on M1.
   ```
 * **Run one tool.** The command builds a corpus-shaped root with only the sample's
   targets, runs the normal `decompile` command on it (the same adapters, nothing
-  new) and scores with the normal scorer (`rescore`), so a row equals the row a full
-  run gives for the same target:
+  new) and scores with the normal scorer (`rescore`). For the same decompiled
+  output a row equals the row a full run gives (checked on real rows). The output
+  itself can differ from a full run's, because the tool is asked only for the
+  sample's functions (about 20 per binary), not all selected ones (up to 300):
 
   ```bash
   target/release/freshbench sample run data/m1 --tool fission \
@@ -316,7 +345,12 @@ number on M1.
   (`gh run download <run> -p 'eval-*' -D sweep/`) and add `--others sweep/`: their
   outputs for the sample's binaries are rescored by the same scorer (so every tool is
   scored by one scorer id; rows are not copied) and shown beside yours with the
-  95% interval and sample size. If the artifacts lack some binaries, the report is
+  95% interval and sample size. The report names each imported tool's version,
+  evaluate run and artifact date (from the artifacts' `provenance.json`; the date is
+  the file's, so the download time) and says that their outputs came from full
+  address lists and yours from the sample's. Two versions of one tool in the
+  artifacts are refused. Outputs left in `sample-run/root/results` by an earlier
+  run are deleted when `run` starts. If the artifacts lack some binaries, the report is
   restricted to the rows every tool has and says PARTIAL.
 * **A regression gate for your tool** (optional, no baseline is checked in, since one
   would pin a tool version): `sample baseline sample-run/rows/<tool>.jsonl --out base.json`
