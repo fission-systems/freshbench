@@ -19,6 +19,7 @@
 //! in order, so the output depends on neither `--jobs` nor Rayon scheduling.
 //! Nothing here reads a tool's name; every tool is treated alike.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -99,6 +100,10 @@ pub struct View {
     pub clusters: u64,
     pub tools: BTreeMap<String, ToolIntervals>,
     pub pairs: Vec<PairInterval>,
+    /// bootstrap replicates in which a statistic was undefined (no row of
+    /// its population among the drawn clusters), summed over every interval of
+    /// the view; they are left out of that interval's percentiles
+    pub undefined_replicates: u64,
 }
 
 /// dimension -> value -> tool -> interval of the perfect rate
@@ -111,6 +116,8 @@ pub struct Clustered {
     pub function: View,
     pub project: View,
     pub breakdown: Breakdown,
+    /// as `View::undefined_replicates`, over the breakdown intervals
+    pub breakdown_undefined_replicates: u64,
 }
 
 /// `a - b` seen from `a`, whichever way round the pair is stored.
@@ -205,11 +212,13 @@ fn ratio(num: f64, den: f64) -> Option<f64> {
 
 /// The estimate on the full sample and the 2.5%/97.5% percentiles of `f` over
 /// the replicates. None with fewer than two clusters (a resample of one is
-/// the sample) or when `f` is undefined on the sample.
+/// the sample) or when `f` is undefined on the sample. Replicates where `f` is
+/// undefined are left out and counted in `undefined`.
 fn interval(
     clusters: usize,
     total: &[f64],
     reps: &[Vec<f64>],
+    undefined: &Cell<u64>,
     f: impl Fn(&[f64]) -> Option<f64>,
 ) -> Option<Interval> {
     if clusters < 2 {
@@ -217,6 +226,7 @@ fn interval(
     }
     let est = f(total)?;
     let mut v: Vec<f64> = reps.iter().filter_map(|s| f(s)).collect();
+    undefined.set(undefined.get() + (reps.len() - v.len()) as u64);
     if v.is_empty() {
         return None;
     }
@@ -316,7 +326,8 @@ pub fn view(table: &Table, tools: &[String], g: Grouping, resamples: usize, seed
     let reps = replicates(&m, resamples, seed);
     let n = tools.len();
     let cf = c as f64;
-    let iv = |f: &dyn Fn(&[f64]) -> Option<f64>| interval(c, &total, &reps, f);
+    let undefined = Cell::new(0);
+    let iv = |f: &dyn Fn(&[f64]) -> Option<f64>| interval(c, &total, &reps, &undefined, f);
     let mut v = View {
         clusters: c as u64,
         ..Default::default()
@@ -344,6 +355,7 @@ pub fn view(table: &Table, tools: &[String], g: Grouping, resamples: usize, seed
             perfect_diff: iv(&|s| ratio(s[o + 2], s[3])),
         });
     }
+    v.undefined_replicates = undefined.get();
     v
 }
 
@@ -357,7 +369,7 @@ fn fnv(s: &str) -> u64 {
 
 /// The function-clustered interval of every tool's perfect rate in every
 /// slice of `Summary::by`: the same rows and the same rate as its cell.
-fn breakdown(table: &Table, tools: &[String], resamples: usize, seed: u64) -> Breakdown {
+fn breakdown(table: &Table, tools: &[String], resamples: usize, seed: u64) -> (Breakdown, u64) {
     // slice -> (function -> cluster index, rows x [perfect, rows] per tool)
     type Slice = (BTreeMap<String, usize>, Vec<f64>);
     let n = tools.len();
@@ -391,13 +403,16 @@ fn breakdown(table: &Table, tools: &[String], resamples: usize, seed: u64) -> Br
         }
     }
     let mut out = Breakdown::new();
+    let undefined = Cell::new(0);
     for ((dim, val), (_, data)) in slices {
         let m = Matrix { k, data };
         let c = m.clusters();
         let total = m.totals();
         let reps = replicates(&m, resamples, seed ^ fnv(&format!("{dim}\0{val}")));
         for (a, t) in tools.iter().enumerate() {
-            if let Some(i) = interval(c, &total, &reps, |s| ratio(s[a * 2], s[a * 2 + 1])) {
+            if let Some(i) = interval(c, &total, &reps, &undefined, |s| {
+                ratio(s[a * 2], s[a * 2 + 1])
+            }) {
                 out.entry(dim.to_string())
                     .or_default()
                     .entry(val.clone())
@@ -406,7 +421,7 @@ fn breakdown(table: &Table, tools: &[String], resamples: usize, seed: u64) -> Br
             }
         }
     }
-    out
+    (out, undefined.get())
 }
 
 /// Every interval of the report. `resamples == 0` turns them off.
@@ -414,12 +429,14 @@ pub fn compute(table: &Table, tools: &[String], resamples: usize, seed: u64) -> 
     if resamples == 0 || tools.is_empty() {
         return Clustered::default();
     }
+    let (breakdown, breakdown_undefined) = breakdown(table, tools, resamples, seed ^ 2);
     Clustered {
         resamples: resamples as u64,
         seed,
         function: view(table, tools, Grouping::Function, resamples, seed),
         project: view(table, tools, Grouping::Project, resamples, seed ^ 1),
-        breakdown: breakdown(table, tools, resamples, seed ^ 2),
+        breakdown,
+        breakdown_undefined_replicates: breakdown_undefined,
     }
 }
 
@@ -474,14 +491,35 @@ fn diff(i: Option<Interval>, scale: f64) -> String {
     )
 }
 
-/// Whether `a` and `b` are told apart on distance: the paired difference's
-/// interval excludes 0 when resampling functions, and also when resampling
-/// projects (if there are enough projects for an interval). None when there is
-/// no interval at all.
-pub fn separated(s: &Summary, a: &str, b: &str) -> Option<bool> {
+/// How two neighbouring tools compare, `a` ranked before `b` (a lower mean
+/// distance over the rows it scored).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    /// on the rows both scored, `a` is closer to the source: the paired
+    /// difference's interval is below 0
+    Separated,
+    /// on the rows both scored, `b` is closer: the interval is above 0. `a`
+    /// ranks first only because it scored fewer or easier rows
+    Reversed,
+    /// the interval contains 0
+    Overlap,
+}
+
+/// The order of `a` and `b` (`a` ranked first) on the rows both scored. Every
+/// clustering that has an interval, functions and projects, must agree on the
+/// sign; otherwise the order is not established. None when there is no
+/// interval at all.
+pub fn neighbour_order(s: &Summary, a: &str, b: &str) -> Option<Order> {
     let f = s.clustered.function.pair(a, b)?.mean_diff?;
     let p = s.clustered.project.pair(a, b).and_then(|o| o.mean_diff);
-    Some(f.excludes_zero() && p.is_none_or(|p| p.excludes_zero()))
+    let all = |pred: &dyn Fn(&Interval) -> bool| pred(&f) && p.as_ref().is_none_or(pred);
+    Some(if all(&|i| i.hi < 0.0) {
+        Order::Separated
+    } else if all(&|i| i.lo > 0.0) {
+        Order::Reversed
+    } else {
+        Order::Overlap
+    })
 }
 
 /// The tools with a distance, in ranking order.
@@ -510,10 +548,12 @@ pub fn next_cell(s: &Summary, order: &[&String], tool: &String) -> String {
     else {
         return "-".into();
     };
-    let verdict = if separated(s, tool, next) == Some(true) {
-        "separated"
-    } else {
-        "<span title=\"the paired difference's interval contains 0\">≈ overlap</span>"
+    let verdict = match neighbour_order(s, tool, next) {
+        Some(Order::Separated) => "separated",
+        Some(Order::Reversed) => {
+            "<span title=\"on the rows both tools scored the next tool is closer; this one ranks first on its own scored rows only\">reversed on common rows</span>"
+        }
+        _ => "<span title=\"the paired difference's interval contains 0\">not separated</span>",
     };
     format!(
         "{} {} <span class=mute>[{}, {}] vs {}</span>",
@@ -567,7 +607,7 @@ pub fn render(s: &Summary, order: &[&String]) -> String {
         "<h3 id=uncertainty>Uncertainty and clustering</h3><p class=mute>Rows are not independent: one source function \
 appears once per architecture, compiler and level, and renamed copies of it in other projects are correlated with it. \
 The intervals below resample <b>{} unique functions</b> (the unit that repeats across builds; with <code>--dedup</code> \
-renamed copies are one function) or <b>{} projects</b>, {} times each with a fixed seed, and give the 2.5% and 97.5% percentiles. \
+renamed copies are one function) or <b>{} projects</b> (two separate one-level bootstraps, not nested), {} times each with a fixed seed, and give the 2.5% and 97.5% percentiles. \
 Every tool is resampled with the same draws, so a difference between two tools is a paired difference. \
 <b>Micro</b> weighs every row equally. <b>Macro</b> weighs every function (or project) equally: the mean of the per-function \
 (per-project) means, so a function with many builds counts once. Where the micro and the macro average differ, the large \
@@ -577,16 +617,20 @@ clusters differ from the small ones.</p>",
         num(c.resamples)
     );
     let r = ranked(s, order);
-    let overlapping: Vec<String> = r
-        .windows(2)
-        .filter(|w| separated(s, w[0], w[1]) == Some(false))
-        .map(|w| format!("{} / {}", esc(w[0]), esc(w[1])))
-        .collect();
+    let named = |o: Order| -> Vec<String> {
+        r.windows(2)
+            .filter(|w| neighbour_order(s, w[0], w[1]) == Some(o))
+            .map(|w| format!("{} / {}", esc(w[0]), esc(w[1])))
+            .collect()
+    };
+    let (overlapping, reversed) = (named(Order::Overlap), named(Order::Reversed));
     if r.len() > 1 {
-        if overlapping.is_empty() {
-            b += "<p>Every pair of neighbouring tools in the ranking is separated: the paired difference of the mean distance \
-excludes 0 when resampling functions and when resampling projects.</p>";
-        } else {
+        if overlapping.is_empty() && reversed.is_empty() {
+            b += "<p>Every pair of neighbouring tools in the ranking is separated: on the rows both scored, the first tool is closer \
+to the source, and the interval of the paired difference of the mean distance lies below 0 when resampling functions and \
+when resampling projects.</p>";
+        }
+        if !overlapping.is_empty() {
             let _ = write!(
                 b,
                 "<p><b>Ranking caveat.</b> Neighbouring tools whose paired difference does not exclude 0, so the data do not \
@@ -594,6 +638,26 @@ establish their order: {}.</p>",
                 overlapping.join("; ")
             );
         }
+        if !reversed.is_empty() {
+            let _ = write!(
+                b,
+                "<p><b>Reversed on common rows.</b> The first tool of each pair ranks ahead by its mean over the rows it scored, \
+but on the rows both tools scored the second is closer to the source, and the interval excludes 0: the first ranks ahead \
+because it scores fewer or easier rows (see coverage). Pairs: {}.</p>",
+                reversed.join("; ")
+            );
+        }
+    }
+    let undefined = c.function.undefined_replicates
+        + c.project.undefined_replicates
+        + c.breakdown_undefined_replicates;
+    if undefined > 0 {
+        let _ = write!(
+            b,
+            "<p class=mute>{} bootstrap replicates, over all intervals below, drew no row of a statistic's population (for example no row both tools scored) \
+and are left out of that interval; <code>summary.json</code> has the counts per view.</p>",
+            num(undefined)
+        );
     }
     b += "<table><tr><th>tool</th><th>mean distance, micro</th><th>per-function macro</th><th>per-project macro</th>\
 <th>perfect rate, micro</th><th>per-function macro</th><th>per-project macro</th></tr>";
@@ -631,9 +695,10 @@ Micro intervals resample functions; the per-function macro resamples functions, 
                 diff(p.and_then(|o| o.mean_diff), 1.0),
                 diff(f.and_then(|o| o.perfect_diff), 100.0),
                 diff(p.and_then(|o| o.perfect_diff), 100.0),
-                match separated(s, w[0], w[1]) {
-                    Some(true) => "separated",
-                    Some(false) => "not separated",
+                match neighbour_order(s, w[0], w[1]) {
+                    Some(Order::Separated) => "separated",
+                    Some(Order::Reversed) => "reversed on common rows",
+                    Some(Order::Overlap) => "not separated",
                     None => "-",
                 }
             );
@@ -822,7 +887,7 @@ mod tests {
         );
         let p = v.pair("a", "b").unwrap();
         for i in [p.mean_diff.unwrap(), p.perfect_diff.unwrap()] {
-            assert!(i.lo <= 0.0 && 0.0 <= i.hi && i.est == 0.0, "{i:?}");
+            assert!(i.lo == 0.0 && i.hi == 0.0 && i.est == 0.0, "{i:?}");
             assert!(!i.excludes_zero());
         }
         // a real difference is told apart, in the right direction and both ways round
@@ -891,9 +956,9 @@ mod tests {
         );
         // a is better on half the functions and worse on the other half
         // (mean 4 vs 4): the neighbours cannot be told apart
-        assert_eq!(separated(&s, "a", "b"), Some(false));
+        assert_eq!(neighbour_order(&s, "a", "b"), Some(Order::Overlap));
         assert!(html.contains("Ranking caveat") && html.contains("a / b"));
-        assert!(html.contains("≈ overlap"));
+        assert!(html.contains("not separated"));
     }
 
     #[test]
@@ -909,8 +974,81 @@ mod tests {
         let t = table(&refs, &["a", "b"]);
         let s = crate::report::summarize(&t, 200);
         // zero variance in the difference: the interval is a point away from 0
-        assert_eq!(separated(&s, "a", "b"), Some(true));
+        assert_eq!(neighbour_order(&s, "a", "b"), Some(Order::Separated));
         let html = crate::report::render_index(&s, &crate::report::Meta::default());
         assert!(html.contains("Every pair of neighbouring tools in the ranking is separated"));
+    }
+
+    /// 40 functions in 3 projects. Tool "a" scores all of them; tool "b" only
+    /// the 10 easy ones f0..f9. On those, a is 0 for f0..f4 and 1 for f5..f9
+    /// and b is always a + 1, so b is worse on every common row, yet b's mean
+    /// over what it scored (1.5) beats a's (15.125) and b ranks first.
+    fn coverage_table() -> Table {
+        let owned: Vec<(String, String, Vec<Option<f64>>)> = (0..40)
+            .map(|i| {
+                let v = if i < 5 {
+                    vec![Some(0.0), Some(1.0)]
+                } else if i < 10 {
+                    vec![Some(1.0), Some(2.0)]
+                } else {
+                    vec![Some(20.0), None]
+                };
+                (format!("p{}", i % 3), format!("f{i}"), v)
+            })
+            .collect();
+        let refs: Vec<(&str, &str, &str, &[Option<f64>])> = owned
+            .iter()
+            .map(|(p, f, v)| (p.as_str(), f.as_str(), "O2", v.as_slice()))
+            .collect();
+        table(&refs, &["a", "b"])
+    }
+
+    #[test]
+    fn a_tool_ranked_first_by_scoring_fewer_rows_is_reversed_not_separated() {
+        let s = crate::report::summarize(&coverage_table(), 300);
+        assert!(s.distance["b"].mean < s.distance["a"].mean, "b ranks first");
+        // only the 10 rows both scored; a row one tool scored is not a 0
+        let f = s.clustered.function.pair("b", "a").unwrap();
+        assert_eq!(f.common_scored, 10);
+        let d = f.mean_diff.unwrap();
+        assert_eq!((d.est, d.lo, d.hi), (1.0, 1.0, 1.0));
+        // over all 40 rows: a perfect on 5, b on none
+        let pd = f.perfect_diff.unwrap();
+        assert_eq!(pd.est, -5.0 / 40.0);
+        let ab = s
+            .clustered
+            .function
+            .pair("a", "b")
+            .unwrap()
+            .perfect_diff
+            .unwrap();
+        assert_eq!(ab.est, 5.0 / 40.0);
+        assert_eq!(neighbour_order(&s, "b", "a"), Some(Order::Reversed));
+        let html = crate::report::render_index(&s, &crate::report::Meta::default());
+        assert!(html.contains("reversed on common rows"));
+        assert!(html.contains("Reversed on common rows."));
+        assert!(!html.contains("is separated"));
+        assert!(!html.contains(">separated<") && !html.contains("<td>separated</td>"));
+    }
+
+    #[test]
+    fn undefined_replicates_are_counted_and_reported() {
+        // b scored only f0: replicates that draw only f1 have no common row
+        let rows: Vec<(&str, &str, &str, Vec<Option<f64>>)> = vec![
+            ("p0", "f0", "O2", vec![Some(1.0), Some(1.0)]),
+            ("p1", "f1", "O2", vec![Some(2.0), None]),
+        ];
+        let refs: Vec<(&str, &str, &str, &[Option<f64>])> = rows
+            .iter()
+            .map(|(p, f, c, v)| (*p, *f, *c, v.as_slice()))
+            .collect();
+        let s = crate::report::summarize(&table(&refs, &["a", "b"]), 400);
+        assert!(s.clustered.function.undefined_replicates > 0);
+        let html = crate::report::render_index(&s, &crate::report::Meta::default());
+        assert!(html.contains("bootstrap replicates"));
+        // a fully defined table reports none
+        let s = crate::report::summarize(&duplicated(20, 2), 100);
+        assert_eq!(s.clustered.function.undefined_replicates, 0);
+        assert_eq!(s.clustered.breakdown_undefined_replicates, 0);
     }
 }
