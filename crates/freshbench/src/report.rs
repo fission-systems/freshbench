@@ -109,7 +109,8 @@ pub struct ToolSummary {
     pub perfect_rate_ci95: (f64, f64),
     /// GED 0 on Joern-compatible CFGs
     pub joern_perfect: u64,
-    /// signature types right (arity, parameter and return classes)
+    /// types perfect (`types::compare_evidence`): arity, every parameter class
+    /// and every stack-slot local class right; the return class is not part of it
     pub types_perfect: u64,
     /// rows with type ground truth
     pub types_rows: u64,

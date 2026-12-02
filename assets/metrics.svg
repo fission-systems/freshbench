@@ -26,7 +26,7 @@
 
     <rect x="32" y="222" width="280" height="110" rx="8" fill="#f4f6f8" stroke="#5b6470" stroke-width="1.5"/>
     <text x="48" y="250" font-size="15" font-weight="700" fill="#1f2933">Types</text>
-    <text x="48" y="272" font-size="12" fill="#3e4c59">return and parameter classes</text>
+    <text x="48" y="272" font-size="12" fill="#3e4c59">parameter and stack-local classes</text>
     <text x="48" y="290" font-size="12" fill="#3e4c59">from the tool's evidence vs DWARF</text>
     <text x="48" y="314" font-size="12" font-weight="700" fill="#5b6470">auxiliary · not ranked</text>
 

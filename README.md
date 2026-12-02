@@ -120,7 +120,7 @@ ranked.
 |---|---|---|
 | GED | the output's CFG vs the source function's CFG, both built by FreshBench's one CFG builder (`cfg.rs`) | 0 |
 | Joern GED | the same comparison on Joern's basic-block CFG (vendored rust-joern, `joern.rs`), scored with the same GED engine | 0 |
-| types | parameter type classes by ABI position and stack-slot local classes (`int<N>`, `float<N>`, bool, ptr, array, struct, void) vs DWARF (`types.rs`, `dwarf.rs`); register locals as coverage only (no slot to match). The return class is a signature part, not part of perfect: most tools export no machine-readable return type | arity, every parameter class and every stack-slot local right |
+| types | parameter type classes by ABI position and stack-slot local classes (`int<N>`, `float<N>`, bool, ptr, array, struct, void) vs DWARF (`types.rs`, `dwarf.rs`); register locals as coverage only (no slot to match). A DWARF parameter of `unknown` class can never be right, so its function is never perfect; stack slots of `unknown` class are left out. The return class is a signature part, not part of perfect: most tools export no machine-readable return type | arity, every parameter class and every stack-slot local right |
 | recompile | the output exactly as printed, built by the binary's own compiler and flags plus one fixed permissive flag set; its instructions vs the original's, with every constant, displacement and register kept (`recompile.rs`) | instruction-identical |
 | Union | any of GED, Joern GED, types or recompile perfect | |
 | Intersection, strict | every applicable metric perfect; GED 0 on both graph families; GED 0 from output that parsed without error recovery | |
