@@ -109,4 +109,24 @@ fn main() {
         .map(|b| format!("{b:02x}"))
         .collect();
     println!("cargo:rustc-env=FRESHBENCH_SCORER_SRC={hex}");
+
+    // Run metadata for `FRESHBENCH_PROFILE` (src/profile.rs). None of this is
+    // part of the scorer id.
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+    let version = std::process::Command::new(rustc)
+        .arg("--version")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    println!("cargo:rustc-env=FRESHBENCH_RUSTC={version}");
+    let lock_hex: String = Sha256::digest(read(&lock))
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    println!("cargo:rustc-env=FRESHBENCH_LOCK_SHA256={lock_hex}");
+    println!(
+        "cargo:rustc-env=FRESHBENCH_BUILD_PROFILE={}",
+        std::env::var("PROFILE").unwrap_or_default()
+    );
 }

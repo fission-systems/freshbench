@@ -6,7 +6,8 @@ from pathlib import Path
 
 from ci.leaderboard_gate import (BINARY_FIELDS, IDENTITY_MAP_FORMAT, KEY_FIELDS, OUR_FAILURES,
                                  TOOL_FAILURES, TRUTH_GAPS, Identities, identity_key,
-                                 load_identity_map, reuse_key, truth_digest, truth_facts, validate_boundaries,
+                                 load_identity_map, refuse_sample, reuse_key, truth_digest,
+                                 truth_facts, validate_boundaries,
                                  validate_provenance_present, validate_reuse, validate_rows)
 
 
@@ -297,6 +298,45 @@ class IdentityGateTest(unittest.TestCase):
         wrong[self.f] = dict(wrong[self.f], die_offset=0x99)
         with self.assertRaisesRegex(ValueError, "die_offset"):
             Identities(bases).with_map(wrong)
+
+
+class SampleSetIsNeverPublishedTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.work = Path(self.tmp.name)
+        self.rows = self.work / "rows"
+        self.rows.mkdir()
+        self.keys = {("p", "x86_64", "gcc", "O0", "b", f"f{i}") for i in range(10)}
+        self.registry = {"a": {}, "b": {}}
+
+    def write(self, tool, keys):
+        (self.rows / f"{tool}.jsonl").write_text("".join(
+            json.dumps(dict(zip(KEY_FIELDS, k), tool=tool, scorer="s", outcome="no_output")) + "\n"
+            for k in sorted(keys)))
+
+    def test_a_sample_sized_row_set_is_incomplete_for_the_full_population(self):
+        # what `sample run` leaves: every tool has every SAMPLE row, a small part of M1
+        sample = set(sorted(self.keys)[:3])
+        self.write("a", sample)
+        self.write("b", sample)
+        with self.assertRaisesRegex(ValueError, "incomplete result sets"):
+            validate_rows(self.rows, self.keys, self.registry)
+
+    def test_the_marker_refuses_rows_beside_and_below_it(self):
+        refuse_sample(self.rows)  # no marker: nothing to refuse
+        (self.work / "SAMPLE.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError, "never published"):
+            refuse_sample(self.rows)
+        with self.assertRaisesRegex(ValueError, "never published"):
+            refuse_sample(self.work)
+
+    def test_a_provenance_that_says_sample_is_refused(self):
+        other = self.work / "dl" / "eval-x"
+        other.mkdir(parents=True)
+        (other / "provenance.json").write_text(json.dumps({"tool": "a", "sample": True}))
+        with self.assertRaisesRegex(ValueError, "never published"):
+            refuse_sample(self.work / "dl")
 
 
 class BoundaryGateTest(unittest.TestCase):

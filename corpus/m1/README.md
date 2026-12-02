@@ -196,6 +196,13 @@ manifest does not list. One architecture is about 3.1–3.6 GB; add
 "m1/projects/**"` to fetch less (x86-64 builds have no prefix); `verify`
 then lists the rest as missing.
 
+## The sample set
+
+`sample.jsonl` pins a 910-row subset (48 binaries, one per build; 786 distinct
+functions) chosen from this corpus's truth without any tool's score, for quick checks of
+one tool. It is not M1 and is never published as a result; the rule, the sizes and how to
+run it are in the top-level README (Sample set). It changes only with a new rule version.
+
 ## What M1 is and is not
 
 * It measures how close a decompiler's output for a stripped binary comes to
