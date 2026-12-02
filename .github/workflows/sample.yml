@@ -10,13 +10,11 @@ name: sample
 #   commit. The other tools are not run: their outputs come from the sweep's
 #   eval-* artifacts (`sample run --others`) and are rescored by this scorer.
 # * The result is uploaded as `sample-preview` (always) and, when `publish` is
-#   set, as `sample-site`, which pages.yml puts under /sample/ in every official
-#   deploy (ci/fetch_sample_section.sh) without touching the ranking.
-#   `publish` then dispatches pages.yml with the evaluate runs the live site was
-#   built from (published-runs.json, ci/published_runs.py), through the same gate;
-#   with no such record yet it only uploads and the section waits for the next deploy.
-# * Load: one job (about an hour at most) and, with `publish`, a second that
-#   only waits. It uses its own concurrency group, so it neither queues behind
+#   set, as `sample-site`. This workflow never deploys and never dispatches
+#   pages.yml: the section appears with the next official deploy, because every
+#   pages.yml build copies the newest `sample-site` of a successful sample.yml run
+#   on main into /sample/ (ci/fetch_sample_section.py) without touching the ranking.
+# * Load: one job (about an hour at most). It uses its own concurrency group, so it neither queues behind
 #   nor blocks sweep.yml, evaluate.yml or sweep-collect.yml; the sweep's own cap
 #   (total_parallel 40 of the organization's 60 jobs) leaves it room.
 on:
@@ -177,48 +175,3 @@ jobs:
       - if: inputs.publish
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: sample-site, path: sample-site, retention-days: 90, if-no-files-found: error }
-  # Redeploy the site: a Pages deploy replaces the whole site, so the section goes
-  # out with a normal leaderboard build (pages.yml), over the runs the live site was built from.
-  publish:
-    needs: run
-    if: inputs.publish && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 360
-    permissions: { contents: read, actions: write }
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: { persist-credentials: false }
-      - env:
-          GH_TOKEN: "${{ github.token }}"
-        run: |
-          set -euo pipefail
-          R="$GITHUB_REPOSITORY"
-          # The runs the live site was built from (recorded by pages.yml in a
-          # deployed run). ci/leaderboard_runs.json is not it: sweeps publish
-          # themselves and leave that file alone.
-          python3 ci/published_runs.py "$R" --out runs.json
-          if [ ! -s runs.json ]; then
-            msg="No deployed leaderboard record yet (no sweep has passed the gate since pages.yml records its runs). The sample-site artifact is uploaded; the section appears with the next official deploy. Nothing was deployed."
-            echo "$msg"
-            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          runs=$(jq -c . runs.json)
-          echo "redeploying the live leaderboard's runs: $runs"
-          since=$(date -u -d '1 minute ago' +%Y-%m-%dT%H:%M:%SZ)
-          gh workflow run pages.yml -R "$R" --ref main -f evaluate_runs="$runs" -f deploy=true
-          page=""
-          for _ in $(seq 1 30); do
-            page=$(gh api -X GET "repos/$R/actions/workflows/pages.yml/runs" -f event=workflow_dispatch -f created=">=$since" \
-              --jq '.workflow_runs | sort_by(.created_at) | .[0].id // empty')
-            [ -n "$page" ] && break; sleep 10
-          done
-          [ -n "$page" ] || { echo "the pages run did not start" >&2; exit 1; }
-          echo "pages run https://github.com/$R/actions/runs/$page"
-          for _ in $(seq 1 600); do
-            [ "$(gh api "repos/$R/actions/runs/$page" --jq .status || true)" = completed ] && break; sleep 30
-          done
-          deployed=$(gh api "repos/$R/actions/runs/$page/jobs?per_page=100" \
-            --jq '[.jobs[] | select(.name == "deploy") | .conclusion // "still running"] | first // "not run"')
-          echo "pages deploy: $deployed"
-          [ "$deployed" = success ] || { echo "the site was not updated; the sample-site artifact stays for the next official deploy" >&2; exit 1; }

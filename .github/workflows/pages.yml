@@ -140,11 +140,11 @@ jobs:
           done
           cat last.json
       # The sample section (sample.yml) is carried into every deploy: a Pages deploy
-      # replaces the whole site. It is fetched here, after the gate and outside
-      # dl/ and site-src/, so it never reaches the gate's or the report's inputs.
+      # replaces the whole site. It is fetched here, after the gate, straight into
+      # site/sample/ (never dl/ or site-src/, the gate's and the report's inputs).
       - name: sample section, if one was published
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: ci/fetch_sample_section.sh sample-section
+        run: python3 ci/fetch_sample_section.py site/sample
       - name: report, all rows and one function per renamed-clone group
         run: |
           POLICY="--tools ci/tools.json --last-commits last.json --now $(date -u +%F)"
@@ -162,7 +162,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           # a link only: the sample set has its own page and no number of it is on these
-          sample = Path("sample-section/index.html").is_file()
+          sample = Path("site/sample/index.html").is_file()
           for filename, nav, href in [
               ("site/index.html", '<nav><b>All M1 rows</b> · <a href="dedup/index.html">Renamed-clone-deduplicated</a> · <a href="summary.json">JSON</a> · <a href="speed.md">Speed</a></nav>', "sample/index.html"),
               ("site/dedup/index.html", '<nav><a href="../index.html">All M1 rows</a> · <b>Renamed-clone-deduplicated</b> · <a href="summary.json">JSON</a></nav>', "../sample/index.html"),
@@ -172,18 +172,10 @@ jobs:
               p = Path(filename)
               p.write_text(p.read_text().replace("<!-- publication-nav -->", nav.replace("<nav>", '<nav class="section-nav" aria-label="Population">'), 1))
           PY
-          # the sample section, next to the leaderboard and not part of it
-          if [ -d sample-section ]; then mkdir site/sample && cp -R sample-section/. site/sample/; fi
+
           # what each tool cost: CPU and wall time and memory per binary and per function
           target/release/freshbench speed dl > site/speed.md
           target/release/freshbench speed dl --json > site/speed.json
-      # What this site was built from: sample.yml redeploys exactly this list
-      # (ci/published_runs.py reads it from a deployed run's artifact)
-      - name: record the evaluate runs of this site
-        env:
-          EVALUATE_RUNS: "${{ needs.plan.outputs.runs }}"
-        run: |
-          jq -n --argjson runs "$EVALUATE_RUNS" --arg run "$GITHUB_RUN_ID" '{evaluate_runs: $runs, pages_run: $run}' > site/published-runs.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: leaderboard-preview, path: site, if-no-files-found: error }
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
