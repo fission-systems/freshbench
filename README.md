@@ -370,8 +370,12 @@ number on M1.
   (`sample run` and `sample site`; no schedule, no pull-request trigger), which uploads the
   `sample-preview` artifact and, with `publish`, `sample-site`. Every official `pages.yml` deploy then
   copies the latest `sample-site` into `/sample/` (`ci/fetch_sample_section.sh`), because a Pages
-  deploy replaces the whole site; `publish` dispatches `pages.yml` over the runs of
-  `ci/leaderboard_runs.json` to do so now. A section older than its artifact's 90 days drops out of the next deploy.
+  deploy replaces the whole site. Each `pages.yml` build writes the evaluate runs it deployed to
+  `published-runs.json` (in the site and its `leaderboard-preview` artifact); `publish` redeploys exactly
+  the runs of the newest deployed `pages.yml` run on main (`ci/published_runs.py`; not
+  `ci/leaderboard_runs.json`, which sweeps leave alone). Until some sweep has been published there is no
+  such record: `publish` then only uploads `sample-site`, deploys nothing, and the section appears with the
+  next official deploy. A section older than its artifact's 90 days drops out of the next deploy.
   Locally: `freshbench sample site sample-run --info info.json --out DIR`.
 * **A regression gate for your tool** (optional, no baseline is checked in, since one
   would pin a tool version): `sample baseline sample-run/rows/<tool>.jsonl --out base.json`

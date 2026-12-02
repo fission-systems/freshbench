@@ -177,6 +177,13 @@ jobs:
           # what each tool cost: CPU and wall time and memory per binary and per function
           target/release/freshbench speed dl > site/speed.md
           target/release/freshbench speed dl --json > site/speed.json
+      # What this site was built from: sample.yml redeploys exactly this list
+      # (ci/published_runs.py reads it from a deployed run's artifact)
+      - name: record the evaluate runs of this site
+        env:
+          EVALUATE_RUNS: "${{ needs.plan.outputs.runs }}"
+        run: |
+          jq -n --argjson runs "$EVALUATE_RUNS" --arg run "$GITHUB_RUN_ID" '{evaluate_runs: $runs, pages_run: $run}' > site/published-runs.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: leaderboard-preview, path: site, if-no-files-found: error }
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1

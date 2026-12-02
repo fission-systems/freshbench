@@ -20,7 +20,7 @@ jobs:
             ~/.cargo/git
             target
           key: cargo-${{ hashFiles('Cargo.lock') }}
-      - run: python -m unittest ci.test_leaderboard_gate ci.test_sweep_plan ci.test_free_model_draft ci.test_profile_summary ci.test_sample_others
+      - run: python -m unittest ci.test_leaderboard_gate ci.test_sweep_plan ci.test_free_model_draft ci.test_profile_summary ci.test_sample_others ci.test_published_runs
       - run: cargo fmt -p freshbench --check
       - run: cargo clippy --locked -p freshbench --all-targets -- -D warnings
       - run: cargo test --locked -p freshbench

@@ -12,8 +12,9 @@ name: sample
 # * The result is uploaded as `sample-preview` (always) and, when `publish` is
 #   set, as `sample-site`, which pages.yml puts under /sample/ in every official
 #   deploy (ci/fetch_sample_section.sh) without touching the ranking.
-#   `publish` then dispatches pages.yml with the runs of ci/leaderboard_runs.json,
-#   i.e. the leaderboard that is published now, through the same gate.
+#   `publish` then dispatches pages.yml with the evaluate runs the live site was
+#   built from (published-runs.json, ci/published_runs.py), through the same gate;
+#   with no such record yet it only uploads and the section waits for the next deploy.
 # * Load: one job (about an hour at most) and, with `publish`, a second that
 #   only waits. It uses its own concurrency group, so it neither queues behind
 #   nor blocks sweep.yml, evaluate.yml or sweep-collect.yml; the sweep's own cap
@@ -177,7 +178,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: sample-site, path: sample-site, retention-days: 90, if-no-files-found: error }
   # Redeploy the site: a Pages deploy replaces the whole site, so the section goes
-  # out with a normal leaderboard build (pages.yml), over the runs published now.
+  # out with a normal leaderboard build (pages.yml), over the runs the live site was built from.
   publish:
     needs: run
     if: inputs.publish && github.ref == 'refs/heads/main'
@@ -192,9 +193,18 @@ jobs:
         run: |
           set -euo pipefail
           R="$GITHUB_REPOSITORY"
-          runs=$(jq -c . ci/leaderboard_runs.json)
-          jq -e 'type == "array" and length > 0 and all(.[]; tostring | test("^[0-9]+$"))' <<< "$runs" >/dev/null \
-            || { echo "ci/leaderboard_runs.json lists no published leaderboard to redeploy" >&2; exit 1; }
+          # The runs the live site was built from (recorded by pages.yml in a
+          # deployed run). ci/leaderboard_runs.json is not it: sweeps publish
+          # themselves and leave that file alone.
+          python3 ci/published_runs.py "$R" --out runs.json
+          if [ ! -s runs.json ]; then
+            msg="No deployed leaderboard record yet (no sweep has passed the gate since pages.yml records its runs). The sample-site artifact is uploaded; the section appears with the next official deploy. Nothing was deployed."
+            echo "$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          runs=$(jq -c . runs.json)
+          echo "redeploying the live leaderboard's runs: $runs"
           since=$(date -u -d '1 minute ago' +%Y-%m-%dT%H:%M:%SZ)
           gh workflow run pages.yml -R "$R" --ref main -f evaluate_runs="$runs" -f deploy=true
           page=""

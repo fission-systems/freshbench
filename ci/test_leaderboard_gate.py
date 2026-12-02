@@ -376,6 +376,16 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         self.assertIn("mkdir site/sample && cp -R sample-section/. site/sample/", pages)
         self.assertLess(report, pages.index("mkdir site/sample"))
 
+    def test_publish_redeploys_the_recorded_runs_not_the_runs_file(self):
+        pages = (self.ROOT / ".github" / "workflows" / "pages.yml").read_text()
+        self.assertIn("site/published-runs.json", pages)
+        self.assertLess(pages.index("site/published-runs.json"), pages.index("name: leaderboard-preview"))
+        sample = (self.ROOT / ".github" / "workflows" / "sample.yml").read_text()
+        self.assertIn("ci/published_runs.py", sample)
+        self.assertNotIn("jq -c . ci/leaderboard_runs.json", sample)
+        # no record: the step ends cleanly before any dispatch
+        self.assertLess(sample.index("if [ ! -s runs.json ]"), sample.index("gh workflow run pages.yml"))
+
     def test_the_sample_workflow_only_runs_on_a_trusted_trigger(self):
         text = (self.ROOT / ".github" / "workflows" / "sample.yml").read_text()
         trigger = text.split("\non:\n")[1].split("\npermissions:")[0]
