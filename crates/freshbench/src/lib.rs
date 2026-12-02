@@ -30,6 +30,7 @@ pub mod recovery;
 pub mod report;
 pub mod reuse;
 pub mod rows;
+pub mod sample;
 pub mod score;
 pub mod speed;
 pub mod sweep;

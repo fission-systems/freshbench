@@ -115,6 +115,27 @@ def validate_rows(rows, expected, registry, count_files=False):
     return files if count_files else set(seen)
 
 
+SAMPLE_MARKER = "SAMPLE.json"
+
+
+def refuse_sample(*dirs):
+    """A sample-set run (`freshbench sample run`) is never published: refuse any
+    result directory that is, holds or sits in a run directory marked
+    `SAMPLE.json`, or whose provenance says `"sample": true`. (Its rows are
+    also a small part of M1, so `validate_rows` refuses them as incomplete;
+    this names the reason.)"""
+    for d in dirs:
+        d = Path(d)
+        marks = [d / SAMPLE_MARKER, d.parent / SAMPLE_MARKER, d.parent.parent / SAMPLE_MARKER]
+        if d.is_dir():
+            marks += list(d.rglob(SAMPLE_MARKER))
+            for prov in d.rglob("provenance.json"):
+                if json.loads(prov.read_text()).get("sample"):
+                    marks.append(prov)
+        found = [m for m in marks if m.is_file()]
+        require(not found, f"sample-set results are never published: {found[0] if found else ''}")
+
+
 def validate_boundaries(dirs, binaries, registry):
     """Every tool with boundary rows has one for every M1 binary in both
     variants. A binary without a row is not counted as found or missed by
@@ -298,6 +319,7 @@ def main():
     require(meta["pins"]["corpus build (qualify-arch run)"] == QUALIFY_RUN,
             "result provenance does not match M1 qualification run")
     registry = json.loads(args.registry.read_text())
+    refuse_sample(args.rows, *args.boundaries, *args.provenance)
     targets, binaries, facts = load_population(args.corpus, args.manifest)
     row_files = validate_rows(args.rows, targets, registry, count_files=True)
     validate_boundaries(args.boundaries, binaries, registry)

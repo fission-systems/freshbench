@@ -25,6 +25,7 @@ prove it. FreshBench has its own ground truth and metrics, written in Rust in
 - [How GED is computed](#how-ged-is-computed)
 - [Corpus M1](#corpus-m1)
 - [Publication](#publication)
+- [Sample set](#sample-set)
 - [Improvement targets](#improvement-targets-freshbench-gaps)
 - [Sweep and speed](#sweep-and-speed)
 - [Layout](#layout)
@@ -250,6 +251,76 @@ then, and Fission always runs. The key and its checks are in
 A manual dispatch with `deploy` false only produces the `leaderboard-preview`
 artifact for inspection. The landing page is deployed from `site-bootstrap/` when
 that directory changes on `main`; it contains corpus statistics and no rankings.
+
+## Sample set
+
+A full M1 sweep takes about 20 hours. The sample set is a fixed, small part of M1
+for checking one tool (typically a local build of a decompiler) in minutes first.
+**It is never a ranking**: a sample result is labelled "sample set, N rows, M
+distinct functions — not the leaderboard", the publication gate refuses it
+(`ci/leaderboard_gate.py`), and a tool's number on it says little about its
+number on M1.
+
+* **What it is.** [`corpus/m1/sample.jsonl`](corpus/m1/sample.jsonl): 910 rows
+  (786 distinct functions, 784 after dropping renamed-clone copies) in 48 binaries,
+  one binary for each of M1's 48 builds (4 architectures x 2 compilers x 6 levels),
+  from 18 projects. Rule `m1-sample-v1` (full text in `crates/freshbench/src/sample.rs`):
+  1. a binary is eligible with at least 60 selected functions;
+  2. each build takes one binary: (build, project) pairs are ordered by
+     sha256(`m1-sample-v1/unit/<build>/<project>`) and taken while the build is
+     unfilled and the project is used under 3 times; the project's binary with the
+     most selected functions is the one;
+  3. in it, functions that are copies in a renamed-clone group are set aside, the
+     rest are put in the source CFG size bands (`bands.rs`) and each band keeps its
+     quota (straight-line 2, 3-5 4, 6-20 6, 21-50 4, 51-100 2, >100 2) with the smallest
+     sha256(`m1-sample-v1/function/<build>/<project>/<source>/<name>`).
+
+  No tool's output or score is read, so the sample cannot be tuned to a tool.
+  The sizes are a trade-off: tools start once per binary (Ghidra ~25 s, angr ~35 s,
+  rev.ng ~12 min on average in the last sweep; Fission ~2.5 s), so 48 binaries
+  cost minutes for fast tools, tens of minutes for Ghidra or angr and hours for
+  rev.ng, while 20 rows per binary is as few as still fills every size band.
+  Project CDP8 has no binary with 60 selected functions and is not in the sample.
+* **Pinned and reproducible.** The file records the corpus revision and the
+  manifest hash. `freshbench sample generate` rebuilds it from an M1 download; the
+  test `checked_in_sample_regenerates_byte_for_byte` does so when
+  `FRESHBENCH_M1_ROOT` points at one (the sources of the chosen binaries are
+  enough), and always checks the file against its own header and the manifest.
+* **Fetch only what it needs** (about 100 MB instead of 13 GB):
+
+  ```bash
+  S=corpus/m1/sample.jsonl; REV=15b6f2c52c379cf9361f22edaa75886602e5e1ff
+  fetch() { while read -r p; do [ -f "data/m1/$p" ] || curl -fL --create-dirs -o "data/m1/$p" \
+      "https://huggingface.co/datasets/sjkim1127/freshbench-v2/resolve/$REV/m1/$p"; done; }
+  target/release/freshbench sample files $S | fetch                       # truth, binaries
+  target/release/freshbench sample files $S --corpus data/m1 | fetch      # and sources
+  ```
+* **Run one tool.** The command builds a corpus-shaped root with only the sample's
+  targets, runs the normal `decompile` command on it (the same adapters, nothing
+  new) and scores with the normal scorer (`rescore`), so a row equals the row a full
+  run gives for the same target:
+
+  ```bash
+  target/release/freshbench sample run data/m1 --tool fission \
+      --fission-cli ../Fission/target/quick-release/fission_cli --resource-root ../Fission/utils
+  target/release/freshbench sample run data/m1 --tool ghidra --jobs 3 --adapter "$PWD/adapters/ghidra/run"   # the FB_ADAPTER ci/setup_tool.sh gives
+  ```
+
+  Results go to `sample-run/`: `rows/<tool>.jsonl` and `report/index.html`
+  (with `SAMPLE.json` marking the directory as a sample).
+* **Next to other tools.** Download the `eval-*` artifacts of the last sweep
+  (`gh run download <run> -p 'eval-*' -D sweep/`) and add `--others sweep/`: their
+  outputs for the sample's binaries are rescored by the same scorer (so every tool is
+  scored by one scorer id; rows are not copied) and shown beside yours with the
+  95% interval and sample size. If the artifacts lack some binaries, the report is
+  restricted to the rows every tool has and says PARTIAL.
+* **A regression gate for your tool** (optional, no baseline is checked in, since one
+  would pin a tool version): `sample baseline sample-run/rows/<tool>.jsonl --out base.json`
+  on a good build, then `sample check <rows> --baseline base.json` fails when
+  the perfect count or the number of scored rows drops, and prints the total
+  distance on the rows both scored next to the perfect count.
+* `freshbench sweep run sample-run/root ...` also works on the sample root for the
+  Fission loop (resume, `sweep diff`).
 
 ## Improvement targets: `freshbench gaps`
 
