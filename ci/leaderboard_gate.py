@@ -11,7 +11,8 @@ REVISION = "15b6f2c52c379cf9361f22edaa75886602e5e1ff"
 QUALIFY_RUN = "45460924446"
 EXPECTED_TARGETS = 285875
 KEY_FIELDS = ("project", "arch", "compiler", "config", "binary", "function")
-# The stable identity a row carries from row schema 2 (crates/freshbench/src/identity.rs):
+# The stable identity a row carries from row schema 2, in its `function_id`
+# field (crates/freshbench/src/identity.rs):
 # the unstripped binary's sha256, the entry address and, once known, the DIE.
 IDENTITY_MAP_FORMAT = "freshbench-identity-map/1"
 
@@ -76,7 +77,10 @@ class Identities:
 
     def with_map(self, entries):
         """Complete the identities from map entries (name key -> identity
-        fields); the map must say what the truth says about every target."""
+        fields and `ranges`); the map must say what the truth says about
+        every target: sha256, address, a DIE if the truth records one, and
+        the range of the function (the entry address lies in a range that
+        starts there, and covers the truth's `high_pc`)."""
         for name, i in entries.items():
             have = self.by_name.get(name)
             require(have is not None, f"identity map names an unknown target: {name}")
@@ -85,6 +89,11 @@ class Identities:
             for field in ("die_offset", "cu_offset"):
                 require(have.get(field) in (None, i.get(field)),
                         f"identity map disagrees with the truth about {field} of {name}")
+            ranges = [tuple(r) for r in i.get("ranges", [])]
+            hit = [r for r in ranges if r[0] == have["entry"]]
+            require(len(hit) == 1 and (have.get("high_pc") is None or hit[0][1] >= have["high_pc"]),
+                    f"identity map's ranges of {name} do not start at the truth's address "
+                    f"and cover its high_pc")
             have.update({f: i[f] for f in ("die_offset", "cu_offset") if i.get(f) is not None})
         self._index()
 
@@ -93,12 +102,12 @@ class Identities:
         keyed ("name", "identity"). A row with both must agree with itself; two
         different identities are never one name."""
         name = tuple(row[f] for f in KEY_FIELDS) if all(f in row for f in KEY_FIELDS) else None
-        ident = row.get("identity")
+        ident = row.get("function_id")
         if ident is not None:
             for field in ("binary_sha256", "entry"):
-                require(field in ident, f"row identity without {field}: {name}")
+                require(field in ident, f"row function_id without {field}: {name}")
         if name is None:
-            require(ident is not None, "row with neither a name key nor an identity")
+            require(ident is not None, "row with neither a name key nor a function_id")
             key = identity_key(ident)
             if key is not None:
                 found = self.by_identity.get(key)
@@ -113,23 +122,35 @@ class Identities:
             truth = self.by_name[name]
             require(base_key(ident) == base_key(truth),
                     f"row identity {base_key(ident)} is not the truth's {base_key(truth)} for {name}")
+            # where the truth (or the map) has the DIE, the row has the same one
             for field in ("die_offset", "cu_offset"):
-                if truth.get(field) is not None and ident.get(field) is not None:
-                    require(ident[field] == truth[field],
-                            f"row identity {field} {ident[field]:#x} is not the truth's "
+                if truth.get(field) is not None:
+                    require(ident.get(field) == truth[field],
+                            f"row identity {field} {ident.get(field)} is not the truth's "
                             f"{truth[field]:#x} for {name}")
         return name, "name"
 
 
-def load_identity_map(path, expected):
+def truth_digest(manifest_entries):
+    """The digest an identity map states (`MapHeader::truth_sha256`): sha256
+    of the sorted `<path> <sha256>` lines of the truth files, joined by newlines."""
+    return sha256_text("\n".join(sorted(
+        f"{e['path']} {e['sha256']}" for e in manifest_entries
+        if e["path"].startswith("truth/") and e["path"].endswith("/targets.json"))))
+
+
+def load_identity_map(path, expected, digest=None):
     """Entries of an identity map by name key. A map is complete (every target
-    has its DIE) and of exactly the expected targets, or it is refused."""
+    has its DIE), of exactly the expected targets, and (given `digest`, see
+    `truth_digest`) generated from this truth, or it is refused."""
     opener = gzip.open if str(path).endswith(".gz") else open
     with opener(path, "rt") as source:
         header = json.loads(source.readline())
         require(header.get("format") == IDENTITY_MAP_FORMAT,
                 f"identity map format {header.get('format')!r}, expected {IDENTITY_MAP_FORMAT}")
         require(header.get("complete") is True, "identity map is not complete")
+        require(digest is None or header.get("truth_sha256") == digest,
+                "identity map was generated from another truth")
         entries = {}
         for line in source:
             if not line.strip():
@@ -138,8 +159,8 @@ def load_identity_map(path, expected):
             name = tuple(e[f] for f in KEY_FIELDS)
             require(name not in entries, f"identity map names a target twice: {name}")
             require(e.get("die_offset") is not None, f"identity map entry without a DIE: {name}")
-            entries[name] = {f: e[f] for f in ("binary_sha256", "entry", "die_offset", "cu_offset")
-                             if f in e}
+            entries[name] = {f: e[f] for f in ("binary_sha256", "entry", "die_offset", "cu_offset",
+                                               "ranges") if f in e}
     require(header.get("targets") == len(entries), "identity map header and entries disagree")
     require(set(entries) == set(expected), "identity map is not of the M1 targets")
     return entries
@@ -183,12 +204,14 @@ def load_population(root, manifest):
                 require(key not in expected, f"duplicate target: {key}")
                 expected.add(key)
                 identity = {"binary_sha256": record["sha256"], "entry": function["address"]}
+                if function.get("high_pc") is not None:
+                    identity["high_pc"] = function["high_pc"]
                 for field in ("die_offset", "cu_offset"):
                     if function.get(field) is not None:
                         identity[field] = function[field]
                 bases[key] = identity
     require(len(expected) == EXPECTED_TARGETS, f"unexpected M1 row count: {len(expected)}")
-    return expected, binaries, facts, bases
+    return expected, binaries, facts, bases, truth_digest(entries)
 
 
 def validate_rows(rows, expected, registry, count_files=False, identities=None):
@@ -199,7 +222,9 @@ def validate_rows(rows, expected, registry, count_files=False, identities=None):
     `Identities`) an identity is checked against the truth and an
     identity-only row is resolved through it; without it the name key joins
     and identities are only checked for agreement across rows. Either way:
-    - one name never carries two identities, and one identity never two names;
+    - one name never carries two identities (all of a name's rows agree on the
+      whole identity, a DIE-less one included: the rule `load_table` applies),
+      and one identity never two names;
     - a target is counted once per tool, whichever way its rows are keyed."""
     seen = {}
     scorers = set()
@@ -229,18 +254,16 @@ def validate_rows(rows, expected, registry, count_files=False, identities=None):
                     how = "name"
                 else:
                     key, how = identities.resolve(row)
-                ident = row.get("identity")
+                ident = row.get("function_id")
                 if ident is not None:
                     for field in ("binary_sha256", "entry"):
-                        require(field in ident, f"row identity without {field}: {tool} {key}")
+                        require(field in ident, f"row function_id without {field}: {tool} {key}")
                     id_key = identity_key(ident)
-                    sha_entry, die = (ident["binary_sha256"], ident["entry"]), ident.get("die_offset")
-                    old_sha_entry, old_die = claimed.setdefault(key, (sha_entry, die))
-                    # a row without a DIE says less, not something else
-                    require(old_sha_entry == sha_entry and (None in (old_die, die) or old_die == die),
+                    # exactly `load_table`: the rows of a name carry one identity,
+                    # so a base identity next to a DIE identity is a conflict
+                    mine = tuple(ident.get(f) for f in ("binary_sha256", "entry", "die_offset", "cu_offset"))
+                    require(claimed.setdefault(key, mine) == mine,
                             f"two different identities under one name: {key}")
-                    if old_die is None and die is not None:
-                        claimed[key] = (sha_entry, die)
                     if id_key is not None:
                         require(owner.setdefault(id_key, key) == key,
                                 f"one identity under two names: {id_key}")
@@ -460,10 +483,10 @@ def main():
     require(meta["pins"]["corpus build (qualify-arch run)"] == QUALIFY_RUN,
             "result provenance does not match M1 qualification run")
     registry = json.loads(args.registry.read_text())
-    targets, binaries, facts, bases = load_population(args.corpus, args.manifest)
+    targets, binaries, facts, bases, digest = load_population(args.corpus, args.manifest)
     identities = Identities(bases)
     if args.identity_map is not None:
-        identities.with_map(load_identity_map(args.identity_map, targets))
+        identities.with_map(load_identity_map(args.identity_map, targets, digest))
     row_files = validate_rows(args.rows, targets, registry, count_files=True,
                               identities=identities)
     validate_boundaries(args.boundaries, binaries, registry)

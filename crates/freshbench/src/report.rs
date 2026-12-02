@@ -1502,7 +1502,7 @@ mod tests {
             text: None,
             row_schema: None,
             status: None,
-            identity: None,
+            function_id: None,
         }
     }
 

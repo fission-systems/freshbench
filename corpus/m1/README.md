@@ -107,7 +107,7 @@ files; a row of an architecture no file covers is an error).
 ## Function identity
 
 A target used to be named by `(project, arch, compiler, config, binary,
-function name)`. From row schema 2 a row also carries `identity`:
+function name)`. From row schema 2 a row also carries `function_id`:
 
 | field | meaning |
 |---|---|
@@ -138,7 +138,8 @@ truth it was generated from, counts per resolution, `complete`), then one
 entry per target in name-key order: key, identity, how the DIE was found
 (`name`, `address` for an alias, `ambiguous`, `missing`, `no_binary`), the
 unit's name and the DIE's ranges. `ci/leaderboard_gate.py --identity-map`
-checks rows against it; without it the gate checks identities against the
+checks rows against it (and the map against the truth: its digest, sha256,
+address and ranges); without it the gate checks identities against the
 truth's sha256 and address and for agreement across rows. The full map needs
 all 8,594 unstripped binaries (7.4 GB), so it is generated where they are, not
 committed.

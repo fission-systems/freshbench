@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ci.leaderboard_gate import (BINARY_FIELDS, IDENTITY_MAP_FORMAT, KEY_FIELDS, OUR_FAILURES,
                                  TOOL_FAILURES, TRUTH_GAPS, Identities, identity_key,
-                                 load_identity_map, reuse_key, truth_facts, validate_boundaries,
+                                 load_identity_map, reuse_key, truth_digest, truth_facts, validate_boundaries,
                                  validate_provenance_present, validate_reuse, validate_rows)
 
 
@@ -115,7 +115,7 @@ class IdentityGateTest(unittest.TestCase):
             if name == "name":
                 row.update(dict(zip(KEY_FIELDS, key)))
             if identity:
-                row["identity"] = self.identity(key)
+                row["function_id"] = self.identity(key)
             if mutate:
                 mutate(key, row)
             out.append(row)
@@ -125,9 +125,14 @@ class IdentityGateTest(unittest.TestCase):
         ids = Identities(self.bases) if identities == "truth" else identities
         return validate_rows(self.rows, self.keys, self.registry, identities=ids)
 
+    def mapped(self, key):
+        """A map entry: the identity and the function's range."""
+        entry = self.bases[key]["entry"]
+        return dict(self.identity(key), ranges=[[entry, entry + 0x20]])
+
     def full_ids(self):
         ids = Identities(self.bases)
-        ids.with_map({k: self.identity(k) for k in self.keys})
+        ids.with_map({k: self.mapped(k) for k in self.keys})
         return ids
 
     def test_old_rows_new_rows_and_identity_only_rows_in_one_table(self):
@@ -146,7 +151,7 @@ class IdentityGateTest(unittest.TestCase):
     def test_one_name_never_carries_two_identities(self):
         def other_entry(key, row):
             if key == self.f:
-                row["identity"]["entry"] = 0x1004
+                row["function_id"]["entry"] = 0x1004
         self.write("a")
         self.write("b", mutate=other_entry)
         with self.assertRaisesRegex(ValueError, "is not the truth's"):
@@ -154,7 +159,7 @@ class IdentityGateTest(unittest.TestCase):
         # the truth cannot catch it (no identities given): two tools disagree
         def other_die(key, row):
             if key == self.f:
-                row["identity"]["die_offset"] = 0x31
+                row["function_id"]["die_offset"] = 0x31
         self.write("b", mutate=other_die)
         with self.assertRaisesRegex(ValueError, "two different identities under one name"):
             validate_rows(self.rows, self.keys, self.registry)
@@ -162,7 +167,7 @@ class IdentityGateTest(unittest.TestCase):
     def test_a_row_with_the_wrong_die_is_refused_against_the_map(self):
         def other_die(key, row):
             if key == self.g:
-                row["identity"]["die_offset"] = self.dies[self.h]  # h's DIE under g's name
+                row["function_id"]["die_offset"] = self.dies[self.h]  # h's DIE under g's name
         self.write("a")
         self.write("b", mutate=other_die)
         with self.assertRaisesRegex(ValueError, "die_offset .* is not the truth's"):
@@ -171,7 +176,7 @@ class IdentityGateTest(unittest.TestCase):
     def test_one_identity_never_two_names(self):
         def g_claims_h(key, row):
             if key == self.g:
-                row["identity"] = self.identity(self.h)
+                row["function_id"] = self.identity(self.h)
         self.write("a", identity=False)
         self.write("b", mutate=g_claims_h)
         with self.assertRaisesRegex(ValueError, "one identity under two names"):
@@ -182,27 +187,27 @@ class IdentityGateTest(unittest.TestCase):
         self.write("b")
         # tool a again, this time keyed by identity alone
         row = {"tool": "a", "scorer": "s", "outcome": "no_output", "tags": [],
-               "identity": self.identity(self.f)}
+               "function_id": self.identity(self.f)}
         (self.rows / "a2.jsonl").write_text(json.dumps(row) + "\n")
         with self.assertRaisesRegex(ValueError, "counted twice"):
             self.validate(self.full_ids())
         # the same row twice, keyed the same way, is kept once as before
         (self.rows / "a2.jsonl").write_text(
             json.dumps(dict(zip(KEY_FIELDS, self.f), tool="a", scorer="s", outcome="no_output",
-                            tags=[], identity=self.identity(self.f))) + "\n")
+                            tags=[], function_id=self.identity(self.f))) + "\n")
         self.assertEqual(self.validate(self.full_ids()), {"a", "b"})
 
     def test_folded_functions_share_sha256_and_entry_and_are_two_targets(self):
         # (sha256, entry) alone cannot tell g from h
         self.assertEqual(identity_key(self.identity(self.g)) != identity_key(self.identity(self.h)), True)
         row = {"tool": "a", "scorer": "s", "outcome": "no_output", "tags": [],
-               "identity": self.identity(self.g, die=False)}
+               "function_id": self.identity(self.g, die=False)}
         self.write("b")
         (self.rows / "a.jsonl").write_text(json.dumps(row) + "\n")
         with self.assertRaisesRegex(ValueError, "without a DIE names 2 targets"):
             self.validate(self.full_ids())
         # with the DIE it is g
-        row["identity"] = self.identity(self.g)
+        row["function_id"] = self.identity(self.g)
         (self.rows / "a.jsonl").write_text(json.dumps(row) + "\n")
         with self.assertRaisesRegex(ValueError, "incomplete"):
             self.validate(self.full_ids())  # only g: f and h are missing
@@ -215,7 +220,7 @@ class IdentityGateTest(unittest.TestCase):
             Identities(bases)
 
     def map_file(self, entries=None, **header):
-        entries = entries if entries is not None else {k: self.identity(k) for k in sorted(self.keys)}
+        entries = entries if entries is not None else {k: self.mapped(k) for k in sorted(self.keys)}
         head = dict(format=IDENTITY_MAP_FORMAT, truth_sha256="", targets=len(entries),
                     resolved={}, complete=True)
         head.update(header)
@@ -231,21 +236,64 @@ class IdentityGateTest(unittest.TestCase):
             load_identity_map(self.map_file(complete=False), self.keys)
         with self.assertRaisesRegex(ValueError, "format"):
             load_identity_map(self.map_file(format="other/2"), self.keys)
-        part = {k: self.identity(k) for k in (self.f, self.g)}
+        part = {k: self.mapped(k) for k in (self.f, self.g)}
         with self.assertRaisesRegex(ValueError, "not of the M1 targets"):
             load_identity_map(self.map_file(part), self.keys)
-        nodie = {k: self.identity(k, die=(k != self.f)) for k in self.keys}
+        nodie = {k: dict(self.mapped(k), **({} if k != self.f else {"die_offset": None}))
+                 for k in self.keys}
         with self.assertRaisesRegex(ValueError, "without a DIE"):
             load_identity_map(self.map_file(nodie), self.keys)
 
+    def test_a_base_identity_next_to_a_die_identity_is_the_rust_conflict(self):
+        """`load_table` refuses two identities under one name, a DIE-less one
+        next to one with a DIE included; the gate must refuse it too."""
+        def base_only(key, row):
+            if key == self.f:
+                row["function_id"] = self.identity(key, die=False)
+        self.write("a", mutate=base_only)
+        self.write("b")
+        for ids in (None, Identities(self.bases)):
+            with self.assertRaisesRegex(ValueError, "two different identities under one name"):
+                validate_rows(self.rows, self.keys, self.registry, identities=ids)
+        # with a map that has the DIE, a row without it is not the map's identity either
+        self.write("a", mutate=base_only)
+        with self.assertRaisesRegex(ValueError, "die_offset None is not the truth's"):
+            self.validate(self.full_ids())
+
+    def test_a_fabricated_map_is_refused(self):
+        digest = "d" * 64
+        good = self.map_file(truth_sha256=digest)
+        self.assertEqual(set(load_identity_map(good, self.keys, digest)), self.keys)
+        # a map of another truth, however complete
+        with self.assertRaisesRegex(ValueError, "another truth"):
+            load_identity_map(good, self.keys, "e" * 64)
+        # the digest is the one the corpus manifest gives
+        manifest = [{"path": "truth/gcc-O0/p/targets.json", "sha256": "11" * 32},
+                    {"path": "truth/clang-O0/p/targets.json", "sha256": "22" * 32},
+                    {"path": "binaries/x", "sha256": "33" * 32}]
+        self.assertEqual(truth_digest(manifest), truth_digest(list(reversed(manifest))))
+        self.assertNotEqual(truth_digest(manifest), truth_digest(manifest[:2][:1]))
+        # a range that is not the function the truth selected (starts elsewhere,
+        # or ends before the truth's high_pc)
+        bases = {k: dict(v, high_pc=v["entry"] + 0x20) for k, v in self.bases.items()}
+        shifted = {k: self.mapped(k) for k in self.keys}
+        shifted[self.f] = dict(shifted[self.f], ranges=[[0x1004, 0x1024]])
+        with self.assertRaisesRegex(ValueError, "ranges of .* do not start"):
+            Identities(bases).with_map(shifted)
+        short = {k: self.mapped(k) for k in self.keys}
+        short[self.g] = dict(short[self.g], ranges=[[0x2000, 0x2010]])
+        with self.assertRaisesRegex(ValueError, "do not start"):
+            Identities(bases).with_map(short)
+        Identities(bases).with_map({k: self.mapped(k) for k in self.keys})
+
     def test_a_map_that_disagrees_with_the_truth_is_refused(self):
-        moved = {k: self.identity(k) for k in self.keys}
+        moved = {k: self.mapped(k) for k in self.keys}
         moved[self.f] = dict(moved[self.f], entry=0x1004)
         with self.assertRaisesRegex(ValueError, "disagrees with the truth"):
             Identities(self.bases).with_map(moved)
         # a truth that records a DIE and a map that says another
         bases = {k: dict(v, die_offset=self.dies[k]) for k, v in self.bases.items()}
-        wrong = {k: self.identity(k) for k in self.keys}
+        wrong = {k: self.mapped(k) for k in self.keys}
         wrong[self.f] = dict(wrong[self.f], die_offset=0x99)
         with self.assertRaisesRegex(ValueError, "die_offset"):
             Identities(bases).with_map(wrong)

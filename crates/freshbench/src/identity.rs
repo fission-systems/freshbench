@@ -185,8 +185,10 @@ pub struct MapEntry {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MapHeader {
     pub format: String,
-    /// sha256 over the sorted `<path> <sha256>` lines of the truth files the
-    /// map was generated from, so a map states which truth it belongs to
+    /// sha256 over the sorted `<path> <sha256 of the file>` lines (joined by
+    /// `\n`) of the truth files the map was generated from, so a map states
+    /// which truth it belongs to; `ci/leaderboard_gate.py` recomputes it from
+    /// the corpus manifest
     pub truth_sha256: String,
     pub targets: usize,
     /// targets per [`Resolved`] spelling
@@ -219,12 +221,16 @@ pub fn build_map(root: &Path) -> Result<IdentityMap> {
     let mut jobs = Vec::new();
     for u in &units {
         let t = &u.targets;
-        truth_lines.push(format!(
-            "{}/{} {}",
-            u.build,
-            t.project,
-            crate::manifest::sha256_bytes(&serde_json::to_vec(t)?)
-        ));
+        // the truth file as it is on disk: its path under the root and the
+        // sha256 of its bytes (what the corpus manifest records for it)
+        let rel = if root.join("truth").is_dir() {
+            format!("truth/{}/{}/targets.json", u.build, t.project)
+        } else {
+            let dir = u.binaries.strip_suffix("/binaries").unwrap_or(&u.binaries);
+            format!("{dir}/manifest.json")
+        };
+        let bytes = std::fs::read(root.join(&rel)).with_context(|| format!("read {rel}"))?;
+        truth_lines.push(format!("{rel} {}", crate::manifest::sha256_bytes(&bytes)));
         for bin in t.binaries.keys() {
             jobs.push(Job {
                 unit: u,

@@ -186,12 +186,12 @@ pub struct Row {
     /// binary sha256, entry address and the DIE. Rows from before it have none
     /// and join by their name key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identity: Option<crate::identity::FunctionIdentity>,
+    pub function_id: Option<crate::identity::FunctionIdentity>,
 }
 
 /// The row schema this build writes and the newest it reads. Schema 1 adds
 /// `row_schema` and `status`; rows without them are read by deriving the
-/// status. Schema 2 adds `identity` (the stable function identity beside the
+/// status. Schema 2 adds `function_id` (the stable function identity beside the
 /// name key); a schema 1 row, or a row without a schema, has none.
 pub const ROW_SCHEMA: u32 = 2;
 
@@ -473,8 +473,8 @@ pub fn parse_row(line: &str) -> Result<Row> {
             "row schema {v} without a status"
         );
         anyhow::ensure!(
-            v < 2 || row.identity.is_some(),
-            "row schema {v} without an identity"
+            v < 2 || row.function_id.is_some(),
+            "row schema {v} without a function_id"
         );
     }
     Ok(row)
@@ -597,7 +597,7 @@ pub fn load_table(root: &Path) -> Result<Table> {
     // one function: two names for it would count it twice
     let mut claimed: BTreeMap<String, &RowKey> = BTreeMap::new();
     for (k, per) in &t {
-        let mut seen = per.values().filter_map(|r| r.identity.as_ref());
+        let mut seen = per.values().filter_map(|r| r.function_id.as_ref());
         let Some(first) = seen.next() else { continue };
         if seen.any(|i| i != first) {
             conflicts.push(format!("identity of {k:?}"));
@@ -769,7 +769,7 @@ mod tests {
             r.tool = tool.into();
             r.key.function = function.into();
             if identity.is_some() {
-                r.identity = identity;
+                r.function_id = identity;
                 r.finalize_status();
             }
             serde_json::to_string(&r).unwrap() + "\n"
@@ -1101,7 +1101,7 @@ mod tests {
                                 assert!(!line.contains("row_schema") && !line.contains("status"));
                                 let old = parse_row(&line).unwrap();
                                 let mut new = old.clone();
-                                new.identity =
+                                new.function_id =
                                     Some(crate::identity::FunctionIdentity::base("ab", 1));
                                 new.finalize_status();
                                 let new = parse_row(&serde_json::to_string(&new).unwrap()).unwrap();
@@ -1184,7 +1184,7 @@ mod tests {
     #[test]
     fn row_schema_is_checked_and_a_status_serializes_by_name() {
         let mut r = native_row();
-        r.identity = Some(crate::identity::FunctionIdentity::base("ab", 1));
+        r.function_id = Some(crate::identity::FunctionIdentity::base("ab", 1));
         r.finalize_status();
         let j = serde_json::to_value(&r).unwrap();
         assert_eq!(j["row_schema"], 2);
@@ -1197,11 +1197,11 @@ mod tests {
         assert!(parse_row(&newer.to_string()).is_err());
         // a schema 2 row without its identity is refused
         let mut noid = j.clone();
-        noid.as_object_mut().unwrap().remove("identity");
-        assert!(format!("{:#}", parse_row(&noid.to_string()).unwrap_err()).contains("identity"));
+        noid.as_object_mut().unwrap().remove("function_id");
+        assert!(format!("{:#}", parse_row(&noid.to_string()).unwrap_err()).contains("function_id"));
         // a schema 1 row (status, no identity) is still read, and has none
         noid["row_schema"] = 1.into();
-        assert_eq!(parse_row(&noid.to_string()).unwrap().identity, None);
+        assert_eq!(parse_row(&noid.to_string()).unwrap().function_id, None);
         // a versioned row without its status is refused
         let mut nostatus = j;
         nostatus.as_object_mut().unwrap().remove("status");
@@ -1213,7 +1213,7 @@ mod tests {
     fn a_recompile_side_file_updates_the_stored_status() {
         let mut r = native_row();
         r.code_sha256 = Some("x".into());
-        r.identity = Some(crate::identity::FunctionIdentity::base("ab", 1));
+        r.function_id = Some(crate::identity::FunctionIdentity::base("ab", 1));
         r.finalize_status();
         assert_eq!(r.status().recompile, NotMeasured);
         let d = tempfile::tempdir().unwrap();
