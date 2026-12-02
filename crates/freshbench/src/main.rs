@@ -491,7 +491,15 @@ fn parse_u64(s: &str) -> Result<u64, String> {
 fn main() -> ExitCode {
     #[cfg(feature = "sentry")]
     let _telemetry = telemetry::init();
-    match run() {
+    let command = std::env::args().nth(1).unwrap_or_default();
+    freshbench::profile::init_from_env(&command);
+    // the whole `report` command is the report stage
+    let report_phase = (command == "report")
+        .then(|| freshbench::profile::phase(freshbench::profile::Stage::Report));
+    let result = run();
+    drop(report_phase);
+    freshbench::profile::finish();
+    match result {
         Ok(code) => code,
         Err(e) => {
             eprintln!("error: {e:#}");
@@ -581,9 +589,13 @@ fn run() -> Result<ExitCode> {
             cache,
             builds,
         } => {
-            let sc = match &cache {
-                Some(p) => freshbench::dataset::ScoreCache::load(p)?,
-                None => freshbench::dataset::ScoreCache::default(),
+            freshbench::profile::note("ged_budget", budget);
+            let sc = {
+                let _p = freshbench::profile::phase(freshbench::profile::Stage::CacheIo);
+                match &cache {
+                    Some(p) => freshbench::dataset::ScoreCache::load(p)?,
+                    None => freshbench::dataset::ScoreCache::default(),
+                }
             };
             let t0 = std::time::Instant::now();
             let rows = freshbench::dataset::rescore(&root, &tool, limit_tus, budget, &sc, &builds)?;
@@ -596,9 +608,11 @@ fn run() -> Result<ExitCode> {
                 t0.elapsed().as_secs_f64()
             );
             if let Some(p) = &cache {
+                let _p = freshbench::profile::phase(freshbench::profile::Stage::CacheIo);
                 let n = sc.save(p)?;
                 eprintln!("score cache: {n} new entries appended to {}", p.display());
             }
+            let _rows_phase = freshbench::profile::phase(freshbench::profile::Stage::RowsWrite);
             if let Some(d) = out.parent() {
                 std::fs::create_dir_all(d)?;
             }
