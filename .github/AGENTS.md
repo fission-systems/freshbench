@@ -20,6 +20,11 @@ say so and fix the cause.
 ## Workflow roles
 
 - `qualify-arch.yml`, `evaluate.yml`, `image-cross.yml` and `pages.yml` are the v2 path.
+- `sample.yml` produces the sample section (`/sample/`): manual dispatch on `main` only, never a ranking. It
+  runs Fission on the pinned sample, rescors the newest successful sweep's outputs of the other tools
+  beside it and uploads `sample-preview`; `publish` also uploads `sample-site`, which `pages.yml` copies into
+  every deploy (`ci/fetch_sample_section.sh`) after the gate and outside its inputs. Keep it out of
+  `ci/leaderboard_runs.json` and out of `dl/` and `site-src/`.
 - `truth.yml` builds and verifies the ground-truth artifact of the pinned corpus (`docs/truth-artifact.md`);
   manual, read-only on the dataset, and it publishes nothing.
 - `probe.yml` is a diagnostic. It is not a benchmark result.

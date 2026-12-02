@@ -339,6 +339,58 @@ class SampleSetIsNeverPublishedTest(unittest.TestCase):
             refuse_sample(self.work / "dl")
 
 
+class SampleSectionIsKeptApartTest(unittest.TestCase):
+    """The sample section (`/sample/`, sample.yml) reaches the site beside the
+    leaderboard, never through its inputs."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def test_the_published_section_is_refused_wherever_the_gate_looks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # the files `freshbench sample site` writes, fed in as official inputs
+            section = Path(tmp) / "dl" / "sample-site"
+            section.mkdir(parents=True)
+            (section / "SAMPLE.json").write_text('{"sample": true}')
+            (section / "results.json").write_text('{"sample": true, "tools": []}')
+            (section / "index.html").write_text("<!doctype html>")
+            refuse_sample(Path(tmp) / "elsewhere")  # nothing there: nothing to refuse
+            with self.assertRaisesRegex(ValueError, "never published"):
+                refuse_sample(Path(tmp) / "dl")
+            with self.assertRaisesRegex(ValueError, "never published"):
+                refuse_sample(section)
+
+    def test_pages_fetches_the_section_after_the_gate_and_outside_its_inputs(self):
+        pages = (self.ROOT / ".github" / "workflows" / "pages.yml").read_text()
+        gate = pages.index("publication gate")
+        fetch = pages.index("ci/fetch_sample_section.sh sample-section")
+        report = pages.index("target/release/freshbench report site-src --out site")
+        self.assertLess(gate, fetch)
+        self.assertLess(fetch, report)
+        # the gate and the report read dl/ and site-src/; the section is in neither
+        collect = (self.ROOT / "ci" / "collect_runs.sh").read_text()
+        self.assertNotIn("sample-section", collect)
+        report_lines = [l for l in pages.splitlines() if "freshbench report" in l]
+        self.assertTrue(report_lines)
+        self.assertFalse([l for l in report_lines if "sample" in l])
+        # it is copied under its own directory, after the leaderboard is written
+        self.assertIn("mkdir site/sample && cp -R sample-section/. site/sample/", pages)
+        self.assertLess(report, pages.index("mkdir site/sample"))
+
+    def test_the_sample_workflow_only_runs_on_a_trusted_trigger(self):
+        text = (self.ROOT / ".github" / "workflows" / "sample.yml").read_text()
+        trigger = text.split("\non:\n")[1].split("\npermissions:")[0]
+        self.assertIn("workflow_dispatch:", trigger)
+        for forbidden in ("pull_request", "schedule", "workflow_run", "push"):
+            self.assertNotIn(forbidden, trigger, forbidden)
+        self.assertIn("\npermissions: {}\n", text)
+        # inputs reach a shell only through env, never expanded into a script
+        self.assertNotRegex(text, r"\n\s+run: .*\$\{\{ *inputs\.")
+        run_blocks = re.findall(r"\n\s+run: \|\n((?:\s{10,}.*\n)+)", text)
+        self.assertTrue(run_blocks)
+        for block in run_blocks:
+            self.assertNotIn("${{", block)
+
+
 class BoundaryGateTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
