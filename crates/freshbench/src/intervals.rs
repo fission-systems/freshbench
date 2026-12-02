@@ -287,9 +287,13 @@ fn build(table: &Table, tools: &[String], g: Grouping) -> (Matrix, Vec<(usize, u
             .iter()
             .map(|t| per.get(t).and_then(Row::scored_ged))
             .collect();
+        let perfect: Vec<bool> = tools
+            .iter()
+            .map(|t| per.get(t).is_some_and(|r| r.status().ged.is_pass()))
+            .collect();
         for (a, v) in ged.iter().enumerate() {
             row[a * T + 3] += 1.0;
-            row[a * T + 2] += f64::from(*v == Some(0.0));
+            row[a * T + 2] += f64::from(perfect[a]);
             if let (true, Some(v)) = (known, v) {
                 row[a * T] += v;
                 row[a * T + 1] += 1.0;
@@ -301,7 +305,7 @@ fn build(table: &Table, tools: &[String], g: Grouping) -> (Matrix, Vec<(usize, u
                 row[o] += x - y;
                 row[o + 1] += 1.0;
             }
-            row[o + 2] += f64::from(ged[a] == Some(0.0)) - f64::from(ged[b] == Some(0.0));
+            row[o + 2] += f64::from(perfect[a]) - f64::from(perfect[b]);
         }
     }
     if k > 0 {
@@ -382,7 +386,7 @@ fn breakdown(table: &Table, tools: &[String], resamples: usize, seed: u64) -> (B
         let fkey = cluster_key(Grouping::Function, 0, key, per);
         let perfect: Vec<bool> = tools
             .iter()
-            .map(|t| per.get(t).and_then(Row::scored_ged) == Some(0.0))
+            .map(|t| per.get(t).is_some_and(|r| r.status().ged.is_pass()))
             .collect();
         for (dim, val) in [
             ("arch", key.arch.as_str()),
@@ -777,6 +781,8 @@ mod tests {
                 ..Default::default()
             }),
             text: None,
+            row_schema: None,
+            status: None,
         }
     }
 
