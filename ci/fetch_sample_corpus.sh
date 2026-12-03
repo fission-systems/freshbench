@@ -25,7 +25,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SAMPLE="$ROOT/corpus/m1/sample.jsonl"
 MANIFEST="$ROOT/corpus/m1/manifest.jsonl.gz"
 
-REV=$(cd "$ROOT" && python3 -c 'from ci.leaderboard_gate import REVISION; print(REVISION)')
+# M1's pinned dataset revision (corpus/m1/corpus.json, ci/corpora.py)
+REV=$(python3 "$ROOT/ci/corpora.py" field m1 revision)
 [[ "$REV" =~ ^[0-9a-f]{40}$ ]] || { echo "bad pinned revision: $REV" >&2; exit 1; }
 head -1 "$SAMPLE" | jq -e --arg rev "$REV" '.sample_set.corpus_revision == $rev' >/dev/null \
   || { echo "the sample file names another corpus revision than $REV" >&2; exit 1; }

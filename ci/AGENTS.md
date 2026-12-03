@@ -27,9 +27,32 @@ change is a benchmark change.
   is the same for corpora (`docs/rfc-multilang-corpus.md`). radare2 core is the one entry of its
   engine: r2dec and r2sleigh declare nothing, and its entry has `"boundaries": false` (its boundary rows repeat r2dec's analysis; the job still runs to export the tracks, the row is not in the boundary table). Fission declares nothing until D15 has a mechanism.
 - Never replace a pinned commit with a branch, tag or "latest".
-- `ci/leaderboard_runs.json` lists the `evaluate` run IDs the public ranking is built from. A push
-  to `main` that changes it publishes the ranking, so change it only with a reviewed PR.
-- A full M1 sweep is `sweep.yml` (manual dispatch on `main`): it tags the commit `sweep/<id>`,
+- **Corpora** (RFC M2, CPP-9): a frozen corpus is `corpus/<id>/` with its pinned `manifest.jsonl.gz`
+  and `corpus.json` (`ci/corpora.py` lists and checks the fields: language, dataset revision,
+  qualify-arch run, manifest sha256, arches, compilers, configs, projects, truth files, targets,
+  `recompile`, `site_path`, `split`, `dedup`). M1 is `m1`. The gate, `sweep_plan.py`, `sweep.yml`,
+  `sweep-collect.yml`, `collect_runs.sh` and `pages.yml` read a corpus from there and never from
+  constants, so a corpus is added by committing its files, never by a code edit; never branch on a
+  corpus id. A record written before corpora (a bare run list, a provenance or sweep manifest
+  without `corpus`) is M1's. No corpus may have the id of a top-level entry of the site
+  (`corpora.reserved_ids`, derived from `ci/site_i18n.py`: the language mirrors, `dedup`, `sample`,
+  the landing and speed files): a corpus publishes at `/<id>/`.
+- `ci/leaderboard_runs.json` lists, per corpus id, the `evaluate` run IDs its public ranking is
+  built from (`{"m1": [...], "m2-cpp": [...]}`): each list is one table, so a table cannot mix
+  corpora, and a run is in one list. A push to `main` that changes it publishes the rankings, so
+  change it only with a reviewed PR.
+- **Never pooled**: every evaluate job records `corpus` and `corpus_manifest_sha256` in its
+  `provenance.json` (`evaluate.yml` input `corpus`, default `m1`). The gate (`--corpus-id`) reads
+  the population from that corpus's files, requires every row to be one of its targets, and
+  refuses a table whose jobs name two corpora, another corpus, another manifest or another
+  qualify-arch run (`validate_corpus_provenance`); `provenance meta` refuses two corpora too. A
+  corpus with `"recompile": false` (owner decision M2-D20: a non-C corpus at first publication)
+  has no recompile column: the gate refuses its recompile side files and `report --no-recompile`
+  leaves the column out.
+- A full sweep of one corpus is `sweep.yml` (manual dispatch on `main`, input `corpus`, default
+  `m1`; its arches, default split and qualify run from `corpus.json`). Only one sweep runs at a
+  time, of one corpus or two: the start refuses while another sweep's evaluate runs are not done,
+  and reuse and job times come from earlier sweeps of the same corpus. It tags the commit `sweep/<id>`,
   dispatches every `evaluate` run from that tag as `ci/sweep_plan.py` splits them, and records the
   run IDs in the artifact `sweep-<id>`. Each run asks `sweep-collect.yml` to check the sweep when
   it ends (an hourly schedule does too); once all are done it runs the publication gate

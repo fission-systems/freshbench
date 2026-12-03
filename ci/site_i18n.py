@@ -23,6 +23,36 @@ STRINGS = ROOT / "site-bootstrap" / "i18n.json"
 LANGS = [("en", "", "en", "English"), ("ko", "ko", "ko", "한국어"), ("zh", "zh", "zh-Hans", "简体中文")]
 CODES = [code for code, _, _, _ in LANGS]
 
+# The site's own top-level sections and files, besides the language mirrors
+# (LANGS): every script that writes one takes its name from here, and no corpus
+# may publish under one of these names (ci/corpora.py `reserved_ids`).
+# the renamed-clone-deduplicated view of a corpus's ranking (`<site_path>dedup/`)
+DEDUP = "dedup"
+# the sample section (sample.yml, ci/fetch_sample_section.py), at the site root
+SAMPLE = "sample"
+# the RE tool tracks of a corpus (`freshbench report --tracks`, crates/freshbench/src/r5.rs
+# `site`): `<site_path>tracks/`, so M1's are at the site root
+TRACKS = "tracks"
+# what ci/assemble_landing.py puts beside the landing page: name at the site
+# root -> its source in the repository
+LANDING_FILES = {"index.html": "site-bootstrap/index.template.html",
+                 "theme.css": "crates/freshbench/src/report.css",
+                 "theme.js": "crates/freshbench/src/report-theme.js",
+                 "logo.svg": "assets/logo.svg"}
+# what ci/corpus_pages.py writes beside a ranking: the speed tables
+SPEED_FILES = ("speed.md", "speed.json")
+
+
+def site_root_names():
+    """{name: what it is} of every top-level entry the site has of its own."""
+    names = {d: f"{code} language mirror" for code, d, _, _ in LANGS if d}
+    names[DEDUP] = "renamed-clone-deduplicated view"
+    names[SAMPLE] = "sample section"
+    names[TRACKS] = "RE tool tracks section"
+    names.update({f: "landing page file" for f in LANDING_FILES})
+    names.update({f: "speed table" for f in SPEED_FILES})
+    return names
+
 
 def load(path=STRINGS):
     table = json.loads(Path(path).read_text())

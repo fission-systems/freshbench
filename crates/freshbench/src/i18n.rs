@@ -555,6 +555,23 @@ pub mod report {
     编译器和优化级别下各出现一次，而且有些函数是其他函数的副本，因此行并不是互不相同的函数（发布的页面还在 <code>dedup/</code> 下\
     给出每个克隆组只保留一个函数的全部表格）。工具的比率针对所有行（无输出和结果缺失都算作不完全一致）。\
     95% 区间通过对项目重抽样得到。所有工具都已评分的行有 {1} 行；GED 总计基于这些行。";
+        // a corpus without a recompile column (`"recompile": false`, owner decision M2-D20)
+        AUX_P_NO_RECOMPILE:
+            "Perfect rates on each metric family. \
+    They are kept for comparison with other benchmarks and to show where a tool is exact; the ranking above does not use them. {0} rows, one per (function, build): the same source function appears once per architecture, \
+    compiler and level, and some functions are copies of others, so rows are not distinct functions (published pages also show every table \
+    with one function per clone group, under <code>dedup/</code>). A tool's rate is over all rows (no output and a missing result count as not perfect). \
+    95% interval from resampling projects. {1} rows were scored by every tool; GED totals are over those.",
+            "각 지표 계열의 완전 일치율입니다. \
+    다른 벤치마크와 비교하고 도구가 정확한 부분을 보여 주기 위해 남겨 두었으며, 위의 순위에는 쓰이지 않습니다. 행은 {0}개이며 (함수, 빌드)마다 하나입니다. 같은 소스 함수가 아키텍처, \
+    컴파일러, 최적화 수준마다 한 번씩 나오고 일부 함수는 다른 함수의 복사본이므로, 행은 서로 다른 함수가 아닙니다(공개 페이지는 모든 표를 \
+    클론 그룹당 함수 하나로 줄인 버전도 <code>dedup/</code> 아래에 보여 줍니다). 도구의 비율은 모든 행에 대한 값입니다(출력 없음과 결과 누락은 완전 일치가 아닌 것으로 셉니다). \
+    95% 구간은 프로젝트를 재표본 추출해 구합니다. {1}개 행은 모든 도구가 채점했으며, GED 합계는 그 행들에 대한 값입니다.",
+            "各指标族上的完全一致率。\
+    保留它们是为了与其他基准比较并显示工具在哪些地方完全准确；上面的排名不使用它们。共 {0} 行，每个（函数，构建）一行：同一个源函数在每种架构、\
+    编译器和优化级别下各出现一次，而且有些函数是其他函数的副本，因此行并不是互不相同的函数（发布的页面还在 <code>dedup/</code> 下\
+    给出每个克隆组只保留一个函数的全部表格）。工具的比率针对所有行（无输出和结果缺失都算作不完全一致）。\
+    95% 区间通过对项目重抽样得到。所有工具都已评分的行有 {1} 行；GED 总计基于这些行。";
         SIZE_H: "Perfect rate by function size (source CFG nodes)", "함수 크기별 완전 일치율 (소스 CFG 노드)", "按函数规模的完全一致率（源码 CFG 节点数）";
         SIZE_P: "GED grows with size; compare tools within a band.", "GED는 크기에 따라 커지므로, 도구는 같은 구간 안에서 비교하십시오.", "GED 随规模增长；请在同一区间内比较工具。";
         BY_ARCHITECTURE: "By architecture", "아키텍처별", "按架构";

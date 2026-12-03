@@ -1,5 +1,5 @@
 {
-  "_comment": "Every user-visible string of the landing page (site-bootstrap/index.template.html) and of the publication nav that ci/publication_nav.py puts on the report pages, in English, Korean and Simplified Chinese. Read by ci/site_i18n.py; ci/test_site_i18n.py fails on a key one language lacks, an empty value, or placeholders and markup that differ between languages. The report pages' own strings are in crates/freshbench/src/i18n.rs. Tool names, metric ids, status ids, scorer ids and code are never translated, and numbers stay in the template, so they are the same in every language.",
+  "_comment": "Every user-visible string of the landing page (site-bootstrap/index.template.html) and of the publication nav that ci/publication_nav.py puts on the report pages, in English, Korean and Simplified Chinese. Read by ci/site_i18n.py; ci/test_site_i18n.py fails on a key one language lacks, an empty value, or placeholders and markup that differ between languages. The report pages' own strings are in crates/freshbench/src/i18n.rs. Tool names, corpus labels (`{0}` of all_rows), metric ids, status ids, scorer ids and code are never translated, and numbers stay in the template, so they are the same in every language.",
   "en": {
     "meta_description": "FreshBench is an independent decompiler benchmark and regression analysis framework.",
     "title": "FreshBench — Decompiler Leaderboard",
@@ -65,7 +65,8 @@
     "tracks_link": "RE tool tracks",
     "in_english": "{0} (English)",
     "population": "Population",
-    "all_rows": "All M1 rows",
+    "all_rows": "All {0} rows",
+    "corpus_switcher": "Corpus",
     "deduplicated": "Renamed-clone-deduplicated",
     "speed": "Speed"
   },
@@ -134,7 +135,8 @@
     "tracks_link": "RE 도구 트랙",
     "in_english": "{0} (영어)",
     "population": "모집단",
-    "all_rows": "M1 전체 행",
+    "all_rows": "{0} 전체 행",
+    "corpus_switcher": "코퍼스",
     "deduplicated": "이름만 바꾼 클론 중복 제거",
     "speed": "속도"
   },
@@ -203,7 +205,8 @@
     "tracks_link": "逆向工具赛道",
     "in_english": "{0}（英文）",
     "population": "总体",
-    "all_rows": "M1 全部行",
+    "all_rows": "{0} 全部行",
+    "corpus_switcher": "语料库",
     "deduplicated": "改名克隆去重",
     "speed": "速度"
   }
