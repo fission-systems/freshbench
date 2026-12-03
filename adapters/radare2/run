@@ -43,6 +43,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
+from exitnote import ended  # noqa: E402
+
 MARK = re.compile(r"^FBR2_(\w+?)_FBR2\n", re.M)
 CASE = re.compile(r"^case\.(0x[0-9a-f]+)\.(\d+)$")
 
@@ -78,7 +81,7 @@ def segments(stdout):
 
 def json_of(text):
     """The first JSON line of a command's output, None where it printed none."""
-    line = next((l for l in (text or "").splitlines() if l[:1] in "[{"), None)
+    line = next((l for l in (text or "").splitlines() if l[:1] in ("[", "{")), None)
     return None if line is None else json.loads(line)
 
 
@@ -152,21 +155,33 @@ def translate(aflj, axlj, fj):
     return function_lines(funcs) + [callgraph(axlj, funcs, imports), jumptables(fj), xrefs(axlj)]
 
 
+COMMANDS = (("AFLJ", "aflj"), ("AXLJ", "axlj"), ("FJ", "fj"))
+
+
 def list_functions(a):
-    rc, out, err = run_r2(a.binary, "aaa\n" + "".join(
-        f"?e FBR2_{n}_FBR2\n{c}\n" for n, c in (("AFLJ", "aflj"), ("AXLJ", "axlj"), ("FJ", "fj"))) + "?e FBR2_END_FBR2\n")
+    """0 with the listing written; otherwise 1 and a stderr text the harness
+    sorts (`adapters.rs` failure_kind): a radare2 that died or did not finish
+    is the tool's own crash, a document that cannot be read is our adapter's
+    unreadable output. Never an empty track for a command that did not run."""
+    script = "aaa\n" + "".join(f"?e FBR2_{n}_FBR2\n{c}\n" for n, c in COMMANDS) + "?e FBR2_END_FBR2\n"
+    rc, out, err = run_r2(a.binary, script)
     segs = segments(out)
-    try:
-        docs = [json_of(segs.get(n)) for n in ("AFLJ", "AXLJ", "FJ")]
-    except ValueError:
-        docs = [None]
-    if docs[0] is None:
-        sys.stderr.write(f"radare2 aflj exited {rc}: {err[-500:]}\n")
+    missing = [n for n, _ in COMMANDS if n not in segs] + ([] if "END" in segs else ["END"])
+    if rc != 0 or missing:
+        what = f"radare2 exited {rc} {ended(rc)}" if rc != 0 else "radare2 stopped early"
+        sys.stderr.write(f"{what} (no output for: {', '.join(missing) or 'none'}): {err[-500:]}\n")
         return 1
-    # a command radare2 printed nothing for has no entries (an empty list is [])
-    aflj, axlj, fj = (d or [] for d in docs)
+    try:
+        docs = {n: json_of(segs[n]) for n, _ in COMMANDS}
+        if any(d is None for d in docs.values()):
+            raise ValueError("a command printed no JSON: " + ", ".join(n for n, d in docs.items() if d is None))
+        lines = translate(docs["AFLJ"], docs["AXLJ"], docs["FJ"])
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        # our reading of radare2's JSON failed: the adapter's, not the tool's
+        sys.stderr.write(f"radare2 adapter: radare2 output is not JSON as expected: {type(e).__name__}: {e}\n")
+        return 1
     with open(a.out, "w") as f:
-        for line in translate(aflj, axlj, fj):
+        for line in lines:
             f.write(json.dumps(line) + "\n")
     return 0
 

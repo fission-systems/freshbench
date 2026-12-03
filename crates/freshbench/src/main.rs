@@ -1689,6 +1689,12 @@ fn run() -> Result<ExitCode> {
                 }
                 table.retain(|_, m| !m.is_empty() || corpus.is_some());
                 brows.retain(|r| keep_tools.contains(&r.tool));
+                let (in_table, boundary_notes) = freshbench::policy::boundary_tools(
+                    &brows.iter().map(|r| r.tool.clone()).collect(),
+                    &registry,
+                );
+                brows.retain(|r| in_table.contains(&r.tool));
+                meta.notes.extend(boundary_notes);
                 trows.retain(|r| keep_tools.contains(&r.tool));
                 meta.notes.extend(notes);
             }

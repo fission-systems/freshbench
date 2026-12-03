@@ -90,6 +90,9 @@ fn the_tracks_declaration_schema_and_who_declares_what() {
         [Track::Callgraph, Track::Jumptables, Track::Xrefs]
     );
     assert_eq!(reg["radare2"].languages, [Language::C]);
+    // its boundary rows are r2dec's analysis again: not in the boundary table
+    assert!(!reg["radare2"].boundaries && reg["r2dec"].boundaries);
+    assert!(reg.iter().filter(|(_, i)| !i.boundaries).count() == 1);
     for t in ["r2dec", "r2sleigh"] {
         assert!(reg[t].tracks.is_empty(), "{t}");
     }

@@ -338,11 +338,14 @@ pub fn recorded(
     (export, raw)
 }
 
+/// A stored listing as read: the functions and the export, if any.
+pub type ReadListing = (Vec<(u64, Option<u64>)>, Option<crate::export::Export>);
+
 impl Listed {
     /// The function list and export this record stands for: the raw adapter
     /// output read by the current reader, else what was recorded. A raw
     /// listing today's reader cannot read is no hit (`None`): the tool runs.
-    pub fn read(&self) -> Option<(Vec<(u64, Option<u64>)>, Option<crate::export::Export>)> {
+    pub fn read(&self) -> Option<ReadListing> {
         match &self.listing {
             None => Some((self.found.clone(), self.export.clone())),
             Some(raw) => {

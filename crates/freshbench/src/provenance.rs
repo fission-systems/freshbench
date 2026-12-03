@@ -208,6 +208,7 @@ mod tests {
                         version: v.map(str::to_string),
                         tracks: vec![],
                         languages: crate::export::default_languages(),
+                        boundaries: true,
                     },
                 )
             })

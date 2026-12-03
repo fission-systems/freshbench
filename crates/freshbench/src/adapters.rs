@@ -1152,6 +1152,32 @@ else echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":nul
         assert!(export.is_empty());
     }
 
+    /// Fission's list is its own CLI output, not an adapter's: it exports
+    /// nothing and has no raw listing to store.
+    #[cfg(unix)]
+    #[test]
+    fn fissions_list_exports_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let cli = d.path().join("fission_cli");
+        std::fs::write(
+            &cli,
+            "#!/bin/sh\necho '[{\"address\":\"0x10\",\"size\":16},{\"address\":\"0x40\",\"size\":0,\"is_import\":true}]'\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let tool = Tool::Fission {
+            cli,
+            resource_root: None,
+            function_timeout_ms: 0,
+            rayon_threads: None,
+        };
+        let me = std::env::current_exe().unwrap();
+        let l = list_functions_export(&tool, &me, Duration::from_secs(20)).unwrap();
+        assert_eq!(l.found, vec![(0x10, Some(0x20))]);
+        assert!(l.export.is_empty() && l.raw.is_none());
+    }
+
     /// A function list the harness cannot read (a malformed line, a bad
     /// address) is unreadable output, never the tool's result.
     #[cfg(unix)]
