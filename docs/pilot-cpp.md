@@ -1,12 +1,12 @@
 # Scoring the C++ pilot
 
 Internal, unpublished. The pilot (`pilot-cpp/` of `sjkim1127/freshbench-v2`, revision
-`384aa7255921608fcfa44ac1e391d1da92ae2b4c`) is a raw build; `freshbench pilot prepare` makes it a corpus.
+`b295c8dae8b8ccf5c680dba0e06808257f1efa62`) is a raw build; `freshbench pilot prepare` makes it a corpus.
 The manifest pin (uncompressed sha256 of `manifest.jsonl.gz`) is
-`0d62d7168f3f53630cacb313b40c9d7fa05e710a82d558dd4ee00ffb8dd0e519` (also `corpus/pilot-cpp/digest.txt` of #108).
+`092c99a35c35a5e2dfae53911ff93870a65572aef72fbea4ab5bddeb3c89e718` (also `corpus/pilot-cpp/digest.txt` of #108 at 74e04bb6). Revision 384aa725 had manifest 0d62d716...; b295c8da changed only the README entry, every data entry is identical, so rows prepared from either are the same..
 
 ```bash
-freshbench pilot prepare data/pilot-cpp --pin 0d62d716... --out data/cpp-corpus --summary summary.json
+freshbench pilot prepare data/pilot-cpp --pin 092c99a3... --out data/cpp-corpus --summary summary.json
 freshbench truth build data/cpp-corpus --out data/cpp-truth
 freshbench decompile data/cpp-corpus --tool <t> ...        # as for C
 freshbench rescore data/cpp-corpus --tool <t> --out rows/<t>.jsonl
