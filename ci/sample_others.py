@@ -44,7 +44,7 @@ def registered_tools(registry, skip=("fission",)):
 
 def select(artifacts, pairs, tools):
     """The (run, name) of every artifact of a wanted (project, arch, tool).
-    The name is matched exactly up to an optional `-<build>` suffix, so a tool
+    The name is matched exactly up to an optional `-<build>` and `-s<K>of<N>` (shard) suffix, so a tool
     whose name starts with another's (ghidra, ghidra-rs) never pulls in the
     other's artifacts through the shorter name."""
     out = set()
@@ -61,7 +61,8 @@ def select(artifacts, pairs, tools):
             if owner is None:
                 continue
             tail = rest[len(owner):]
-            if tail == "" or re.fullmatch(r"-(?:[a-z0-9_]+-)?[a-z]+-O[0-9s](?:-noinline)?", tail):
+            # `-<build>` and/or `-s<K>of<N>` (a tool run in shards of binaries, ci/tools.json)
+            if re.fullmatch(r"(?:-(?:[a-z0-9_]+-)?[a-z]+-O[0-9s](?:-noinline)?)?(?:-s\d+of\d+)?", tail):
                 out.add((str(a["run"]), name))
     return sorted(out)
 

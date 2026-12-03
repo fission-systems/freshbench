@@ -14,6 +14,7 @@ on:
       fission_ref: { description: "git ref of Fission (default: FISSION_SHA in ci/pins.env)", default: "" }
       max_parallel: { description: "concurrent jobs", default: "12" }
       track: { description: "decompile (given function starts) or boundaries (find the functions; as-built and no-unwind)", default: "decompile" }
+      shards: { description: 'JSON list of binary shards, one job each (0of4 ... 3of4: a job holds the binaries whose hash falls in its shard); [""] = every binary in one job', default: '[""]' }
       builds: { description: 'JSON list of arch-qualified builds, one job each (gcc-O0, armv7-clang-Os); [""] = every build in one job', default: '[""]' }
       sweep: { description: "set by sweep.yml: the sweep this run belongs to", default: "" }
       internal: { description: "set by sweep.yml for a run of some tools alone (an internal comparison): recorded in every provenance, never published", default: "false" }
@@ -199,8 +200,11 @@ jobs:
         project: ${{ fromJSON(inputs.projects) }}
         tool: ${{ fromJSON(inputs.tools) }}
         build: ${{ fromJSON(inputs.builds) }}
+        shard: ${{ fromJSON(inputs.shards) }}
     env:
       FB_BUILDS: ${{ matrix.build != '' && format('--builds={0}', matrix.build) || '' }}
+      # KofN: the shard of binaries this job holds (freshbench decompile --shard)
+      FB_SHARD: ${{ matrix.shard != '' && format('--shard={0}', matrix.shard) || '' }}
       # ci/setup_tool.sh rejects any name it does not install
       MATRIX_TOOL: ${{ matrix.tool }}
       MATRIX_ARCH: ${{ inputs.arch }}
@@ -252,7 +256,7 @@ jobs:
         env:
           GH_TOKEN: "${{ github.token }}"
           REUSE_RUNS: "${{ inputs.reuse_runs }}"
-          ARTIFACT: "${{ inputs.track == 'boundaries' && 'bound' || 'eval' }}-${{ matrix.project }}-${{ inputs.arch }}-${{ matrix.tool }}${{ matrix.build != '' && format('-{0}', matrix.build) || '' }}"
+          ARTIFACT: "${{ inputs.track == 'boundaries' && 'bound' || 'eval' }}-${{ matrix.project }}-${{ inputs.arch }}-${{ matrix.tool }}${{ matrix.build != '' && format('-{0}', matrix.build) || '' }}${{ matrix.shard != '' && format('-s{0}', matrix.shard) || '' }}"
         run: |
           FB="$RUNNER_TEMP/bins/target/release/freshbench"; chmod +x "$FB"
           "$FB" reuse-context --pins ci/pins.env --registry ci/tools.json --tool "$MATRIX_TOOL" \
@@ -290,9 +294,9 @@ jobs:
             found=""
             if [ -n "${FB_REUSE:-}" ]; then found="--found-out $RUNNER_TEMP/up/found/$MATRIX_TOOL-$v.jsonl"; fi
             if [ "$MATRIX_TOOL" = fission ]; then
-              ci/capped.sh "$FB" boundaries "$R" $FB_BUILDS --jobs $J --deadline "$FB_DEADLINE" --variant $v --out "$o" --tool fission --fission-cli "$B/fission-bin/fission_cli" --resource-root "$B/fission-bin/utils"
+              ci/capped.sh "$FB" boundaries "$R" $FB_BUILDS $FB_SHARD --jobs $J --deadline "$FB_DEADLINE" --variant $v --out "$o" --tool fission --fission-cli "$B/fission-bin/fission_cli" --resource-root "$B/fission-bin/utils"
             else
-              ci/capped.sh "$FB" boundaries "$R" $FB_BUILDS --jobs $J --deadline "$FB_DEADLINE" --variant $v --out "$o" --tool "$MATRIX_TOOL" ${FB_REUSE:-} $found --adapter $FB_ADAPTER
+              ci/capped.sh "$FB" boundaries "$R" $FB_BUILDS $FB_SHARD --jobs $J --deadline "$FB_DEADLINE" --variant $v --out "$o" --tool "$MATRIX_TOOL" ${FB_REUSE:-} $found --adapter $FB_ADAPTER
             fi
           done
           "$FB" boundaries-summary "$RUNNER_TEMP/up/boundaries" > "$RUNNER_TEMP/up/boundaries/summary.json"
@@ -307,12 +311,13 @@ jobs:
           case "$MATRIX_TOOL" in manifold) J=1;; ghidra|angr|revng) J=3;; fission|unlace) J=2;; *) J=4;; esac
           if [ "$MATRIX_TOOL/$MATRIX_ARCH" = revng/armv7 ]; then J=1; fi
           if [ "$MATRIX_TOOL" = fission ]; then
-            ci/capped.sh "$FB" decompile "$R" $FB_BUILDS --jobs $J --deadline "$FB_DEADLINE" --tool fission --fission-cli "$B/fission-bin/fission_cli" --resource-root "$B/fission-bin/utils"
+            ci/capped.sh "$FB" decompile "$R" $FB_BUILDS $FB_SHARD --jobs $J --deadline "$FB_DEADLINE" --tool fission --fission-cli "$B/fission-bin/fission_cli" --resource-root "$B/fission-bin/utils"
           else
-            ci/capped.sh "$FB" decompile "$R" $FB_BUILDS --jobs $J --deadline "$FB_DEADLINE" --tool "$MATRIX_TOOL" ${FB_REUSE:-} --adapter $FB_ADAPTER
+            ci/capped.sh "$FB" decompile "$R" $FB_BUILDS $FB_SHARD --jobs $J --deadline "$FB_DEADLINE" --tool "$MATRIX_TOOL" ${FB_REUSE:-} --adapter $FB_ADAPTER
           fi
-          "$FB" rescore "$R" $FB_BUILDS --tool "$MATRIX_TOOL" --out "$R/rows/$MATRIX_TOOL.jsonl"
-          mkdir -p "$RUNNER_TEMP/up" && cp -r "$R/results" "$R/rows" "$RUNNER_TEMP/up/"
+          "$FB" rescore "$R" $FB_BUILDS $FB_SHARD --tool "$MATRIX_TOOL" --out "$R/rows/$MATRIX_TOOL.jsonl"
+          # a shard with no binary of this job leaves neither: nothing to upload then
+          mkdir -p "$RUNNER_TEMP/up" "$R/results" "$R/rows" && cp -r "$R/results" "$R/rows" "$RUNNER_TEMP/up/"
       - name: provenance
         if: always()
         env:
@@ -348,7 +353,7 @@ jobs:
             --reuse-entries "$RUNNER_TEMP/up" --out "$RUNNER_TEMP/up/provenance.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
-        with: { name: "${{ inputs.track == 'boundaries' && 'bound' || 'eval' }}-${{ matrix.project }}-${{ inputs.arch }}-${{ matrix.tool }}${{ matrix.build != '' && format('-{0}', matrix.build) || '' }}", path: "${{ runner.temp }}/up", retention-days: 90 }
+        with: { name: "${{ inputs.track == 'boundaries' && 'bound' || 'eval' }}-${{ matrix.project }}-${{ inputs.arch }}-${{ matrix.tool }}${{ matrix.build != '' && format('-{0}', matrix.build) || '' }}${{ matrix.shard != '' && format('-s{0}', matrix.shard) || '' }}", path: "${{ runner.temp }}/up", retention-days: 90 }
   # The last job of a sweep's run asks for collection itself: the hourly
   # schedule of sweep-collect.yml has been seen not to run at all. It runs no
   # decompiler; only it may start workflows.

@@ -21,7 +21,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 TITLE = re.compile(r"^evaluate (\S+) (\S+) \[sweep ")
-JOB = re.compile(r"^run \(([^,]+), ([^,)]+)(?:, ([^)]+))?\)$")
+# `run (project, tool[, build[, shard]])`: the build and the shard are matrix
+# values that may be empty; every job of a (project, tool) counts for it
+JOB = re.compile(r"^run \(([^,]+), ([^,)]+)(?:, [^,)]*)*\)$")
 
 
 def minutes(job):

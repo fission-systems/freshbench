@@ -37,6 +37,11 @@ change is a benchmark change.
   `provenance meta` and `speed` refuse any such run (`freshbench::internal`). Never put it on the site. Every evaluate job records its `sweep` and `internal` in its provenance, and the gate
   requires all runs of a table to be one non-internal sweep (`require_one_sweep`), so an internal run listed
   beside an older sweep's runs is refused without any marker; a manual evaluate run (no sweep) cannot be published.
+- **Shards**: a tool entry with `"shards": {"<arch>": N}` (revng on armv7: 4) runs that arch in N jobs per
+  (project, build) job, each holding the binaries whose hash of build/project/binary falls in its shard
+  (`freshbench decompile|boundaries|rescore --shard KofN`). It is for a tool whose work does not fit the
+  290-minute job deadline; reuse keys are per binary and do not mention the shard. Artifacts are named
+  `...-sKofN`.
 - **Collection volume**: `ci/collect_runs.sh` (gate and pages) fetches artifacts with `ci/fetch_artifacts.py`,
   which leaves out `records.jsonl.gz` (83% of an evaluate artifact; only the sample section reads it).
   Do not go back to `gh run download` there: a sweep's whole collection then runs into the account's
