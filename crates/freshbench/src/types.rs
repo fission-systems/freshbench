@@ -5,18 +5,48 @@
 //!
 //! | class | DWARF | decompiler spelling |
 //! |---|---|---|
-//! | `int<N>` | base type, integer encoding, N bytes (signedness dropped) | `char` `short` `int` `long` `undefined4` `uint64_t` ... |
-//! | `float<N>` | base type, float encoding | `float` `double` |
+//! | `int<N>` | base type, integer encoding, N bytes (signedness dropped) | `char` `short` `int` `long` `uint64_t` `int4` `undefined4` `generic32_t` `r2sleigh_word_u32` ... |
+//! | `float<N>` | base type, float encoding | `float` `double` `float8` `float64_t` |
 //! | `bool` | boolean encoding | `bool` `_Bool` |
-//! | `ptr` | pointer / reference | any declarator with `*` |
-//! | `array` | array type | declarator with `[]` |
-//! | `struct` | struct / union / class | `struct X` / `union X` |
+//! | `ptr` | pointer / reference | a declarator whose outermost part is `*`, `&` or `&&` |
+//! | `array` | array type | a declarator whose outermost part is `[]` |
+//! | `struct` | struct / union / class | `struct X` / `union X` / `class X` |
 //! | `void` | no type | `void` |
 //! | `enum` -> `int<N>` | enumeration of N bytes | |
 //!
 //! Typedefs, `const`, `volatile`, `restrict` and `_Atomic` are looked through.
-//! A decompiler type name that maps to no class (a name the tool invented) is
-//! `unknown` and never matches.
+//!
+//! One rule serves every tool; nothing is keyed by tool. A name gets a class
+//! in one of two ways:
+//!
+//! * **Kind vocabulary**: C and C++ names (`std::` read through),
+//!   `<stdint.h>` and compiler builtins, and names that state a kind and a
+//!   width (`int4`, `uint8`, `float10`, `number32_t`, `u64`). A width that
+//!   reads as bytes in one dialect and as bits in another (`int8`: 8 bytes to
+//!   Ghidra, 1 byte as `int8_t`) is decided by the size the tool reported for
+//!   the variable, and is `unknown` without one (a return type carries no
+//!   size).
+//! * **Width-only placeholders** (owner decision 2026-12-03: option A, credit
+//!   every one by one criterion): a name whose only content is a width is an
+//!   integer of that width (a float with the unit letter `f`). The criterion
+//!   (`class_of_width_only`): after an optional trailing `_t`, the last
+//!   `_`-separated part is `<letters><digits>`; a single letter counts only as
+//!   a unit (`u`/`i`/`s`: integer bits, `f`: float bits); no other part, and
+//!   not the letters, is a C type or kind word ([`KIND_WORDS`]); the number is
+//!   bits after `_t` or a unit letter, otherwise bytes. So `undefined8`,
+//!   `xunknown8`, `generic64_t` and `r2sleigh_word_u64` are `int8`;
+//!   `r2sleigh_unread_f64` is `float8`; `off64_t` is `int8` too. A width no C
+//!   scalar has (`undefined6`, `generic512_t`) is `unknown`. Rejected:
+//!   `fission_agg16` (`agg` is a kind), `struct_8`, `pointer_or_number64_t`
+//!   (a pointer or a number is not one class), `st_2440_2` and `__m128` (no
+//!   letters, or a letter that is no unit). Bare `undefined` states no width
+//!   and is `unknown`.
+//!
+//! Any other name (a typedef or struct tag printed without `struct`, such as
+//! `stat` or `time_t`, a qualified C++ name) maps to no class, is `unknown`
+//! and never matches: a bare identifier does not say whether it names a
+//! struct or a scalar typedef, and resolving it would mean the scorer
+//! supplying the tool's type library.
 //!
 //! Per function, from the tool's evidence (`compare_evidence`), never the C text:
 //! * parameters: classes by ABI position (`arg_index`), plus arity;
@@ -116,8 +146,165 @@ impl DataModel {
     }
 }
 
+/// How the number in a width-suffixed type name reads.
+#[derive(Clone, Copy)]
+enum Unit {
+    Bits,
+    Bytes,
+    /// a byte count in one dialect (Ghidra's `int8`, 8 bytes) and a bit
+    /// count in another (`int8` as `int8_t`, 1 byte): only the reading(s)
+    /// that give a real width count
+    Either,
+}
+
+/// Kind-bearing width names: (stem, suffix after the number, unit, float).
+/// Each stem states a kind as well as a width: C/C++ `<stdint.h>` and
+/// GCC/MSVC builtins (`int32_t`, `__int128_t`, `__int64`, `_Float64`), the
+/// kernel/Rust style (`u8`, `i64`), Ghidra's C++ decompiler's core and
+/// generic names (`int4`, `uint8`, `float10`, `unkint3`) and rev.ng's
+/// `number<bits>_t` (an integer of either signedness). Names that state only
+/// a width are not listed: [`class_of_width_only`] reads them.
+const WIDTH_NAMES: &[(&str, &str, Unit, bool)] = &[
+    ("number", "_t", Unit::Bits, false),
+    ("__uint", "_t", Unit::Bits, false),
+    ("__int", "_t", Unit::Bits, false),
+    ("uint", "_t", Unit::Bits, false),
+    ("int", "_t", Unit::Bits, false),
+    ("float", "_t", Unit::Bits, true),
+    ("_Float", "", Unit::Bits, true),
+    ("__int", "", Unit::Bits, false),
+    ("i", "", Unit::Bits, false),
+    ("u", "", Unit::Bits, false),
+    ("s", "", Unit::Bits, false),
+    ("unkuint", "", Unit::Bytes, false),
+    ("unkint", "", Unit::Bytes, false),
+    ("uint", "", Unit::Either, false),
+    ("int", "", Unit::Either, false),
+    ("float", "", Unit::Either, true),
+];
+
+/// The class of a scalar of `bytes` bytes, None for a width no C integer
+/// (or float) has.
+fn width_class(bytes: u32, float: bool, dm: DataModel) -> Option<TypeClass> {
+    if float {
+        match bytes {
+            // x87 extended: stored as `long double` is on this target
+            10 => Some(TypeClass::Float(dm.long_double)),
+            2 | 4 | 8 | 12 | 16 => Some(TypeClass::Float(bytes as u8)),
+            _ => None,
+        }
+    } else {
+        [1, 2, 4, 8, 16]
+            .contains(&bytes)
+            .then_some(TypeClass::Int(bytes as u8))
+    }
+}
+
+/// The class of a kind-bearing width name ([`WIDTH_NAMES`]), None when
+/// `name` is not one. A name whose number reads as bytes in one dialect and
+/// as bits in another, both real widths (`int8`, `uint16`, `float16`), is
+/// decided by the tool's own reported `size` (bytes) and is `unknown`
+/// without one.
+fn class_of_width_name(name: &str, size: Option<u32>, dm: DataModel) -> Option<TypeClass> {
+    let class = |bytes: u32, float: bool| width_class(bytes, float, dm);
+    for &(stem, suffix, unit, float) in WIDTH_NAMES {
+        let Some(digits) = name.strip_prefix(stem).and_then(|r| r.strip_suffix(suffix)) else {
+            continue;
+        };
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(n) = digits.parse::<u32>() else {
+            return Some(TypeClass::Unknown);
+        };
+        let as_bits = (n % 8 == 0).then(|| class(n / 8, float)).flatten();
+        let as_bytes = class(n, float);
+        let readings: Vec<(u32, TypeClass)> = match unit {
+            Unit::Bits => as_bits.map(|c| (n / 8, c)).into_iter().collect(),
+            Unit::Bytes => as_bytes.map(|c| (n, c)).into_iter().collect(),
+            Unit::Either => as_bytes
+                .map(|c| (n, c))
+                .into_iter()
+                .chain(as_bits.map(|c| (n / 8, c)))
+                .collect(),
+        };
+        return Some(match readings.as_slice() {
+            [] => TypeClass::Unknown,
+            [(_, c)] => c.clone(),
+            _ => readings
+                .iter()
+                .find(|(bytes, _)| Some(*bytes) == size)
+                .map(|(_, c)| c.clone())
+                .unwrap_or(TypeClass::Unknown),
+        });
+    }
+    None
+}
+
+/// Words that state a kind: a name containing one is not width-only.
+pub const KIND_WORDS: &[&str] = &[
+    "int", "uint", "char", "uchar", "short", "ushort", "long", "ulong", "float", "double", "bool",
+    "boolean", "void", "struct", "union", "class", "enum", "ptr", "pointer", "array", "agg",
+    "code", "func", "number", "wchar", "vec",
+];
+
+/// The class of a width-only placeholder (owner decision 2026-12-03, option
+/// A), None when `name` is not one. After an optional trailing `_t`, the
+/// last `_`-separated part must be `<letters><digits>`. A single letter
+/// counts only as a unit (`u`, `i`, `s`: integer; `f`: float; the number in
+/// bits). No other part, and not the letters, may be a kind word
+/// ([`KIND_WORDS`], compared in lower case). The number is bits after `_t`
+/// or a unit letter, otherwise bytes. A width no C scalar has is `unknown`.
+fn class_of_width_only(name: &str, dm: DataModel) -> Option<TypeClass> {
+    let (stem, bits_suffix) = match name.strip_suffix("_t") {
+        Some(s) if !s.is_empty() => (s, true),
+        _ => (name, false),
+    };
+    let mut parts: Vec<&str> = stem.split('_').filter(|p| !p.is_empty()).collect();
+    let last = parts.pop()?;
+    let digits_at = last.find(|c: char| c.is_ascii_digit())?;
+    let (letters, digits) = last.split_at(digits_at);
+    if letters.is_empty()
+        || !letters.bytes().all(|b| b.is_ascii_alphabetic())
+        || !digits.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let unit = matches!(letters, "u" | "i" | "s" | "f");
+    if letters.len() == 1 && !unit {
+        return None;
+    }
+    if !unit {
+        parts.push(letters);
+    }
+    let kind = |w: &str| KIND_WORDS.contains(&w.to_ascii_lowercase().as_str());
+    if parts.iter().any(|p| kind(p)) {
+        return None;
+    }
+    let Ok(n) = digits.parse::<u32>() else {
+        return Some(TypeClass::Unknown);
+    };
+    let float = letters == "f";
+    let bytes = if unit || bits_suffix {
+        (n % 8 == 0).then_some(n / 8)
+    } else {
+        Some(n)
+    };
+    Some(
+        bytes
+            .and_then(|b| width_class(b, float, dm))
+            .unwrap_or(TypeClass::Unknown),
+    )
+}
+
 /// Class of a C type name as decompilers print it (no declarator).
 pub fn class_of_name(name: &str, dm: DataModel) -> TypeClass {
+    class_of_sized_name(name, None, dm)
+}
+
+/// [`class_of_name`] with the size in bytes the tool reported for the value,
+/// which only decides a name whose width reads two ways (`int8`).
+pub fn class_of_sized_name(name: &str, size: Option<u32>, dm: DataModel) -> TypeClass {
     let words: Vec<&str> = name
         .split_whitespace()
         .filter(|w| {
@@ -127,6 +314,10 @@ pub fn class_of_name(name: &str, dm: DataModel) -> TypeClass {
                     | "volatile"
                     | "restrict"
                     | "__restrict"
+                    | "__restrict__"
+                    | "__const"
+                    | "__volatile"
+                    | "__volatile__"
                     | "static"
                     | "register"
                     | "extern"
@@ -153,24 +344,33 @@ pub fn class_of_name(name: &str, dm: DataModel) -> TypeClass {
     if words.first().is_some_and(|w| *w == "enum") {
         return TypeClass::Int(4);
     }
+    // the standard library's names in C++ spelling (`std::size_t`,
+    // `::uint8_t`); any other qualified name stays unknown
+    let joined = joined.strip_prefix("::").unwrap_or(&joined);
+    let joined = joined.strip_prefix("std::").unwrap_or(joined);
+    if let Some(c) = class_of_width_name(joined, size, dm) {
+        return c;
+    }
+    if let Some(c) = class_of_width_only(joined, dm) {
+        return c;
+    }
     let i = |n: u8| TypeClass::Int(n);
-    match joined.as_str() {
+    match joined {
         "void" => TypeClass::Void,
         "bool" | "_Bool" | "boolean" => TypeClass::Bool,
-        "char" | "uchar" | "byte" | "int8_t" | "uint8_t" | "undefined1" | "undefined" | "u8"
-        | "i8" | "s8" | "BYTE" | "CHAR" | "UCHAR" => i(1),
-        "short" | "short int" | "ushort" | "int16_t" | "uint16_t" | "undefined2" | "word"
-        | "u16" | "i16" | "s16" | "WORD" | "wchar16" => i(2),
-        "int" | "uint" | "int32_t" | "uint32_t" | "undefined4" | "dword" | "u32" | "i32"
-        | "s32" | "DWORD" | "UINT" | "INT" | "wchar_t" | "wchar32" => i(4),
-        "long long" | "long long int" | "ulonglong" | "longlong" | "int64_t" | "uint64_t"
-        | "undefined8" | "qword" | "u64" | "i64" | "s64" | "QWORD" | "__int64" => i(8),
+        "char" | "uchar" | "byte" | "BYTE" | "CHAR" | "UCHAR" | "char8_t" => i(1),
+        "short" | "short int" | "ushort" | "word" | "WORD" | "wchar16" | "wchar2" | "char16_t" => {
+            i(2)
+        }
+        "int" | "uint" | "dword" | "DWORD" | "UINT" | "INT" | "wchar_t" | "wchar32" | "wchar4"
+        | "char32_t" => i(4),
+        "long long" | "long long int" | "ulonglong" | "longlong" | "qword" | "QWORD" => i(8),
         "long" | "long int" | "ulong" | "LONG" | "ULONG" => i(dm.long),
         "size_t" | "ssize_t" | "intptr_t" | "uintptr_t" | "ptrdiff_t" | "off_t" => i(dm.ptr),
-        "__int128" | "int128_t" | "uint128_t" | "undefined16" => i(16),
-        "float" | "float4" => TypeClass::Float(4),
-        "double" | "float8" => TypeClass::Float(8),
-        "long double" | "float10" => TypeClass::Float(dm.long_double),
+        "float" => TypeClass::Float(4),
+        "double" => TypeClass::Float(8),
+        "long double" => TypeClass::Float(dm.long_double),
+        "__float128" => TypeClass::Float(16),
         _ => TypeClass::Unknown,
     }
 }
@@ -306,18 +506,155 @@ pub struct TypeScore {
 }
 
 /// Class of a type as a tool reports it in its evidence (`char *`,
-/// `unsigned int`, `int[4]`, `struct s`): the declarator part decides pointer
-/// and array, the rest is a type name. Only the reported type string is read,
-/// never the output's C text.
+/// `unsigned int`, `int[4]`, `struct s`, `const T &`): the declarator part
+/// decides pointer and array, the rest is a type name. Only the reported type
+/// string is read, never the output's C text.
 pub fn class_of_type_string(t: &str, dm: DataModel) -> TypeClass {
-    let t = t.trim();
-    if t.contains("(*") || t.ends_with('*') || t.contains("* ") || t.contains("*const") {
-        return TypeClass::Ptr;
+    class_of_reported_type(t, None, dm)
+}
+
+/// [`class_of_type_string`] with the size in bytes the tool reported for the
+/// value (evidence `size`); it only decides a bare name whose width reads two
+/// ways (`int8`), never a declarator.
+pub fn class_of_reported_type(t: &str, size: Option<u32>, dm: DataModel) -> TypeClass {
+    // template arguments are not part of the declarator: `map<char *, int>`
+    let mut plain = String::with_capacity(t.len());
+    let mut depth = 0u32;
+    for ch in t.trim().chars() {
+        match ch {
+            '<' => depth += 1,
+            '>' if depth > 0 => depth -= 1,
+            _ if depth == 0 => plain.push(ch),
+            _ => {}
+        }
     }
-    if t.contains('[') {
-        return TypeClass::Array;
+    let split = plain.find(['*', '&', '^', '(', '[']).unwrap_or(plain.len());
+    let (base, decl) = plain.split_at(split);
+    match declarator_class(decl) {
+        Some(c) => c,
+        None => class_of_sized_name(base, size, dm),
     }
-    class_of_name(t, dm)
+}
+
+/// Words that may stand inside a parenthesized declarator before its `*`
+/// (`void (__cdecl *)(int)`), so the group is not read as a parameter list.
+const CALLING_CONVENTIONS: &[&str] = &[
+    "__cdecl",
+    "__stdcall",
+    "__fastcall",
+    "__thiscall",
+    "__vectorcall",
+    "__pascal",
+    "__clrcall",
+    "_cdecl",
+    "_stdcall",
+    "_fastcall",
+    "__ptr32",
+    "__ptr64",
+];
+
+/// The outermost type constructor of an abstract declarator (`*`, `*const`,
+/// `&&`, `[4]`, `(*)(int)`, `*[4]`, `(*)[4]`), None when it has none.
+///
+/// * A declarator that ends in `*`, `&` or `^` (qualifiers after it ignored:
+///   `*restrict`, `* __restrict`, `*volatile`) is a pointer. In C only a
+///   prefix-only declarator can end so; it also reads the postfix spelling
+///   some tools print, where constructors follow the element in the order
+///   they apply (`undefined1[16] *`, `code() *`), the last one outermost.
+/// * Otherwise, as in C: a parenthesized nested declarator binds first, then
+///   the suffix (`[]`: array; `()` alone: a function, which no value has, so
+///   unknown), then the prefix (`*`, `&`, `&&`, `^`). In valid C a suffix
+///   chain is all `[]` or one `()`, so any top-level `[` makes it an array.
+fn declarator_class(d: &str) -> Option<TypeClass> {
+    // a declarator whose parentheses or brackets do not pair is no type:
+    // unknown, never its base name (`int (*` is not an `int`)
+    let mut parens = 0i32;
+    let mut brackets = 0i32;
+    for c in d.bytes() {
+        match c {
+            b'(' => parens += 1,
+            b')' => parens -= 1,
+            b'[' => brackets += 1,
+            b']' => brackets -= 1,
+            _ => {}
+        }
+        if parens < 0 || brackets < 0 {
+            return Some(TypeClass::Unknown);
+        }
+    }
+    if parens != 0 || brackets != 0 {
+        return Some(TypeClass::Unknown);
+    }
+    let tail = d
+        .trim_end()
+        .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_' || c.is_whitespace());
+    if tail.ends_with(['*', '&', '^']) {
+        return Some(TypeClass::Ptr);
+    }
+    let b = d.as_bytes();
+    let mut i = 0;
+    let mut pointer = false;
+    // prefix: pointer operators and qualifiers
+    while i < b.len() {
+        match b[i] {
+            b'*' | b'&' | b'^' => pointer = true,
+            c if c.is_ascii_alphanumeric() || c == b'_' || c.is_ascii_whitespace() => {}
+            _ => break,
+        }
+        i += 1;
+    }
+    if b.get(i) == Some(&b'(') {
+        let mut depth = 0u32;
+        let mut end = None;
+        for (k, c) in b.iter().enumerate().skip(i) {
+            match c {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(k);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end else {
+            return Some(TypeClass::Unknown);
+        };
+        let mut inner = d[i + 1..end].trim_start();
+        while let Some(cc) = CALLING_CONVENTIONS.iter().find(|w| {
+            inner.starts_with(**w)
+                && !inner[w.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        }) {
+            inner = inner[cc.len()..].trim_start();
+        }
+        // a nested declarator, not a parameter list
+        if inner.starts_with(['*', '&', '^', '(', '[']) {
+            if let Some(c) = declarator_class(inner) {
+                return Some(c);
+            }
+            i = end + 1;
+        }
+    }
+    let mut depth = 0u32;
+    let mut function = false;
+    for c in &b[i..] {
+        match c {
+            b'[' if depth == 0 => return Some(TypeClass::Array),
+            b'(' => {
+                function = true;
+                depth += 1;
+            }
+            b')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    if function {
+        Some(TypeClass::Unknown)
+    } else {
+        pointer.then_some(TypeClass::Ptr)
+    }
 }
 
 /// Types scored from the tool's evidence: parameters matched to DWARF by ABI
@@ -331,10 +668,12 @@ pub fn compare_evidence(
     dm: DataModel,
 ) -> TypeScore {
     let class = |t: &str| class_of_type_string(t, dm);
+    let var_class =
+        |v: &crate::evidence::Variable| class_of_reported_type(&v.type_name, v.size, dm);
     let mut by_arg: BTreeMap<u32, TypeClass> = BTreeMap::new();
     for v in &ev.variables {
         if let Some(i) = v.arg_index {
-            by_arg.entry(i).or_insert_with(|| class(&v.type_name));
+            by_arg.entry(i).or_insert_with(|| var_class(v));
         }
     }
     let params_right = truth
@@ -349,7 +688,7 @@ pub fn compare_evidence(
         .variables
         .iter()
         .filter(|v| v.arg_index.is_none())
-        .filter_map(|v| Some((v.stack_offset?, class(&v.type_name))))
+        .filter_map(|v| Some((v.stack_offset?, var_class(v))))
         .collect();
     // the shift that lines up the most slots
     let mut votes: BTreeMap<i64, u32> = BTreeMap::new();
@@ -611,6 +950,288 @@ mod tests {
         );
         assert_eq!(class_of_type_string("struct pt", dm), TypeClass::Struct);
         assert_eq!(class_of_type_string("undefined8", dm), TypeClass::Int(8));
+    }
+
+    /// DecBench #2/#65/#98: one rule for every tool. The same recovery in
+    /// another tool's spelling gets the same class, so no tool loses `types`
+    /// to its spelling.
+    #[test]
+    fn every_dialect_of_a_width_gets_one_class() {
+        let dm = DataModel::for_arch("x86_64");
+        let same = |names: &[&str], class: TypeClass| {
+            for n in names {
+                assert_eq!(class_of_name(n, dm), class, "{n}");
+            }
+        };
+        // C, <stdint.h>, Ghidra, Ghidra's C++ decompiler, rev.ng, kernel/Rust
+        same(
+            &[
+                "char",
+                "int8_t",
+                "undefined1",
+                "int1",
+                "uint1",
+                "xunknown1",
+                "generic8_t",
+                "number8_t",
+                "u8",
+                "__int8",
+            ],
+            TypeClass::Int(1),
+        );
+        same(
+            &[
+                "short",
+                "int16_t",
+                "int2",
+                "uint2",
+                "xunknown2",
+                "generic16_t",
+            ],
+            TypeClass::Int(2),
+        );
+        same(
+            &[
+                "int",
+                "uint32_t",
+                "undefined4",
+                "int4",
+                "uint4",
+                "xunknown4",
+                "generic32_t",
+                "number32_t",
+                "int32",
+                "wchar4",
+            ],
+            TypeClass::Int(4),
+        );
+        same(
+            &[
+                "long",
+                "uint64_t",
+                "undefined8",
+                "xunknown8",
+                "generic64_t",
+                "int64",
+                "__int64",
+            ],
+            TypeClass::Int(8),
+        );
+        same(
+            &[
+                "__int128",
+                "__uint128_t",
+                "uint128_t",
+                "undefined16",
+                "unkbyte16",
+            ],
+            TypeClass::Int(16),
+        );
+        same(
+            &["float", "float4", "float32_t", "_Float32"],
+            TypeClass::Float(4),
+        );
+        same(
+            &["double", "float8", "float64_t", "_Float64"],
+            TypeClass::Float(8),
+        );
+        same(
+            &["long double", "float10", "float80_t", "float80"],
+            TypeClass::Float(16),
+        );
+        same(&["float128_t", "__float128"], TypeClass::Float(16));
+        // widths no C scalar has stay unknown, as `undefined6` always was
+        same(
+            &[
+                "undefined6",
+                "unkbyte6",
+                "generic512_t",
+                "uint256_t",
+                "unkbyte10",
+            ],
+            TypeClass::Unknown,
+        );
+        // a bare tag/typedef name or a qualified name is not a class
+        same(&["stat", "time_t", "ns::T"], TypeClass::Unknown);
+    }
+
+    /// Owner decision 2026-12-03, option A: every width-only placeholder is
+    /// credited by one criterion, whichever tool prints it.
+    #[test]
+    fn width_only_placeholders_are_credited_by_one_criterion() {
+        let dm = DataModel::for_arch("x86_64");
+        for (n, want) in [
+            // r2sleigh: a unit letter, the number in bits
+            ("r2sleigh_word_u64", TypeClass::Int(8)),
+            ("r2sleigh_word_u32", TypeClass::Int(4)),
+            ("r2sleigh_word_u16", TypeClass::Int(2)),
+            ("r2sleigh_word_u8", TypeClass::Int(1)),
+            ("r2sleigh_unread_u64", TypeClass::Int(8)),
+            ("r2sleigh_unproven_u64", TypeClass::Int(8)),
+            ("r2sleigh_unread_f64", TypeClass::Float(8)),
+            // Ghidra: bytes; rev.ng: bits after `_t`
+            ("undefined8", TypeClass::Int(8)),
+            ("xunknown4", TypeClass::Int(4)),
+            ("unkbyte16", TypeClass::Int(16)),
+            ("generic16_t", TypeClass::Int(2)),
+            // a libc typedef that is only a width is credited too
+            ("off64_t", TypeClass::Int(8)),
+            ("__off64_t", TypeClass::Int(8)),
+            // width-only, but no C scalar has the width
+            ("undefined6", TypeClass::Unknown),
+            ("generic512_t", TypeClass::Unknown),
+        ] {
+            assert_eq!(class_of_name(n, dm), want, "{n}");
+        }
+        for n in [
+            // no letters before the number
+            "st_2440_2",
+            "struct_8",
+            "struct_123",
+            // a single letter that is no unit
+            "__m128",
+            "q8",
+            // a kind word
+            "fission_agg16",
+            "pointer_or_number64_t",
+            "vec_u32",
+            // no width at all
+            "undefined",
+        ] {
+            assert_eq!(class_of_name(n, dm), TypeClass::Unknown, "{n}");
+        }
+    }
+
+    /// `int8` is 8 bytes to Ghidra and 1 byte as `int8_t`: only the size the
+    /// tool reported decides it; without one it is unknown, never a guess.
+    #[test]
+    fn an_ambiguous_width_is_decided_by_the_reported_size() {
+        let dm = DataModel::for_arch("x86_64");
+        let sized = |n: &str, s: Option<u32>| class_of_reported_type(n, s, dm);
+        assert_eq!(sized("int8", Some(8)), TypeClass::Int(8));
+        assert_eq!(sized("int8", Some(1)), TypeClass::Int(1));
+        assert_eq!(sized("uint16", Some(16)), TypeClass::Int(16));
+        assert_eq!(sized("uint16", Some(2)), TypeClass::Int(2));
+        assert_eq!(sized("float16", Some(16)), TypeClass::Float(16));
+        assert_eq!(sized("float16", Some(2)), TypeClass::Float(2));
+        for n in ["int8", "uint8", "int16", "float16"] {
+            assert_eq!(sized(n, None), TypeClass::Unknown, "{n} without a size");
+            assert_eq!(sized(n, Some(4)), TypeClass::Unknown, "{n} of 4 bytes");
+        }
+        // the size never overrides a name that reads one way, nor a declarator
+        assert_eq!(sized("int", Some(8)), TypeClass::Int(4));
+        assert_eq!(sized("int4", Some(8)), TypeClass::Int(4));
+        assert_eq!(sized("int8 *", Some(8)), TypeClass::Ptr);
+        assert_eq!(sized("int8 [2]", Some(16)), TypeClass::Array);
+    }
+
+    /// DecBench #60/#112: C++ and qualified declarators. A reference is a
+    /// pointer (as DWARF reads `DW_TAG_reference_type`); a qualifier after
+    /// `*` does not hide it; the outermost constructor decides.
+    #[test]
+    fn declarators_in_every_spelling() {
+        let dm = DataModel::for_arch("x86_64");
+        let c = |t: &str| class_of_type_string(t, dm);
+        for t in [
+            "int &",
+            "const std::string &",
+            "T&&",
+            "char *restrict",
+            "const char *__restrict",
+            "char * __restrict__",
+            "int *volatile",
+            "int *const volatile",
+            "void (*)(int)",
+            "void ( * )(int)",
+            "void (__cdecl *)(int, char *)",
+            "char (*)[16]",
+            "int (&)[4]",
+            "char *(*)(void)",
+            "std::map<char *, int> *",
+            // postfix spellings: the element, then the constructors in order
+            "undefined1[16] *",
+            "xunknown1 [16] *",
+            "code() *",
+            "code() * *",
+        ] {
+            assert_eq!(c(t), TypeClass::Ptr, "{t}");
+        }
+        for t in [
+            "char[8]",
+            "char *[4]",
+            "char * [2]",
+            "int (*[4])(int)",
+            "xunknown1 [16]",
+            "int (32 bits)[2]",
+        ] {
+            assert_eq!(c(t), TypeClass::Array, "{t}");
+        }
+        // template arguments are not the declarator
+        assert_eq!(c("std::map<char *, int>"), TypeClass::Unknown);
+        assert_eq!(c("std::vector<int[4]>"), TypeClass::Unknown);
+        // a malformed declarator is no type, never its base name
+        for t in [
+            "int (*",
+            "int (",
+            "int (*)(int",
+            "char [4",
+            "char *)",
+            "int (32 bits)]",
+        ] {
+            assert_eq!(c(t), TypeClass::Unknown, "{t}");
+        }
+        // a function type is no value's type
+        assert_eq!(c("code()"), TypeClass::Unknown);
+        assert_eq!(c("int (int *)"), TypeClass::Unknown);
+        // C++ spellings of standard names
+        assert_eq!(c("std::size_t"), TypeClass::Int(8));
+        assert_eq!(c("const std::uint8_t"), TypeClass::Int(1));
+        assert_eq!(c("::int32_t"), TypeClass::Int(4));
+        assert_eq!(c("char16_t"), TypeClass::Int(2));
+        assert_eq!(c("class Foo"), TypeClass::Struct);
+    }
+
+    /// Scoring reads the evidence size: Ghidra's C++ names score like
+    /// Ghidra's Java names for the same recovery.
+    #[test]
+    fn evidence_scores_each_dialect_alike() {
+        use crate::evidence::{Evidence, Variable};
+        let truth = Signature {
+            ret: Some(TypeClass::Int(8)),
+            params: vec![TypeClass::Int(8), TypeClass::Int(4), TypeClass::Ptr],
+            locals: vec![TypeClass::Int(8)],
+            local_slots: vec![(-24, TypeClass::Int(8))],
+        };
+        let ev = |names: [&str; 4], size: bool| Evidence {
+            variables: names
+                .iter()
+                .enumerate()
+                .map(|(i, t)| Variable {
+                    type_name: t.to_string(),
+                    arg_index: (i < 3).then_some(i as u32),
+                    stack_offset: (i == 3).then_some(-24),
+                    size: size.then_some([8, 4, 8, 8][i]),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let dm = DataModel::for_arch("x86_64");
+        for (names, size) in [
+            (["long", "int", "char *", "long"], false),
+            (["undefined8", "undefined4", "char *", "undefined8"], true),
+            (["int8", "int4", "xunknown1 *", "xunknown8"], true),
+            (
+                ["generic64_t", "generic32_t", "generic8_t *", "int64_t"],
+                false,
+            ),
+        ] {
+            let s = compare_evidence(&truth, &ev(names, size), dm);
+            assert!(s.perfect, "{names:?}: {s:?}");
+        }
+        // `int8` without a size is not read as either width
+        let s = compare_evidence(&truth, &ev(["int8", "int4", "char *", "int8"], false), dm);
+        assert!(!s.perfect && s.params_right == 2 && s.locals_matched == 0);
     }
 
     /// #27: applicability is decided by DWARF alone.
