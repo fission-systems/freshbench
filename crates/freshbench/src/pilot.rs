@@ -149,6 +149,10 @@ pub struct UnitSummary {
     pub stats: BTreeMap<String, u64>,
     /// source functions that are not rows, with the reason
     pub refused: Vec<crate::lang::cpp_select::Refused>,
+    /// rows with no Joern graph and why (counts are `joern_*` in `stats`)
+    pub joern_misses: Vec<crate::lang::cpp::JoernMissRow>,
+    /// rust-joern's error text per TU it could not read
+    pub diagnostics: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -252,6 +256,8 @@ pub fn prepare(pilot: &Opened, out: &Path, only: &[String], zstd: &str) -> Resul
                 project: p.clone(),
                 stats: sel.stats,
                 refused: sel.refused,
+                joern_misses: sel.joern_misses,
+                diagnostics: sel.diagnostics,
             });
             // the preprocessed text of this build is not needed any more
             std::fs::remove_dir_all(&ii).ok();

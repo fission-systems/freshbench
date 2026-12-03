@@ -41,6 +41,68 @@ pub struct Input<'a> {
     pub strip_tool: &'a str,
 }
 
+/// Which of the selection's rows have a Joern graph, and why the others do
+/// not. Every row is counted once: `rows = joern_joined + the sum of the
+/// joern_* reasons` (`cpp::JoernMiss`). The reasons and rust-joern's error
+/// text are for the run's summary; a row with no source Joern graph is
+/// `not_measured` on the Joern metric for every tool and is nobody's failure.
+pub fn joern_report(sel: &mut Selection) {
+    use crate::lang::cpp::{function, joern_cfgs, joern_join, JoernMiss, JoernMissRow, Tu};
+    let mut by_tu: BTreeMap<PathBuf, Vec<usize>> = BTreeMap::new();
+    for (i, r) in sel.rows.iter().enumerate() {
+        by_tu.entry(r.tu.clone()).or_default().push(i);
+    }
+    let mut joined = 0u64;
+    let mut counts: BTreeMap<&'static str, u64> = BTreeMap::new();
+    for (path, idxs) in by_tu {
+        let tu = Tu::read(&path);
+        let joern = match &tu {
+            Some(t) => joern_cfgs(&t.text),
+            None => Err("the TU is unreadable".into()),
+        };
+        if let Err(e) = &joern {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            sel.diagnostics.push(format!(
+                "rust-joern could not read {}: {e}",
+                name.unwrap_or_default()
+            ));
+        }
+        for i in idxs {
+            let r = &sel.rows[i];
+            let miss = match tu
+                .as_ref()
+                .map(|t| function(t, &r.inst.source, r.inst.line, &r.inst.name))
+            {
+                Some(Ok(f)) => joern_join(&joern, &f).err(),
+                // the selection read this function in this TU: unreachable
+                _ => Some(JoernMiss::JoernNoFunctionAtSite),
+            };
+            match miss {
+                None => joined += 1,
+                Some(m) => {
+                    *counts.entry(m.reason()).or_default() += 1;
+                    sel.joern_misses.push(JoernMissRow {
+                        source: r.inst.source.clone(),
+                        line: r.inst.line,
+                        qualified: r.inst.qualified.clone(),
+                        miss: m,
+                    });
+                }
+            }
+        }
+    }
+    sel.stats.insert("joern_joined".into(), joined);
+    for reason in [
+        "joern_parse_error",
+        "joern_no_function_at_site",
+        "joern_name_mismatch",
+        "joern_ambiguous_site",
+    ] {
+        sel.stats
+            .insert(reason.into(), counts.get(reason).copied().unwrap_or(0));
+    }
+}
+
 /// Select the rows of the build and write `<out>/<build>/` and the TUs the
 /// rows were read in under `<out>/sources/<project>/`.
 pub fn prepare_build(inp: &Input, out: &Path) -> Result<Selection> {
@@ -52,7 +114,8 @@ pub fn prepare_build(inp: &Input, out: &Path) -> Result<Selection> {
         ));
     }
     let tus = cpp_select::read_tus(inp.tu_log, inp.ii_dir);
-    let sel = cpp_select::select(&unstripped, &tus, inp.work_dir, inp.compiler, inp.config)?;
+    let mut sel = cpp_select::select(&unstripped, &tus, inp.work_dir, inp.compiler, inp.config)?;
+    joern_report(&mut sel);
     let build = build_name(inp.arch, inp.compiler, inp.config);
     let odir = out.join(&build);
     let srcdir = out.join("sources").join(inp.project);

@@ -121,19 +121,22 @@ pub fn function(tu: &Tu, source: &str, line: u32, name: &str) -> Result<Found, F
     })
 }
 
-/// Joern's C++ CFG (the vendored rust-joern in `cpp` mode) of every function
-/// of a preprocessed TU: (name, 1-based text line it starts on, graph). It
-/// is the second graph family, Joern's own definition; a function is joined
-/// to a [`Found`] by its start line and name, never by name alone.
-pub fn joern_cfgs(text: &str) -> Vec<(String, usize, Graph)> {
+/// The functions of a TU in Joern's C++ CFG (the vendored rust-joern in `cpp`
+/// mode): (name, 1-based text line it starts on, graph), or rust-joern's own
+/// error text when it could not read the TU (a diagnostic of the run, never
+/// part of a row). It is the second graph family, Joern's own definition; a
+/// function is joined to a [`Found`] by its start line and name, never by name
+/// alone ([`joern_join`]).
+pub type JoernFunctions = Result<Vec<(String, usize, Graph)>, String>;
+
+pub fn joern_cfgs(text: &str) -> JoernFunctions {
     let options = rust_joern::graph::Options {
         language: Some("cpp".into()),
         preprocessed: true,
         ..Default::default()
     };
-    match rust_joern::analyze(text, "source.ii", &options) {
-        Ok(a) => a
-            .functions
+    rust_joern::analyze(text, "source.ii", &options).map(|a| {
+        a.functions
             .iter()
             .map(|f| {
                 (
@@ -142,19 +145,93 @@ pub fn joern_cfgs(text: &str) -> Vec<(String, usize, Graph)> {
                     crate::joern::to_graph(&f.cfg),
                 )
             })
-            .collect(),
-        Err(_) => Vec::new(),
+            .collect()
+    })
+}
+
+/// Why a source function has no Joern graph. The row stays `not_measured` on
+/// the Joern metric for every tool (`rows::Statuses`): a missing *source*
+/// graph is ground truth FreshBench could not read, never a tool's failure.
+/// The reason is kept in the run's summary, not in the row.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum JoernMiss {
+    /// rust-joern could not read the TU at all (its error text is a
+    /// diagnostic of the TU)
+    JoernParseError,
+    /// no Joern function starts on the line
+    JoernNoFunctionAtSite,
+    /// Joern has function(s) starting on the line, none with our name
+    JoernNameMismatch { ours: String, theirs: Vec<String> },
+    /// more than one Joern function of that name starts on the line
+    JoernAmbiguousSite { count: usize },
+}
+
+impl JoernMiss {
+    pub fn reason(&self) -> &'static str {
+        match self {
+            JoernMiss::JoernParseError => "joern_parse_error",
+            JoernMiss::JoernNoFunctionAtSite => "joern_no_function_at_site",
+            JoernMiss::JoernNameMismatch { .. } => "joern_name_mismatch",
+            JoernMiss::JoernAmbiguousSite { .. } => "joern_ambiguous_site",
+        }
     }
 }
 
-/// The Joern graph of `f` among `joern` (from [`joern_cfgs`]): the function
-/// that starts on the same text line and has the same name, if there is one.
-pub fn joern_of(joern: &[(String, usize, Graph)], f: &Found) -> Option<Graph> {
-    let mut hit = joern
+/// The name rust-joern gives a function of ours. It names an operator by its
+/// symbol alone (`=`, `*`), where our name (the last segment of the
+/// definition's declarator) is `operator=`, `operator*`. The two are the same
+/// function exactly when the symbol is: a name that is `operator` followed by
+/// nothing but symbol characters (no letter, digit or `_`) is that symbol; any
+/// other name (`operator new`, `operator int`, an ordinary identifier) is its
+/// own. No identifier can equal an operator's symbol, so this never makes a
+/// function match another; same-line functions with one symbol (two
+/// `operator=` overloads on a line) still match twice and are refused
+/// (`joern_ambiguous_site`).
+pub fn joern_name(ours: &str) -> &str {
+    match ours.strip_prefix("operator") {
+        Some(sym) if !sym.is_empty() && sym.chars().all(|c| !c.is_alphanumeric() && c != '_') => {
+            sym
+        }
+        _ => ours,
+    }
+}
+
+/// The Joern graph of `f` among `joern` (from [`joern_cfgs`]): the one
+/// function that starts on the same text line and has the same name
+/// ([`joern_name`]), or why there is none.
+pub fn joern_join(joern: &JoernFunctions, f: &Found) -> Result<Graph, JoernMiss> {
+    let Ok(all) = joern else {
+        return Err(JoernMiss::JoernParseError);
+    };
+    let at: Vec<&(String, usize, Graph)> =
+        all.iter().filter(|(_, l, _)| *l == f.start_line).collect();
+    if at.is_empty() {
+        return Err(JoernMiss::JoernNoFunctionAtSite);
+    }
+    let want = joern_name(&f.name);
+    let named: Vec<&&(String, usize, Graph)> = at
         .iter()
-        .filter(|(n, l, _)| *l == f.start_line && *n == f.name);
-    let first = hit.next()?;
-    hit.next().is_none().then(|| first.2.clone())
+        .filter(|(n, _, _)| *n == f.name || n == want)
+        .collect();
+    match named.as_slice() {
+        [one] => Ok(one.2.clone()),
+        [] => Err(JoernMiss::JoernNameMismatch {
+            ours: f.name.clone(),
+            theirs: at.iter().map(|(n, _, _)| n.clone()).collect(),
+        }),
+        many => Err(JoernMiss::JoernAmbiguousSite { count: many.len() }),
+    }
+}
+
+/// One source function with no Joern graph, for the run's summary.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct JoernMissRow {
+    pub source: String,
+    pub line: u32,
+    pub qualified: String,
+    #[serde(flatten)]
+    pub miss: JoernMiss,
 }
 
 /// `dataset::tu_truth_of` for a C++ corpus: the TU at `root/sp`, the source
@@ -162,7 +239,10 @@ pub fn joern_of(joern: &[(String, usize, Graph)], f: &Found) -> Option<Graph> {
 /// the qualified name's last segment), keyed by the row's function key.
 pub fn tu_truth(root: &Path, sp: &str, ts: &[&Target]) -> TuTruth {
     let tu = Tu::read(&root.join(sp));
-    let joern_all = tu.as_ref().map(|t| joern_cfgs(&t.text)).unwrap_or_default();
+    let joern_all: JoernFunctions = match &tu {
+        Some(t) => joern_cfgs(&t.text),
+        None => Err("the TU is unreadable".into()),
+    };
     let mut joern: BTreeMap<String, Option<Graph>> = BTreeMap::new();
     let mut src: std::collections::HashMap<String, Option<SourceFn>> = Default::default();
     for t in ts {
@@ -174,7 +254,7 @@ pub fn tu_truth(root: &Path, sp: &str, ts: &[&Target]) -> TuTruth {
             let tu = tu.as_ref()?;
             let name = t.qualified_name.as_deref().unwrap_or(key);
             let f = function(tu, &t.source, t.line?, name).ok()?;
-            joern.insert(key.to_string(), joern_of(&joern_all, &f));
+            joern.insert(key.to_string(), joern_join(&joern_all, &f).ok());
             Some((f.graph, f.features, f.fingerprint))
         })();
         joern.entry(key.to_string()).or_insert(None);
@@ -421,10 +501,129 @@ mod tests {
         let tu = Tu::from_text(II.to_string()).unwrap();
         let joern = joern_cfgs(&tu.text);
         let f = function(&tu, "src/a.cpp", 1, "over").unwrap();
-        let g = joern_of(&joern, &f).expect("joern has over(int) at its line");
+        let g = joern_join(&joern, &f).expect("joern has over(int) at its line");
         assert!(g.nodes() >= 2);
         let h = function(&tu, "src/a.cpp", 6, "over").unwrap();
-        let g2 = joern_of(&joern, &h).expect("and over(double)");
+        let g2 = joern_join(&joern, &h).expect("and over(double)");
         assert_ne!(g, g2, "two functions of one name, two graphs");
+    }
+
+    fn found(name: &str, line: usize) -> Found {
+        Found {
+            graph: Graph {
+                labels: vec![],
+                edges: vec![],
+            },
+            features: Default::default(),
+            fingerprint: String::new(),
+            how: cpp_syntax::Joined::NameLine,
+            start_line: line,
+            name: name.into(),
+        }
+    }
+
+    fn g(n: usize) -> Graph {
+        Graph {
+            labels: vec![crate::cfg::Label::Block; n],
+            edges: vec![],
+        }
+    }
+
+    #[test]
+    fn a_missing_joern_graph_says_why() {
+        // rust-joern could not read the TU: its error text is a diagnostic, the reason a name
+        let err: JoernFunctions = Err("syntax error at 3:1".into());
+        assert_eq!(
+            joern_join(&err, &found("f", 3)),
+            Err(JoernMiss::JoernParseError)
+        );
+        let some: JoernFunctions = Ok(vec![("f".into(), 3, g(2)), ("h".into(), 9, g(3))]);
+        // nothing starts on the line
+        assert_eq!(
+            joern_join(&some, &found("f", 4)),
+            Err(JoernMiss::JoernNoFunctionAtSite)
+        );
+        // something starts there under another name: both names are kept
+        assert_eq!(
+            joern_join(&some, &found("k", 3)),
+            Err(JoernMiss::JoernNameMismatch {
+                ours: "k".into(),
+                theirs: vec!["f".into()]
+            })
+        );
+        // two of that name start there
+        let dup: JoernFunctions = Ok(vec![("f".into(), 3, g(2)), ("f".into(), 3, g(3))]);
+        assert_eq!(
+            joern_join(&dup, &found("f", 3)),
+            Err(JoernMiss::JoernAmbiguousSite { count: 2 })
+        );
+        assert_eq!(joern_join(&some, &found("h", 9)), Ok(g(3)));
+        for (m, r) in [
+            (JoernMiss::JoernParseError, "joern_parse_error"),
+            (
+                JoernMiss::JoernNoFunctionAtSite,
+                "joern_no_function_at_site",
+            ),
+            (
+                JoernMiss::JoernAmbiguousSite { count: 2 },
+                "joern_ambiguous_site",
+            ),
+        ] {
+            assert_eq!(m.reason(), r);
+        }
+    }
+
+    /// rust-joern names an operator by its symbol: the five pilot rows with no
+    /// Joern graph were `operator=` and `operator*`, whose names were `=` and
+    /// `*` there. The rule is the symbol's identity and joins nothing else.
+    #[test]
+    fn an_operator_is_joined_by_its_symbol_and_never_to_another_function() {
+        assert_eq!(joern_name("operator="), "=");
+        assert_eq!(joern_name("operator*="), "*=");
+        assert_eq!(joern_name("operator()"), "()");
+        // not a symbol: its own name
+        for n in [
+            "operator",
+            "operatornew",
+            "operatorint",
+            "operator_x",
+            "operator1",
+            "f",
+            "~S",
+        ] {
+            assert_eq!(joern_name(n), n);
+        }
+        // `*` is not `*=`, and a function called `=` is not another
+        let list: JoernFunctions = Ok(vec![("*".into(), 5, g(2)), ("*=".into(), 5, g(3))]);
+        assert_eq!(joern_join(&list, &found("operator*", 5)), Ok(g(2)));
+        assert_eq!(joern_join(&list, &found("operator*=", 5)), Ok(g(3)));
+        assert_eq!(
+            joern_join(&list, &found("operator+", 5)),
+            Err(JoernMiss::JoernNameMismatch {
+                ours: "operator+".into(),
+                theirs: vec!["*".into(), "*=".into()]
+            })
+        );
+        // two `operator=` overloads on one line both have the symbol: refused, not one of them
+        let two: JoernFunctions = Ok(vec![("=".into(), 5, g(2)), ("=".into(), 5, g(3))]);
+        assert_eq!(
+            joern_join(&two, &found("operator=", 5)),
+            Err(JoernMiss::JoernAmbiguousSite { count: 2 })
+        );
+        // on rust-joern itself, with the definitions as the compiler wrote them
+        let ii = "# 1 \"/w/a.cpp\"\nstruct S {\n  int v;\n  S& operator=(const S& o) { if (this != &o) v = o.v; return *this; }\n  int operator*() const { while (v) v--; return v; }\n};\n";
+        let tu = Tu::from_text(ii.to_string()).unwrap();
+        let joern = joern_cfgs(&tu.text);
+        let a = function(&tu, "a.cpp", 3, "operator=").unwrap();
+        let b = function(&tu, "a.cpp", 4, "operator*").unwrap();
+        let (ga, gb) = (joern_join(&joern, &a), joern_join(&joern, &b));
+        assert!(
+            ga.is_ok() && gb.is_ok(),
+            "{ga:?} {gb:?} {:?}",
+            joern
+                .as_ref()
+                .map(|v| v.iter().map(|x| (&x.0, x.1)).collect::<Vec<_>>())
+        );
+        assert_ne!(ga, gb, "each operator got its own graph");
     }
 }
