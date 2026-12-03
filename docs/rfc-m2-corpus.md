@@ -1,738 +1,1082 @@
-# RFC: M2, a multi-language corpus milestone (C, C++, Rust, Go, Zig)
+# RFC: M2, multi-language corpora (C++, C, Go, Rust, Zig)
 
-Status: **proposal, not decided, not implemented.** Nothing in this change touches scoring code,
-a scorer id, a corpus manifest, a workflow or a published number. Nothing is dispatched (no
-build, no sweep, no Azure VM, no Hugging Face upload) before the owner answers
-[section 9](#9-decisions). Date of every fact quoted here: 2026-12-03.
+Status:
 
-Request (owner, 2026-12-03): *"M2 로 진행하자 M1 보다 더 많은 소스로 예를 들면 c c++ rust go zig
-프로젝트 별로 진행하자"*: go ahead with M2, with more sources than M1, for example C, C++, Rust, Go
-and Zig, run per language as separate workstreams.
+* **Workstream model: decided by the owner on 2026-12-04.** Each language is a separate
+  workstream, and C++ goes first.
+* **C++ workstream: decided on 2026-12-04.** The owner accepted every recommendation in
+  [section 5](#5-c-first-decided-2026-12-04).
+* **Everything else is proposed, not decided.** That covers C, Go, Rust, Zig and the shared items
+  in [section 12](#12-decisions-not-yet-taken).
+* **Nothing is implemented.** This change touches no scoring code, scorer id, corpus manifest,
+  workflow or published number. Nothing has been dispatched: no build, no sweep, no Azure VM and
+  no Hugging Face upload.
 
-This RFC **carries** decisions already taken; it does not reopen them:
+This is revision 2. It follows the review of revision 1 (`fdd6da0`), and every review point was
+checked against the repository or the data before the text changed. [Section 14](#14-changes-after-review)
+lists the changes. Facts are as of 2026-12-04. At that date `origin/main` is at `11e2e73`, and
+#113, #116 and #117 are merged.
 
-* [`rfc-multilang-corpus.md`](rfc-multilang-corpus.md) (#96), accepted except D4, which the owner
-  decided differently;
-* [`rfc-re-tool-tracks.md`](rfc-re-tool-tracks.md) (#95), accepted;
-* [`rfc-ai-track.md`](rfc-ai-track.md) (#111), deferred, with a revisit condition that M2 can make
-  measurable;
-* the scorer-batch decisions of 2026-12-03 (PRs #113, #116, #117, open at the time of writing).
+Marks used in this RFC:
 
-Marks used below: **(measured)** = read or counted on 2026-12-03 by the command given;
-**(from the pilot)** = read from `corpus/pilot-*/`; **(paper estimate)** = arithmetic on
-measured inputs with a stated assumption; **(from memory; verify)** = not checked. Nothing was
-cloned, built or downloaded for this RFC: the candidate counts are GitHub search *counts* only
-(section 7), and the Zig facts are from ziglang.org pages (read through a summarising web fetch,
-so a "measured" Zig fact is a short quoted fragment of the page, not a full reading), the GitHub
-API and crates.io metadata.
+* **measured**: read or counted by the command given.
+* **from the pilot**: read from `corpus/pilot-*/`.
+* **paper estimate**: arithmetic on measured inputs, with the assumption stated.
+* **from memory; verify**: not checked.
+
+Nothing was cloned, built or downloaded for this RFC. Candidate numbers are GitHub search counts
+([section 10](#10-candidate-supply)). Zig facts come from ziglang.org pages, read through a
+summarising web fetch, so a "measured" Zig fact is a short quoted fragment, not a full reading of
+the page. Other Zig facts come from the GitHub API and crates.io metadata.
+
+Decision numbers borrowed from other RFCs keep a prefix. `#96-D4` is decision D4 of
+[`rfc-multilang-corpus.md`](rfc-multilang-corpus.md), and `#95-D2` is decision D2 of
+[`rfc-re-tool-tracks.md`](rfc-re-tool-tracks.md). This RFC's own decisions are `CPP-n` (C++,
+decided) and `M2-Dn` (not decided).
 
 ## Contents
 
 1. [Summary](#1-summary)
-2. [What M2 carries over](#2-what-m2-carries-over)
-3. [Goals and non-goals](#3-goals-and-non-goals)
-4. [Per-language workstreams](#4-per-language-workstreams)
-5. [Size](#5-size)
-6. [Freshness and contamination](#6-freshness-and-contamination)
-7. [Candidate supply](#7-candidate-supply)
-8. [Cost and schedule](#8-cost-and-schedule)
-9. [Decisions](#9-decisions)
-10. [Implementation order](#10-implementation-order)
-11. [What was not verified](#11-what-was-not-verified)
-12. [Appendix: exact queries and raw counts](#12-appendix-exact-queries-and-raw-counts)
+2. [The request and what "M2" is](#2-the-request-and-what-m2-is)
+3. [What M2 carries over, and where it departs from #96](#3-what-m2-carries-over-and-where-it-departs-from-96)
+4. [Goals and non-goals](#4-goals-and-non-goals)
+5. [C++ first: decided 2026-12-04](#5-c-first-decided-2026-12-04)
+6. [The other workstreams](#6-the-other-workstreams)
+7. [Size](#7-size)
+8. [Freshness and contamination](#8-freshness-and-contamination)
+9. [Publication path for a corpus other than M1](#9-publication-path-for-a-corpus-other-than-m1)
+10. [Candidate supply](#10-candidate-supply)
+11. [Cost and schedule](#11-cost-and-schedule)
+12. [Decisions not yet taken](#12-decisions-not-yet-taken)
+13. [Implementation order](#13-implementation-order)
+14. [Changes after review](#14-changes-after-review)
+15. [What was not verified](#15-what-was-not-verified)
+16. [Appendix: exact queries and raw counts](#16-appendix-exact-queries-and-raw-counts)
 
 ## 1. Summary
 
-* **M2 is five per-language corpora under one milestone name, not one corpus.** Each language has
-  its own selection rule, build matrix, truth, scorer id (`language.rs`, `LANG_SCORING`), table and
-  Hugging Face subtree at its own pinned revision. There is no cross-language number (#96 D7). M1
-  stays frozen and keeps being swept and published as its own table.
-* **"More sources than M1" is read as more projects and more distinct source functions, not more
-  rows.** M1 is 20 projects and 7,885 distinct functions spread over 285,875 rows (48 builds each).
-  The recommended M2 has about 150 projects (C 40, C++ 30, Rust 30, Go 30, Zig 20 after a pilot)
-  and about 25,000-29,000 distinct source functions without Zig (M1: 7,885), while the C table
-  keeps M1's row count by dropping from 48 builds to 24 (D3). Every figure is a paper estimate until
-  qualification runs.
-* **Freshness changes from "pushed recently" to "created recently".** M1 selected on `pushed_at`
-  only (`selection/enumerate.py`, `CUTOFF = 2024-11-22`). M2 selects on repository creation **and**
-  root-commit date after a cutoff (recommended 2026-01-01, D8), and records a per-row
-  first-appearance date. A cutoff after 2025-10-02 makes every M2 row post-release for every
-  LLM4Decompile release (#111 section 7.2), which is #111's revisit condition.
-* **Candidates are not scarce, except for Zig** (measured, section 7). With the recommended cutoff
-  and permissive licences: C++ 1,162, Go 1,718, Rust 2,767 repositories; C 635 permissive (more under
-  M1's OSI rule, at least 1,138); Zig only 84 at 50+ stars (286 at 10+). The pilots' yields (2 of 14,
-  5 of 24 and 2 of 88 candidates tried for C++, Go and Rust) still leave at least twice the needed
-  projects for every language except Zig.
-* **Zig is new and should be a pilot first** (D1). A source-only reference is plausible from a
-  tree-sitter-zig builder, but the only maintained grammar's last release (v1.1.2) is from
-  2024-12-22, before Zig 0.14-0.17 changed the syntax, and comptime control flow needs an explicit
-  ineligibility rule. Section 4.5 lists which constructs are source-written (in the reference) and
-  which are compiler-inserted (out, as #96 D4).
-* **Cost.** Build cost is small for C (M1's whole 48-build matrix took 434 runner-minutes,
-  measured from the M1 build run) and unknown for the other languages (the pilots did not record
-  durations). The about 24 VM-hours of Azure budget cannot build M2; it can pay for the Rust and Zig
-  build-time probes. Sweep cost is dominated, for Go and Rust, by **binary size** (pilot stripped
-  binaries: Rust 28x and Go 77x M1's mean), not rows: a cold sweep of one new-language table is
-  between about 0.3 h and about 23 h, and M2-C's about M1's 18 h (paper estimate, section 8).
-  Hugging Face storage grows from 13.8 GB to roughly 125 GB, of which Rust's unstripped binaries are
-  about 77 GB.
-* **Order** (D9): C and C++ first (their source truth exists), then Go, then Rust, with the Zig
-  pilot alongside Go as a build-only probe. Each language is its own PR chain, qualification run,
-  upload and sweep.
+* **What M2 is.** "M2" is an umbrella name for one frozen corpus per language: `m2-cpp` first,
+  then `m2-c`, `m2-go`, `m2-rust` and `m2-zig`. Each corpus is selected under this RFC's shared
+  rules and has its own:
+  * selection rule, build matrix, truth and scorer id;
+  * table and corpus key;
+  * Hugging Face subtree and revision.
 
-## 2. What M2 carries over
+  "M2" is never frozen as a single artifact and never carries a number of its own. There is no
+  cross-language number (#96-D7). M1 stays frozen, and it is still swept and published.
+* **C++ goes first and is decided** (section 5):
+  * 30 projects;
+  * repositories created, and root-committed, on or after 2026-01-01;
+  * x86-64 and AArch64 builds: gcc and clang at O0, O2 and Os, 12 builds in all;
+  * at least 50 eligible functions at O0, and at most 150 rows per (project, build);
+  * builds on GitHub Actions;
+  * `-ffunction-sections -Wl,--emit-relocs`;
+  * permissive licences, checked fail-closed;
+  * sample set `m2-cpp-sample-v1`;
+  * corpus key `m2-cpp`.
 
-| source | decision | how M2 applies it |
+  The supply of candidates clears 30 with margin. There are 1,162 permissive candidates. The
+  pilot's yield predicts about 166 qualifiers, and its 95 % lower bound about 47. The extra gates
+  (AArch64, root-commit date) cost an unmeasured share of that.
+* **C's supply is the open problem.** Revision 1 used the wrong yield (section 14).
+  * M1's real rate is about 20 qualifiers in 742 candidates tried in order (2.7 %).
+  * That gives about 31 qualifiers at the 2026-01-01 cutoff, about 35 at 2025-10-03 and about 49
+    at 2025-01-01.
+  * Revision 1's 40 C projects is out of reach at a cutoff after the last LLM4Decompile release.
+  * M2-D4 offers 30 projects, an earlier cutoff or a lower minimum.
+* **"More sources than M1" means more projects and more distinct functions, not more rows.**
+  * M1 is 20 projects and 7,885 distinct functions in 285,875 rows.
+  * The proposed M2, with C at 30 projects, is about 140 projects and about 22,000-26,000
+    distinct functions without Zig.
+* **Freshness.**
+  * Projects are selected by repository creation date and root-commit date, not by M1's
+    `pushed_at` window.
+  * Each row records a first-appearance date as metadata.
+  * The root-commit date needs a new fetch step, because today's clones are `--depth 1`.
+  * The first-appearance date needs full history, which costs more (section 8).
+* **Zig should be a pilot first** (M2-D1). A source reference built with tree-sitter-zig is
+  plausible, but three things are unmeasured:
+  * The grammar's last release predates Zig 0.14-0.17.
+  * Comptime control flow needs an ineligibility rule.
+  * `zig build` exposes no global flag for the backend, relocations or optimization. Imposing
+    them needs a wrapper or `build.zig` edits, which raises the question of whether that counts
+    as a fixup.
+* **Only M1 can be published today** (section 9). The gate hard-codes M1:
+  `EXPECTED_TARGETS = 285875` and exactly 960 truth files. Publishing another corpus needs:
+  * a corpus key in the gate, the run list and the Pages workflow;
+  * a per-corpus sample set;
+  * a recompile policy.
+* **Cost** (section 11).
+  * Builds: about 160-420 runner-hours (paper estimate; C is measured from M1). They run on
+    GitHub Actions.
+  * Azure is kept for build-time probes. Its one-time credit of about $134 has an unknown
+    remaining balance, and the quota allows one D4as_v4 per region at a time.
+  * A cold sweep of a new-language table takes about 0.3-23 h, depending on binary size.
+  * Hugging Face storage grows by about 108 GB. That exceeds the "first few gigabytes" of
+    best-effort public storage on a free account (M2-D19).
+
+## 2. The request and what "M2" is
+
+The owner's words, quoted literally:
+
+1. 2026-12-03: *"M2 로 진행하자 M1 보다 더 많은 소스로 예를 들면 c c++ rust go zig 프로젝트 별로
+   진행하자"*. Literally: "let's proceed with M2, with more sources than M1, for example c c++
+   rust go zig, let's proceed per project".
+2. 2026-12-04, asked what "per project" meant: *"언어별 작업 흐름으로 진행, C++부터"*:
+   "proceed as per-language workstreams, starting with C++".
+3. 2026-12-04, on section 5: *"C++ 결정 항목은 권고대로 진행 응 진행"*: "go with the
+   recommendations on the C++ decision items; yes, go ahead".
+
+**The owner decided the interpretation (message 2): each language is a separate workstream.**
+Each workstream has its own rule, builds, qualification, upload, sweep and table, on its own
+schedule.
+
+Two alternatives were analysed and **not chosen**:
+
+* *Report by source project*: a per-project breakdown inside each table. It remains possible as a
+  report view, but it is not the organising unit.
+* *Each language as its own numbered milestone* (M2 = C++, M3 = Rust and so on). It freezes the
+  same things and differs only in naming. The owner called the whole effort "M2", so it was not
+  chosen.
+
+**What gets frozen** (recommended as M2-D2; already decided for C++ by CPP-9):
+
+* The frozen artifact is the **per-language corpus**, with id `m2-<lang>`.
+* A corpus is immutable once published, as M1 is.
+* Any change creates a new id, for example `m2-cpp-r2`. That covers the revision, image, rule,
+  project list, compiler set and function count. A corpus is never edited.
+* "M2" is the umbrella name for the corpora selected under this RFC's shared rules:
+  * freshness by creation date;
+  * freshness metadata;
+  * relocations built in;
+  * hot/cold functions admitted;
+  * clones excluded.
+* A page may list the M2 corpora side by side. Each column carries its own corpus key, scorer id,
+  revision and row count.
+* Freezing one "M2" once all five languages exist cannot work, because the corpora publish at
+  different times.
+
+## 3. What M2 carries over, and where it departs from #96
+
+Departures from accepted decisions are marked **departs**. Each takes effect only if the owner
+accepts the decision in this RFC that causes it.
+
+| source | earlier decision | in M2 |
 |---|---|---|
-| `corpus/m1/README.md` | changing revision, image, selection rule, project list, compiler set or function count makes a new milestone | M1 is untouched. M2's C table is a new corpus with a new rule; nothing in M1 is re-selected. |
-| #96 D7 | per-language tables, C stays the headline, no cross-language number | one table per language, each with its own scorer id, row count, coverage and corpus revision. Which C corpus is the headline is D10. |
-| #96 D2 | Rust CFG from MIR (`--emit=mir`, fixed `opt-level=0` reference compile), unwind/cleanup dropped | carried; status "new" (section 4.3). |
-| #96 D3 | Go CFG from a tree-sitter-go builder in Rust, `go/cfg` only as a CI oracle | carried; status "new" (section 4.4). |
-| #96 D4 (owner's version) | Go `morestack` prologue and compiler-inserted implicit checks are **not** in the reference; source-written `assert!`/`panic!` are, as branches to EXIT; reference from source only, no binary-derived fact, no fixups | carried and extended to Zig (section 4.5). |
-| #96 D8 | a tool joins a language table after a qualification run passes a minimum share of valid-line-mapping outputs; **the threshold (50 % suggested) was not set** | asked again as D5. `freshbench qualify-language` reports `threshold_unset` until then (`docs/pilot-cpp.md`). |
-| #96 D6, D12, D13, D15 | one row per source function (one instance by hash), project-header functions admitted; permissive licences only for new languages, dependency tree included; offline vendored builds; `type_not_applicable` for aggregates | carried for C++, Rust, Go and Zig. |
-| #95 D2 / #96 10.3 | M1 gets a truth-only rebuild with `--emit-relocs` (Option A); a corpus whose build changes anyway takes the flags in the build (Option B) | M2 is built with relocations from the start (D7). |
-| #111 (deferred) | revisit when a registrable model's declared domain contains post-release rows | M2 records creation date, root-commit date and a per-row first-appearance date (section 6). |
-| #117, owner 2026-12-03 | hot/cold (ranges-only) functions admitted in corpora prepared from now on; M1 unchanged | M2 admits them in every language; `prepare` counts them as `ranges_only`. |
-| #117, owner 2026-12-03 | compiler clones (`.constprop`, `.isra`, `.part`) in no metric, by the symbol-table rule `identity::compiler_clone` | applies to C and C++ only (`clone_rule_applies`): Go, and Zig (section 4.5), have dotted symbols. |
-| #113, owner 2026-12-03 | width-only type placeholders credited by one criterion | language-independent; nothing to add. |
-| #116, owner 2026-12-03 | straight-line rows get a "Union with control flow" column; recompile bound to an id and a toolchain | every M2 table has the column. `recompile.rs` has no language dimension today; whether recompile is reported for a non-C table is not decided here (not checked beyond a search of `recompile.rs`). |
-| PRs #106-#112 | language seam, C++ source truth on tree-sitter-cpp, C++ selection and qualification wired; Go and Rust stubs (`lang/go.rs`, `lang/rust.rs`: `SUPPORTED` false outside tests) | reused: no second seam. Zig needs a `Language::Zig` variant and `lang/zig.rs` in `LANG_SCORING`. |
-| DecBench lessons already in FreshBench | foreign-arch binaries stripped with the target's tools and the strip verified; DWARF TU ownership; multiple `.text` sections; ARM/Thumb (`address \| 1`) | unchanged; they apply to every language (Zig's Thumb target, section 4.5). |
+| `corpus/m1/README.md` | a change makes a new milestone | M1 untouched; each `m2-<lang>` is a new corpus |
+| #96-D7 | per-language tables, C the headline, no cross-language number | carried; which C corpus heads the C table is M2-D12 |
+| #96-D2 | Rust CFG from MIR, fixed `opt-level=0` reference compile | carried (6.3) |
+| #96-D3 | Go CFG from a tree-sitter-go builder, `go/cfg` as CI oracle | carried (6.2) |
+| #96-D4 (owner's version) | no Go `morestack` prologue and no compiler-inserted implicit checks in the reference; source-written `assert!`/`panic!` to EXIT; reference from source only, no binary-derived fact, no fixups | carried, extended to Zig (6.5) |
+| #96-D8 | tool qualification per language; threshold (50 % suggested) **not set** | asked again as M2-D7, with the sample set it is measured on |
+| #96-D9 | *(c) then (a)*: a scored pilot of about 1,000 rows per language, then 8 projects at <= 150 per build | **departs**: CPP-1 (30 C++ projects) and M2-D3 replace (a). The scored pilot (c), which measures cost per row, is still not done for any language; section 11.2 asks for its per-binary half before sizes are final |
+| #96 6.2 | C++, Rust, Go on x86-64 and AArch64 first, i686/ARMv7 later | carried, not re-decided; CPP-3 and M2-D6 restate it |
+| #96 6.1 | candidates by `pushed:` within two years | **departs**: creation and root-commit date after a cutoff (CPP-2, M2-D10) |
+| #96 6.1 | a top-crates list added to the vendored-library exclusions | **departs**: M2-D8 recommends path rules only |
+| #96 6.1 | vendored, lock-pinned tree (`Cargo.lock` + `cargo vendor`; `go.sum` + `go mod vendor`) | carried; M2-D14 only settles the missing-lockfile case and overlaps it |
+| #96-D6, D12, D13, D15 | one row per source function, project headers admitted; permissive licences including dependencies; offline vendored builds; `type_not_applicable` for aggregates | carried for C++, Rust, Go, Zig |
+| #95-D2, #96 10.3 | M1 truth-only rebuild (Option A); a corpus whose build changes anyway takes the flags (Option B) | Option B for M2 (CPP-6, M2-D9) |
+| #111 (deferred) | revisit when a registrable model's declared domain contains post-release rows | M2 records the dates; what that does and does not give is in 8.1 |
+| #117 (merged), owner 2026-12-03 | hot/cold functions admitted in corpora prepared from now on | carried, with the scoring gap of 8.5 (M2-D18) |
+| #117 (merged), owner 2026-12-03 | compiler clones in no metric, `identity::compiler_clone` | C and C++ only (`clone_rule_applies`) |
+| #113, #116 (merged), owner 2026-12-03 | width-only placeholders credited by one rule; straight-line rows get "Union with control flow"; recompile bound to an id and toolchain | first two unchanged; recompile for non-C corpora is M2-D20 (section 9) |
+| PRs #106-#112 | language seam; C++ truth on tree-sitter-cpp; `pilot prepare`, `qualify-language`; Go and Rust stubs | reused; Zig needs `Language::Zig` and `lang/zig.rs` |
+| DecBench lessons in FreshBench | foreign-arch strip verified with the target's tools; DWARF TU ownership; multiple `.text` sections; ARM/Thumb | unchanged for every corpus |
 
-## 3. Goals and non-goals
+## 4. Goals and non-goals
 
 **Goals.**
 
-1. More, fresher sources than M1: more projects and more distinct source functions, each language
-   from repositories created after one cutoff.
-2. One table per language, each with a reference built from source only and published with its
-   own provenance.
-3. Contamination made measurable: creation date, root-commit date and per-row first-appearance
-   date recorded at selection, never inferred later.
-4. RE-track truth from the start: relocations in the unstripped binaries wherever the linker can
-   keep them (#95 Option B).
-5. Every rule fixed before any build: candidate rule, gates, stop condition, minimum and maximum,
-   in a committed rule file per language (the pilots had none: their READMEs say they were stopped
-   by hand).
+1. More and fresher sources than M1: more projects and more distinct functions, from
+   repositories created after a cutoff.
+2. One frozen corpus and one table per language, each with a reference built from source only.
+3. Contamination made measurable, by recording dates at selection time.
+4. RE-track truth (relocations) built in from the start, wherever the linker keeps it.
+5. Every rule fixed before any build, in a committed rule file: the window, the gates, N and the
+   stop rule. The pilots were stopped by hand; M2 is not.
 
 **Non-goals.**
 
-* No change to M1: its manifest, targets, `EXPECTED_TARGETS` (285,875), sample set and next sweep's
-  request list stay as they are.
-* No cross-language aggregate, no pooled C table across M1 and M2 (D10).
-* No PE/PDB/MSVC axis (it stays a separate milestone, #96 D11).
-* No i686 or ARMv7 for the new languages in M2 (D4), and no new architecture.
-* No AI track (#111 stays deferred); M2 only records the dates that would let it be revisited.
-* No new metric, and no decision on recompile for the non-C tables.
+* No change to M1: not its targets, its sample set or its next sweep.
+* No cross-language aggregate and no pooled C table.
+* No PE/PDB/MSVC; that is a separate, later axis (#96-D11).
+* No i686 or ARMv7 for the new languages.
+* No AI track and no new metric.
 
-## 4. Per-language workstreams
+## 5. C++ first: decided 2026-12-04
 
-Common to all five: candidates from `selection/enumerate_lang.py`'s rule with the cutoff changed to
-creation and root-commit date (section 6), ordered by `sha256("freshbench-v1/" + name)`; exclusions
-(`selection/exclude.py`) before any build; qualification on the pinned image with
-`--network none` after vendoring; row identity `function_id`; selection order sha256 of the source
-function key so the same functions are chosen across builds; hot/cold admitted; one instance per
-source function; duplicate audits per architecture and `report --dedup` beside the all-row view.
+Owner, 2026-12-04: *"C++ 결정 항목은 권고대로 진행 응 진행"*. Each item below is **Decided
+2026-12-04 (owner): as recommended**, and states the option that was recommended. These items are
+binding for `m2-cpp`.
 
-Summary (each row is a recommendation; the decision is in section 9):
+Three things `m2-cpp` depends on are **not** in this list and stay open:
 
-| | C | C++ | Rust | Go | Zig |
-|---|---|---|---|---|---|
-| source truth | **done** (`cfg.rs`, M1) | **pilot**: tree-sitter-cpp builder wired (#107-#112) | **new**: MIR lowering (#96 D2); stub today | **new**: tree-sitter-go builder (#96 D3); stub today | **new, unprobed**: tree-sitter-zig builder; no grammar coverage measured |
-| toolchain | M1's GCC 16.2.0 / Clang 23.1.6 cross image (digest-pinned) | same | rustc 1.100.1 (sha-pinned in `build/Dockerfile.lang`) | go 1.27.4 (sha-pinned there) | one Zig release tarball, sha256 from `ziglang.org/download/index.json` (0.17.1: `3581863e...b17a` for x86_64-linux, measured) |
-| arches | x86-64, i686, AArch64, ARMv7 | x86-64, AArch64 | x86-64, AArch64 | x86-64, AArch64 | x86-64, AArch64 |
-| builds per arch | gcc, clang x O0 O2 Os (6) | gcc, clang x O0 O2 Os (6) | opt-level 0, 2, s (3) | `-N -l`, default (2) | debug, safe, fast, small (4) |
-| builds | 24 | 12 | 6 | 4 | 8 |
-| projects | 40 | 30 | 30 | 30 | 20 (pilot 5 first) |
-| cap per (project, build) | 300 | 150 | 150 | 150 | 150 |
-| min eligible at O0 | 300 (M1's rule) | 50 | 50 | 50 | 50 |
-| licences | M1's OSI rule | permissive, dependencies too | permissive, dependencies too | permissive, dependencies too | permissive, dependencies too |
-| clone rule (#117) | yes | yes | **no** (#117 applies it to C and C++ only) | **no** (dotted symbols) | **no** (dotted symbols) |
-| relocations (D7) | `-ffunction-sections -Wl,--emit-relocs` | same (the C++ pilot already does) | `-C link-arg=-Wl,--emit-relocs` (the Rust pilot already does) | not available with the internal linker: R1-R3 `not_measured` | to be probed (section 4.5) |
+* the tool qualification threshold (M2-D7);
+* the recompile policy for non-C corpora (M2-D20);
+* hot/cold handling (M2-D18), which must be settled before `m2-cpp` is prepared.
 
-### 4.1 C
+**CPP-1. Project count.** *Decided 2026-12-04 (owner): as recommended.*
 
-* **Source truth: done.** `cfg.rs`, `csyntax.rs`, `prepare.rs` as for M1, from the preprocessed TU.
-* **Build.** M1's pinned cross image. Matrix: 4 arches x 2 compilers x {O0, O2, Os} = 24 builds
-  (D3 has the 48-build option). `-ffunction-sections -Wl,--emit-relocs` at the link step (#95 7.3).
-  The code differs from what M1's flags would give; that is acceptable for a new milestone and is
-  why #95 reserved Option B for it.
-* **Selection.** M1's rule (OSI licence, 50-3000 stars, not fork/archive/template, <= 200 MB) with
-  the creation and root-commit cutoff (D8) in place of `pushed_at`. No project of M1 is admitted
-  (repository name match), and no function whose renamed-level fingerprint equals an M1 or
-  DecBench function (section 6.3). Hot/cold admitted; compiler clones excluded from every metric.
-* **Dedup.** `freshbench duplicates` per architecture, `--against` M1's and DecBench's sources.
-* **Qualification.** M1's: both O0 builds have at least 300 eligible functions, every build
-  succeeds on all four arches, preparation selects the same functions on every arch. The first 40
-  qualifiers in hash order, all verdicts kept.
+* `m2-cpp` has **30 projects**: the first 30 candidates in hash order that pass every gate in
+  CPP-4.
+* If the candidate list is exhausted first, the corpus is frozen with every qualifier, and the
+  shortfall is stated in `corpus/m2-cpp/README.md`. No project is added by hand, and the window
+  and gates are not changed afterwards.
+* Every verdict is kept, including the verdicts after the 30th qualifier.
 
-### 4.2 C++
+**CPP-2. Freshness cutoff.** *Decided 2026-12-04 (owner): as recommended.* Two conditions must
+both hold:
 
-* **Source truth: pilot.** tree-sitter-cpp reference graphs, selection by source function and the
-  truth artifact are merged (#107); `freshbench pilot prepare` and `qualify-language` exist (#109,
-  `docs/pilot-cpp.md`); the Joern join gives every missing graph a reason (#112). What is missing
-  for a milestone: a fixed selection rule, two arches, and qualification of tools.
-* **Build.** `fbcxx-*` with `-std=gnu++17 -ffunction-sections -Wl,--emit-relocs` (already in
-  `build/Dockerfile.lang`, from the pilot). gcc and clang x {O0, O2, Os} (#96 6.2) on x86-64 and
-  AArch64: 12 builds. The pilot built x86-64 only.
-* **Selection.** Permissive licences, dependency licences checked fail-closed (the pilot's later
-  scan), a `main`, offline O0 build, at least 50 eligible project-owned functions at O0 in every O0
-  build. Project-header functions admitted (#96 D6). Hot/cold admitted; clones excluded (Itanium
-  names carry the clone suffix after a `.`, the case `compiler_clone` already handles).
-* **Dedup.** One row per source function (instances collapsed by hash, #96 rule 1), then
-  `duplicates` with C++ node kinds.
-* **Qualification.** The pilot gate with a rule fixed in advance: the first 30 qualifiers in hash
-  order, no maximum (the per-build cap of 150 bounds rows).
+* The GitHub repository's `created_at` is on or after `2026-01-01T00:00:00Z` (query qualifier
+  `created:>=2026-01-01`).
+* **Every** root commit reachable from the pinned commit has a committer date on or after
+  `2026-01-01T00:00:00Z`.
 
-### 4.3 Rust
+The root-commit check needs a new fetch step, run before any build. `ci/qualify_arch.sh` and
+`build/lang_pilot.py` clone with `--depth 1`, which cannot see the roots. The step is:
 
-* **Source truth: new.** MIR from a fixed `opt-level=0` reference compile with the benchmark build's
-  overflow-checks, debug-assertions and panic strategy (#96 D2). Lowering: cleanup and unwind edges
-  dropped, `Assert` terminators as plain edges (D4), explicit `panic!`/`assert!`/`assert_eq!` and
-  compiled-in `debug_assert!` to EXIT, straight chains merged. `lang/rust.rs` is a stub
-  (`SUPPORTED = false`).
-* **Build.** `build/build_rust.py` as in the pilot: `cargo build --release --bins --workspace
-  --offline --locked`, `RUSTFLAGS="-C linker=/usr/local/bin/gcc -C link-arg=-Wl,--emit-relocs"`.
-  Two arches need the AArch64 std component added to the image (only the x86-64 std is installed
-  today, `build/Dockerfile.lang`), pinned by the hash in `channel-rust-1.100.1.toml` as the x86-64
-  one is. opt-level {0, 2, s}: 6 builds. **Storage note:** the pilot's unstripped binaries average
-  200 MB each (2,395,642,400 bytes for 12, from the pilot), almost all dependency and std debug
-  info. A profile override giving dependencies `debug = 0` would shrink them, but whether it leaves
-  the project's code byte-identical was not checked (from memory: rustc aims for codegen not to
-  depend on debuginfo level; verify).
-* **Selection.** Permissive licences for the project and every linked dependency, a committed
-  `Cargo.lock` (D13), a `[[bin]]`, offline O0 build, at least 50 project-owned functions at O0.
-  The clone rule is not applied: rustc's LLVM can produce `.llvm.N`-suffixed local symbols under
-  ThinLTO (from memory; verify), and the rule's proof is only for C and Itanium names.
-* **Dedup.** One instance per source function; macro and derive output (no declaration site) is
-  counted as ineligible, never dropped silently (#96 rule 6).
-* **Qualification.** First 30 qualifiers in hash order. The pilot's yield was 2 of 88 candidates with a
-  verdict: 35 `fails_fetch` (31 have no committed `Cargo.lock`), 22 `dependency_license`.
+```bash
+git init -q meta && git -C meta fetch -q --filter=tree:0 https://github.com/<repo> <pin>
+git -C meta rev-list --max-parents=0 FETCH_HEAD          # the root commits
+git -C meta log -1 --format=%cI <root>                   # each root's committer date
+```
 
-### 4.4 Go
+* It fetches commits only: no trees, no blobs. `<pin>` is the full commit recorded in the
+  verdict.
+* The verdict records `repo_created_at`, `root_commits` and `root_commit_at` (the earliest root).
+* A candidate that fails gets the verdict `root_commit_before_cutoff`.
+* GitHub's support for `--filter=tree:0` is from memory; verify. The fallback is
+  `--filter=blob:none`, which is larger.
 
-* **Source truth: new.** tree-sitter-go builder in Rust; `go/ast` + `x/tools/go/cfg` only as a
-  differential oracle in CI (#96 D3). No `morestack` prologue, no implicit nil or bounds branch;
-  explicit `panic(...)` to EXIT (D4). Source files are the ones the build compiled (`go list
-  -json`), not a directory glob. `lang/go.rs` is a stub.
-* **Build.** `build/build_go.py`: `CGO_ENABLED=0 -trimpath -buildmode=exe -mod=vendor`,
-  `GOPROXY=off`, `GOTOOLCHAIN=local`; `-gcflags=all=-N -l` and default: 2 builds per arch, x86-64
-  and AArch64 (`GOARCH=arm64`, no extra component). Stripped `as-built` and `no-pclntab` variants
-  (#96 D10). No `--emit-relocs` equivalent with Go's internal linker (#96 10.1, not probed), so R1-R3
-  are `not_measured` for Go; external linking needs cgo, which `CGO_ENABLED=0` excludes.
-* **Selection.** Permissive licences for the module and every vendored module, `package main`,
-  root `go.mod`, offline O0 build, at least 50 project-owned functions. **The clone rule does not
-  apply** (`clone_rule_applies`: Go symbols are dotted). Runtime stubs, `<autogenerated>` wrappers,
-  `init` and closures (`F.func1`) are counted ineligible (#96 rules 4-5). Generated files (first
-  line matching Go's `^// Code generated .* DO NOT EDIT\.$` convention) are not project-owned
-  (D6).
-* **Dedup.** One instance per source function (`[go.shape.*]` stencils collapse), then
-  `duplicates` with Go node kinds.
-* **Qualification.** First 30 qualifiers. The pilot's yield was 5 of 24 candidates with a verdict; it
-  needed a maximum of 600 functions that the M2 rule replaces by the per-build cap.
+The candidate window is otherwise `enumerate_lang.py`'s:
 
-### 4.5 Zig (new)
+* `language:"C++"`, with one of the ten permissive `license:` qualifiers;
+* `stars:50..3000 fork:false archived:false template:false`;
+* size at most 204,800 KB;
+* `selection/exclude.py`, plus M1's 20 repositories by name;
+* order: `sha256("freshbench-v1/" + full_name.lower())`.
 
-Nothing below was built or run. Facts read on 2026-12-03 are marked with their source; the rest is
-marked "from memory; verify".
+The snapshot date of the enumeration is recorded in the committed candidate file.
 
-**Toolchain and pinning.** Zig ships as one archive per host with a published sha256:
-`ziglang.org/download/index.json` lists 0.17.1 (2026-11-02) with
-`zig-x86_64-linux-0.17.1.tar.xz`, 57,411,036 bytes, sha256
-`3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a` (measured, WebFetch of the
-index). Releases: 0.14.0 2025-03-05, 0.15.1 2025-08-19, 0.16.0 2026-04-13, 0.17.0 2026-10-01,
-0.17.1 2026-11-02 (same source). It fits `build/Dockerfile.lang`'s pattern exactly (download, check
-the sha, unpack). **Version churn is the selection problem**: projects pin a Zig release (in
-`build.zig.zon`, `minimum_zig_version`; from memory; verify) and source written for 0.14 does not
-build on 0.17 (0.17.0 notes: `std.lang.OptimizeMode` renamed, `errdefer |err|` capture removed;
-measured from the 0.17.0 release notes). D12 chooses one pinned release with whatever yield that
-gives, or an allowlist of sha-pinned releases.
+**CPP-3. Architectures and builds.** *Decided 2026-12-04 (owner): as recommended.*
 
-**Build modes and cross-compilation.** Four modes; the 0.17.1 language reference names them
-`debug` (optimizations off, safety on), `safe` (on, on), `fast` (on, off) and `small` (size, off)
-(measured, langref 0.17.1); 0.17.0 dropped the `Release` prefix from the mode tags (release
-notes). The exact CLI spelling in 0.17.1 (`-O ReleaseFast` vs `-Ofast`) was not confirmed
-(the notes mention `-Osafe` and `-Ofast` in passing). Cross-compilation is built in (`-target
-x86_64-linux`, `aarch64-linux`; Zig bundles libc headers and can link musl or glibc; from memory;
-verify). Support tiers in the 0.17.0 notes: x86_64-linux Tier 1; x86-linux, aarch64-linux,
-arm-linux and thumb-linux Tier 2, with "some work still remains" on Thumb-only stack traces
-(measured). M2 uses x86-64 and AArch64 (D4); ARMv7 Thumb-2 would be `thumb-linux-gnueabihf` later.
+* Architectures: `x86_64` and `aarch64`.
+* Compilers: `fbcxx-gcc` and `fbcxx-clang` (GCC 16.2.0 and Clang 23.1.6 of the pinned cross
+  image).
+* Optimization levels: `O0`, `O2` and `Os`. That makes 12 builds.
+* Build names follow M1: `gcc-O0` ... `clang-Os` for x86-64, and `aarch64-gcc-O0` ...
+  `aarch64-clang-Os` for AArch64.
 
-**Backend and DWARF quality.** Since 0.15.1, Debug builds on x86_64 use Zig's self-hosted x86
-backend by default, not LLVM (0.15.1 release notes as quoted in a web-search result; the page
-itself was not opened; the 0.17.0 notes say the aarch64
-self-hosted backend is not yet the Debug default, so AArch64 Debug is LLVM). Two consequences:
-the x86-64 `debug` build and every other build come from **different code generators**, and the
-self-hosted backend's DWARF (variable locations, ranges, inlined subroutines) is unmeasured. The
-0.17.0 notes list "DWARF debug information" as an enhancement of the ELF linker without a version
-or quality statement. Recommendation inside D12: force LLVM for every mode and arch (`-fllvm`;
-from memory that the flag exists; verify) in the first cut, so a table compares tools on one code
-generator family, and add a self-hosted variant later if wanted. Further unknowns (all from
-memory; verify): which `DW_AT_language` Zig writes (if it reported `DW_LANG_C99`, a C filter
-would accept Zig DIEs, so the Zig path must select by language of the corpus, not by the DIE's
-language code); whether `DW_AT_producer` carries the mode (#96 found rustc's does not, so the
-wrapper must record the effective flags); and whether the self-hosted ELF linker keeps
-`--emit-relocs` (if not, `-fllvm` with LLD would be needed for R1-R3 truth, or R1-R3 are
-`not_measured` as for Go).
+**CPP-4. Selection gates.** *Decided 2026-12-04 (owner): as recommended.* A candidate qualifies
+only if all of the following hold:
 
-**Source CFG: options.**
+1. it clones at the pinned commit, with submodules;
+2. a source file defines `main`;
+3. CPP-7's licence check passes;
+4. all 12 builds succeed offline (`--network none`);
+5. every O0 build (`gcc-O0`, `clang-O0`, `aarch64-gcc-O0`, `aarch64-clang-O0`) has **at least 50**
+   distinct eligible project-owned source functions;
+6. CPP-2's root-commit check passes.
 
-| option | verdict (nothing probed) |
+Selection rules once a candidate qualifies:
+
+* There is no maximum on a project's size in functions.
+* Selection takes **at most 150 rows per (project, build)**, ordered by sha256 of the source
+  function key (project, file, declaration line, qualified name).
+* One instance per source function (#96-D6). Project-header functions are admitted.
+* Lambdas are ineligible and are counted.
+* Hot/cold functions are admitted; how they are scored is M2-D18.
+* Compiler clones are refused by `compiler_clone`.
+
+Compared with the C++ pilot, these gates add AArch64 and the root-commit date, raise the size cap
+from 50 MB to 200 MB, and fix N in advance.
+
+**CPP-5. Where builds run.** *Decided 2026-12-04 (owner): as recommended.*
+
+* Qualification and builds run on GitHub Actions `ubuntu-24.04` runners.
+* The workflow is `qualify-arch`-style: one job per (candidate, arch).
+* `max-parallel` stays below the organisation's 40-job cap, and the workflow never runs while a
+  sweep runs.
+* The image is `build/Dockerfile.lang` on the pinned M1 cross image. It is pushed to GHCR and
+  **pinned by digest**; the pilot recorded only a local image id.
+* Candidates may run in parallel. The corpus is still the first 30 qualifiers **in hash order**,
+  whichever finished first.
+* No Azure.
+
+**CPP-6. Relocations.** *Decided 2026-12-04 (owner): as recommended.*
+
+* Every build links with `-ffunction-sections -Wl,--emit-relocs`. The C++ pilot already does
+  this, through `build/fbcc.py` and `fbcxx-*`.
+* Qualification checks that every unstripped binary has `.rela.text`.
+* Stripped inputs are made with the target's `llvm-strip`, as M1's are, and verified.
+* The RE-truth pack for `m2-cpp` is built from the unstripped binaries (#95).
+
+**CPP-7. Licence policy.** *Decided 2026-12-04 (owner): as recommended.*
+
+* The repository's GitHub licence is one of the ten permissive SPDX ids of `enumerate_lang.py`.
+  `license:other` (NOASSERTION) is not a candidate, as in M1.
+* The C++ pilot's fail-closed licence scan must classify, as permissive, every licence text in
+  the tree, in its submodules and in its vendored directories (`third_party/`, `external/`,
+  `extern/`, `deps/`, `vendor/`). A copyleft or unclassified text fails the candidate.
+* Licence files ship with the corpus.
+
+**CPP-8. Sample set.** *Decided 2026-12-04 (owner): as recommended.*
+
+* Rule `m2-cpp-sample-v1`. It is the rule shape of `m1-sample-v1`
+  (`crates/freshbench/src/sample.rs`) with the prefix changed.
+* One binary per build (12 in all), picked by sha256(`m2-cpp-sample-v1/unit/<build>/<project>`).
+* Up to 20 rows per binary, by smallest
+  sha256(`m2-cpp-sample-v1/function/<build>/<project>/<source>/<name>`).
+* It is chosen from the truth only, before any tool runs, and is pinned as
+  `corpus/m2-cpp/sample.jsonl`.
+* It is the population on which C++ tool qualification (#96-D8) is measured. The threshold is
+  M2-D7, not yet decided.
+* It is never a ranking.
+
+**CPP-9. Frozen artifact and corpus key.** *Decided 2026-12-04 (owner): as recommended.*
+
+* The corpus id is `m2-cpp`.
+* The directory `corpus/m2-cpp/` holds `README.md`, `manifest.jsonl.gz`, `digest.txt`,
+  `toolchains.txt`, `qualification.jsonl`, `duplicates-x86_64.json`, `duplicates-aarch64.json`
+  and `sample.jsonl`.
+* The data is the Hugging Face subtree `m2-cpp/`, at a revision recorded in that README. Which
+  dataset repository holds it is M2-D19.
+* The corpus is immutable once published. A rebuild is `m2-cpp-r2`.
+
+`m2-cpp` needs these changes to gate, Pages and run list (section 9, items 1-5):
+
+* a `corpus` key in the entries of `ci/leaderboard_runs.json`;
+* a gate that reads its population from the `m2-cpp` manifest, not from
+  `EXPECTED_TARGETS = 285875` and 960 truth files;
+* one Pages ranking per corpus id;
+* `sweep_plan.py` and `sweep.yml` that read the corpus manifest and its two architectures.
+
+**Is "as recommended" achievable? Supply, with the corrected yield method.** At CPP-2's cutoff,
+`language:"C++"` with the permissive licences has **1,162** candidates (measured 2026-12-03). The
+C++ pilot tried 14 candidates in hash order and recorded every verdict. Two qualified, at indexes
+4 and 8.
+
+| yield basis | rate | expected qualifiers of 1,162 |
+|---|---:|---:|
+| every candidate tried (2 of 14) | 14 % | about 166 |
+| up to the 2nd qualifier, the reviewer's M1 method (2 of 9) | 22 % | about 258 |
+| Wilson 95 % lower bound of 2 of 14 | 4.0 % | about 47 |
+
+Even the lower bound clears 30. Two caveats are unmeasured:
+
+* The pilot's gates were weaker: x86-64 only, no root-commit check, a 50 MB cap. If AArch64
+  failures and imported histories remove more than about a third of the lower-bound qualifiers,
+  fewer than 30 qualify. CPP-1's exhaust rule then applies, and the shortfall is reported.
+* The pilot's candidates came from a pushed-date window, not a creation-date one, and young
+  repositories may build differently.
+
+So "as recommended" stands, with the risk stated. The expected screening is about 210 candidates
+(30 at 14 %); a run of bad luck could need about 750 (30 at 4 %).
+
+**Size and cost of `m2-cpp`** (paper estimates, from the pilot):
+
+* **Rows:** at most 54,000; about 32,700 at the pilot's per-project counts. Those counts are
+  98 (gcc) to 125 (clang) distinct functions at O0, and 74-85 at O2/Os, on both architectures.
+* **Distinct functions:** about 3,500-4,500.
+* **Binaries:** about 720.
+* **Sweep:** 1,740 jobs (29 per project and arch with today's registry), about 1.5-3 h cold at 40
+  concurrent jobs.
+* **Builds:** about 20-60 runner-hours.
+* **Hugging Face:** about 8.7 GB.
+
+## 6. The other workstreams
+
+Status: proposed, not decided. Shared with C++:
+
+* enumeration by creation and root-commit date, with exclusions before any build;
+* `--network none` after vendoring;
+* `function_id` rows, selected in source-function hash order;
+* hot/cold functions admitted;
+* one instance per source function;
+* duplicate audits and `report --dedup`.
+
+| | C | Go | Rust | Zig |
+|---|---|---|---|---|
+| source truth | **done** (`cfg.rs`, M1) | **new**: tree-sitter-go builder; `lang/go.rs` is a stub | **new**: MIR lowering; `lang/rust.rs` is a stub | **new, unprobed** |
+| toolchain | M1 cross image | go 1.27.4, sha-pinned in `build/Dockerfile.lang` | rustc 1.100.1, sha-pinned there | one release tarball, sha256 from `ziglang.org/download/index.json` |
+| arches | all four (M1's) | x86-64, AArch64 | x86-64, AArch64 | x86-64, AArch64 |
+| builds per arch | gcc, clang x O0 O2 Os | `-N -l`, default | opt-level 0, 2, s | debug, safe, fast, small |
+| builds | 24 | 4 | 6 | 8 |
+| projects (M2-D3) | 30 (M2-D4) | 30 | 30 | up to 20 after a 5-project pilot |
+| cap / min at O0 | 300 / 300 (M2-D4) | 150 / 50 | 150 / 50 | 150 / 50 |
+| licences | M1's OSI rule; GPL binaries ship their sources | permissive; module tree classified | permissive; `Cargo.toml` SPDX of every linked crate | permissive; files classified |
+| clone rule (#117) | yes | no (dotted symbols) | no (#117: C and C++ only) | no (dotted symbols) |
+| relocations | `-ffunction-sections -Wl,--emit-relocs` | none possible: R1-R3 `not_measured` | `-C link-arg=-Wl,--emit-relocs` (the pilot already does) | needs a wrapper or `build.zig` edits (6.5) |
+
+### 6.1 C
+
+* **Source truth:** done.
+* **Builds:** 24 (M2-D5). The link step adds `-ffunction-sections -Wl,--emit-relocs`, which is
+  #95-D2's Option B.
+* **Selection:**
+  * M1's rule (an OSI licence, 50-3000 stars, not a fork, archive or template, at most 200 MB),
+    with the creation and root-commit cutoff of M2-D10;
+  * no M1 project;
+  * no function whose renamed fingerprint matches M1 or DecBench (8.3);
+  * GPL and LGPL binaries ship with their preprocessed sources and upstream commit, as M1's do.
+* **Qualification:** M1's gates. The supply question is M2-D4. How M1 was selected:
+  * It first screened candidates in hash order for an x86-64 build with at least 300 eligible
+    functions. `selection/corpus100.json` records `tried_in_order` 1,859 to find 100.
+  * It then qualified the first 40 of those on all four arches. 21 passed, and the first 20
+    became M1.
+  * The 20th M1 project sits at rank 741 of `selection/candidates.json`. The unconditional rate
+    is therefore about 20 in 742.
+
+### 6.2 Go
+
+* **Source truth:** a tree-sitter-go builder, with `go/cfg` as a CI oracle (#96-D3).
+  * No `morestack` prologue and no implicit nil or bounds branch; `panic(...)` goes to EXIT
+    (#96-D4).
+  * The source files are those the build compiled (`go list -json`).
+* **Builds:** `build/build_go.py`.
+  * `CGO_ENABLED=0 -trimpath -buildmode=exe -mod=vendor`, `GOPROXY=off`, `GOTOOLCHAIN=local`.
+  * `GOARCH=amd64` and `arm64`.
+  * Stripped in two variants: `as-built` and `no-pclntab`.
+  * The internal linker emits no relocations, so R1-R3 are `not_measured`.
+* **Selection:**
+  * `go.mod` has no licence metadata, so the module and every vendored module are classified
+    from their licence files, with the pilot's scan. The pilot's `dependency_license` verdicts
+    (4 of 24) came from this check.
+  * Generated files (`^// Code generated .* DO NOT EDIT\.$`) are not project-owned.
+  * The clone rule does not apply.
+  * Wrappers, `init` functions and closures are counted as ineligible.
+
+### 6.3 Rust
+
+* **Source truth:** MIR from a fixed `opt-level=0` reference compile, lowered as #96-D2 says.
+* **Builds:** `build/build_rust.py`.
+  * `cargo build --release --bins --workspace --offline --locked` with `opt-level=<cfg>
+    codegen-units=1 lto=off debug=2`.
+  * RUSTFLAGS: `-C linker=/usr/local/bin/gcc -C link-arg=-Wl,--emit-relocs`.
+  * AArch64 needs its std component in the image, pinned by the channel file's hash.
+* **Storage:** the pilot's unstripped binaries average 200 MB (2,395,642,400 bytes for 12). A
+  `debug = 0` override for dependencies would shrink them. Whether it leaves project code
+  unchanged is unverified.
+* **Selection:**
+  * Every linked crate's `Cargo.toml` `license` expression must be satisfiable with permissive
+    licences (the pilot's check).
+  * A committed `Cargo.lock` is required (M2-D14).
+* **GitHub licence detection undercounts Rust.** GitHub detects one licence per repository. A
+  dual-licensed repository may be read as one of its two licences (`dtolnay/semver` reads
+  `Apache-2.0`, measured) or as `NOASSERTION`, which the search lists as `license:other`. There
+  are 749 `license:other` Rust repositories at the 2026-01-01 cutoff (measured), so the permissive
+  count is conservative. M2-D21 has the option of admitting `other` repositories whose own
+  `Cargo.toml` states a permissive expression.
+* **Clones:**
+  * ThinLTO's `.llvm.N` symbols cannot occur, because `lto=off` and `codegen-units=1` are pinned.
+  * LLVM's function specialisation may still create derived functions (from memory; verify; low
+    impact).
+  * The #117 rule is not applied. The pilot should count dotted symbols.
+
+### 6.4 C++
+
+See section 5.
+
+### 6.5 Zig (new; pilot first, M2-D1)
+
+Nothing was built or run.
+
+**Toolchain** (`ziglang.org/download/index.json`, measured).
+
+* The latest release is 0.17.1 (2026-11-02): `zig-x86_64-linux-0.17.1.tar.xz`, 57,411,036
+  bytes, sha256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a`.
+* Releases since 0.14: 0.14.0 2025-03-05, 0.14.1 2025-05-21, 0.15.1 2025-08-19, 0.15.2
+  2025-10-11, 0.16.0 2026-04-13, 0.17.0 2026-10-01, 0.17.1 2026-11-02.
+* A release fits `build/Dockerfile.lang`'s pattern: download, check the sha, unpack.
+* **Version churn decides yield.** The 0.17.0 notes (measured) rename the optimize-mode type and
+  remove the `errdefer |err|` capture. Projects state their version in `build.zig.zon` (from
+  memory; verify).
+
+**Build modes and targets.**
+
+* The 0.17.1 langref (measured) names four modes:
+
+  | mode | optimizations | safety checks |
+  |---|---|---|
+  | `debug` | off | on |
+  | `safe` | on | on |
+  | `fast` | on | off |
+  | `small` | size | off |
+
+* The `zig build` help on the build-system page (measured) offers `--release[=mode]` and the build
+  script's own `-D` options (`-Doptimize=`, `-Dtarget=`, defined by `standardOptimizeOption` and
+  `standardTargetOptions`).
+* The 0.17.0 notes (measured) list x86_64-linux as Tier 1. aarch64-linux, x86-linux, arm-linux
+  and thumb-linux are Tier 2.
+
+**Build control is a question about fixups.** `zig build` runs the project's own `build.zig`. It
+has no global flag to force LLVM, add `--emit-relocs` or `-ffunction-sections`, or override the
+optimization of every step. None appears in the help output (measured), which confirms the
+reviewer's finding. The options:
+
+* (a) A `zig` wrapper on `PATH`, like `fbcc`, that adds flags to every `zig build-exe` or
+  `build-obj` the build runner spawns. Whether the runner spawns them through a path a wrapper
+  can intercept is unverified.
+* (b) Patch `build.zig`.
+* (c) Keep each project's defaults and select only through `--release=` or `-Doptimize=`.
+
+(b) edits the source, which conflicts with "built from source only". It would need an explicit
+rule that it touches build configuration and never code. (c) gives up a uniform backend and the
+relocations. This goes on the pilot's probe list and is M2-D13.
+
+**Backend and DWARF.**
+
+* Since 0.15.1, x86_64 Debug builds use the self-hosted backend by default. This comes from the
+  release notes as quoted in a search result; the page itself was not opened.
+* The 0.17.0 notes say the aarch64 self-hosted backend is not yet the Debug default.
+* So x86-64 `debug` comes from a different code generator than every other build, and the
+  self-hosted backend's DWARF quality is unmeasured.
+* Also unmeasured:
+  * `DW_AT_language`: if Zig emits `DW_LANG_C99`, a C filter would accept Zig DIEs;
+  * the producer string;
+  * `--emit-relocs` support in the self-hosted ELF linker.
+
+**Source CFG options.** None was probed.
+
+| option | verdict |
 |---|---|
-| **tree-sitter-zig builder in Rust** | The only maintained grammar is `tree-sitter-grammars/tree-sitter-zig` (MIT; 44 stars; last push 2026-09-13; last tag and crates.io release v1.1.2 on 2024-12-22; measured via the GitHub API and crates.io). `maxxnino/tree-sitter-zig` is archived (measured). v1.1.2 predates 0.14-0.17; whether it parses current syntax (labeled `switch` with `continue :label`, from memory; verify; the 0.17 removals) is **unmeasured**. The pilot must measure error nodes as #96 did for Go (0 errors on `gjson.go`). Same structure as the Go builder: the CFG logic stays in Rust, under `LANG_SCORING`. |
-| Zig's own `std.zig.Ast` (a Zig helper emitting graphs) | Exact parse by construction, but a second implementation of the truth builder outside the Rust scorer, which `truth.rs` forbids and #96 D3 rejected for Go. Use it as a CI oracle only (parse and function-count agreement), like `go/cfg`. |
-| ZIR (`zig ast-check -t`, from memory; verify that release builds print it) | Untyped, per-file, **before** comptime evaluation, so generic and comptime branches are still there; format internal and versioned. Same standing as MIR text (compiler-written data) but it is a lowering, not a CFG, and was not probed. |
-| AIR (post-semantic-analysis IR, per instance) | After comptime and with safety checks inserted by the compiler (from memory; verify); dump flags exist only in debug builds of the compiler (from memory; verify). Rejected on design: it contains what D4 keeps out. |
-| a grammar written from `grammar.peg` | The 0.17.1 langref's appendix has a PEG grammar (measured). Writing a parser from it is new code with no oracle; not recommended. |
+| tree-sitter-zig builder in Rust | Recommended; the pilot measures error nodes. `tree-sitter-grammars/tree-sitter-zig` (MIT, 44 stars, last push 2026-09-13, last tag and crates.io release v1.1.2 on 2024-12-22); `maxxnino/tree-sitter-zig` is archived (all measured: GitHub API, crates.io). Coverage of 0.14-0.17 syntax is unmeasured. |
+| `std.zig.Ast` helper | a second truth implementation, #96-D3's objection; usable as an oracle only |
+| ZIR (`zig ast-check -t`, from memory) | produced before comptime evaluation; internal format; not probed |
+| AIR | produced after comptime, and contains the safety checks (from memory); rejected on design |
+| a parser written from the langref's `grammar.peg` (measured to exist) | new code with no oracle |
 
-**Constructs: in the reference or not** (by #96 D4's rule: what the source spells out is in,
-what the compiler inserts is out; "in" means a branch in the reference graph):
+**Constructs.** #96-D4's rule: what the source spells out is in the reference; what the compiler
+inserts is out.
 
-| construct | what the language says | reference |
+| construct | the language (langref 0.17.1, measured unless marked) | reference |
 |---|---|---|
-| `if`, `while`, `for`, `switch`, labeled `break`/`continue`, labeled `switch` with `continue :label` | source control flow | **in** |
-| `try e` | "equivalent to `e catch \|err\| return err`" (langref 0.17.1, measured) | **in**: a two-way branch, error arm to the function exit, like Rust `?` in MIR |
-| `e catch v`, `e catch \|err\| { ... }` | branch on the error union | **in** |
-| `e orelse v` | branch on null (langref) | **in** |
-| `e.?` | "equivalent to `e orelse unreachable`" (langref) | as `orelse unreachable`, below |
-| `unreachable` (and `catch unreachable`, `orelse unreachable`) | debug and safe: a call to panic "reached unreachable code"; fast and small: the optimizer assumes it is never reached (langref) | **in for debug and safe builds** as a branch to EXIT; **out for fast and small**: the path ending in `unreachable` is removed from the reference. The reference is per build mode, as #96 already accepts for `debug_assert!` "where compiled in". A literal `@setRuntimeSafety(true/false)` in the scope overrides the mode (langref: it "sets whether runtime safety checks are enabled for the scope"); a non-literal argument makes the function ineligible. |
-| `@panic(...)`, a call to a `noreturn` function | diverges | **in**, to EXIT |
-| `std.debug.assert(ok)` | a function whose body is `if (!ok) unreachable;` (langref) | **a call, no branch**: the branch is in the callee. When a release build inlines it, the tool is charged for the inlined branch, the same as any inlining in C. |
-| `defer e` | "executes an expression unconditionally at scope exit", in reverse order (langref) | **in as written semantics**: `e` is copied onto every exit edge of its scope. A `defer` without control flow adds no branch. |
-| `errdefer e` | runs "if and only if the function returned with an error from the block" (langref) | copied onto error exits. Where the exit's error-ness is not syntactic (`return x` with `x` an error union), the language requires a runtime test: **in**, as the test the semantics define. Flagged for the pilot: if this case is common and contentious, the alternative is to make such functions ineligible. |
-| compiler safety checks: integer overflow, index out of bounds, `@intCast` truncation, division by zero, wrong union field, alignment, invalid enum, null pointer cast (the langref's "Illegal Behavior" list, measured) | inserted by the compiler in debug and safe, absent in fast and small | **out**, like Rust's bounds and overflow checks and Go's nil checks (D4). |
-| error return traces | on by default in Debug only (langref) | **out**: compiler-inserted bookkeeping. |
-| stack probing of large frames (from memory; verify) | compiler-inserted | **out**. |
-| `comptime` blocks, `inline for`/`inline while` ("causes the loop to be unrolled", langref), `inline else` switch prongs, `if`/`switch` on a comptime parameter or on `@import("builtin")` | evaluated at compile time; the machine code has one specialised path | **ineligible** (`comptime_control_flow`), counted: the source graph would contain branches no instance has, and resolving them needs semantic analysis. Detection is syntactic and errs toward ineligibility. Measure the share in the pilot; if it is large, revisit with a per-instance rule. |
-| generic functions (`comptime T: type`, `anytype` parameters) | one machine function per instance | eligible when no comptime control flow remains in the body; one instance per source function by hash (#96 rule 1). |
-| `async`/`await`, `usingnamespace` | removed from the language in recent releases (from memory; verify) | not modelled; a parse error makes the file ineligible. |
+| `if`, `while`, `for`, `switch`, labeled `break`/`continue`; labeled `switch` with `continue :label` (from memory) | source control flow | **in** |
+| `try e` | "equivalent to `e catch \|err\| return err`" | **in**: the error arm goes to the exit |
+| `catch`, `orelse` | branch on error or null | **in** |
+| `e.?` | `e orelse unreachable` | as `unreachable` |
+| `unreachable` | debug/safe: panic; fast/small: assumed never reached | **in for debug and safe** (to EXIT); **out for fast and small**. A literal `@setRuntimeSafety` in scope overrides the mode; a non-literal argument makes the function ineligible. |
+| `@panic`, calls to `noreturn` functions | diverge | **in**, to EXIT |
+| `std.debug.assert` | a function: `if (!ok) unreachable;` | a call, no branch |
+| `defer` | runs at scope exit, in reverse order | copied onto every exit edge |
+| `errdefer` | runs on an error exit from the block | copied onto error exits. Where it is not syntactic whether an exit is an error, the test the language defines is **in**. Flagged for the pilot. |
+| safety checks (overflow, bounds, `@intCast`, division by zero, union field, alignment, enum, null cast) | inserted in debug and safe | **out** |
+| error return traces (Debug); stack probes (from memory) | compiler bookkeeping | **out** |
+| `comptime` blocks, `inline for`/`while`, `inline else`, branches on comptime parameters or `builtin` | resolved at compile time | **ineligible** (`comptime_control_flow`), counted |
+| generic functions | one machine function per instance | eligible when free of comptime control flow; one instance per source function |
 
-**Function identity, names and types.** DIE-based identity applies unchanged (from memory that
-Zig emits one `DW_TAG_subprogram` per function with ranges; verify). Zig symbol names are dotted,
-fully qualified (`main.foo`, `std.fmt...`), and generic instances carry suffixes (from memory;
-verify), so **the C/C++ clone rule does not apply**, as for Go. Zig's default calling convention
-is unspecified (from memory; verify); slices are (pointer, length) pairs, error unions and
-optionals are aggregates. So the types metric uses #96 D15's rule: defined only when every DWARF
-parameter is a scalar class, otherwise `type_not_applicable`; `export fn` / `callconv(.c)` functions
-have the C ABI.
+**Names, types and licences.**
 
-**Project-owned functions.** Exclude the standard library (`lib/std` of the toolchain), the package
-cache (`build.zig.zon` dependencies; offline after a fetch step, from memory; verify `zig build
---fetch`), vendored C, and generated files. Pure Zig programs on Linux need no libc (from memory;
-verify), so the binary contains std and compiler-rt code that is never a row.
+* Symbols are dotted, so the clone rule does not apply (from memory; verify).
+* Aggregates (slices, error unions, optionals) are `type_not_applicable`.
+* The compiler and std are MIT (GitHub API, measured). The GitHub repository was last pushed on
+  2025-11-27, and the 0.17.0 notes link to `codeberg.org/ziglang/zig`.
+* `build.zig.zon` has no licence field (from memory; verify). Dependencies are hash-pinned
+  tarballs, so licences come from classifying files.
 
-**Licensing.** The Zig compiler and standard library are MIT (GitHub API on `ziglang/zig`,
-measured; the repository's last GitHub push is 2025-11-27 and the 0.17.0 notes link issues on
-`codeberg.org/ziglang/zig`, so development moved to Codeberg). Linked compiler-rt is LLVM's
-Apache-2.0 with LLVM exception and musl is MIT (from memory; verify). Projects: permissive only,
-dependency tree included, as #96 D12.
+**How decompilers are likely to cope** (all from memory; verify; nothing was run):
 
-**How decompilers are likely to cope** (from memory; verify; nothing was run). Release builds go
-through LLVM and look like C or Rust code from the same backend; no Go-style runtime prologue.
-Error unions returned in registers as (code, payload) and slices as two registers resemble Rust's
-fat pointers, so the arity part of the types metric will be noisy, which is why aggregates are
-`type_not_applicable`. Debug builds from the self-hosted x86 backend spill aggressively and use
-idioms no C compiler emits; tools tuned on GCC/Clang output may do worse there, which is a
-property worth measuring but not if it is confounded with a backend switch inside one table
-(D12). No tool in `ci/tools.json` declares Zig support; every tool needs the #96 D8 qualification.
+* Release builds go through LLVM and resemble C and Rust code.
+* There is no runtime prologue.
+* Self-hosted Debug output may look unlike any C compiler's.
+* No registered tool declares support for Zig.
 
-**Status: new.** Recommended as a build-only pilot first (D1): 5 projects, x86-64 only, four modes,
-recording build time, parse coverage of the grammar, DWARF join rate, comptime-ineligible share and
-binary size, before a selection rule for M2-Zig is fixed.
+## 7. Size
 
-## 5. Size
-
-Rows are projects x selected functions per (project, build) x builds. "More sources" is reached by
-more projects; rows are held near M1's for C and kept small elsewhere, because a row costs sweep
-time and a distinct source function is what adds information (M1 already shows 285,875 rows are
-7,885 functions).
-
-| table | projects | builds | cap | rows, upper bound | rows, from pilot yields (paper estimate) | distinct source functions (paper estimate) |
+| corpus | projects | builds | cap | rows, upper bound | rows, from pilots (paper estimate) | distinct functions (paper estimate) |
 |---|---:|---:|---:|---:|---:|---:|
-| M1 (frozen, for comparison) | 20 | 48 | 300 | 288,000 | 285,875 (actual) | 7,885 (actual) |
-| M2-C | 40 | 24 | 300 | 288,000 | about 285,000 (M1's survival rate) | about 12,000-15,000 (cap x projects; M1 added 31 % in replacements for inlined functions) |
-| M2-C++ | 30 | 12 | 150 | 54,000 | about 33,000 | about 3,500-4,500 |
-| M2-Rust | 30 | 6 | 150 | 27,000 | about 16,600 | about 5,000 |
-| M2-Go | 30 | 4 | 150 | 18,000 | about 13,700 | about 4,000 |
-| M2-Zig | 20 (after a 5-project pilot) | 8 | 150 | 24,000 | not estimable (no pilot) | unknown |
-| **M2, all tables** | **150** | | | **411,000** | **about 350,000 without Zig** | **about 25,000-29,000 without Zig** |
+| M1 (frozen) | 20 | 48 | 300 | 288,000 | 285,875 (actual) | 7,885 (actual) |
+| `m2-cpp` (decided) | 30 | 12 | 150 | 54,000 | about 32,700 | about 3,500-4,500 |
+| `m2-c` | 30 (M2-D4) | 24 | 300 | 216,000 | about 214,000 | about 9,000-11,800 |
+| `m2-go` | 30 | 4 | 150 | 18,000 | about 13,700 | about 4,000 |
+| `m2-rust` | 30 | 6 | 150 | 27,000 | about 16,600 | about 5,000 |
+| `m2-zig` | up to 20 | 8 | 150 | 24,000 | no pilot | unknown |
+| **all M2** | **about 140** | | | **339,000** | **about 277,000 without Zig** | **about 22,000-26,000 without Zig** |
 
-Pilot inputs for the estimates (from the pilots' `dedup.json`-derived README tables, x86-64 only):
-C++ about 98 (gcc) to 125 (clang) distinct project-owned functions per project at O0 and 74-85 at
-O2/Os (195, 249, 148, 163, 162, 169 distinct over 2 projects); Rust about 180 at O0, 59 at O2,
-68 at Os (360, 118, 137 over 2
-projects); Go about 131 at `-N -l` and 98 at default (655, 489 over 5 projects). Rows assume the
-same per-project counts on AArch64. These are 9 projects in all: the distributions over 30 projects
-are unknown.
+Inputs, x86-64 only, assumed the same on AArch64:
 
-Why these counts: C 40 doubles M1's projects at M1's row count; C++, Rust and Go 30 is 1.5x M1's
-project count each while their whole tables stay at 5-19 % of M1's rows; Zig 20 is bounded by
-supply (section 7). D2 offers smaller and larger options.
+* C++ pilot: 98 (gcc) to 125 (clang) distinct project-owned functions per project at O0, and
+  74-85 at O2/Os.
+* Rust pilot: about 180 at O0, 59 at O2 and 68 at Os.
+* Go pilot: about 131 at `-N -l` and 98 at default.
+* C: M1's survival rate.
 
-**Per-language sweeps run separately.** Each table is its own `sweep` dispatch with its own corpus
-manifest, request list and scorer id; tables never share a run, and no two run at the same time,
-because all sweeps share the 40-job concurrency cap. `ci/sweep_plan.py` reads the M1 manifest and a
-fixed `ARCHES` tuple today; it needs a corpus parameter (section 10).
+The pilots are 9 projects in all.
 
-## 6. Freshness and contamination
+## 8. Freshness and contamination
 
-### 6.1 Repository-level cutoff
+### 8.1 Repository-level cutoff and #111
 
-M1's rule is `pushed:>=CUTOFF` (2 years before the snapshot), which admits a 2012 repository that
-was pushed in 2025 (#111 7.1: the sample's in-domain projects were created 2012-2018). M2 replaces
-it with two facts, both after the cutoff:
+C++ uses 2026-01-01 (CPP-2), which revision 1 recommended for every language. The cutoff for the
+other languages (M2-D10) is one of 2025-01-01, 2025-10-03 or 2026-01-01. 2025-10-03 is the day
+after 2025-10-02, the last LLM4Decompile release that #111 lists. With either of the two later
+dates, every M2 repository postdates every release #111 records.
 
-1. `created_at` of the GitHub repository (a search qualifier, `created:>=`);
-2. the committer date of the repository's root commit(s) on the pinned commit's history, read at
-   qualification from the clone (not a search qualifier). This removes repositories created
-   recently with imported old history. It does not catch code pasted without history (6.3 is
-   the guard for known corpora) and dates can be forged; both stay limitations.
+This is weaker for #111 than revision 1's "met by construction" claimed:
 
-Recommended cutoff: **2026-01-01** for C, C++, Rust and Go (D8). It is after 2025-10-02, the last
-LLM4Decompile release #111 lists, so every M2 row is post-release for every release #111 records,
-and M2-C's x86-64 gcc O0/O2 rows fall in LLM4Decompile's declared domain (x86-64, GCC O0-O3). That
-is #111's second revisit condition, met by construction. Supply at that cutoff is sufficient for all
-four (section 7). Zig's supply at that cutoff is 84 permissive repositories at 50+ stars (286 at
-10+); the Zig cutoff is decided after the pilot (D8).
+* The revisit condition needs **rows**. Nothing holds until a corpus is published.
+* A repository's creation and root-commit dates do not prove when its code was first published.
+  Code can be pasted in without history, and dates can be forged.
+* "Registrable" is decided by #111's D14, which is not decided. Under the 365-day rule,
+  LLM4Decompile lapses around 2027-02-12 (#111).
+* Its declared domain is x86-64 GCC O0-O3. In `m2-c`, that is 2 of the 24 builds (`gcc-O0`,
+  `gcc-O2`). `m2-cpp` is outside a C model's domain.
 
-### 6.2 Per-row first-appearance date
+### 8.2 Recorded dates and their cost
 
-For each selected row, record (in the corpus manifest, not in a score):
+| field | when | fetch | cost |
+|---|---|---|---|
+| `repo_created_at` | enumeration | search API | none |
+| `root_commits`, `root_commit_at` | qualification, every candidate | `--filter=tree:0` (commits only) | small (unmeasured). A new step, because today's clones are `--depth 1` (`ci/qualify_arch.sh`, `build/lang_pilot.py`). |
+| `first_seen_at` per row | after selection, selected projects only | full history with blobs of the project's files (`--filter=blob:none`, then blobs on demand) | proportional to history (unmeasured); C also needs a raw-source fingerprint (#111 7.3) |
 
-* `repo_created_at`, `root_commit_at`, and the pinned commit's date;
-* `first_seen_at`: the committer date of the earliest commit of the pinned history in which the
-  function's renamed-level fingerprint (`clones.rs`) appears in a file of the project. For C the
-  fingerprint must be computed on raw, unpreprocessed text (#111 7.3: preprocessed text differs per
-  arch; a tree-sitter pass on raw files, imperfect under macros and `#ifdef`); for C++, Rust, Go
-  and Zig the source is the raw file anyway.
+`first_seen_at` is metadata. No selection and no score reads it (M2-D16).
 
-It is metadata for stratifying (for example "rows first seen after a model's weights"), never a
-selection criterion beyond 6.1, and never used to choose rows after any tool has run. Cost: the
-full-history clone exists at qualification time anyway; the walk is text-only and executes nothing.
-#111 7.3's caveats stay: an exact match overstates freshness after a one-token edit, and a body
-copied from elsewhere is older than its first commit here.
+### 8.3 Fingerprint exclusion
 
-### 6.3 Fingerprint exclusion
+* M1's and DecBench's sources are fingerprints for C. No such list exists for C++, Rust, Go or
+  Zig (M2-D17).
+* General pretraining corpora cannot be excluded by fingerprint.
+* **AI-generated code is likely among 2026 repositories with 50+ stars.** It cannot be detected
+  reliably, and filtering on a guess would be a judgement. Without filtering, the corpus can
+  record whether the tree contains agent configuration files (`AGENTS.md`, `CLAUDE.md`,
+  `.cursorrules`). That is a fact of the source, not proof either way.
 
-Before any build: drop a function whose renamed-level fingerprint equals one in
+### 8.4 Path rules for code tools may already know (M2-D8)
 
-* M1's selected sources (all four arches' preprocessed TUs; C only),
-* DecBench's 5,404 preprocessed sources (C only; M1 already does this for exact copies),
-* any other decompiler training or evaluation corpus the owner lists **whose sources are pinned
-  locally** (D16). None is downloaded by this RFC; for C++, Rust, Go and Zig there is no such list
-  today. General LLM pretraining corpora (GitHub-wide crawls) cannot be excluded by fingerprint at
-  this scale; the cutoff of 6.1 is the guard for them.
+| language | path rule |
+|---|---|
+| C, C++ | `VENDORED_BASENAMES` and `EXCLUDED_DIRS`; C++ adds `third_party/`, `external/`, `extern/`, `deps/`, `vendor/` |
+| Rust | exclude `/rustc/<hash>/library/`, `$CARGO_HOME/registry`, git checkouts, `vendor/`, `OUT_DIR` |
+| Go | exclude GOROOT, the module cache, `vendor/`, `golang.org/x/*`, generated-code files |
+| Zig | exclude the toolchain's `lib/`, the package cache, `vendor/`, `@cImport` output |
 
-M1 projects are excluded by name as well (two of them, `kakahuote1/TinyPKI` and
-`HANCORE-linux/OmaQ`, were created in 2025-12 and 2026-08 per #111 7.1 and would otherwise pass
-a 2025 cutoff).
+### 8.5 Hot/cold functions in M2 (M2-D18)
 
-### 6.4 Unseen-by-tools path rules (open owner item for Go and Rust; D6)
+* `dwarf::ranges` indexes a split function only up to the end of the part that holds its entry.
+  The code comment says: "Its other parts are not indexed: evidence there is not accepted, the
+  same for every tool" (`crates/freshbench/src/dwarf.rs`).
+* Admitting hot/cold rows into a headline table therefore admits rows with a known scoring gap.
+* The `ranges_only` counter exists only in C's `prepare.rs`. The C++, Go, Rust and Zig
+  preparation must count these rows the same way.
+* Splitting is mostly GCC behaviour at -O2 and above. Clang and other LLVM compilers rarely or
+  never split without profile data (from memory; verify). Go does not split.
 
-A function is project-owned only if its DWARF declaration file is inside the project tree and not
-under a path the rule excludes. Proposed, per language, as path rules (never a function list):
+## 9. Publication path for a corpus other than M1
 
-* **C, C++:** M1's `VENDORED_BASENAMES` and `EXCLUDED_DIRS` unchanged; C++ adds `third_party/`,
-  `external/`, `extern/`, `deps/`, `vendor/` directories (the C++ pilot's fail-closed licence scan
-  already walks them).
-* **Rust:** exclude rustc's `library/` (declaration files under `/rustc/<hash>/library/`), the
-  cargo registry and git checkouts (`$CARGO_HOME/registry`, `.../git/checkouts`), `vendor/`, and
-  anything under the build's `OUT_DIR` (build-script output). Macro and derive output has no
-  declaration site and is already ineligible.
-* **Go:** exclude `GOROOT` (`runtime`, std), the module cache, `vendor/`, `golang.org/x/*`, and any
-  file whose first line follows Go's generated-code convention (`^// Code generated .* DO NOT
-  EDIT\.$`). Only files of the main module's tree are project-owned.
-* **Zig:** exclude the toolchain's `lib/` (std, compiler-rt), the package cache, `vendor/` and
-  translated C (`@cImport` output).
+Today nothing but M1 can be published:
 
-## 7. Candidate supply
+* `ci/leaderboard_gate.py` has `EXPECTED_TARGETS = 285875` and requires exactly 960 truth files.
+* `ci/leaderboard_runs.json` has no corpus key.
+* `pages.yml` builds one ranking from `corpus/m1`.
+* C rows carry no corpus or language key, and M1 and `m2-c` would share a scorer id.
 
-Method: GitHub search API `search/repositories` with `per_page=1`, reading `total_count` only. No
-repository was cloned and no dataset was downloaded. Queries ran 2026-12-03 14:40-14:54 UTC; no
-response had `incomplete_results`. Common qualifiers: `stars:50..3000 fork:false archived:false
-template:false size:<=204800` (M1's window and size cap). "Permissive" is the sum over the ten
-licence qualifiers of `enumerate_lang.py` (`mit apache-2.0 bsd-2-clause bsd-3-clause isc zlib
-unlicense 0bsd bsl-1.0 mit-0`), one query each (GitHub cannot OR them; a repository has one
-detected licence, so the sum does not double count). These are upper bounds before exclusions,
-"builds a binary", root-commit date and dependency licences.
+What is needed, in order:
 
-| language | created >= 2025-01-01, all / permissive | created >= 2025-07-01, all / permissive | created >= 2026-01-01, all / permissive | M1-style `pushed:>=2024-12-03`, all |
+1. **Corpus key.** Each `ci/leaderboard_runs.json` entry gains `corpus`; if it is absent, the
+   corpus is `m1`. A run list may not mix corpora.
+2. **Gate.** `leaderboard_gate.py` takes the corpus id and reads the expected target set and the
+   truth-file count from that corpus's pinned manifest, not from constants. Every row must be a
+   target of that corpus. That is what makes "never pooled" hold, because rows of M1 and `m2-c`
+   cannot be told apart by scorer or language.
+3. **Pages.** One ranking per corpus id, and M1's page stays where it is. A corpus page shows its
+   key, revision, scorer id and row count.
+4. **Sweep.** `ci/sweep_plan.py` and `sweep.yml` take a corpus manifest and its arch list. The
+   population and `ARCHES` come from the corpus, not from M1.
+5. **Sample set.** One per corpus (`m2-cpp-sample-v1`, ...), used for tool qualification
+   (#96-D8, M2-D7).
+6. **Recompile policy (M2-D20).** The gate refuses any recompile line whose `not_measured_class`
+   is `coverage`. A non-C corpus therefore needs either a defined recompile (toolchain and
+   language) or no recompile column, with the reason stated on the page. Until M2-D20 is decided,
+   `m2-cpp` can be swept and scored but not published.
+
+## 10. Candidate supply
+
+**Method.**
+
+* Queries use GitHub's `search/repositories` with `per_page=1` and read `total_count`. Nothing
+  was cloned.
+* Common qualifiers: `stars:50..3000 fork:false archived:false template:false size:<=204800`.
+* **Permissive** is the sum over the ten `license:` qualifiers of `enumerate_lang.py`.
+* **OSI** (C only) adds `gpl-2.0 gpl-3.0 lgpl-2.1 lgpl-3.0 agpl-3.0 mpl-2.0 epl-2.0`. Other OSI
+  ids were not queried, so the figure is a lower bound.
+* **`other`** is `license:other`: GitHub's NOASSERTION and unlisted licences, which includes some
+  dual-licensed repositories.
+* The queries ran in two rounds, both on 2026-12-03 UTC: 14:40-14:54, then 15:14-15:19 for the
+  2025-10-03 cutoff and `other`. No response had `incomplete_results`.
+* A review re-ran 19 queries later. 16 were identical and 3 were higher by 1, so counts drift
+  slowly.
+
+| language | created >= 2025-01-01, all / permissive | >= 2025-07-01 | >= 2025-10-03 | >= 2026-01-01 | `other` at 2025-01-01 / 2025-10-03 / 2026-01-01 | `pushed:>=2024-12-03`, all |
+|---|---:|---:|---:|---:|---:|---:|
+| C | 2,904 / 1,115 (OSI >= 1,817) | 2,312 / 881 (OSI >= 1,481) | 2,040 / 771 (OSI >= 1,317) | 1,762 / 635 (OSI >= 1,138) | 364 / 306 / 278 | 13,105 |
+| C++ | 4,193 / 1,903 | 3,332 / 1,509 | 2,964 / 1,333 | 2,589 / 1,162 | 464 / 363 / 324 | 17,964 |
+| Go | 4,477 / 3,022 | 3,596 / 2,403 | 3,163 / 2,106 | 2,579 / 1,718 | 299 / 230 / 187 | 16,847 |
+| Rust | 6,808 / 4,282 | 5,798 / 3,586 | 5,289 / 3,226 | 4,625 / 2,767 | 861 / 784 / 749 | 16,710 |
+| Zig, `stars:50..3000` | 215 / 153 | 171 / 121 | 154 / 110 | 119 / 84 | 18 / 14 / 14 | 534 |
+| Zig, `stars:10..3000` | 866 / 582 | 659 / 443 | 572 / 389 | 432 / 286 | not queried | not queried |
+
+**Expected qualifiers.**
+
+* **C** uses M1's unconditional rate. The 20th M1 project is at candidate rank 741, so the rate
+  is 20 in 742 (2.7 %).
+* **The others** use their pilots' all-tried yields: C++ 2 of 14, Go 5 of 24, Rust 2 of 88.
+  Counted only up to the last qualifier, they would be 2 of 9, 5 of 23 and 2 of 78.
+* Wilson 95 % lower bounds are in parentheses. All the samples are small.
+
+| corpus | rate | 2025-01-01 | 2025-10-03 | 2026-01-01 | needed |
+|---|---:|---:|---:|---:|---:|
+| `m2-c` (OSI) | 2.7 % (1.8 %) | 49 (32) | 35 (23) | 31 (20) | 30 (M2-D4 a) |
+| `m2-c` (permissive only, for comparison) | 2.7 % | 30 | 21 | 17 | |
+| `m2-cpp` | 14 % (4.0 %) | 272 (76) | 190 (53) | **166 (47)** at the decided cutoff | 30 (CPP-1) |
+| `m2-go` | 21 % (9.2 %) | 630 (279) | 439 (195) | 358 (159) | 30 |
+| `m2-rust` | 2.3 % (0.6 %) | 97 (27) | 73 (20) | 63 (17) | 30 |
+| `m2-zig`, 50+ / 10+ stars | unknown; at C++'s rate | 22 / 83 | 16 / 56 | 12 / 41 | up to 20 |
+
+What the table says:
+
+* C at 30 projects is feasible only on the expected rate, not at the lower bound. M2-D4 states
+  the options.
+* Rust's lower bound is under 30 at every cutoff. M2-D21 (b), counting `license:other` with a
+  permissive `Cargo.toml`, adds up to 749 candidates at 2026-01-01.
+* Zig needs a lower star floor or an earlier cutoff to reach 20, unless its yield is far above
+  C++'s.
+
+## 11. Cost and schedule
+
+### 11.1 Builds
+
+Measured from GitHub API job times:
+
+* M1's build run 45460924446: 80 build jobs, 434 runner-minutes. Median job 4.3 min, longest
+  15.2 min, wall clock 33 min. That is about 27 s per (project, build).
+* M1's qualification run 45438761002: 162 jobs, 862.5 runner-minutes. Median job 3.9 min, wall
+  clock 94 min, for 40 candidates on four arches. That is about 21.6 runner-minutes per
+  candidate.
+* The pilots recorded no build durations.
+
+| corpus | screening (candidates x O0 builds) | qualified builds | min per build | runner-hours (paper estimate) |
+|---|---|---:|---|---:|
+| `m2-cpp` | about 210 x 4 | 360 | 1-3 (assumption) | 20-60 |
+| `m2-c` | about 1,110 x 2 (x86-64 screen), then about 57 x 21.6 min (4-arch qualification, measured rate) | 720 | 0.45 (measured) | about 43 |
+| `m2-go` | about 145 x 2 | 120 | 1-3 (assumption) | 7-20 |
+| `m2-rust` | about 1,320 tried, about 800 built (35 of 88 failed at fetch), x 2 | 180 | 3-10 (assumption) | 90-295 |
+| Zig pilot | 5-20 x 4 | 40 | 1-3 (assumption) | 1-6 |
+| **all** | | | | **about 160-420** |
+
+**Azure** (owner's notes, 2026-11-23):
+
+* The subscription is Azure for Students. It has a **one-time credit of about $134, expiring
+  2027-11-22**. How much remains is **unknown**.
+* D4as_v4 costs $0.264 per hour in eastasia. A deallocated VM still pays for disk and IP.
+* The DASv4 quota is 4 vCPU per region. That is **one D4as_v4 per region at a time**, in five
+  allowed regions.
+* Revision 1's "about 24 VM-hours" has no recorded source and is withdrawn.
+* Even an untouched credit buys at most about 500 VM-hours, before disk and IP.
+
+So builds run on GitHub Actions (CPP-5, M2-D15). Azure pays only for the Rust and Zig build-time
+probes, and each VM is deleted afterwards with `fission-vm down linux`.
+
+### 11.2 Sweeps
+
+* One M1 sweep is now **3,596 jobs** (measured: `ci/sweep_plan.py` at `origin/main`,
+  `--manifest corpus/m1/manifest.jsonl.gz --registry ci/tools.json`). The count rose because
+  rev.ng is sharded four ways on every arch.
+* That is 29 jobs per (project, arch) for an ordinary project. M1 also has one large project,
+  whose builds are separate jobs.
+* Cold job-hours are at most 18 h x 40 = 720. That is about 5.0 job-minutes per binary, or 9.1
+  job-seconds per row.
+* Pilot stripped binaries are larger than M1's mean of 311,906 bytes: C++ 1.9x, Rust 28x, Go 77x.
+
+| corpus | jobs (29 x projects x arches, plus large-project splits) | binaries | cold job-hours, low / size-scaled high | cold wall clock at 40 |
+|---|---:|---:|---|---|
+| M1 | 3,596 | 8,594 | 720 | about 18 h |
+| `m2-cpp` | 1,740 | about 720 | 60-83 / 114 | about 1.5-3 h |
+| `m2-c` | about 3,500, plus 1,392 per large project | about 6,500 | about 540 | about 13.5 h |
+| `m2-go` | 1,740 | about 144 | 12-35 / 925 | about 0.3-23 h |
+| `m2-rust` | 1,740 | about 360 | 30-42 / 850 | about 0.75-21 h |
+| `m2-zig` | 1,160 | unknown | | unknown |
+
+Rules for these sweeps:
+
+* Each corpus is swept on its own, never beside another sweep.
+* Before the Go and Rust sizes are final, one pilot binary per language goes through every
+  registered tool. That measures the per-binary cost the size-scaled bound only guesses at; it
+  is the still-open half of #96-D9 (c).
+
+### 11.3 Hugging Face
+
+* Measured: `sjkim1127/freshbench-v2` uses 13,843,892,450 bytes (API `usedStorage`).
+* Documented limits (`huggingface.co/docs/hub/storage-limits`, read 2026-12-04):
+  * A free user or organisation gets "Best-effort" public storage, with "Beyond the first few
+    gigabytes … If you need substantial storage space, you will need to upgrade to PRO, Team or
+    Enterprise".
+  * PRO gets up to 10 TB of public storage.
+  * A repository should stay under 100k files, and a folder must stay under 10k entries.
+
+| corpus | bytes per (project, build) | units | storage (paper estimate) | files (paper estimate) |
 |---|---:|---:|---:|---:|
-| C | 2,904 / 1,115 (OSI at least 1,817) | 2,312 / 881 (OSI at least 1,481) | 1,762 / 635 (OSI at least 1,138) | 13,105 |
-| C++ | 4,193 / 1,903 | 3,332 / 1,509 | 2,589 / 1,162 | 17,964 |
-| Rust | 6,808 / 4,282 | 5,798 / 3,586 | 4,625 / 2,767 | 16,710 |
-| Go | 4,477 / 3,022 | 3,596 / 2,403 | 2,579 / 1,718 | 16,847 |
-| Zig, `stars:50..3000` | 215 / 153 | 171 / 121 | 119 / 84 | 534 |
-| Zig, `stars:10..3000` | 866 / 582 | 659 / 443 | 432 / 286 | not queried |
+| `m2-cpp` | 24.1 MB (pilot) | 360 | about 8.7 GB | about 4,100 |
+| `m2-c` | 14.1 MB (M1) | 720 | about 10.2 GB | about 22,000 |
+| `m2-go` | 98.2 MB (pilot) | 120 | about 11.8 GB | about 1,200 |
+| `m2-rust` | 426.7 MB (pilot) | 180 | about 77 GB | about 1,900 |
+| `m2-zig` | unknown | 160 | unknown | unknown |
+| **total** | | | **about 108 GB** (about 122 GB with today's) | **about 29,000** (about 59,000 with M1 and pilots) |
 
-"OSI" for C adds M1's copyleft licences to the permissive sum (`gpl-2.0 gpl-3.0 lgpl-2.1 lgpl-3.0
-agpl-3.0 mpl-2.0 epl-2.0`, one query each); other OSI licences of `enumerate.py` were not queried,
-hence "at least". Licence mix at 2026-01-01: MIT is 79 % of C's permissive count, 74 % of C++'s,
-63 % of Rust's, 66 % of Go's and 77 % of Zig's; Apache-2.0 is most of the rest.
+* About 122 GB on a free account risks the best-effort limit. M2-D19 offers a PRO plan, a Team
+  organisation, or one dataset repository per corpus.
+* `m2-cpp` alone adds about 8.7 GB.
+* The owner uploads each corpus with the owner's own credentials: the `m2-<lang>/` subtree, the
+  truth artifact and the RE-truth pack (none for Go).
 
-Expected qualifiers at the recommended cutoff, using the pilots' yields (decided candidates that
-qualified: C++ 2 of 13, Go 5 of 23, Rust 2 of 87; C from M1's qualification, 20 of 40 on all four
-arches; paper estimate, small samples):
+## 12. Decisions not yet taken
 
-| language | candidates at 2026-01-01 (licence rule of section 4) | pilot yield | expected qualifiers | needed (D2) |
-|---|---:|---:|---:|---:|
-| C | at least 1,138 | 20 of 40 (M1) | about 570 | 40 |
-| C++ | 1,162 | 2 of 14 | about 165 | 30 |
-| Rust | 2,767 | 2 of 88 | about 63 | 30 |
-| Go | 1,718 | 5 of 24 | about 360 | 30 |
-| Zig | 84 (286 at 10+ stars) | no pilot | unknown: at C++'s yield, about 12 (41) | 20 |
+Each item gives options and a *Recommend* line. None is decided. CPP-1 to CPP-9 are in section 5.
 
-Rust has about twice what it needs even at the pilot's poor yield (most losses were missing
-lockfiles and copyleft dependencies, both decided before a build). Zig does not have 20 at the
-recommended cutoff and 50 stars unless its yield is far above C++'s: its pilot must decide between
-an earlier cutoff (2025-01-01: 153 at 50+ stars), a lower star floor, or fewer projects (D1, D8).
+**M2-D1. Zig.**
+* (a) A full workstream.
+* (b) A 5-project, build-only pilot on x86-64 with all four modes. It measures grammar coverage,
+  DWARF join, the comptime-ineligible share, build control (6.5), build time and binary size.
+* (c) Later.
 
-The #96 counts (pushed-only window, 2026-12-03: C 13,155, C++ 18,115, Rust 16,748, Go 16,930)
-are close to this run's pushed-only column; the difference is the size cap added here and a few
-hours of change.
+*Recommend (b).*
 
-## 8. Cost and schedule
+**M2-D2. What M2 is as an artifact.**
+* (a) One frozen corpus per language (`m2-<lang>`), with "M2" as the umbrella name.
+* (b) One M2, frozen once all languages exist.
 
-### 8.1 Builds and Azure
+*Recommend (a).* It is already decided for C++ (CPP-9). (b) cannot freeze while corpora publish
+at different times.
 
-Measured: M1's build run (`qualify-arch` run 45460924446) had 82 jobs; the 80 build jobs (20
-projects x 4 arches, 12 builds each) took **434 runner-minutes** in all, median 4.3 min per job,
-longest 15.2 min, wall clock 33 min, on GitHub's `ubuntu-24.04` runners (job times from the GitHub
-API). That is about 27 s per (project, build) for C. M1's qualification run (45438761002, 40
-candidates x 4 arches) took 94 minutes of wall clock; its per-job times were no longer listed. The
-pilots recorded no build durations.
+**M2-D3. Projects for Go, Rust and Zig.**
+* (a) Go 30, Rust 30, Zig up to 20 after its pilot.
+* (b) 20 each.
+* (c) #96-D9's 8 each, after a scored pilot.
 
-Azure budget: about 24 VM-hours of D4as_v4 (4 vCPU, 16 GiB; from memory; verify). Paper estimate
-of what M2's builds would need on one such VM (C from the measured rate; other languages by
-**assumed** minutes per build, to be replaced by the pilot measurements):
+*Recommend (a)*, confirmed after the per-binary cost probe (11.2). **Departs** from #96-D9.
 
-| table | builds of qualified projects | qualification O0 builds (candidates x O0 builds) | assumed min per build | VM-hours |
-|---|---:|---:|---|---:|
-| M2-C | 960 | about 80 x 8 = 640 | 0.45 (measured M1 rate) | about 12 |
-| M2-C++ | 360 | about 210 x 2 = 420 | 1-3 (assumption) | 13-39 |
-| M2-Rust | 180 | about 400-1,300 x 1 (yield 2.3-7 %) | 3-10 (assumption; dependency trees) | 31-247 |
-| M2-Go | 120 | about 145 x 1 | 1-3 (assumption) | 4-13 |
-| Zig pilot | 40 | about 5-20 x 4 | 1-3 (assumption) | 1-6 |
-| **all** | | | | **about 60-320** |
+**M2-D4. C supply.**
+* (a) 30 projects, M1's minimum of 300, cutoff 2025-10-03. About 35 qualifiers are expected (23
+  at the lower bound). The corpus is the first 30 in hash order, or all qualifiers if fewer.
+* (b) 40 projects at cutoff 2025-01-01. About 49 are expected, but the corpus would not postdate
+  the later LLM4Decompile releases.
+* (c) 40 projects at 2025-10-03, with the minimum lowered to 150. The yield at 150 is unmeasured.
+* (d) Measure first: screen about 300 candidates at 2025-10-03, recording eligible counts, then
+  fix N and the minimum before any full-matrix build. This stays tool-blind.
 
-So the Azure budget cannot build M2. Recommendation (D14): run qualification and builds on GitHub
-Actions as M1 was built (the repository is public, `qualify-arch` already pins the image and runs
-`--network none`), at a time no sweep runs, and spend the Azure hours only on the Rust and Zig
-build-time probes (the two unknowns that dominate the table), each VM deleted with `fission-vm down
-linux` after use. Qualification can run candidates in parallel and still select in hash order: the
-selected projects are the first N qualifiers in hash order, whatever finished first, and every
-verdict is recorded, including those after the Nth.
+*Recommend (a)*, keeping (d)'s recording as evidence. Screening covers about 1,110 candidates.
 
-### 8.2 Sweeps
+**M2-D5. C build matrix.**
+* (a) M1's 48 builds.
+* (b) 24 builds: gcc and clang at O0, O2 and Os.
+* (c) 32 builds: O0, O2, O3 and Os.
 
-Measured inputs: one M1 sweep is **3,038 jobs** (`python3 ci/sweep_plan.py --manifest
-corpus/m1/manifest.jsonl.gz --registry ci/tools.json`, today's registry: 10 decompile and 13
-boundary-track tools per arch, rev.ng sharded on ARMv7); 8,594 binaries; mean stripped binary
-311,906 bytes (2,680,521,136 / 8,594); cold about 18 h or more, warm about 4.5-7 h at 40
-concurrent jobs (owner's figures for this week). Cold job-hours are at most 18 x 40 = 720, so about
-**5.0 job-minutes per binary** or **9.1 job-seconds per row**, all tools together.
+*Recommend (b).*
+* It costs per project what M1 costs, with 1.5x M1's projects.
+* M1 keeps measuring O1, O3 and O2-noinline.
+* O0/O2/Os lines up with the C++ and Rust levels. Go (`-N -l`/default) and Zig (four modes) have
+  their own levels, and no table is compared with another.
 
-Pilot binary sizes (stripped, from the pilot manifests): C++ 595,590 bytes mean (1.9x M1), Rust
-8,824,228 (28x), Go 24,049,992 (77x). Whole-binary analysis (Ghidra auto-analysis, angr's CFG,
-rev.ng lifting) grows with size; per-function decompilation does not. The estimate therefore gives a
-range: the low end from rows or binaries, the high end scaling the per-binary cost by the size ratio.
+**M2-D6. Architectures for Go, Rust and Zig.**
+* (a) x86-64 and AArch64.
+* (b) All four.
 
-| table | jobs per sweep (23 tool-tracks x projects x arches) | binaries (paper estimate) | cold job-hours, low (rows / binaries) | cold job-hours, high (size-scaled) | cold wall-clock at 40 |
-|---|---:|---:|---:|---:|---|
-| M1 (measured) | 3,038 | 8,594 | 720 | 720 | about 18 h |
-| M2-C | about 6,000 (jobs scale with projects, not builds) | about 8,600 (M1's 8.95 per project-build) | about 720 | about 720 | about 18 h, plus per-job setup for twice the jobs (unmeasured) |
-| M2-C++ | 1,380 | about 720 (2 per project-build, pilot) | 60-83 | about 114 | about 1.5-3 h |
-| M2-Rust | 1,380 | about 360 | 30-42 | about 850 | about 0.75-21 h |
-| M2-Go | 1,380 | about 144 (1.2 per project-build, pilot) | 12-35 | about 925 | about 0.3-23 h |
-| M2-Zig | 920 | unknown | | | unknown |
+*Recommend (a)*, which restates #96 6.2 (already decided).
 
-These are paper estimates: the job count assumes every registered tool runs every language (in
-practice only tools that pass D5's qualification run a language), and the high end assumes cost
-proportional to size, which overstates per-function tools. **Measure before fixing sizes**: one
-pilot binary per language through every registered tool, as #96 D9 (c) asked and no one has done
-yet. A Go binary that exceeds the 290-minute job deadline for one tool needs sharding by binary
-(`"shards"` in `ci/tools.json`, as rev.ng on ARMv7 already does).
+**M2-D7. Tool qualification threshold (#96-D8).**
+* (a) 50 % of the corpus's sample-set rows with valid line mappings, the same for every non-C
+  corpus.
+* (b) 25 %.
+* (c) A number per language.
 
-Warm sweeps of M2 tables reuse outputs per binary as M1's do (`reuse.rs`), so after the first cold
-sweep a table costs only the tools whose key changed.
+*Recommend (a).*
+* It applies to `m2-cpp`, `m2-go`, `m2-rust` and `m2-zig`, and is measured on the corpus's
+  `m2-<lang>-sample-v1` (CPP-8's rule).
+* C corpora (M1, `m2-c`) keep today's rule: every registered tool is declared for C, because a
+  missing `languages` means `["c"]` (#96 10.2).
 
-### 8.3 Hugging Face storage and uploads
+**M2-D8. Path rules for code tools may already know** (8.4).
+* (a) Path rules only.
+* (b) Path rules plus #96 6.1's list of top crates and modules.
 
-Measured: the dataset `sjkim1127/freshbench-v2` uses 13,843,892,450 bytes at revision
-`b295c8dae8b8ccf5c680dba0e06808257f1efa62` (Hugging Face API `usedStorage`). Paper estimate from
-bytes per (project, build) in M1 and the pilots:
+*Recommend (a).* **Departs** from #96 6.1's list: a path is a fact of the build, while a
+popularity list is a judgement.
 
-| table | bytes per (project, build) | units | estimate |
-|---|---:|---:|---:|
-| M2-C | 14.1 MB (M1: 13,558,883,354 / 960) | 960 | about 13.6 GB (relocation sections add an unmeasured amount) |
-| M2-C++ | 24.1 MB (pilot: 288,892,699 / 12) | 360 | about 8.7 GB |
-| M2-Rust | 426.7 MB (pilot: 2,560,115,953 / 6) | 180 | about 77 GB |
-| M2-Go | 98.2 MB (pilot: 981,548,900 / 10) | 120 | about 11.8 GB |
-| M2-Zig | unknown | 160 | unknown, probably small |
-| **total** | | | **about 111 GB, to about 125 GB with today's 13.8 GB** |
+**M2-D9. Relocations for C, Rust and Zig.**
+* (a) `-Wl,--emit-relocs` wherever the linker supports it, with `-ffunction-sections` for C. Go is
+  `not_measured`; Zig follows M2-D13.
+* (b) The same without `-ffunction-sections`.
+* (c) A truth-only rebuild later.
 
-Rust's unstripped binaries are 94 % of the Rust pilot's bytes; the profile override of 4.3 is the
-lever, if it proves code-neutral. The free-tier storage limits for public datasets were not checked
-(from memory: public storage is "best effort" and large repositories should contact Hugging Face;
-verify).
-
-**What the owner must upload** (credentials are the owner's; nothing is uploaded by this RFC), per
-language, after its qualification and build: one subtree `m2-<lang>/` (binaries, stripped
-variants, sources or source archives, `targets.json`, licences, build records, manifest) at a new
-revision recorded in `corpus/m2-<lang>/README.md`; then the truth artifact (`freshbench truth
-build`) and the RE-truth pack for that language, each pinned by digest. Five corpus uploads, five
-truth artifacts and up to four RE-truth packs (none for Go), in the order of D9.
-
-### 8.4 Schedule
-
-No dates are promised; the sequence is section 10. The longest external item is the first cold
-sweep of M2-C (about 18 h, like M1's) and the Rust build and qualification (unmeasured).
-
-## 9. Decisions
-
-Each: options, then a **Recommend** line. Nothing is dispatched before these are answered.
-
-**D1. Zig in M2 or as a pilot first.**
-(a) A full M2 workstream now; (b) a raw build-only pilot of 5 projects (x86-64, four modes) that
-measures grammar coverage, DWARF join, comptime-ineligible share, build time and binary size, and
-joins M2 when its source reference passes the same probes #96 ran; (c) leave Zig to a later
-milestone.
-*Recommend (b).* Nothing about Zig has been probed, the grammar predates the current syntax, and
-the 50-star supply is a few hundred repositories.
-
-**D2. Projects per language.**
-(a) C 40, C++ 30, Rust 30, Go 30, Zig 20 after its pilot (section 5); (b) 20 each like M1; (c) C 60,
-others 40.
-*Recommend (a)*, with the C++/Rust/Go numbers confirmed only after the per-binary cost
-measurement of 8.2.
-
-**D3. C build matrix.**
-(a) M1's 48 builds (4 arches x gcc/clang x O0 O1 O2 O3 Os O2-noinline), about 2x M1's sweep cost
-at 40 projects; (b) 24 builds (O0 O2 Os), M1's rows and cost with 2x the projects; (c) 32 builds
-(O0 O2 O3 Os).
-*Recommend (b).* M1 keeps measuring O1, O3 and O2-noinline; O0/O2/Os line up with the C++, Rust and
-Zig tables.
-
-**D4. Architectures of the new languages.**
-(a) x86-64 and AArch64 (#96 6.2), i686/ARMv7 later; (b) all four now.
 *Recommend (a).*
 
-**D5. The #96 D8 qualification threshold.**
-(a) 50 % of the language's sample of rows with valid line mappings, same for every language;
-(b) 25 %; (c) a number per language.
-*Recommend (a)*, fixed before any tool result, so `qualify-language` stops reporting
-`threshold_unset`.
+**M2-D10. Cutoff for C, Go, Rust and Zig.**
+* (a) 2026-01-01, as for C++.
+* (b) 2025-10-03.
+* (c) 2025-01-01.
 
-**D6. Unseen-by-tools path rules for Go, Rust (and Zig).**
-(a) The path rules of 6.4; (b) (a) plus a fixed list of top crates/modules by name; (c) none
-beyond "inside the project tree".
-*Recommend (a).* Path rules are facts of the build; a popularity list is a judgement.
+*Recommend* (b) for C, because of supply (M2-D4), and (a) for Go and Rust. Decide Zig after its
+pilot; it has 84 candidates at 2026-01-01 with 50+ stars. **Departs** from #96 6.1's pushed
+window.
 
-**D7. Relocations from the start.**
-(a) `-Wl,--emit-relocs` in every M2 build whose linker supports it, with `-ffunction-sections` for
-C and C++ (#95 Option B; complete static-call truth); (b) `--emit-relocs` without
-`-ffunction-sections`; (c) no flags, a truth-only rebuild later (#95 Option A).
-*Recommend (a).* M2's code is new anyway; Go's R1-R3 are `not_measured`; Zig as its pilot shows.
+**M2-D11. Order after C++.**
+* (a) C++ (decided), then C once M2-D4 is answered, since C needs no new code; then Go, then
+  Rust; the Zig pilot beside Go.
+* (b) C++, Go, Rust, and C last.
 
-**D8. Freshness cutoff.**
-(a) created and root-committed on or after 2025-01-01; (b) 2025-07-01; (c) 2026-01-01; Zig's cutoff
-decided after its pilot in each case.
-*Recommend (c).* It is after every LLM4Decompile release (#111) and supply is sufficient (section 7).
+*Recommend (a).* If M2-D4 stays open, Go moves ahead of C.
 
-**D9. Order of the language workstreams.**
-(a) C, C++ (truth exists), then Go, then Rust, with the Zig pilot beside Go; (b) #96 D11's C++, Go,
-Rust and C last; (c) all in parallel.
-*Recommend (a).* C and C++ need only a rule, builds and qualification; Go's reference is the
-simpler of the two new builders; Rust needs MIR lowering and the most build capacity.
+**M2-D12. The C headline.**
+* (a) M1 stays the headline until `m2-c` is published. The owner then chooses which C corpus
+  heads the C page. Each is a separate ranking under its own corpus key, never pooled.
+* (b) `m2-c` replaces M1 as the headline on publication.
+* (c) Pool the two.
 
-**D10. C in M2 and the headline.**
-(a) M2-C becomes the C headline once published; M1 stays published, frozen, as its own table;
-never pooled; (b) M1 stays the headline and M2-C is a second C table; (c) pool M1 and M2-C rows.
-*Recommend (a).* M2-C is fresher, has relocation truth, admits hot/cold functions and has 2x the
-projects. (c) mixes two selection rules in one denominator.
+*Recommend (a).* It needs section 9, items 1-3. (c) mixes two selection rules in one denominator.
 
-**D11. Selection gates for C++, Rust, Go and Zig.**
-(a) At least 50 eligible project-owned functions at O0 in every O0 build, no maximum, 150 per
-(project, build), size cap 200 MB, first N qualifiers in hash order; (b) the pilots' per-language
-minimums and maximums (C++ 50, Go 40-600, Rust 30-400) and 50 MB.
-*Recommend (a).* The per-build cap already bounds rows; a maximum only excluded large projects.
+**M2-D13. Zig build control.**
+* (a) A `zig` wrapper that adds `-fllvm`, the relocation and section flags, and the mode, if the
+  pilot shows the build runner can be intercepted.
+* (b) `build.zig` edits, under an explicit "build configuration only" rule.
+* (c) Project defaults only.
 
-**D12. Zig toolchain and backend.**
-(a) one pinned release (the newest at freeze, 0.17.1 today) for every project, `-fllvm` in every
-mode; (b) an allowlist of sha-pinned releases matching each project's declared version; (c) one
-release with default backends.
-*Recommend (a).* One code generator family per table; yield is measured in the pilot.
+*Recommend*: decide after the pilot's probe, leaning towards (a) because it mirrors `fbcc`.
 
-**D13. Rust projects without a committed `Cargo.lock`.**
-(a) not qualified (pilot behaviour); (b) generate a lock at fetch time and record it.
-*Recommend (a).* The project's own pins; supply allows it.
+**M2-D14. Rust projects without `Cargo.lock`.**
+* (a) Not qualified.
+* (b) Generate a lockfile at fetch time and record it.
 
-**D14. Where builds and qualification run.**
-(a) GitHub Actions (`qualify-arch` style), outside sweep windows; Azure only for the Rust and Zig
-build-time probes, within about 24 VM-hours; (b) Azure for all builds.
-*Recommend (a).* Section 8.1: M2's builds need about 60-320 VM-hours.
+*Recommend (a).* This overlaps #96 6.1's lock-pinned tree.
 
-**D15. Per-row first-appearance date.**
-(a) record `repo_created_at`, `root_commit_at` and `first_seen_at` for every row (6.2); (b)
-repository-level dates only.
-*Recommend (a)*, as manifest metadata that no selection or score reads.
+**M2-D15. Where builds run.**
+* (a) GitHub Actions; Azure for probes only.
+* (b) Azure.
 
-**D16. Fingerprint exclusion lists.**
-(a) M1 and DecBench sources for C now; other corpora only when the owner names them and their
-sources are pinned locally; (b) also attempt general pretraining corpora.
-*Recommend (a).* (b) is not feasible by fingerprint; the cutoff covers it.
+*Recommend (a).* (b) is limited to one VM per region and an unknown remaining credit.
 
-## 10. Implementation order
+**M2-D16. Freshness metadata.**
+* (a) `root_commit_at` for every candidate and `first_seen_at` for selected rows.
+* (b) Repository dates only.
 
-Nothing starts before section 9 is answered. Each step is its own PR (or PR chain) per language;
-the language seam (#106) is reused, not reopened.
+*Recommend (a).* The root-commit date is already required by CPP-2.
 
-1. **Seam reuse and rule files.** A `Language::Zig` variant and a `lang/zig.rs` stub in
-   `LANG_SCORING` (no C id move: `scoring_files.rs` keeps `lang/*` outside the C domain; checked
-   by `tests/scorer_identity.rs`). `selection/enumerate_lang.py` gains `created:` and Zig; a
-   committed rule file per language (cutoff, gates, N, stop rule). `ci/sweep_plan.py` and
-   `sweep.yml` take a corpus manifest and its arch list instead of M1's.
-2. **Per-language PRs**, in D9's order: C (rule, `-ffunction-sections -Wl,--emit-relocs`, raw-text
-   fingerprint for `first_seen_at`); C++ (AArch64, rule); Go (tree-sitter-go builder, `go/cfg`
-   oracle in CI, `variable_parameter` results, path rules); Rust (MIR lowering, AArch64 std,
-   path rules); Zig pilot (Dockerfile pin, build-only). Every scoring change carries the tests the
-   root `AGENTS.md` requires.
-3. **Probes before qualification.** One pilot binary per language through every registered tool
-   (per-binary cost, 8.2); Rust and Zig build times on Azure (8.1). Sizes in D2 are confirmed or
-   cut here.
-4. **Qualify.** Candidate qualification on GitHub Actions in hash order, all verdicts kept; tool
-   qualification per language with D5's threshold.
-5. **Hugging Face upload** by the owner, per language: corpus subtree, then the truth artifact and
-   RE-truth pack; `corpus/m2-<lang>/README.md` pins revision and digests; `manifest verify` run on
-   the downloaded tree.
-6. **First M2 sweep**, one language at a time, never beside another sweep; publication through the
-   existing gate with that language's scorer id.
+**M2-D17. Fingerprint lists.**
+* (a) M1 and DecBench for C. Other corpora only when named and pinned locally.
+* (b) Attempt general corpora.
 
-## 11. What was not verified
+*Recommend (a).*
 
-* **Nothing was built or run.** No clone, no build, no decompiler, no scorer change. Every row,
-  function, cost and storage figure for M2 is a paper estimate from M1's and the pilots' recorded
-  numbers.
-* **Pilot numbers are small samples**: 2 C++, 2 Rust and 5 Go projects, x86-64 only. Yields and
-  per-project counts may not hold over 30 projects or on AArch64.
-* **Build times** for C++, Rust, Go and Zig are assumptions; only M1's C build time is measured.
-* **Sweep cost per binary** for Go and Rust: the size-scaled upper bound is an assumption about how
-  whole-binary analysers scale.
-* **Root-commit dates**, "builds a binary", dependency licences and exclusions were not applied to the
-  candidate counts; they are upper bounds.
-* **Zig**: grammar coverage of current syntax; DWARF quality of either backend; `DW_AT_language`
-  and producer contents; `-fllvm` and `--emit-relocs` behaviour; the 0.17.1 CLI spelling of the
-  optimization flags; `build.zig.zon` version pinning and offline fetch; symbol naming; calling
-  convention; how any decompiler handles Zig binaries. All marked in 4.5.
-* **D4as_v4 size** and Hugging Face storage limits (from memory).
-* **The scorer-batch PRs (#113, #116, #117)** were open when this was written; their owner
-  decisions are cited from their descriptions.
+**M2-D18. Hot/cold rows.**
+* (a) Index every part of a split function in `dwarf::ranges` before `m2-cpp` is prepared. This is
+  a SCORING change and moves the scorer ids once, before any publication.
+* (b) Admit them and report them as a stratum, outside the headline.
+* (c) Exclude them from M2 too.
 
-## 12. Appendix: exact queries and raw counts
+*Recommend (a).* It must be settled before CPP-4's preparation runs.
 
-Run with `gh api -X GET search/repositories -f q=<query> -f per_page=1`, reading `total_count`,
-2.2 s apart. `<T>` is `fork:false archived:false template:false size:<=204800`.
+**M2-D19. Hugging Face storage.**
+* (a) A PRO plan (up to 10 TB public) or a Team organisation.
+* (b) Stay on the free tier and rely on best-effort for about 122 GB.
+* (c) One dataset repository per corpus, on top of (a).
+
+*Recommend (a) with (c).*
+
+**M2-D20. Recompile for non-C corpora.**
+* (a) No recompile column for non-C corpora, stated on the page, and the gate accepts the absence
+  for them.
+* (b) Define recompile per language (C++ with `fbcxx`).
+
+*Recommend (a)* for the first publication. Until this is decided, `m2-cpp` can be built but not
+published.
+
+**M2-D21. Rust repositories with `license:other`.**
+* (a) Exclude them, as M1 excludes NOASSERTION.
+* (b) Admit them when the repository's `Cargo.toml` states a permissive SPDX expression.
+
+*Recommend (b)*, for Rust only: the manifest's licence is the crate's declared fact.
+
+## 13. Implementation order
+
+Each step is its own PR. Nothing is dispatched before its decisions are taken.
+
+1. **Corpus dimension** (section 9, items 1-4):
+   * `corpus` in the run list;
+   * the gate's population read from the corpus manifest;
+   * one Pages ranking per corpus;
+   * a corpus parameter for `sweep_plan.py` and `sweep.yml`.
+
+   `m2-cpp` also needs M2-D18 (hot/cold indexing) and the root-commit fetch step first.
+2. **`m2-cpp`** (decided):
+   * `enumerate_lang.py` with `created:`, and the committed candidate file;
+   * a rule file with CPP-1 to CPP-8;
+   * the image pinned by digest;
+   * AArch64 in `lang_pilot.py`'s matrix (or a successor), and the `.rela.text` check;
+   * qualification on GitHub Actions, then the 12 builds, then `pilot prepare` into a corpus;
+   * the truth artifact, the RE-truth pack, and `sample.jsonl` (`m2-cpp-sample-v1`).
+3. **Probes:**
+   * one pilot binary per language through every registered tool (11.2);
+   * the Rust and Zig build-time probes on Azure;
+   * the Zig build-control and grammar probes (M2-D1, M2-D13).
+4. **Upload `m2-cpp`.** The owner uploads it, `corpus/m2-cpp/README.md` pins it, and the manifest
+   is verified on the downloaded tree.
+5. **Qualify tools and sweep.** Tool qualification on `m2-cpp-sample-v1` with M2-D7's threshold,
+   then the first `m2-cpp` sweep. Publication waits for M2-D20.
+6. **The next workstreams**, in M2-D11's order. Each repeats steps 2, 4 and 5 with its own
+   decisions.
+
+## 14. Changes after review
+
+Each point of the review of `fdd6da0` was verified before the text changed.
+
+* **C yield.** Confirmed in `selection/corpus100.json` and `candidates.json`: the unconditional
+  rate is 2.7 %, not 50 %.
+  * C supply is now M2-D4, and C goes from 40 projects to 30.
+  * C's screening is about 1,110 candidates, not 80.
+  * The 4-arch step passed 21 of 40.
+* **Pilot yields** in the prose are now 2/14, 5/24 and 2/88, by index count.
+* **Qualification run 45438761002:** 162 jobs, 862.5 runner-minutes.
+* **Clone depth.** `--depth 1` is confirmed in `ci/qualify_arch.sh` and `build/lang_pilot.py`.
+  A root-commit fetch step was added, and `first_seen_at` is costed higher.
+* **Sweep jobs:** 3,596 at `origin/main`, with rev.ng sharded on every arch.
+* **Zig.** `zig build` exposes only `--release` and `-D` (build-system page), so build control is
+  now M2-D13 and a pilot probe. 0.14.1 and 0.15.2 were added to the release list.
+* **Rust.** `.llvm.N` is moot under `lto=off codegen-units=1` (`build/build_rust.py`).
+* **Azure.** The credit, price and quota come from the owner's notes; "24 VM-hours" is withdrawn.
+* **Hugging Face.** The limits are quoted from the documentation, and M2-D19 is added.
+* **Consistency:**
+  * departures from #96 are marked in section 3, and borrowed decision numbers are prefixed;
+  * M2-D7 is scoped, with its sample set;
+  * #111's caveats are listed (8.1);
+  * M2-D12 now depends on the corpus dimension (section 9);
+  * M2-D5's rationale is corrected;
+  * the owner's words are quoted literally, with the interpretation the owner decided.
+* **Missing items added:**
+  * the publication path (section 9);
+  * hot/cold handling (8.5, M2-D18);
+  * licence policy per ecosystem (6.x, CPP-7, M2-D21);
+  * non-C contamination (8.3);
+  * LLVM specialisation clones (6.3).
+* **README.** The milestone table had two different M2s, and the sentence saying the M2 and M3
+  rows "remain the plan" had been stale since #96. Both are fixed in all three languages.
+* **Owner decisions of 2026-12-04:** the workstream model, C++ first, and CPP-1 to CPP-9.
+
+## 15. What was not verified
+
+* Nothing was built or run. Every M2 size, cost and storage figure is a paper estimate from M1 and
+  from pilots of 2 C++, 2 Rust and 5 Go projects, all x86-64 only.
+* Build times for C++, Go, Rust and Zig, and the per-binary sweep cost for Go and Rust.
+* How much of the C++ supply survives the AArch64 and root-commit gates.
+* GitHub's `--filter=tree:0` support (from memory).
+* Every Zig item marked "from memory" in 6.5, and whether the `zig build` runner can be wrapped.
+* Clang's hot/cold splitting behaviour.
+* The remaining Azure credit.
+
+## 16. Appendix: exact queries and raw counts
+
+Each query ran as `gh api -X GET search/repositories -f q=<query> -f per_page=1`, reading
+`total_count`, 2.2 s apart. `<T>` is `fork:false archived:false template:false size:<=204800`.
+Round 1 ran 2026-12-03 14:40-14:54 UTC; round 2, after the `# round 2` line, ran 15:14-15:19
+UTC.
 
 ```text
  13105  language:"C" stars:50..3000 pushed:>=2024-12-03 <T>
@@ -959,4 +1303,93 @@ Run with `gh api -X GET search/repositories -f q=<query> -f per_page=1`, reading
     43  language:"C" stars:50..3000 created:>=2026-01-01 <T> license:agpl-3.0
     10  language:"C" stars:50..3000 created:>=2026-01-01 <T> license:mpl-2.0
      0  language:"C" stars:50..3000 created:>=2026-01-01 <T> license:epl-2.0
+# round 2
+  2040  language:"C" stars:50..3000 created:>=2025-10-03 <T>
+   587  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:mit
+   133  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:apache-2.0
+     8  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:bsd-2-clause
+    23  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:bsd-3-clause
+     3  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:isc
+     7  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:zlib
+     7  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:unlicense
+     2  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:0bsd
+     1  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:bsl-1.0
+     0  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:mit-0
+    94  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:gpl-2.0
+   378  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:gpl-3.0
+     9  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:lgpl-2.1
+     4  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:lgpl-3.0
+    51  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:agpl-3.0
+    10  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:mpl-2.0
+     0  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:epl-2.0
+   364  language:"C" stars:50..3000 created:>=2025-01-01 <T> license:other
+   306  language:"C" stars:50..3000 created:>=2025-10-03 <T> license:other
+   278  language:"C" stars:50..3000 created:>=2026-01-01 <T> license:other
+  2964  language:"C++" stars:50..3000 created:>=2025-10-03 <T>
+   978  language:"C++" stars:50..3000 created:>=2025-10-03 <T> license:mit
+   267  language:"C++" stars:50..3000 created:>=2025-10-03 <T> license:apache-2.0
+     7  language:"C++" stars:50..3000 created:>=2025-10-03 <T> license:bsd-2-clause
+    63  language:"C++" stars:50..3000 created:>=2025-10-03 <T> license:bsd-3-clause
+     3  language:"C++" stars:50..3000 created:>=2025-10-03 <T> license:isc
+     0  language:"C++" stars:50..3000 created:>=2025-10-03 <T> license:zlib
+    10  language:"C++" stars:50..3000 created:>=2025-10-03 <T> license:unlicense
+     0  language:"C++" stars:50..3000 created:>=2025-10-03 <T> license:0bsd
+     5  language:"C++" stars:50..3000 created:>=2025-10-03 <T> license:bsl-1.0
+     0  language:"C++" stars:50..3000 created:>=2025-10-03 <T> license:mit-0
+   464  language:"C++" stars:50..3000 created:>=2025-01-01 <T> license:other
+   363  language:"C++" stars:50..3000 created:>=2025-10-03 <T> license:other
+   324  language:"C++" stars:50..3000 created:>=2026-01-01 <T> license:other
+  5289  language:"Rust" stars:50..3000 created:>=2025-10-03 <T>
+  2022  language:"Rust" stars:50..3000 created:>=2025-10-03 <T> license:mit
+  1152  language:"Rust" stars:50..3000 created:>=2025-10-03 <T> license:apache-2.0
+     4  language:"Rust" stars:50..3000 created:>=2025-10-03 <T> license:bsd-2-clause
+    23  language:"Rust" stars:50..3000 created:>=2025-10-03 <T> license:bsd-3-clause
+    10  language:"Rust" stars:50..3000 created:>=2025-10-03 <T> license:isc
+     1  language:"Rust" stars:50..3000 created:>=2025-10-03 <T> license:zlib
+     9  language:"Rust" stars:50..3000 created:>=2025-10-03 <T> license:unlicense
+     5  language:"Rust" stars:50..3000 created:>=2025-10-03 <T> license:0bsd
+     0  language:"Rust" stars:50..3000 created:>=2025-10-03 <T> license:bsl-1.0
+     0  language:"Rust" stars:50..3000 created:>=2025-10-03 <T> license:mit-0
+   861  language:"Rust" stars:50..3000 created:>=2025-01-01 <T> license:other
+   784  language:"Rust" stars:50..3000 created:>=2025-10-03 <T> license:other
+   749  language:"Rust" stars:50..3000 created:>=2026-01-01 <T> license:other
+  3163  language:"Go" stars:50..3000 created:>=2025-10-03 <T>
+  1398  language:"Go" stars:50..3000 created:>=2025-10-03 <T> license:mit
+   663  language:"Go" stars:50..3000 created:>=2025-10-03 <T> license:apache-2.0
+     6  language:"Go" stars:50..3000 created:>=2025-10-03 <T> license:bsd-2-clause
+    28  language:"Go" stars:50..3000 created:>=2025-10-03 <T> license:bsd-3-clause
+     5  language:"Go" stars:50..3000 created:>=2025-10-03 <T> license:isc
+     0  language:"Go" stars:50..3000 created:>=2025-10-03 <T> license:zlib
+     3  language:"Go" stars:50..3000 created:>=2025-10-03 <T> license:unlicense
+     3  language:"Go" stars:50..3000 created:>=2025-10-03 <T> license:0bsd
+     0  language:"Go" stars:50..3000 created:>=2025-10-03 <T> license:bsl-1.0
+     0  language:"Go" stars:50..3000 created:>=2025-10-03 <T> license:mit-0
+   299  language:"Go" stars:50..3000 created:>=2025-01-01 <T> license:other
+   230  language:"Go" stars:50..3000 created:>=2025-10-03 <T> license:other
+   187  language:"Go" stars:50..3000 created:>=2026-01-01 <T> license:other
+   154  language:"Zig" stars:50..3000 created:>=2025-10-03 <T>
+    88  language:"Zig" stars:50..3000 created:>=2025-10-03 <T> license:mit
+    20  language:"Zig" stars:50..3000 created:>=2025-10-03 <T> license:apache-2.0
+     0  language:"Zig" stars:50..3000 created:>=2025-10-03 <T> license:bsd-2-clause
+     2  language:"Zig" stars:50..3000 created:>=2025-10-03 <T> license:bsd-3-clause
+     0  language:"Zig" stars:50..3000 created:>=2025-10-03 <T> license:isc
+     0  language:"Zig" stars:50..3000 created:>=2025-10-03 <T> license:zlib
+     0  language:"Zig" stars:50..3000 created:>=2025-10-03 <T> license:unlicense
+     0  language:"Zig" stars:50..3000 created:>=2025-10-03 <T> license:0bsd
+     0  language:"Zig" stars:50..3000 created:>=2025-10-03 <T> license:bsl-1.0
+     0  language:"Zig" stars:50..3000 created:>=2025-10-03 <T> license:mit-0
+   572  language:"Zig" stars:10..3000 created:>=2025-10-03 <T>
+   319  language:"Zig" stars:10..3000 created:>=2025-10-03 <T> license:mit
+    63  language:"Zig" stars:10..3000 created:>=2025-10-03 <T> license:apache-2.0
+     0  language:"Zig" stars:10..3000 created:>=2025-10-03 <T> license:bsd-2-clause
+     6  language:"Zig" stars:10..3000 created:>=2025-10-03 <T> license:bsd-3-clause
+     0  language:"Zig" stars:10..3000 created:>=2025-10-03 <T> license:isc
+     1  language:"Zig" stars:10..3000 created:>=2025-10-03 <T> license:zlib
+     0  language:"Zig" stars:10..3000 created:>=2025-10-03 <T> license:unlicense
+     0  language:"Zig" stars:10..3000 created:>=2025-10-03 <T> license:0bsd
+     0  language:"Zig" stars:10..3000 created:>=2025-10-03 <T> license:bsl-1.0
+     0  language:"Zig" stars:10..3000 created:>=2025-10-03 <T> license:mit-0
+    18  language:"Zig" stars:50..3000 created:>=2025-01-01 <T> license:other
+    14  language:"Zig" stars:50..3000 created:>=2025-10-03 <T> license:other
+    14  language:"Zig" stars:50..3000 created:>=2026-01-01 <T> license:other
 ```
