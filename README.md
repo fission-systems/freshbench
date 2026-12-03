@@ -242,6 +242,13 @@ Publication rules:
   seen it.
 * Results on the whole corpus use `report --corpus`, so the denominator is the
   corpus and not the union of result files.
+* A target whose entry holds a compiler clone of its function (`.constprop`,
+  `.isra`, `.part`: every symbol there is a derived name, see
+  `identity::compiler_clone`) is in no metric, for every tool (owner decision
+  2026-12-03). Its rows are written with the tag `compiler_clone` and are what the
+  gate checks for completeness, but they leave every denominator (distance,
+  coverage, perfect, union and intersection rates), take no recompile score, and the
+  report counts them in a note.
 * Deduplicated views (one function per renamed-clone group) are published next to
   the all-row view.
 
