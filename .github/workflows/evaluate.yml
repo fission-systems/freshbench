@@ -79,7 +79,7 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: rc
         if: contains(inputs.tools, 'r2sleigh')
-        with: { path: r2sleigh-bin, key: "r2sleigh-${{ hashFiles('ci/pins.env') }}" }
+        with: { path: r2sleigh-bin, key: "r2sleigh-v2-${{ hashFiles('ci/pins.env') }}" }
       - if: contains(inputs.tools, 'r2sleigh') && steps.rc.outputs.cache-hit != 'true'
         run: |
           source ci/pins.env
@@ -88,6 +88,8 @@ jobs:
           (cd rsrc && rustup show active-toolchain || "$GITHUB_WORKSPACE/ci/retry.sh" rustup toolchain install)
           (cd rsrc && cargo build --release --locked -p r2s --features sleigh)
           mkdir -p r2sleigh-bin && cp rsrc/target/release/r2s r2sleigh-bin/
+          # its reuse key names these inputs, not the bytes of r2s (not reproducible)
+          ci/r2sleigh_build_info.sh rsrc r2sleigh-bin/build-info.txt
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: r2c
         if: contains(inputs.tools, 'r2dec')

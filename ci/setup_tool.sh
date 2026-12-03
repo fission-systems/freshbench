@@ -126,7 +126,9 @@ record="$RUNNER_TEMP/tool-env.txt"
     # built from pinned sources by the build job: the binaries themselves
     unlace) (cd "$u" && find unlace specs -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum);;
     ghidra-rs) sha256sum "$g" | cut -d' ' -f1;;
-    r2sleigh) sha256sum "$r/r2s" | cut -d' ' -f1;;
+    # the build's inputs, not the bytes of r2s: those differ from build to build
+    # (ci/r2sleigh_build_info.sh)
+    r2sleigh) "$here/ci/r2sleigh_env.sh" "$r";;
     r2dec) sha256sum "$p" | cut -d' ' -f1; r2 -v | head -1;;
     manifold) (cd "$m" && sha256sum manifold libz3.so);;
     b2r2) (cd "$b" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum); "$T/dotnet10/dotnet" --list-runtimes | cut -d' ' -f1,2;;
