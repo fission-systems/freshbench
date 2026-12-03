@@ -164,6 +164,71 @@ pub fn resolve<'a>(
     }
 }
 
+/// The function symbols of a binary's symbol table by address: the names the
+/// toolchain gave the code at each address. On 32-bit ARM the Thumb bit of a
+/// function symbol is cleared, so the address is the one DWARF and the truth
+/// use; no other architecture has such a bit (x86 functions start at odd
+/// addresses).
+pub fn function_symbols(data: &[u8]) -> Result<std::collections::HashMap<u64, Vec<String>>> {
+    use object::{Object, ObjectSymbol};
+    let f = object::File::parse(data)?;
+    let thumb = f.architecture() == object::Architecture::Arm;
+    let mut out: std::collections::HashMap<u64, Vec<String>> = std::collections::HashMap::new();
+    for s in f.symbols() {
+        if s.kind() != object::SymbolKind::Text || s.is_undefined() {
+            continue;
+        }
+        let Ok(name) = s.name() else { continue };
+        if name.is_empty() {
+            continue;
+        }
+        let at = if thumb { s.address() & !1 } else { s.address() };
+        out.entry(at).or_default().push(name.to_string());
+    }
+    for v in out.values_mut() {
+        v.sort();
+        v.dedup();
+    }
+    Ok(out)
+}
+
+/// Is the code at a function's entry a compiler clone, and which symbol says
+/// so? `at_entry` is what [`function_symbols`] has at the entry.
+///
+/// GCC writes a function it specialised (`.constprop`: a constant argument
+/// propagated in), rewrote the parameters of (`.isra`) or split (`.part`: the
+/// rest of a partly inlined function) as a concrete DIE whose
+/// `DW_AT_abstract_origin` is the source function, so the DIE has the source
+/// name and nothing in DWARF says the code is not that function as written
+/// (`scale.constprop.0` can be `x * 3; ret` for a function with a branch). The
+/// symbol table does: the code at the entry has only derived names,
+/// `<name>.<suffix>`.
+///
+/// The rule is that fact, not a list of suffixes: the entry has function
+/// symbols, and every one of them is a name, a `.` and more. A `.` is part of
+/// no C identifier, and of no Itanium-mangled C++ name except as the clone
+/// suffix the C++ ABI defines for exactly this (`_ZL5scaleii.constprop.0`), so
+/// such a symbol was named by the compiler, never by the source; when no
+/// symbol at the entry is a plain name, the code there is a derived function
+/// and not the source one. A clone of an internal-linkage C++ function has no
+/// `DW_AT_linkage_name` to compare with, so the rule does not compare names.
+/// An entry without a symbol is no evidence and is not a clone. Languages
+/// whose symbols are dotted names (Go's `main.f`) are not for this rule.
+///
+/// A whole function renamed by link-time optimisation (`.lto_priv.N`,
+/// `.llvm.N`) matches too: the symbol table cannot tell it from a clone, so
+/// it is refused and counted rather than guessed at.
+pub fn compiler_clone(at_entry: &[String]) -> Option<&str> {
+    let derived = |s: &str| {
+        s.split_once('.')
+            .is_some_and(|(base, suffix)| !base.is_empty() && !suffix.is_empty())
+    };
+    if at_entry.is_empty() || !at_entry.iter().all(|s| derived(s)) {
+        return None;
+    }
+    at_entry.first().map(String::as_str)
+}
+
 /// One line of an identity map (after the header): a target's name key, its
 /// identity and the attributes the truth and the scorer need.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -853,16 +918,69 @@ mod tests {
         let k = find(&subs, offs[0][2].1);
         assert_eq!((k.low_pc, k.entry), (Some(0x5200), 0x5200));
         assert_eq!(k.ranges, [(0x5200, 0x5210)]);
-        // `dwarf::ranges` (the instruction-start path) sees none of the split ones
-        let legacy = crate::dwarf::ranges(&elf).unwrap();
-        assert_eq!(legacy.get(&0x5200), Some(&0x5210));
-        assert!(!legacy.contains_key(&0x5000) && !legacy.contains_key(&0x5100));
+        // `dwarf::ranges` (the instruction-start path) indexes a split
+        // function from its entry to the end of the part that holds it, not
+        // to the end of the section (it used to have no entry for one)
+        let idx = crate::dwarf::ranges(&elf).unwrap();
+        assert_eq!(idx.get(&0x5200), Some(&0x5210));
+        assert_eq!(idx.get(&0x5000), Some(&0x5040));
+        assert_eq!(idx.get(&0x5100), Some(&0x5110));
+        assert!(!idx.contains_key(&0x6000) && !idx.contains_key(&0x7000));
         // and the split function is selectable by its entry address
         let (r, hit) = resolve(&subs, "g", 0x5000, None);
         assert_eq!(r, Resolved::Name);
         assert_eq!(hit.unwrap().die_offset, g.die_offset);
         // an address inside the cold part is not the function's entry
         assert_eq!(resolve(&subs, "g", 0x6000, None).0, Resolved::Missing);
+    }
+
+    /// The clone rule reads the symbol table: only derived names
+    /// (`<name>.<suffix>`) at the entry. Anything else is no evidence.
+    #[test]
+    fn a_compiler_clone_is_named_by_the_symbol_table_not_by_the_die() {
+        let syms = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let clone = syms(&["scale.constprop.0"]);
+        assert_eq!(compiler_clone(&clone), Some("scale.constprop.0"));
+        // stacked suffixes; a C++ clone, whose DIE may have no linkage name
+        let cpp = syms(&["_ZL4partPii.part.0.isra.0"]);
+        assert_eq!(compiler_clone(&cpp), Some("_ZL4partPii.part.0.isra.0"));
+        // the function itself is at the entry too, or an alias of it
+        assert_eq!(compiler_clone(&syms(&["scale", "scale.localalias"])), None);
+        assert_eq!(compiler_clone(&syms(&["_ZL4bothii"])), None);
+        assert_eq!(compiler_clone(&syms(&["my_scale"])), None);
+        // no symbol, or a dot that is not between a name and a suffix
+        assert_eq!(compiler_clone(&[]), None);
+        assert_eq!(compiler_clone(&syms(&["scale."])), None);
+        assert_eq!(compiler_clone(&syms(&[".L123"])), None);
+    }
+
+    /// The real binary of `tests/fixtures/clones`: the symbols at each entry,
+    /// and which DIEs the rule calls clones.
+    #[test]
+    fn the_clones_of_a_gcc_binary_are_found_and_the_functions_are_not() {
+        let data = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/clones/clones-x86_64.elf"
+        ))
+        .unwrap();
+        let syms = function_symbols(&data).unwrap();
+        // an odd address keeps its low bit: only ARM has a Thumb bit
+        assert_eq!(syms[&0x401009], ["split.cold"]);
+        let mut clones = Vec::new();
+        for s in subprograms(&data).unwrap() {
+            let at = syms.get(&s.entry).map(Vec::as_slice).unwrap_or(&[]);
+            if let Some(c) = compiler_clone(at) {
+                clones.push((s.entry, c.to_string()));
+            }
+        }
+        clones.sort();
+        assert_eq!(
+            clones,
+            [
+                (0x4010f0, "both.constprop.0".to_string()),
+                (0x401120, "scale.constprop.0".to_string())
+            ]
+        );
     }
 
     #[test]
