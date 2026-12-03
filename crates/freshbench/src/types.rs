@@ -494,6 +494,25 @@ const CALLING_CONVENTIONS: &[&str] = &[
 ///   unknown), then the prefix (`*`, `&`, `&&`, `^`). In valid C a suffix
 ///   chain is all `[]` or one `()`, so any top-level `[` makes it an array.
 fn declarator_class(d: &str) -> Option<TypeClass> {
+    // a declarator whose parentheses or brackets do not pair is no type:
+    // unknown, never its base name (`int (*` is not an `int`)
+    let mut parens = 0i32;
+    let mut brackets = 0i32;
+    for c in d.bytes() {
+        match c {
+            b'(' => parens += 1,
+            b')' => parens -= 1,
+            b'[' => brackets += 1,
+            b']' => brackets -= 1,
+            _ => {}
+        }
+        if parens < 0 || brackets < 0 {
+            return Some(TypeClass::Unknown);
+        }
+    }
+    if parens != 0 || brackets != 0 {
+        return Some(TypeClass::Unknown);
+    }
     let tail = d
         .trim_end()
         .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_' || c.is_whitespace());
@@ -528,7 +547,9 @@ fn declarator_class(d: &str) -> Option<TypeClass> {
                 _ => {}
             }
         }
-        let end = end?;
+        let Some(end) = end else {
+            return Some(TypeClass::Unknown);
+        };
         let mut inner = d[i + 1..end].trim_start();
         while let Some(cc) = CALLING_CONVENTIONS.iter().find(|w| {
             inner.starts_with(**w)
@@ -1040,6 +1061,17 @@ mod tests {
         // template arguments are not the declarator
         assert_eq!(c("std::map<char *, int>"), TypeClass::Unknown);
         assert_eq!(c("std::vector<int[4]>"), TypeClass::Unknown);
+        // a malformed declarator is no type, never its base name
+        for t in [
+            "int (*",
+            "int (",
+            "int (*)(int",
+            "char [4",
+            "char *)",
+            "int (32 bits)]",
+        ] {
+            assert_eq!(c(t), TypeClass::Unknown, "{t}");
+        }
         // a function type is no value's type
         assert_eq!(c("code()"), TypeClass::Unknown);
         assert_eq!(c("int (int *)"), TypeClass::Unknown);
