@@ -36,8 +36,10 @@ Noelo-Lab/decbench#129). `line_mappings` say which instructions (ELF virtual
 addresses) each 1-based line of `code` came from, as the tool itself recorded
 them while printing; never derive them from the text, from source positions or
 from address ranges. FreshBench keeps only addresses that are instruction
-starts inside the function (x86 decoded, ARM aligned), and **an output with no
-line that maps to such an instruction is not scored at all** (`no_line_mappings`).
+starts inside the function (x86 decoded, ARM aligned), in any of its address
+ranges: a function the compiler split into a hot and a cold part (`f` and
+`f.cold`, one DWARF subprogram) has both. **An output with no line that maps to
+such an instruction is not scored at all** (`no_line_mappings`).
 
 Types are scored only from `variables` and `return_type`, never from the C
 text: parameters by `arg_index` (the ABI position, not the order the tool lists

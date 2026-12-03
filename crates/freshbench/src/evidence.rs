@@ -7,8 +7,10 @@
 //! FreshBench does not read types or variables out of the C text: a type is
 //! scored only through this evidence, matched to DWARF by argument position
 //! and stack slot. Every address is checked before it counts: it must be the
-//! start of an instruction inside the function (`validate`). An output with no
-//! line that maps to such an instruction is not scored at all.
+//! start of an instruction inside the function (`validate`), in any of its
+//! address ranges: a function split into a hot and a cold part is indexed in
+//! both (`dwarf::ranges`, FreshBench M2-D18). An output with no line that maps
+//! to such an instruction is not scored at all.
 
 use serde::{Deserialize, Serialize};
 
@@ -150,11 +152,12 @@ pub fn mapping_region(name: &str) -> Option<Region> {
     }
 }
 
-/// Instruction starts of `[low, high)` in a binary: which addresses may count.
+/// Instruction starts of a function in a binary: which addresses may count.
 pub struct Starts {
-    low: u64,
-    high: u64,
-    /// every instruction start in `[low, high)`, sorted
+    /// the indexed ranges, sorted and disjoint: `[low, high)` of a contiguous
+    /// function, every part of a split one
+    parts: Vec<(u64, u64)>,
+    /// every instruction start in `parts`, sorted
     starts: Vec<u64>,
 }
 
@@ -270,58 +273,132 @@ impl Starts {
         }
         starts.sort_unstable();
         starts.dedup();
-        Starts { low, high, starts }
+        Starts {
+            parts: vec![(low, high)],
+            starts,
+        }
+    }
+
+    /// One index of several ranges, each decoded on its own: a split
+    /// function's parts. Adjacent ranges are joined.
+    ///
+    /// Precondition: the ranges do not overlap (`dwarf::ranges` merges them
+    /// first). Two decodings of one byte can disagree on x86, and a union of
+    /// both would hold starts neither decoding of the merged range has.
+    pub fn union(all: Vec<Starts>) -> Starts {
+        let mut parts = Vec::new();
+        let mut starts = Vec::new();
+        for s in all {
+            parts.extend(s.parts);
+            starts.extend(s.starts);
+        }
+        parts.retain(|(a, b)| a < b);
+        parts.sort_unstable();
+        debug_assert!(
+            parts.windows(2).all(|w| w[0].1 <= w[1].0),
+            "Starts::union of overlapping ranges: {parts:?}"
+        );
+        let mut merged: Vec<(u64, u64)> = Vec::with_capacity(parts.len());
+        for (a, b) in parts {
+            match merged.last_mut() {
+                Some(last) if a <= last.1 => last.1 = last.1.max(b),
+                _ => merged.push((a, b)),
+            }
+        }
+        starts.sort_unstable();
+        starts.dedup();
+        Starts {
+            parts: merged,
+            starts,
+        }
     }
 
     pub fn contains(&self, a: u64) -> bool {
-        a >= self.low && a < self.high && self.starts.binary_search(&a).is_ok()
+        self.parts.iter().any(|&(lo, hi)| a >= lo && a < hi)
+            && self.starts.binary_search(&a).is_ok()
+    }
+
+    /// The indexed ranges, sorted and disjoint.
+    pub fn parts(&self) -> &[(u64, u64)] {
+        &self.parts
+    }
+
+    /// Every instruction start, ascending.
+    pub fn addresses(&self) -> &[u64] {
+        &self.starts
     }
 }
 
-/// The instruction starts of the function `[low, high)` of an unstripped
-/// binary (`high` None: to the end of its section). None when `low` is in no
-/// section with bytes. On ARM the code state comes from the binary's mapping
-/// symbols; without any, from the function symbol's Thumb bit (ARMv7) or A64.
-pub fn starts_in(data: &[u8], arch: &str, low: u64, high: Option<u64>) -> Option<Starts> {
+/// The instruction starts of a function of an unstripped binary entered at
+/// `entry`. `parts` is every address range of the function
+/// (`dwarf::ranges`: `[low_pc, high_pc)`, or each part of a function split into
+/// a hot and a cold part); None: from the entry to the end of its section.
+/// Each part is decoded on its own, from its first byte, and cut at the end of
+/// the section that holds its start; a part whose start is in no section with
+/// bytes is not indexed. None when `entry` is in no section with bytes. On ARM
+/// the code state comes from the binary's mapping symbols; without any, from
+/// the function symbol's Thumb bit at the entry (ARMv7) or A64, for every part.
+pub fn starts_in(
+    data: &[u8],
+    arch: &str,
+    entry: u64,
+    parts: Option<&[(u64, u64)]>,
+) -> Option<Starts> {
     use object::{Object, ObjectSection, ObjectSymbol};
     let f = object::File::parse(data).ok()?;
-    let s = f
-        .sections()
-        .find(|s| s.file_range().is_some() && s.address() <= low && low < s.address() + s.size())?;
-    let end = s.address() + s.size();
-    let high = high.unwrap_or(end).min(end).max(low);
-    let bytes = s.data().ok()?;
-    let a = (low - s.address()) as usize;
-    let b = ((high - s.address()) as usize).min(bytes.len());
-    let code = &bytes[a.min(b)..b];
-    if !matches!(arch, "armv7" | "aarch64") {
-        return Some(Starts::new(arch, low, high, code));
-    }
-    let mut regions: Vec<(u64, Region)> = f
-        .symbols()
-        .filter(|y| y.section_index() == Some(s.index()))
-        .filter_map(|y| Some((y.address(), mapping_region(y.name().ok()?)?)))
-        .collect();
-    regions.sort_by_key(|(a, _)| *a);
-    regions.dedup_by_key(|(a, _)| *a);
-    if regions.is_empty() {
-        let state = if arch == "aarch64" {
+    let section_of = |a: u64| {
+        f.sections()
+            .find(|s| s.file_range().is_some() && s.address() <= a && a < s.address() + s.size())
+    };
+    let home = section_of(entry)?;
+    // the entry's own bytes are unreadable: no index, as for no section
+    home.data().ok()?;
+    let whole = [(entry, home.address() + home.size())];
+    let parts = parts.unwrap_or(&whole);
+    let arm = matches!(arch, "armv7" | "aarch64");
+    // no mapping symbols: one state for the whole function, from its entry
+    let fallback = || {
+        if arch == "aarch64" {
             Region::A64
         } else {
-            // no mapping symbols: the function symbol says Thumb (odd value) or ARM
-            let thumb = f.symbols().any(|y| y.address() == low | 1);
-            let arm = f
+            // the function symbol says Thumb (odd value) or ARM
+            let thumb = f.symbols().any(|y| y.address() == entry | 1);
+            let a32 = f
                 .symbols()
-                .any(|y| y.address() == low && y.kind() == object::SymbolKind::Text);
-            if arm && !thumb {
+                .any(|y| y.address() == entry && y.kind() == object::SymbolKind::Text);
+            if a32 && !thumb {
                 Region::A32
             } else {
                 Region::T32
             }
-        };
-        regions.push((low, state));
+        }
+    };
+    let mut all = Vec::new();
+    for &(low, high) in parts {
+        let Some(s) = section_of(low) else { continue };
+        let end = s.address() + s.size();
+        let high = high.min(end).max(low);
+        let Ok(bytes) = s.data() else { continue };
+        let a = (low - s.address()) as usize;
+        let b = ((high - s.address()) as usize).min(bytes.len());
+        let code = &bytes[a.min(b)..b];
+        if !arm {
+            all.push(Starts::new(arch, low, high, code));
+            continue;
+        }
+        let mut regions: Vec<(u64, Region)> = f
+            .symbols()
+            .filter(|y| y.section_index() == Some(s.index()))
+            .filter_map(|y| Some((y.address(), mapping_region(y.name().ok()?)?)))
+            .collect();
+        regions.sort_by_key(|(a, _)| *a);
+        regions.dedup_by_key(|(a, _)| *a);
+        if regions.is_empty() {
+            regions.push((low, fallback()));
+        }
+        all.push(Starts::with_regions(arch, low, high, code, &regions));
     }
-    Some(Starts::with_regions(arch, low, high, code, &regions))
+    Some(Starts::union(all))
 }
 
 /// What survived validation.
@@ -562,7 +639,7 @@ mod tests {
             &code,
             &[("$t", 0), ("$d", 8), ("$a.1", 12)],
         );
-        let s = starts_in(&elf, "armv7", 0, Some(16)).unwrap();
+        let s = starts_in(&elf, "armv7", 0, Some(&[(0, 16)])).unwrap();
         for a in [0, 2, 6, 12] {
             assert!(s.contains(a), "{a:#x} is a start");
         }
@@ -573,10 +650,69 @@ mod tests {
         let mut a64 = [0x1f, 0x20, 0x03, 0xd5].repeat(2);
         a64.extend_from_slice(&[0; 8]);
         let elf = arm_elf(object::Architecture::Aarch64, &a64, &[("$x", 0), ("$d", 8)]);
-        let s = starts_in(&elf, "aarch64", 0, Some(16)).unwrap();
+        let s = starts_in(&elf, "aarch64", 0, Some(&[(0, 16)])).unwrap();
         assert!(s.contains(0) && s.contains(4) && !s.contains(8) && !s.contains(12));
         assert_eq!(mapping_region("$d.42"), Some(Region::Data));
         assert_eq!(mapping_region("$tx"), None);
+    }
+
+    /// M2-D18: a function split into a hot and a cold part (`split` of
+    /// `tests/fixtures/clones`: hot `[0x401150, 0x401167)` holds the entry,
+    /// cold `[0x401009, 0x401036)` lies below it) is indexed in both parts,
+    /// each decoded from its own first byte. The functions between and around
+    /// them, and the padding after the cold part, are not in the index.
+    #[test]
+    fn a_split_function_is_indexed_in_every_part() {
+        let data = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/clones/clones-x86_64.elf"
+        ))
+        .unwrap();
+        let parts = [(0x401009, 0x401036), (0x401150, 0x401167)];
+        let s = starts_in(&data, "x86_64", 0x401150, Some(&parts)).unwrap();
+        assert_eq!(s.parts(), parts);
+        for a in [0x401150, 0x401158, 0x401166, 0x401009, 0x40100e, 0x401031] {
+            assert!(s.contains(a), "{a:#x} is a start");
+        }
+        // rare (before), the cold part's padding, main and both (after it),
+        // the middle of a cold instruction, the end of the hot part
+        for a in [0x401000, 0x401036, 0x401040, 0x4010a0, 0x40100a, 0x401167] {
+            assert!(!s.contains(a), "{a:#x} is not a start");
+        }
+        assert_eq!(s.addresses().len(), 15);
+        // validation accepts the cold part and still drops the rest
+        let mut e = Evidence {
+            line_mappings: vec![LineMap {
+                line: 1,
+                addresses: vec![0x401009, 0x401040],
+            }],
+            ..Default::default()
+        };
+        let c = validate(&mut e, &s, "g = a;");
+        assert_eq!((c.valid_addresses, c.dropped_addresses), (1, 1));
+        assert_eq!(e.line_mappings[0].addresses, [0x401009]);
+        // the part that holds the entry alone (#117) has no cold start
+        let hot = starts_in(&data, "x86_64", 0x401150, Some(&parts[1..])).unwrap();
+        assert!(hot.contains(0x401150) && !hot.contains(0x401009));
+    }
+
+    /// Without mapping symbols every part has the state of the entry, also a
+    /// part below the entry (A64 here; the fallback used to be set at the
+    /// entry only, so a lower part had no state and no starts).
+    #[test]
+    fn every_part_has_the_entrys_state_without_mapping_symbols() {
+        let elf = arm_elf(
+            object::Architecture::Aarch64,
+            &[0x1f, 0x20, 0x03, 0xd5].repeat(6),
+            &[],
+        );
+        let s = starts_in(&elf, "aarch64", 16, Some(&[(0, 8), (16, 24)])).unwrap();
+        for a in [0, 4, 16, 20] {
+            assert!(s.contains(a), "{a:#x} is a start");
+        }
+        for a in [8, 12, 2] {
+            assert!(!s.contains(a), "{a:#x} is not a start");
+        }
     }
 
     /// x86: a byte that does not decode is not an instruction start.

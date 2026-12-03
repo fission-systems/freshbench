@@ -60,7 +60,7 @@ A record holds, for one target:
 | `source_truth.features`, `text_truth` | the features scoring uses and the source-side text counts |
 | `signature` | the DWARF signature at the target's address |
 | `binary` | sha256, entry as the truth records it, the DIE's full range list |
-| `instruction_starts` | digest, count and end of the instruction-start index (see below) |
+| `instruction_starts` | digest, count and end of the instruction-start index (see below); `other_parts`, the function's other indexed ranges (the cold part of a function split into a hot and a cold part, M2-D18), absent for a contiguous function |
 | `arch`, `data_model` | architecture and LP64/ILP32 sizes |
 | `scorer`, `metrics_rev` | what built the record |
 
