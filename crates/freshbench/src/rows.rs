@@ -1116,11 +1116,11 @@ mod tests {
                 key: r.key.clone(),
                 tool: r.tool.clone(),
                 code_sha256: r.code_sha256.clone(),
-                recompile: crate::recompile::RecompileScore {
-                    compiles: true,
-                    exact: true,
-                    ..Default::default()
-                },
+                recompile_id: Some(RID.into()),
+                toolchain: Some(TC.into()),
+                not_measured: None,
+                not_measured_class: None,
+                recompile: Some(rscore(true)),
             })
             .unwrap()
                 + "\n"

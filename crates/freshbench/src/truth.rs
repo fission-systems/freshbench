@@ -1897,19 +1897,15 @@ mod tests {
     }
 
     /// Owner decision 2026-12-03: a compiler clone is not recompiled, so no
-    /// side-file line for it is written (a toolchain that cannot run still
-    /// gives the function itself its line, an error).
+    /// side-file line for it is written (a toolchain source that cannot
+    /// rebuild the build still gives the function itself its line).
     #[test]
     fn a_compiler_clone_is_not_recompiled() {
         let d = tempfile::tempdir().unwrap();
         clone_corpus(d.path());
-        let tc = |arch: &str, _: &str, _: &str| crate::recompile::Toolchain {
-            cc: vec!["/nonexistent/cc".into()],
-            env: Vec::new(),
-            flags: Vec::new(),
-            objdump: "/nonexistent/objdump".into(),
-            arch: arch.into(),
-        };
+        // an LLVM directory rebuilds no gcc build: the function's line is a
+        // `coverage` not-measured one, the clone's is none at all
+        let tc = crate::recompile::ToolchainSource::Llvm("/nonexistent/llvm".into());
         let lines = dataset::recompile_all(d.path(), "t", &tc, None).unwrap();
         let names: Vec<&str> = lines.iter().map(|l| l.key.function.as_str()).collect();
         assert_eq!(names, ["both"]);
