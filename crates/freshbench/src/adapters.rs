@@ -620,6 +620,18 @@ pub fn list_functions_measured(
     binary: &Path,
     timeout: Duration,
 ) -> Result<(Found, Usage)> {
+    list_functions_export(tool, binary, timeout).map(|(f, _, u)| (f, u))
+}
+
+/// [`list_functions_measured`] with what the tool exported beside its list
+/// (`export.rs`: per-function attributes and the tracks it declares, from
+/// the same call). Fission's list is its own output, not an adapter's, and
+/// exports nothing here.
+pub fn list_functions_export(
+    tool: &Tool,
+    binary: &Path,
+    timeout: Duration,
+) -> Result<(Found, crate::export::Export, Usage)> {
     let hex = |s: &str| u64::from_str_radix(s.trim().trim_start_matches("0x"), 16);
     match tool {
         Tool::Fission {
@@ -650,7 +662,7 @@ pub fn list_functions_measured(
                 let size = it.get("size").and_then(|x| x.as_u64()).unwrap_or(0);
                 found.push((start, (size > 0).then(|| start + size)));
             }
-            Ok((found, usage))
+            Ok((found, crate::export::Export::default(), usage))
         }
         Tool::Script { command, .. } => {
             let dir = tempfile::tempdir()?;
@@ -669,53 +681,14 @@ pub fn list_functions_measured(
             if !ok {
                 bail!("adapter failed: {err}");
             }
-            #[derive(Deserialize)]
-            struct Line {
-                start: String,
-                end: Option<String>,
-            }
-            let mut found = Vec::new();
-            for line in std::fs::read_to_string(&outf)
-                .context("adapter wrote no output")?
-                .lines()
-            {
-                if line.trim().is_empty() {
-                    continue;
-                }
-                let l: Line = serde_json::from_str(line)?;
-                found.push((hex(&l.start)?, l.end.as_deref().map(hex).transpose()?));
-            }
-            Ok((found, usage))
+            let text = std::fs::read_to_string(&outf).context("adapter wrote no output")?;
+            let (found, export) = crate::export::parse_listing(&text)?;
+            Ok((found, export, usage))
         }
     }
 }
 
-/// Why a function has no code, from the error text this module and the
-/// adapters write: `timeout`, `crash` (the tool exited non-zero), `missing`
-/// (the tool returned nothing for the address), `adapter` (unreadable
-/// output) or `tool_error` (the tool reported an error for the function).
-/// Whether a tool call died of SIGKILL, which under the job's memory cap
-/// (`ci/capped.sh`, `prefer_as_oom_victim`) is the kernel killing the tool at
-/// the cap: nothing else sends it a SIGKILL (a timeout has its own text).
-pub fn is_oom_kill(error: &str) -> bool {
-    error.contains("exit status -9") || error.contains("signal: 9") || error.contains("Killed")
-}
-
-pub fn failure_kind(error: &str) -> &'static str {
-    if error.contains("timeout after") {
-        "timeout"
-    } else if is_oom_kill(error) {
-        "oom"
-    } else if error.contains("missing from output") {
-        "missing"
-    } else if error.contains("adapter wrote no output") || error.contains("output is not JSON") {
-        "adapter"
-    } else if error.starts_with("adapter failed") || error.starts_with("fission_cli failed") {
-        "crash"
-    } else {
-        "tool_error"
-    }
-}
+pub use crate::taxonomy::{failure_kind, is_oom_kill};
 
 /// Variables that turn on error reporting in FreshBench (`FRESHBENCH_SENTRY`),
 /// in Fission (`FISSION_SENTRY`), or in any tool built with a Sentry SDK that
@@ -810,21 +783,6 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn failure_kinds() {
-        assert_eq!(
-            failure_kind("adapter failed: timeout after 300s"),
-            "timeout"
-        );
-        assert_eq!(
-            failure_kind("adapter failed: Segmentation fault (whole-binary call: x)"),
-            "crash"
-        );
-        assert_eq!(failure_kind("missing from output"), "missing");
-        assert_eq!(failure_kind("fission_cli output is not JSON"), "adapter");
-        assert_eq!(failure_kind("no function at address"), "tool_error");
-    }
 
     /// The tool and the processes it spawns are the first the kernel kills
     /// when memory runs out; the harness keeps its own score.

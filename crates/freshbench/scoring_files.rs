@@ -12,11 +12,6 @@
 /// Files whose code decides what a row contains: the CFG families, GED, the
 /// evidence checked against DWARF, the ground truth and the row contract.
 pub const SCORING: &[&str] = &[
-    // `adapters::failure_kind` sets the failure category of a no-output row.
-    // Moving it into taxonomy.rs would take this file out; it also changes the
-    // harness hash a reused output is matched on, so do it together with a
-    // change that invalidates reuse anyway.
-    "adapters.rs",
     "boundaries.rs",
     "cfg.rs",
     // which units of a corpus are rows
@@ -44,9 +39,14 @@ pub const SCORING: &[&str] = &[
 /// CLI, telemetry, run bookkeeping. Recompile results are protected by their
 /// own recorded `code_sha256`, not by the scorer id.
 pub const NON_SCORING: &[&str] = &[
+    // runs tools and reads what they print; the failure category of a no-output
+    // row (`failure_kind`) moved to taxonomy.rs, which is SCORING
+    "adapters.rs",
     "bands.rs",
     "callsites.rs",
     "clones.rs",
+    // the typed analysis export (tracks) a tool prints beside its function list
+    "export.rs",
     "headroom.rs",
     "intervals.rs",
     "lib.rs",

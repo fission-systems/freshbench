@@ -26,6 +26,23 @@ pub struct ToolInfo {
     /// of `ci/pins.env` (see `provenance::tool_version`)
     #[serde(default)]
     pub version: Option<String>,
+    /// The analysis tracks the tool exports (RFC `rfc-re-tool-tracks.md`, D6):
+    /// declared before any result of the track exists and changed only by a
+    /// reviewed PR. A track not listed is `not_applicable` for the tool: it
+    /// is out of that track's denominator and is never scored as a failure.
+    #[serde(default)]
+    pub tracks: Vec<crate::export::Track>,
+    /// The languages the tool takes part in (`rfc-multilang-corpus.md`);
+    /// absent means C only.
+    #[serde(default = "crate::export::default_languages")]
+    pub languages: Vec<crate::export::Language>,
+}
+
+impl ToolInfo {
+    /// Whether the tool declared `track`.
+    pub fn declares(&self, track: crate::export::Track) -> bool {
+        self.tracks.contains(&track)
+    }
 }
 
 /// Days since 1970-01-01 of a date that starts with `YYYY-MM-DD`.
@@ -121,6 +138,8 @@ mod tests {
                     repo: format!("o/{t}"),
                     llm,
                     version: None,
+                    tracks: vec![],
+                    languages: crate::export::default_languages(),
                 },
             )
         })

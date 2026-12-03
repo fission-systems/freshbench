@@ -281,6 +281,10 @@ pub struct Listed {
     /// `found` is empty); reused with the list
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// what the tool exported beside the list (`export.rs`), for the as-built
+    /// input only; absent for a tool that exports nothing. Reused with the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export: Option<crate::export::Export>,
 }
 
 /// The run that measured an artifact: its `provenance.json`'s `evaluate_run`.
@@ -682,6 +686,7 @@ mod tests {
             found: vec![],
             usage: None,
             error: Some("adapter failed: b2r2 adapter: B2R2 stopped without finishing".into()),
+            export: None,
         };
         let back: Listed = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
         assert_eq!(back, l);
@@ -777,6 +782,13 @@ mod tests {
                 max_rss_mb: 3.0,
             }),
             error: None,
+            export: Some(
+                crate::export::parse_listing(
+                    r#"{"track":"xrefs","refs":[{"from":"0x1","to":"0x2","kind":"data"}]}"#,
+                )
+                .unwrap()
+                .1,
+            ),
         };
         std::fs::write(
             d.path().join("found/ghidra-as-built.jsonl"),
@@ -785,6 +797,8 @@ mod tests {
         .unwrap();
         let got = listed(&[d.path().to_path_buf()]);
         assert_eq!(got[&k].found, l.found);
+        // the export comes back with the list it was made with
+        assert_eq!(got[&k].export, l.export);
         assert_eq!(got[&k].entry.reused_from.as_deref(), Some("7"));
         assert_eq!(entries_under(d.path()).unwrap(), vec![l.entry.clone()]);
         std::fs::write(d.path().join("found/ghidra-as-built.jsonl"), "{bad\n").unwrap();
