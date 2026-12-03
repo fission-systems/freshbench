@@ -37,6 +37,11 @@ pub struct Extras {
     pub boundaries: Option<crate::boundaries::Summary>,
     /// what each tool cost (`timing.jsonl`, boundary rows)
     pub speed: Option<crate::speed::Summary>,
+    /// the corpus publishes no recompile column (its `corpus.json` says
+    /// `"recompile": false`, owner decision M2-D20): the columns are left out
+    /// of the page, not shown empty
+    #[serde(skip)]
+    pub no_recompile: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
@@ -1453,7 +1458,12 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
         b,
         "<h2 id=auxiliary>{}</h2><p class=mute>{}</p><table><tr>",
         tr::AUX_H.get(l),
-        tr::AUX_P.fill(l, &[&num(s.rows), &num(s.common_rows)])
+        if x.no_recompile {
+            tr::AUX_P_NO_RECOMPILE
+        } else {
+            tr::AUX_P
+        }
+        .fill(l, &[&num(s.rows), &num(s.common_rows)])
     );
     for h in [
         tr::TOOL.get(l),
@@ -1480,6 +1490,10 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
         tr::PARSE_RECOVERED.get(l),
         tr::JOERN_PARSE_RECOVERED.get(l),
     ] {
+        // a corpus without a recompile column has neither header (M2-D20)
+        if x.no_recompile && (h == tr::RECOMPILES.get(l) || h == tr::BYTE_MATCH.get(l)) {
+            continue;
+        }
         let _ = write!(b, "<th>{h}</th>");
     }
     b += "</tr>";
@@ -1494,7 +1508,7 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
         let o = &s.overall[t];
         let _ = write!(
             b,
-            "<tr><td><a href=\"gaps-{f}.html\">{n}</a></td><td>{} <span class=mute>({}/{})</span></td><td>{} <span class=mute>({}/{})</span></td><td>{}-{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{} <span class=mute>({}/{})</span></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            "<tr><td><a href=\"gaps-{f}.html\">{n}</a></td><td>{} <span class=mute>({}/{})</span></td><td>{} <span class=mute>({}/{})</span></td><td>{}-{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{} <span class=mute>({}/{})</span></td><td>{}</td><td>{}</td><td>{}</td>{}<td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
             pct(o.perfect_rate),
             num(o.perfect),
             num(o.rows),
@@ -1513,20 +1527,18 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
             pct(o.intersection_perfect as f64 / o.rows.max(1) as f64),
             pct(o.cfg_agreement as f64 / o.rows.max(1) as f64),
             pct(o.strict_perfect as f64 / o.rows.max(1) as f64),
-            if o.recompile_rows > 0 {
+            if x.no_recompile {
+                String::new()
+            } else if o.recompile_rows > 0 {
                 format!(
-                    "{} ({}/{})",
+                    "<td>{} ({}/{})</td><td>{}</td>",
                     pct(o.recompile_compiles as f64 / o.recompile_rows as f64),
                     num(o.recompile_compiles),
-                    num(o.recompile_rows)
+                    num(o.recompile_rows),
+                    pct(o.recompile_exact as f64 / o.recompile_rows as f64)
                 )
             } else {
-                "-".into()
-            },
-            if o.recompile_rows > 0 {
-                pct(o.recompile_exact as f64 / o.recompile_rows as f64)
-            } else {
-                "-".into()
+                "<td>-</td><td>-</td>".into()
             },
             o.median_normalized_ged.map(|m| format!("{m:.3}")).unwrap_or_default(),
             num(o.ged_on_common_rows as u64),
@@ -2392,6 +2404,7 @@ mod tests {
         let x = Extras {
             boundaries: Some(bs),
             speed: None,
+            no_recompile: false,
         };
         let html = render_boundaries(&x, Lang::En);
         let row = |t: &str| {
@@ -2437,6 +2450,7 @@ mod tests {
         let x = Extras {
             speed: Some(sp),
             boundaries: None,
+            no_recompile: false,
         };
         let svg = render_pareto(&s, &x, Lang::En);
         let filled = |t: &str| {
@@ -2451,6 +2465,7 @@ mod tests {
         let one = Extras {
             speed: x.speed.clone(),
             boundaries: None,
+            no_recompile: false,
         };
         s.tools.truncate(1);
         assert!(render_pareto(&s, &one, Lang::En).is_empty());
@@ -2628,6 +2643,59 @@ mod tests {
         assert!(html.contains("<span class=mute>(1/2)</span>"), "{html}");
     }
 
+    /// Owner decision M2-D20: a corpus without a recompile column
+    /// (`"recompile": false`) gets a page without it, every other page keeps it
+    /// as it was, and header and rows stay aligned either way.
+    #[test]
+    fn a_corpus_without_recompile_has_no_recompile_columns() {
+        let s = summarize(&table(), 20);
+        let cols = |html: &str| {
+            let t = &html[html.find("<h2 id=auxiliary>").unwrap()..];
+            let t = &t[..t.find("</table>").unwrap()];
+            let rows: Vec<&str> = t.split("<tr>").skip(1).collect();
+            let head = rows[0].matches("<th>").count();
+            for r in &rows[1..] {
+                assert_eq!(r.matches("<td>").count(), head, "{r}");
+            }
+            head
+        };
+        let with = render_index(&s, &Meta::default());
+        assert!(with.contains("<th>recompiles</th><th>byte match</th>"));
+        assert!(with.contains("including recompilation (byte match)"));
+        let x = Extras {
+            no_recompile: true,
+            ..Default::default()
+        };
+        let without = render_index_with(&s, &Meta::default(), &x);
+        assert!(!without.contains("<th>recompiles</th>"));
+        assert!(!without.contains("<th>byte match</th>"));
+        assert!(!without.contains("including recompilation"));
+        assert_eq!(cols(&with), cols(&without) + 2);
+        // in every language: the columns and the sentence that names them go
+        // together, and the page with the column is the one it always was
+        let args = [num(s.rows), num(s.common_rows)];
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        for l in Lang::ALL {
+            let at = Place::new(l, "");
+            let with = render_index_at(&s, &Meta::default(), &Extras::default(), &at);
+            let without = render_index_at(&s, &Meta::default(), &x, &at);
+            let heads = format!(
+                "<th>{}</th><th>{}</th>",
+                tr::RECOMPILES.get(l),
+                tr::BYTE_MATCH.get(l)
+            );
+            assert!(with.contains(&heads), "{l:?}");
+            assert!(with.contains(&tr::AUX_P.fill(l, &args)), "{l:?}");
+            assert!(!without.contains(&heads), "{l:?}");
+            assert!(!without.contains(&tr::AUX_P.fill(l, &args)), "{l:?}");
+            assert!(
+                without.contains(&tr::AUX_P_NO_RECOMPILE.fill(l, &args)),
+                "{l:?}"
+            );
+            assert_eq!(cols(&with), cols(&without) + 2, "{l:?}");
+        }
+    }
+
     #[test]
     fn ged_ranges_include_approximate_scores_and_fixed_penalties() {
         let mut t = table();
@@ -2716,6 +2784,7 @@ mod tests {
         let x = Extras {
             boundaries: Some(bs),
             speed: Some(sp),
+            no_recompile: false,
         };
         let meta = Meta {
             title: "T".into(),

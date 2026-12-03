@@ -289,15 +289,30 @@ hashes and documentation. Git LFS is not used.
 
 ## Publication
 
-The GitHub Pages workflow ([pages](../../actions/workflows/pages.yml)) builds the
-public leaderboard from the completed `evaluate` runs listed in
-[`ci/leaderboard_runs.json`](ci/leaderboard_runs.json). A push to `main` that
-changes that file rebuilds and deploys the leaderboard. A manual dispatch can
-supply other run IDs. The workflow downloads only the pinned M1 target manifests,
-verifies their SHA-256 digests, and checks that at least two registered non-LLM
-tools have a row for every M1 target. Explicit failed or unsupported rows count;
+The GitHub Pages workflow ([pages](../../actions/workflows/pages.yml)) builds one
+public leaderboard per frozen corpus from the completed `evaluate` runs listed for
+that corpus in [`ci/leaderboard_runs.json`](ci/leaderboard_runs.json), which holds
+one list per corpus id (`{"m1": [...], "m2-cpp": [...]}`). M1 (`m1`) stays at the
+site's root and another corpus is at `/<id>/`, with a switcher between them.
+Corpora are never pooled: each has its own table, gate, deduplicated view and row
+count. A push to `main` that changes that file rebuilds and deploys the
+leaderboards. A manual dispatch can supply other run IDs for one corpus. For each
+corpus the workflow downloads only its pinned target manifests, verifies their
+SHA-256 digests, and checks that at least two registered non-LLM tools have a row
+for every target of that corpus. Explicit failed or unsupported rows count;
 absent rows do not pass the gate. A run list that fails the gate deploys nothing,
-so the currently published ranking stays as it is.
+so the currently published rankings stay as they are.
+
+A corpus is the directory `corpus/<id>/`: its pinned manifest and `corpus.json`,
+which states its language, dataset revision, qualify-arch run, architectures,
+compilers and levels, population size, page path and whether it has a recompile
+column ([`ci/corpora.py`](ci/corpora.py)). The gate, the sweep and the pages read
+everything from there, so a corpus is added by committing those files, never by
+editing a script. Every `evaluate` job records the corpus it ran on and that
+corpus's manifest digest in its `provenance.json`, and the gate refuses a table
+whose jobs name two corpora or another corpus than the run list does. A corpus
+without a recompile column (owner decision M2-D20: a non-C corpus at its first
+publication) publishes none, and the gate refuses recompile side files for it.
 
 Publication rules:
 
@@ -320,11 +335,12 @@ Publication rules:
 * Deduplicated views (one function per renamed-clone group) are published next to
   the all-row view.
 
-A full rerun of M1 is one dispatch of the [sweep](../../actions/workflows/sweep.yml) workflow on
-`main`. It tags the commit, starts every `evaluate` run from that tag, and
-[sweep-collect](../../actions/workflows/sweep-collect.yml) checks the runs with the same gate once
-they are done. When the gate passes it publishes them through the pages workflow and records the
-run list in an issue; when it refuses, nothing is published and the issue says why.
+A full rerun of a corpus is one dispatch of the [sweep](../../actions/workflows/sweep.yml) workflow
+on `main` with that corpus (`corpus`, default `m1`). It tags the commit, starts every `evaluate`
+run from that tag, and [sweep-collect](../../actions/workflows/sweep-collect.yml) checks the runs
+with the same gate once they are done. When the gate passes it publishes them through the pages
+workflow and records the run list in an issue; when it refuses, nothing is published and the issue
+says why. One sweep runs at a time: a sweep does not start while another sweep's runs are not done.
 
 Pinned tools are not run again on unchanged input: a sweep takes a binary's output from an earlier
 run when the tool, its version and adapter, its environment, the harness, the binary, the requested
