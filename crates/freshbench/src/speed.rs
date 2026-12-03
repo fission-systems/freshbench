@@ -37,6 +37,11 @@ pub struct Timing {
     /// the evaluate run that measured this, when the job reused its output
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reused_from: Option<String>,
+    /// the binary ran beside others first, timed out or was killed, and was
+    /// decompiled again alone (`adapters::solo_rerun`): that first run. The
+    /// figures above (and `jobs`, 1) are the solo run's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solo_rerun: Option<crate::adapters::SoloRerun>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -191,6 +196,7 @@ pub fn load(paths: &[impl AsRef<Path>]) -> Result<Vec<Timing>> {
                         jobs: b.jobs,
                         usage,
                         reused_from: None,
+                        solo_rerun: None,
                     });
                 }
             }
@@ -273,6 +279,7 @@ mod tests {
                 max_rss_mb: rss,
             },
             reused_from: None,
+            solo_rerun: None,
         }
     }
 
@@ -332,6 +339,7 @@ mod tests {
                     max_rss_mb: 1.0,
                 },
                 reused_from: None,
+                solo_rerun: None,
             })
             .unwrap()
         };

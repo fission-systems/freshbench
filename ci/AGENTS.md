@@ -54,9 +54,18 @@ change is a benchmark change.
   reused. A wrapper that hides its child's death shows nothing in the text, so a job that ran several binaries at
   once and was killed at the cap also marks every binary that ended in a crash or a kill as not reusable
   (`freshbench reuse-mark-kills`, from `oom-kills`). A binary on which every function hit the tool's own time
-  limit is a finished result and is reused (also at J>1: timeouts of partly decompiled binaries already were);
-  the job deadline's cut and unreadable output never are. A boundary listing's failure or empty list is reused
-  with its text.
+  limit is a finished result and is reused; the job deadline's cut and unreadable output never are. A boundary
+  listing's failure or empty list is reused with its text.
+- **Solo rerun** (decompile track; owner decision 2026-12-03): a binary that times out (the tool's own per-call or
+  per-binary limit) or is killed at the cap while other binaries run beside it (J>1), or that crashes once the cap
+  killed anything, is decompiled again **alone** under the same limits after all others ended
+  (`adapters::needs_solo_rerun`, `adapters::solo_rerun`, called by `freshbench decompile`). Only the solo result is
+  the tool's: it replaces the first, is recorded and reused like a J=1 result (D1), and its `timing.jsonl` line has
+  `jobs: 1` and `solo_rerun` (the first run's outcome by failure kind, its cost, the job's kill count). A solo rerun
+  the job's deadline leaves no time for or cuts makes every function of the binary the deadline's
+  (`job_deadline`, infrastructure_error, refused by the gate), never the tool's failure. `reuse-mark-kills` leaves
+  a binary that ran alone (`jobs` 1 in its timing) reusable. Never raise the limits or change J for this. The
+  boundary track does not rerun alone yet.
 - **Shards**: a tool entry with `"shards": {"<arch>": N}` (revng on armv7: 4) runs that arch in N jobs per
   (project, build) job, each holding the binaries whose hash of build/project/binary falls in its shard
   (`freshbench decompile|boundaries|rescore --shard KofN`). It is for a tool whose work does not fit the

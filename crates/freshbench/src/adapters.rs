@@ -600,6 +600,169 @@ pub fn decompile_binary_until(
     Ok((recs, stats))
 }
 
+/// The text of a function whose deadline was the job's, not the tool's
+/// (`dataset::is_job_deadline` reads it).
+const JOB_SPENT: &str = "the job's time budget is spent";
+
+/// Whether a binary decompiled while `jobs - 1` others ran beside it must be
+/// decompiled again alone before its result is the tool's (owner decision of
+/// 2026-12-03; DecBench #20/#22/#79). Beside other binaries a timeout depends
+/// on what shared the runner's CPUs, and a kill at the memory cap on which
+/// call the kernel chose: neither is the tool's own result until it happens
+/// alone. So: a function that hit the tool's own time limit (per call or per
+/// binary), a function killed at the cap, and, once the job's cap killed
+/// anything (`kills`, the cgroup's count while the binaries ran), a crash,
+/// which is how a wrapper that hides its child's death reports a kill (the
+/// fallback `reuse::mark_after_kills` uses). A function the job's deadline cut
+/// is not: it is FreshBench's failure either way. Never at `jobs <= 1`: the
+/// binary already ran alone (D1: such a kill is the tool's and is reused).
+pub fn needs_solo_rerun(records: &[Record], jobs: usize, kills: u64) -> bool {
+    jobs > 1
+        && records.iter().filter_map(|r| r.error.as_deref()).any(|e| {
+            !e.contains(JOB_SPENT)
+                && match failure_kind(e) {
+                    "timeout" | "oom" => true,
+                    "crash" => kills > 0,
+                    _ => false,
+                }
+        })
+}
+
+/// A binary decompiled again alone ([`needs_solo_rerun`]): what its first
+/// run beside other binaries gave, kept beside the solo result's cost in
+/// `timing.jsonl` (`speed::Timing::solo_rerun`), so an auditor sees that the
+/// rerun happened and what it replaced. The records are the solo run's.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SoloRerun {
+    /// binaries that ran at once in the first run
+    pub first_jobs: u32,
+    /// the first run's functions by outcome: `code`, or the failure kind
+    /// ([`failure_kind`])
+    pub first: BTreeMap<String, u64>,
+    pub first_calls: u32,
+    pub first_failed_calls: u32,
+    pub first_usage: Usage,
+    /// processes the job's memory cap had killed when the rerun was decided
+    pub kills: u64,
+    /// `ran`: the records are the solo run's own result; `job_deadline`: the
+    /// job's deadline left no time for it or cut it, and every function of
+    /// the binary carries the deadline's text (an infrastructure error, never
+    /// the tool's failure)
+    pub outcome: String,
+}
+
+impl SoloRerun {
+    fn first(records: &[Record], stats: &CallStats, jobs: usize, kills: u64) -> SoloRerun {
+        let mut first = BTreeMap::new();
+        for r in records {
+            let k = match r.error.as_deref() {
+                _ if r.code.is_some() => "code",
+                Some(e) => failure_kind(e),
+                None => "empty",
+            };
+            *first.entry(k.to_string()).or_insert(0) += 1;
+        }
+        SoloRerun {
+            first_jobs: jobs as u32,
+            first,
+            first_calls: stats.calls,
+            first_failed_calls: stats.failed_calls,
+            first_usage: stats.usage,
+            kills,
+            outcome: String::new(),
+        }
+    }
+}
+
+/// Decompile `funcs` of one binary again, alone (nothing else may run in the
+/// job meanwhile), under the same limits as its first run and within the
+/// job's deadline `job`. `first` is that first run, beside `first_jobs - 1`
+/// other binaries, and `kills` the job's count of kills at the cap
+/// ([`needs_solo_rerun`]). The result is the solo run's records, unless the
+/// deadline left no time for it or cut it: then every function of the binary
+/// is the job deadline's (rerun with the job), never the tool's failure.
+#[allow(clippy::too_many_arguments)]
+pub fn solo_rerun(
+    tool: &Tool,
+    binary: &Path,
+    binary_name: &str,
+    funcs: &BTreeMap<u64, String>,
+    (binary_timeout, function_timeout): (Duration, Duration),
+    job: Option<(std::time::Instant, Duration)>,
+    first: (&[Record], &CallStats),
+    (first_jobs, kills): (usize, u64),
+) -> Result<(Vec<Record>, CallStats, SoloRerun)> {
+    let mut solo = SoloRerun::first(first.0, first.1, first_jobs, kills);
+    // with no time left this makes no call: every function is the deadline's
+    let (records, stats) = decompile_binary_until(
+        tool,
+        binary,
+        binary_name,
+        funcs,
+        binary_timeout,
+        function_timeout,
+        job,
+    )?;
+    let len = job.map_or(Duration::ZERO, |(_, len)| len);
+    let (records, cut) = solo_verdict(records, len);
+    solo.outcome = if cut { "job_deadline" } else { "ran" }.into();
+    Ok((records, stats, solo))
+}
+
+/// A solo rerun's records as the binary's result: as they are, or, when the
+/// job's deadline (of length `len`) cut any of its functions, every function
+/// the deadline's, those the run finished included (`true`). Only a complete
+/// solo run is the tool's result; a cut one is rerun with its job.
+pub fn solo_verdict(records: Vec<Record>, len: Duration) -> (Vec<Record>, bool) {
+    if !records
+        .iter()
+        .any(|r| r.error.as_deref().is_some_and(|e| e.contains(JOB_SPENT)))
+    {
+        return (records, false);
+    }
+    let text = format!(
+        "{TIMEOUT} {}s: {JOB_SPENT} before the binary's solo rerun ended",
+        len.as_secs()
+    );
+    let cut = records
+        .into_iter()
+        .map(|r| Record {
+            code: None,
+            error: Some(text.clone()),
+            evidence: None,
+            ..r
+        })
+        .collect();
+    (cut, true)
+}
+
+/// Processes the kernel killed at the memory cap of this process's cgroup so
+/// far (`oom_kill` of its `memory.events`, the count `ci/capped.sh` reads at
+/// the end); 0 where there is none to read (not Linux, no cgroup v2).
+pub fn cgroup_oom_kills() -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        let read = || -> Option<u64> {
+            let cg = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+            let path = cg.lines().find_map(|l| l.strip_prefix("0::"))?;
+            oom_kills_of(
+                &std::fs::read_to_string(format!("/sys/fs/cgroup{path}/memory.events")).ok()?,
+            )
+        };
+        read().unwrap_or(0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    0
+}
+
+/// The `oom_kill` count of a cgroup's `memory.events` text.
+pub fn oom_kills_of(events: &str) -> Option<u64> {
+    events.lines().find_map(|l| {
+        let mut w = l.split_whitespace();
+        (w.next()? == "oom_kill").then(|| w.next()?.parse().ok())?
+    })
+}
+
 /// The functions `tool`'s own analysis finds in `binary`, no addresses given
 /// (`adapters/README.md`, list mode): `(start, end)` with `end` when known.
 pub fn list_functions(
@@ -1427,5 +1590,93 @@ grep -qx 0x50 "$A" && { echo "Segmentation fault" >&2; exit 139; }
         // 16 functions, one culprit: one failing call per level, not 16 retries
         assert_eq!(stats.failed_calls, 5);
         assert!(stats.calls <= 9, "{stats:?}");
+    }
+
+    /// Which first results beside other binaries are run again alone: the
+    /// tool's own timeouts and kills at the cap, a crash once the cap killed
+    /// something, never the job's deadline, never at J=1.
+    #[test]
+    fn solo_rerun_triggers() {
+        let rec = |error: Option<&str>| Record {
+            binary: "b".into(),
+            function: "f".into(),
+            address: 0x10,
+            code: error.is_none().then(|| "int f(void){}".to_string()),
+            error: error.map(str::to_string),
+            evidence: None,
+        };
+        let ok = rec(None);
+        let timeout = rec(Some("adapter failed: timeout after 300s"));
+        let budget = rec(Some(
+            "timeout after 3600s: the binary's time budget is spent",
+        ));
+        let kill = rec(Some("adapter failed: x\n[signal: 9 (SIGKILL)]"));
+        let crash = rec(Some("adapter failed: x\n[exit status: 1]"));
+        let deadline = rec(Some("timeout after 17400s: the job's time budget is spent"));
+        let tool_error = rec(Some("no function at address"));
+        for r in [&timeout, &budget, &kill] {
+            let both = [ok.clone(), r.clone()];
+            assert!(needs_solo_rerun(&both, 2, 0), "{:?}", r.error);
+            assert!(needs_solo_rerun(&both, 4, 3), "{:?}", r.error);
+            assert!(!needs_solo_rerun(&both, 1, 3), "J=1: {:?}", r.error);
+        }
+        assert!(!needs_solo_rerun(std::slice::from_ref(&crash), 3, 0));
+        assert!(needs_solo_rerun(std::slice::from_ref(&crash), 3, 1));
+        assert!(!needs_solo_rerun(&[crash], 1, 1));
+        for r in [ok, deadline, tool_error] {
+            assert!(
+                !needs_solo_rerun(std::slice::from_ref(&r), 3, 5),
+                "{:?}",
+                r.error
+            );
+        }
+    }
+
+    /// A solo rerun the deadline cut anywhere is the deadline's on every
+    /// function, the ones it finished included; a complete one is unchanged.
+    #[test]
+    fn a_cut_solo_rerun_is_the_deadline_s_on_every_function() {
+        let rec = |a: u64, code: Option<&str>, error: Option<&str>| Record {
+            binary: "b".into(),
+            function: format!("f{a}"),
+            address: a,
+            code: code.map(str::to_string),
+            error: error.map(str::to_string),
+            evidence: None,
+        };
+        let done = rec(0x10, Some("int f(void){}"), None);
+        let own = rec(0x20, None, Some("adapter failed: timeout after 300s"));
+        let cut = rec(
+            0x30,
+            None,
+            Some("timeout after 17400s: the job's time budget is spent"),
+        );
+        let whole = vec![done.clone(), own.clone()];
+        assert_eq!(
+            solo_verdict(whole.clone(), Duration::from_secs(17400)),
+            (whole, false)
+        );
+        let (out, was_cut) = solo_verdict(vec![done, own, cut], Duration::from_secs(17400));
+        assert!(was_cut);
+        assert_eq!(
+            out.iter().map(|r| r.address).collect::<Vec<_>>(),
+            [0x10, 0x20, 0x30]
+        );
+        for r in &out {
+            let e = r.error.as_deref().unwrap();
+            assert!(
+                r.code.is_none() && crate::dataset::is_job_deadline(e),
+                "{e}"
+            );
+            assert_eq!(failure_kind(e), "timeout");
+        }
+    }
+
+    #[test]
+    fn oom_kill_count_of_memory_events() {
+        let events = "low 0\nhigh 0\nmax 12\noom 3\noom_kill 2\noom_group_kill 0\n";
+        assert_eq!(oom_kills_of(events), Some(2));
+        assert_eq!(oom_kills_of("oom_group_kill 4\n"), None);
+        assert_eq!(oom_kills_of(""), None);
     }
 }
