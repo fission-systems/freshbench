@@ -23,6 +23,16 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
+      # the other half of qualify-m2-cpp.yml's own check (docs/rfc-m2-corpus.md, CPP-5): no sweep
+      # starts while an m2-cpp qualification run is queued or running
+      - name: no m2-cpp qualification is running
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          for st in queued in_progress; do
+            n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow qualify-m2-cpp.yml --status "$st" --json databaseId -q length)
+            if [ "$n" != 0 ]; then echo "qualify-m2-cpp has $n $st run(s); start the sweep when they are done" >&2; exit 1; fi
+          done
       - name: plan
         env:
           SPLIT: "${{ inputs.split }}"
