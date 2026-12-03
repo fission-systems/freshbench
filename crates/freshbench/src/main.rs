@@ -1090,8 +1090,8 @@ fn run() -> Result<ExitCode> {
                                 Duration::from_secs(function_timeout_s),
                                 job,
                             )?;
-                            let entry =
-                                parts.map(|p| reuse::Entry::fresh(p, reuse::reusable(&records)));
+                            let entry = parts
+                                .map(|p| reuse::Entry::fresh(p, reuse::reusable(&records, jobs)));
                             eprintln!("{} {bin}: done", units[i].build);
                             Ok((records, stats, entry, None))
                         })();
@@ -1273,27 +1273,7 @@ fn run() -> Result<ExitCode> {
                                 Some(e) => Err(anyhow::anyhow!("{e}")),
                                 None => Ok((r.found.clone(), r.usage, r.export.clone())),
                             },
-                            None => adapters::within_job(asked, job)
-                                .map_err(anyhow::Error::msg)
-                                .and_then(|limit| {
-                                    adapters::list_functions_export(&t, &input, limit).map_err(
-                                        |e| match job {
-                                            // a call the deadline cut short and that ran into
-                                            // it was stopped by the job, not by the tool's limit
-                                            Some((_, len))
-                                                if limit < asked
-                                                    && adapters::failure_kind(&format!("{e:#}"))
-                                                        == "timeout" =>
-                                            {
-                                                anyhow::anyhow!(
-                                                    "timeout after {}s: the job's time budget is spent",
-                                                    len.as_secs()
-                                                )
-                                            }
-                                            _ => e,
-                                        },
-                                    )
-                                })
+                            None => adapters::list_functions_within_export(&t, &input, asked, job)
                                 .map(|(found, export, usage)| {
                                     // the tracks are exported for the binary as stripped; what a
                                     // tool says about the no-unwind copy is not a statement about it
@@ -1313,14 +1293,16 @@ fn run() -> Result<ExitCode> {
                                     Err(e) => (
                                         Vec::new(),
                                         None,
-                                        Some(format!("{e:#}").chars().take(300).collect::<String>()),
+                                        Some(
+                                            format!("{e:#}").chars().take(300).collect::<String>(),
+                                        ),
                                         None,
                                     ),
                                 };
                                 reuse::Listed {
                                     entry: reuse::Entry::fresh(
                                         p,
-                                        reuse::listing_reusable(error.as_deref()),
+                                        reuse::listing_reusable(error.as_deref(), jobs),
                                     ),
                                     found,
                                     usage,

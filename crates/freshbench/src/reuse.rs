@@ -229,34 +229,57 @@ impl Entry {
     }
 }
 
-/// Whether a binary's records are the tool's own result: something was
-/// decompiled, and no function was cut off by the job's deadline or lost to an
-/// output the harness could not read.
-pub fn reusable(records: &[Record]) -> bool {
+/// Whether a binary's records are the tool's own result, run with `jobs`
+/// binaries at once.
+///
+/// Not the tool's: a function the job's deadline cut off, an output the
+/// harness could not read, and a kill at the memory cap when other binaries ran
+/// beside this one (the kernel then kills the largest call in the cap, so which
+/// binary lost its call depends on its neighbours). With `jobs == 1` the kill
+/// can only be this call's own tool (`ci/capped.sh`), and is the tool's result.
+///
+/// A binary is a finished result when something was decompiled, or when every
+/// function failed under the tool's own limit (its per-function or per-binary
+/// time budget, or a kill as above): without that a tool that exhausts its
+/// budget on the big binaries that run first would never be reused, and the
+/// same later binaries would be cut by the job's deadline every sweep. Any
+/// other output of nothing is a broken setup and is not remembered.
+pub fn reusable(records: &[Record], jobs: usize) -> bool {
+    let kill = |r: &Record| r.error.as_deref().is_some_and(crate::adapters::is_oom_kill);
+    let own_limit = |r: &Record| match r.error.as_deref() {
+        Some(e) => {
+            (failure_kind(e) == "timeout" && !e.contains("job's time budget"))
+                || (kill(r) && jobs <= 1)
+        }
+        None => false,
+    };
     let own = |r: &Record| match r.error.as_deref() {
         None => true,
-        Some(e) => !e.contains("job's time budget") && failure_kind(e) != "adapter",
+        Some(e) => {
+            !e.contains("job's time budget")
+                && failure_kind(e) != "adapter"
+                && (jobs <= 1 || !crate::adapters::is_oom_kill(e))
+        }
     };
-    // Something was decompiled, or the tool was killed at the memory cap on
-    // every function: with nothing run beside it (one binary at a time,
-    // `ci/capped.sh` lets the kernel kill only the tool), that is the tool's
-    // own result for this binary, and rev.ng on armv7 spends most of its time
-    // reaching it. Any other output of nothing is a broken setup, not remembered.
-    let killed = |r: &Record| r.error.as_deref().is_some_and(crate::adapters::is_oom_kill);
-    (records.iter().any(|r| r.code.is_some())
-        || (!records.is_empty() && records.iter().all(killed)))
+    !records.is_empty()
+        && (records.iter().any(|r| r.code.is_some()) || records.iter().all(own_limit))
         && records.iter().all(own)
 }
 
 /// Whether a function list (or the failure to make one) is the tool's own
-/// result: a list, even an empty one, from a run that ended, or a failure of
-/// the tool (a crash, a stall, a kill at the memory cap, its own timeout). Not
-/// a call the job's deadline cut off, and not an output the harness could not
-/// read.
-pub fn listing_reusable(error: Option<&str>) -> bool {
+/// result, run with `jobs` binaries at once: a list, even an empty one, from a
+/// run that ended, or a failure of the tool (a crash, a stall, its own
+/// timeout, a kill at the cap when `jobs == 1`). Not a call the job's deadline
+/// cut off, not an output the harness could not read, not a kill beside
+/// other binaries (see [`reusable`]).
+pub fn listing_reusable(error: Option<&str>, jobs: usize) -> bool {
     match error {
         None => true,
-        Some(e) => !e.contains("job's time budget") && failure_kind(e) != "adapter",
+        Some(e) => {
+            !e.contains("job's time budget")
+                && failure_kind(e) != "adapter"
+                && (jobs <= 1 || !crate::adapters::is_oom_kill(e))
+        }
     }
 }
 
@@ -592,41 +615,85 @@ mod tests {
     fn only_the_tools_own_results_are_reusable() {
         let ok = rec(0x10, "f", Some("int f(){}"), None);
         let with = |e: &str| vec![ok.clone(), rec(0x21, "g", None, Some(e))];
-        assert!(reusable(std::slice::from_ref(&ok)));
-        assert!(reusable(&with("no function at address")));
-        assert!(reusable(&with("adapter failed: Segmentation fault")));
-        assert!(reusable(&with(
-            "timeout after 3600s: the binary's time budget is spent"
-        )));
-        assert!(reusable(&with("adapter failed: timeout after 300s")));
-        assert!(!reusable(&with(
-            "timeout after 17400s: the job's time budget is spent"
-        )));
-        assert!(!reusable(&with("adapter wrote no output")));
-        assert!(!reusable(&with("output is not JSON")));
-        // nothing decompiled: a broken setup must not be remembered
-        assert!(!reusable(&[rec(
-            0x10,
-            "f",
-            None,
-            Some("adapter failed: no java")
-        )]));
-        assert!(!reusable(&[]));
+        assert!(reusable(std::slice::from_ref(&ok), 3));
+        assert!(reusable(&with("no function at address"), 3));
+        assert!(reusable(&with("adapter failed: Segmentation fault"), 3));
+        assert!(reusable(
+            &with("timeout after 3600s: the binary's time budget is spent"),
+            3
+        ));
+        assert!(reusable(&with("adapter failed: timeout after 300s"), 3));
+        assert!(!reusable(
+            &with("timeout after 17400s: the job's time budget is spent"),
+            3
+        ));
+        assert!(!reusable(&with("adapter wrote no output"), 3));
+        assert!(!reusable(&with("output is not JSON"), 3));
+        // nothing decompiled, and not under the tool's own limit: a broken setup
+        assert!(!reusable(
+            &[rec(0x10, "f", None, Some("adapter failed: no java"))],
+            3
+        ));
+        assert!(!reusable(&[], 3));
     }
 
-    /// A binary the memory cap killed the tool on, every function, is the
-    /// tool's result (D1): not a binary where nothing was decompiled for any
-    /// other reason, and not one the job's deadline cut.
+    /// A binary on which every function failed under the tool's OWN time limit
+    /// is a finished result: otherwise a tool that spends its budget on the
+    /// big binaries that run first is never reused and the same later binaries
+    /// are cut by the job's deadline every sweep.
     #[test]
-    fn a_binary_the_tool_was_killed_on_at_the_memory_cap_is_reusable() {
+    fn a_binary_every_function_of_which_hit_the_tools_own_limit_is_reusable() {
+        let own = |e: &str| vec![rec(0x10, "f", None, Some(e)), rec(0x21, "g", None, Some(e))];
+        assert!(reusable(
+            &own("timeout after 3600s: the binary's time budget is spent"),
+            3
+        ));
+        assert!(reusable(&own("adapter failed: timeout after 300s"), 3));
+        // the job's cut is not the tool's, alone or mixed in
+        assert!(!reusable(
+            &own("timeout after 17400s: the job's time budget is spent"),
+            3
+        ));
+        let mixed = vec![
+            rec(0x10, "f", None, Some("adapter failed: timeout after 300s")),
+            rec(
+                0x21,
+                "g",
+                None,
+                Some("timeout after 17400s: the job's time budget is spent"),
+            ),
+        ];
+        assert!(!reusable(&mixed, 3));
+        // a mix of the tool's limits and another failure with nothing decompiled
+        let other = vec![
+            rec(0x10, "f", None, Some("adapter failed: timeout after 300s")),
+            rec(0x21, "g", None, Some("adapter failed: no java")),
+        ];
+        assert!(!reusable(&other, 3));
+    }
+
+    /// D1: a kill at the memory cap is the tool's result only when no other
+    /// binary ran beside it. The limit is enforced here, not only by the
+    /// workflow.
+    #[test]
+    fn a_kill_at_the_memory_cap_is_the_tools_result_only_when_it_ran_alone() {
         let killed = "adapter failed: revng project init failed: exit status -9";
         let all = |e: &str| vec![rec(0x10, "f", None, Some(e)), rec(0x21, "g", None, Some(e))];
-        assert!(reusable(&all(killed)));
-        assert!(reusable(&[
+        let some = vec![
             rec(0x10, "f", Some("int f(){}"), None),
-            rec(0x21, "g", None, Some(killed))
-        ]));
-        // every function killed, one of them cut by the deadline: not the tool's
+            rec(0x21, "g", None, Some(killed)),
+        ];
+        // one binary at a time: every function killed, or some, is the result
+        assert!(reusable(&all(killed), 1));
+        assert!(reusable(&some, 1));
+        // binaries side by side: the victim depends on the neighbours
+        for jobs in [2usize, 3, 4] {
+            assert!(!reusable(&all(killed), jobs), "{jobs}");
+            assert!(!reusable(&some, jobs), "{jobs}");
+        }
+        // and a binary of the same job without a kill is still reusable
+        assert!(reusable(&[rec(0x10, "f", Some("int f(){}"), None)], 3));
+        // killed on every function plus a deadline cut: never the tool's
         let mixed = vec![
             rec(0x10, "f", None, Some(killed)),
             rec(
@@ -636,45 +703,41 @@ mod tests {
                 Some("timeout after 17400s: the job's time budget is spent"),
             ),
         ];
-        assert!(!reusable(&mixed));
-        // other failures with nothing decompiled stay unremembered
-        assert!(!reusable(&all("adapter failed: no java")));
-        assert!(!reusable(&all("adapter failed: timeout after 300s")));
-        assert!(!reusable(&[
-            rec(0x10, "f", None, Some(killed)),
-            rec(0x21, "g", None, Some("adapter failed: no java"))
-        ]));
-        assert!(crate::adapters::is_oom_kill(killed));
-        assert_eq!(crate::adapters::failure_kind(killed), "oom");
-        assert_ne!(
-            crate::adapters::failure_kind("adapter failed: Segmentation fault"),
-            "oom"
-        );
-        assert_ne!(
-            crate::adapters::failure_kind("adapter failed: timeout after 300s"),
-            "oom"
-        );
+        assert!(!reusable(&mixed, 1));
+        // killed, and something else broken with nothing decompiled
+        assert!(!reusable(
+            &[
+                rec(0x10, "f", None, Some(killed)),
+                rec(0x21, "g", None, Some("adapter failed: no java"))
+            ],
+            1
+        ));
     }
 
-    /// D2: a list, even an empty one, and the tool's own failures are its result;
-    /// the job's deadline and an unreadable output are not.
+    /// D2: a list, even an empty one, and the tool's own failures are its
+    /// result; the job's deadline and an unreadable output are not; a kill is
+    /// only when the binary ran alone.
     #[test]
     fn a_function_list_or_the_tools_failure_to_make_one_is_reusable() {
-        assert!(listing_reusable(None));
-        assert!(listing_reusable(Some(
-            "adapter failed: b2r2 adapter: B2R2 stopped without finishing (under 0.5s of CPU in 60s)"
-        )));
-        assert!(listing_reusable(Some(
-            "adapter failed: revng project init failed: exit status -9"
-        )));
-        assert!(listing_reusable(Some(
-            "adapter failed: timeout after 1800s"
-        )));
-        assert!(!listing_reusable(Some(
-            "timeout after 17400s: the job's time budget is spent"
-        )));
-        assert!(!listing_reusable(Some("adapter wrote no output")));
-        assert!(!listing_reusable(Some("output is not JSON")));
+        assert!(listing_reusable(None, 4));
+        let stall = "adapter failed: b2r2 adapter: B2R2 stopped without finishing (under 0.5s of CPU in 60s)";
+        assert!(listing_reusable(Some(stall), 4));
+        assert!(listing_reusable(
+            Some("adapter failed: timeout after 1800s"),
+            4
+        ));
+        let killed = "adapter failed: revng project init failed: exit status -9";
+        assert!(listing_reusable(Some(killed), 1));
+        assert!(!listing_reusable(Some(killed), 3));
+        assert!(!listing_reusable(
+            Some("timeout after 17400s: the job's time budget is spent"),
+            1
+        ));
+        assert!(!listing_reusable(Some("adapter wrote no output"), 1));
+        assert!(!listing_reusable(
+            Some("adapter output is not JSON (function list): x"),
+            1
+        ));
     }
 
     /// A failure to list a binary is reused with its text, and an old record

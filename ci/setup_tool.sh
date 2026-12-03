@@ -88,6 +88,14 @@ case "$tool" in
     echo "R2_BIN=$(command -v r2)" >> "$GITHUB_ENV"
     echo "R2DEC_PLUGIN=$p" >> "$GITHUB_ENV"
     echo "FB_ADAPTER=$(command -v python) $here/adapters/r2dec/run" >> "$GITHUB_ENV";;
+  radare2)
+    # the same pinned release .deb as r2dec; analysis only (`"decompile": false`), no plugin
+    curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors -o "$T/radare2.deb" "$RADARE2_DEB_URL"
+    echo "$RADARE2_DEB_SHA256  $T/radare2.deb" | sha256sum -c -
+    sudo apt-get install -y -q "$T/radare2.deb" >/dev/null
+    r2 -v | head -1
+    echo "R2_BIN=$(command -v r2)" >> "$GITHUB_ENV"
+    echo "FB_ADAPTER=$(command -v python) $here/adapters/radare2/run" >> "$GITHUB_ENV";;
   manifold)
     # built once by evaluate.yml's build job at MANIFOLD_SHA (no releases); libz3.so beside it (rpath $ORIGIN)
     m="$RUNNER_TEMP/bins/manifold-bin"; chmod +x "$m/manifold"
@@ -128,6 +136,7 @@ record="$RUNNER_TEMP/tool-env.txt"
     ghidra-rs) sha256sum "$g" | cut -d' ' -f1;;
     r2sleigh) sha256sum "$r/r2s" | cut -d' ' -f1;;
     r2dec) sha256sum "$p" | cut -d' ' -f1; r2 -v | head -1;;
+    radare2) r2 -v | head -1;;
     manifold) (cd "$m" && sha256sum manifold libz3.so);;
     b2r2) (cd "$b" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum); "$T/dotnet10/dotnet" --list-runtimes | cut -d' ' -f1,2;;
   esac

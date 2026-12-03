@@ -23,27 +23,39 @@ pub const TAGS: [&str; 9] = [
     "lost_switch",
 ];
 
-/// Whether a tool call died of SIGKILL, which under the job's memory cap
-/// (`ci/capped.sh`, `prefer_as_oom_victim`) is the kernel killing the tool at
-/// the cap: nothing else sends it a SIGKILL (a timeout has its own text).
+/// Whether a tool call died of SIGKILL, the form the kernel's kill at the job's
+/// memory cap takes (`ci/capped.sh`; the tool's processes are the only ones it
+/// may kill): `exit status -9` from an adapter that reports its child's
+/// return code, or `signal: 9 (SIGKILL)` from a process FreshBench ran. The
+/// bare word "Killed" is not enough (a function or a message can carry it), and
+/// `-9` must not be the start of `-90`. A timeout has its own text, which
+/// [`failure_kind`] checks first. The job's own count of kills
+/// (`$RUNNER_TEMP/oom-kills`) is per job, not per call: not a signal here.
 pub fn is_oom_kill(error: &str) -> bool {
-    error.contains("exit status -9") || error.contains("signal: 9") || error.contains("Killed")
+    let exit9 = error.match_indices("exit status -9").any(|(i, m)| {
+        !error[i + m.len()..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_digit())
+    });
+    exit9 || error.contains("signal: 9 (SIGKILL)")
 }
 
-/// Why a function has no code, from the error text `adapters.rs` and the
-/// adapters write: `timeout`, `oom` (killed at the memory cap), `crash` (the
-/// tool exited non-zero), `missing` (the tool returned nothing for the
-/// address), `adapter` (unreadable output) or `tool_error` (the tool reported
-/// an error for the function).
+/// Why a function has no code, from the error text this module and the
+/// adapters write: `timeout`, `missing` (the tool returned nothing for the
+/// address), `adapter` (unreadable output), `oom` (the tool was killed at the
+/// memory cap), `crash` (the tool exited non-zero) or `tool_error` (the tool
+/// reported an error for the function). Unreadable output outranks a kill: a
+/// text that is both is the harness's, not the tool's.
 pub fn failure_kind(error: &str) -> &'static str {
     if error.contains("timeout after") {
         "timeout"
-    } else if is_oom_kill(error) {
-        "oom"
     } else if error.contains("missing from output") {
         "missing"
     } else if error.contains("adapter wrote no output") || error.contains("output is not JSON") {
         "adapter"
+    } else if is_oom_kill(error) {
+        "oom"
     } else if error.starts_with("adapter failed") || error.starts_with("fission_cli failed") {
         "crash"
     } else {
@@ -123,8 +135,11 @@ mod tests {
         );
         assert!(is_oom_kill("adapter failed: signal: 9 (SIGKILL)"));
         assert!(!is_oom_kill("adapter failed: timeout after 300s"));
+        // the bare word is not a kill, and -9 is not the start of -90
+        assert!(!is_oom_kill("adapter failed: Killed the process table"));
+        assert!(!is_oom_kill("adapter failed: exit status -90"));
         assert_eq!(
-            failure_kind("adapter failed: timeout after 300s, Killed"),
+            failure_kind("adapter failed: timeout after 300s, exit status -9"),
             "timeout"
         );
     }

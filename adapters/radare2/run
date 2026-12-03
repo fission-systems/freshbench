@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""radare2 core adapter (see adapters/README.md). Needs R2_BIN.
+
+radare2 (`R2_BIN`, the same pinned release the r2dec adapter uses) is an
+analysis-only tool here (`"decompile": false` in ci/tools.json): it takes part
+in the boundary track and in the analysis tracks it declares, never in the
+decompilation ranking. radare2 prints no C: a decompile call answers every
+address with an error. `-NN` keeps any user radarerc and installed plugins out.
+
+List mode (--list-functions) runs radare2 once per binary and writes the
+function lines of `adapters/README.md`, then one track line per declared track
+(the envelope of `crates/freshbench/src/export.rs`). Nothing here analyses the
+binary: every line translates a radare2 command's own JSON.
+
+* `aaa`, the standard analysis a user runs first.
+* functions: `aflj`, exactly as the r2dec adapter lists them (entries named as
+  imports, `sym.imp.*`, left out; `end` is `maxaddr`, null where it is not
+  above the start). `kind` is radare2's own `type`: `fcn` and `sym` are a
+  `function`, `loc` (a location it analysed as a piece of code, such as a
+  switch's case body) a `fragment`; any other type says nothing. `noreturn` is
+  radare2's own flag.
+* callgraph, jumptables and xrefs from `axlj` (radare2's reference list: the
+  instruction `from`, the target `addr` and a `type`) and `fj` (flags):
+  - `CALL` is a call edge. A target radare2 lists as an import
+    (`sym.imp.<name>`) is an edge to that name, else to the address.
+  - `CODE` is a jump. It is a tail edge only where it targets the entry of a
+    radare2 `fcn` function and the jump itself lies outside that function; a
+    jump inside a function, to a switch's case location or to a non-function
+    is not a call edge.
+  - `DATA` and `STRN` are references from `from` to `addr` (`data`, `string`).
+  - jump tables: radare2 names the targets of the switch it resolved
+    `case.0x<jump>.<n>`; the targets of one jump are one table. The function
+    and the table's address are not exported.
+  radare2 exports no indirect call sites, so the callgraph has none.
+* `from` (the caller's entry) is not exported: the scorer maps `site` into the
+  true function that holds it.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+MARK = re.compile(r"^FBR2_(\w+?)_FBR2\n", re.M)
+CASE = re.compile(r"^case\.(0x[0-9a-f]+)\.(\d+)$")
+
+
+def run_r2(binary, script, timeout=None):
+    """Run radare2 on `binary` with `script`; (exit code, stdout, stderr tail)."""
+    d, name = os.path.split(os.path.abspath(binary))
+    with tempfile.TemporaryDirectory() as t:
+        sf = os.path.join(t, "script.r2")
+        with open(sf, "w") as f:
+            f.write("e scr.color=0\n" + script)
+        with tempfile.TemporaryFile() as err:
+            p = subprocess.run([R2, "-NN", "-q", "-i", sf, name], cwd=d, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=err, timeout=timeout)
+            err.seek(0)
+            text = err.read().decode("utf-8", "replace")
+    # radare2's progress lines (INFO/HINT) say nothing about a failure
+    text = "\n".join(l for l in text.splitlines() if not l.startswith(("INFO: ", "HINT: ")))
+    return p.returncode, p.stdout.decode("utf-8", "replace"), text[-4000:]
+
+
+def segments(stdout):
+    """{name: text} between each `?e FBR2_<name>_FBR2` marker and the next."""
+    out, last = {}, None
+    for m in MARK.finditer(stdout):
+        if last is not None:
+            out[last[0]] = stdout[last[1]:m.start()]
+        last = (m.group(1), m.end())
+    if last is not None:
+        out[last[0]] = stdout[last[1]:]
+    return out
+
+
+def json_of(text):
+    """The first JSON line of a command's output, None where it printed none."""
+    line = next((l for l in (text or "").splitlines() if l[:1] in "[{"), None)
+    return None if line is None else json.loads(line)
+
+
+def functions(aflj):
+    """{addr: entry} of radare2's functions that are not imports, and the
+    import names {addr: name} (`sym.imp.<name>`)."""
+    funcs, imports = {}, {}
+    for e in aflj:
+        name = str(e.get("name", ""))
+        if name.startswith("sym.imp."):
+            imports[int(e["addr"])] = name[len("sym.imp."):]
+        else:
+            funcs[int(e["addr"])] = e
+    return funcs, imports
+
+
+def function_lines(funcs):
+    out = []
+    for s in sorted(funcs):
+        e = funcs[s]
+        end = e.get("maxaddr")
+        line = {"start": f"{s:#x}", "end": f"{int(end):#x}" if end is not None and int(end) > s else None}
+        kind = {"fcn": "function", "sym": "function", "loc": "fragment"}.get(e.get("type"))
+        if kind:
+            line["kind"] = kind
+        if isinstance(e.get("noreturn"), bool):
+            line["noreturn"] = e["noreturn"]
+        out.append(line)
+    return out
+
+
+def callgraph(axlj, funcs, imports):
+    edges = []
+    for x in axlj:
+        site, to, kind = int(x["from"]), int(x["addr"]), x.get("type")
+        if kind == "CALL":
+            if to in imports:
+                edges.append({"site": f"{site:#x}", "import": imports[to], "kind": "call"})
+            else:
+                edges.append({"site": f"{site:#x}", "to": f"{to:#x}", "kind": "call"})
+        elif kind == "CODE":
+            f = funcs.get(to)
+            if f is None or f.get("type") != "fcn" or str(x.get("name", "")).startswith("switch."):
+                continue
+            lo, hi = int(f.get("minaddr", to)), int(f.get("maxaddr", to))
+            if lo <= site <= hi:
+                continue
+            edges.append({"site": f"{site:#x}", "to": f"{to:#x}", "kind": "tail"})
+    return {"track": "callgraph", "edges": edges}
+
+
+def xrefs(axlj):
+    kinds = {"DATA": "data", "STRN": "string"}
+    return {"track": "xrefs", "refs": [{"from": f"{int(x['from']):#x}", "to": f"{int(x['addr']):#x}", "kind": kinds[x["type"]]}
+                                       for x in axlj if x.get("type") in kinds]}
+
+
+def jumptables(fj):
+    tables = {}
+    for f in fj:
+        m = CASE.match(str(f.get("name", "")))
+        if m:
+            tables.setdefault(m.group(1), set()).add(int(f.get("addr", f.get("offset"))))
+    return {"track": "jumptables", "tables": [{"jump": j, "targets": [f"{t:#x}" for t in sorted(ts)]}
+                                              for j, ts in sorted(tables.items(), key=lambda kv: int(kv[0], 16))]}
+
+
+def translate(aflj, axlj, fj):
+    """The `--out` lines of list mode from radare2's three JSON documents."""
+    funcs, imports = functions(aflj)
+    return function_lines(funcs) + [callgraph(axlj, funcs, imports), jumptables(fj), xrefs(axlj)]
+
+
+def list_functions(a):
+    rc, out, err = run_r2(a.binary, "aaa\n" + "".join(
+        f"?e FBR2_{n}_FBR2\n{c}\n" for n, c in (("AFLJ", "aflj"), ("AXLJ", "axlj"), ("FJ", "fj"))) + "?e FBR2_END_FBR2\n")
+    segs = segments(out)
+    try:
+        docs = [json_of(segs.get(n)) for n in ("AFLJ", "AXLJ", "FJ")]
+    except ValueError:
+        docs = [None]
+    if docs[0] is None:
+        sys.stderr.write(f"radare2 aflj exited {rc}: {err[-500:]}\n")
+        return 1
+    # a command radare2 printed nothing for has no entries (an empty list is [])
+    aflj, axlj, fj = (d or [] for d in docs)
+    with open(a.out, "w") as f:
+        for line in translate(aflj, axlj, fj):
+            f.write(json.dumps(line) + "\n")
+    return 0
+
+
+def decompile(a):
+    """radare2 has no C output: every requested address is an error."""
+    with open(a.addresses) as src, open(a.out, "w") as f:
+        for r in (l.strip() for l in src):
+            if r:
+                f.write(json.dumps({"address": r, "code": None, "error": "radare2 core prints no C: analysis-only tool"}) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--list-functions", action="store_true")
+    for k in ("binary", "addresses", "elf_base", "out"):
+        ap.add_argument("--" + k.replace("_", "-"), required=k != "addresses")
+    a = ap.parse_args()
+    R2 = os.environ["R2_BIN"]
+    if a.list_functions:
+        sys.exit(list_functions(a))
+    if a.addresses is None:
+        ap.error("--addresses is required without --list-functions")
+    sys.exit(decompile(a))

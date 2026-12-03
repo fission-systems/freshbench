@@ -52,6 +52,7 @@ of function starts, as any user who knows a function's address would give it.
 | revng | `revng/run` (`revng project init`, then `artifact emit-c`: every C fragment rev.ng lifts from machine code carries `/instruction/<fn>/<block>/<insn>` in its PTML `data-action-context-location`, so line N carries the instructions of the fragments printed on it; parameters from the prototype's `/cabi-argument/<proto>/<index>` spans (raw register prototypes have no ABI position and are left out), return type from `/return-value/`, stack locals from the stack-frame struct's `/struct-field/<type>/<offset>` spans; a requested start rev.ng did not find is added to the model and its analysis rerun; a dynamic object is loaded at rev.ng's base and translated back; list mode: the model's `Functions`, ends from `emit-cfg`; on 32-bit ARM a failed `project init`, which takes no addresses, is reported once for every requested function instead of exiting non-zero to be bisected) | `REVNG_BIN`, PyYAML; the pinned binary distribution (no releases) |
 | r2sleigh | `r2sleigh/run` (`r2s` once per binary, commands on stdin: `pddj` for r2sleigh's own line mappings and variables, `pdd` for the definition shown to a user, with `pddj`'s line numbers moved up by its translation-unit prelude as r2s does; r2sleigh renders C for x86-64 and AArch64 only and refuses x86 32-bit and ARM 32-bit, recorded as the error; no return type outside the signature text; list mode: `aaa; aflj`, `sym.imp.*` left out, ends from `afb`) | `R2S_BIN`; built from the pinned commit, no binary releases |
 | r2dec | `r2dec/run` (radare2 once per binary with the r2dec plugin loaded, a command script: `aaa`, `af` at every given start (`afr` where `aaa` absorbed it into another function), then per start `pddj`: r2dec's own JSON lines, each with the address of the instruction it printed the line for, so `code` is `pdd`'s text and line N carries its line's address; variables from radare2's `afvj` (what r2dec declares from): register parameters by their register's position in `afcrj`'s argument registers, stack-passed parameters (all of i686) left out, stack locals with radare2's frame offsets; no return type outside the signature text; ARM: `ahb 16`/`ahb 32` at each given start; list mode: `aaa; aflj`, `sym.imp.*` left out, ends from `maxaddr`) | `R2_BIN`, `R2DEC_PLUGIN`; radare2 from its pinned release .deb, the plugin built from the pinned r2dec release source against it |
+| radare2 | `radare2/run` (the radare2 core as an analysis-only tool, `"decompile": false`, counted once for the radare2 engine: r2dec and r2sleigh declare no tracks. One radare2 session per binary, `aaa` then `aflj`, `axlj` and `fj`; function lines as the r2dec adapter lists them plus radare2's own `type` as `kind` and its `noreturn`; tracks `callgraph`, `jumptables` and `xrefs` translate `axlj` (its `CALL`, `CODE`, `DATA` and `STRN` references) and the `case.0x<jump>.<n>` flags; no indirect call sites. Decompile mode answers every address with an error) | `R2_BIN`; radare2 from the same pinned release .deb as r2dec |
 | reko | `reko/run` (Reko prints no instruction address on any statement of its C output and no machine-readable signatures, so its decompiled output is not scored; it takes part in the boundary track. Decompile: a `.dcproject` declares the given starts as user procedures; on 32-bit ARM Thumb starts cannot be declared (Reko decodes user procedures as A32), so only Thumb procedures Reko found itself are answered. List mode: `disassemble`, Reko's default scan, the `proc` headers of its `.asm`; ends from the `.dis` blocks) | `REKO_DIR` (pinned CmdLine zip), `REKO_DOTNET` (pinned .NET 8 runtime) |
 | b2r2 | `b2r2/run` + `b2r2/Program.fs` (B2R2 used as a library; it has no C decompiler, so it takes part in the boundary track only, and a decompile call answers every address with an error. List mode: the pipeline of B2R2's front end BinExplore: `ExceptionInfo`, the default `FunctionIdentification` (the file's function symbols, `.init`/`.fini` and their arrays, exception frames, entry point) and `CFGRecovery()`; no address given; functions B2R2 marks external (import stubs) left out; `end` is one past the highest byte of the function's blocks. A run that stops using CPU (B2R2 0.10.1 deadlocks on AArch64) fails after one to two minutes) | `B2R2_ADAPTER` (published from the packages in `b2r2/packages.lock.json` with the SDK in `b2r2/global.json`), `B2R2_DOTNET` (pinned .NET 10 runtime) |
 
@@ -80,3 +81,50 @@ padding included, so its ends count as padded, rarely exact.
 Ground truth comes from the unstripped binary: every `STT_FUNC` symbol with a
 size in an executable section, and every DWARF subprogram with a range
 (`boundaries.rs`).
+
+## Analysis export (tracks)
+
+`docs/rfc-re-tool-tracks.md` measures what a tool recovers under its decompiler
+in tracks of their own (R1 call graph, R2 jump tables, R3 cross-references; R4
+disassembly is a pilot; R5 robustness and cost needs no export). A tool declares
+the tracks it exports in `ci/tools.json` (`"tracks": [...]`) **before** any
+result of the track exists, and a declaration changes only by a reviewed PR. A
+tool that declares nothing is `not_applicable` for the track (outside its
+denominator), never a failure; a tool that declares a track and prints none is
+`fail`. Fission's tracks are not declared yet (RFC D15: its adapters need an
+author or reviewer other than its maintainers).
+
+A tool starts its tracks from the one list-mode call (`--list-functions`): one
+startup per binary, whatever it declares. Its `--out` holds the function lines
+above, which may add `"kind": "function" | "thunk" | "fragment"` and
+`"noreturn": true | false` (what the tool itself says; leave them out when it
+does not), then one *track line* per declared track. Addresses are `"0x..."`
+strings. The truth for each track is compiler and linker metadata only
+(relocations, DWARF, symbols), never another tool.
+
+```json
+{"track": "callgraph",
+ "edges": [{"site": "0x401010", "to": "0x401100", "kind": "call"},
+           {"site": "0x401030", "import": "puts", "kind": "call"},
+           {"site": "0x401050", "from": "0x401040", "to": "0x401100", "kind": "tail"}],
+ "indirect_sites": [{"site": "0x401060", "targets": ["0x401100"]}]}
+{"track": "jumptables", "tables": [{"jump": "0x401020", "targets": ["0x401030", "0x401034"], "table": "0x402000"}]}
+{"track": "xrefs", "refs": [{"from": "0x401012", "to": "0x602000", "kind": "data"}]}
+{"track": "disasm", "instructions": ["0x401000"], "data_ranges": [{"start": "0x401080", "end": "0x401090"}]}
+```
+
+* An edge has `site` (the call instruction; the scorer maps it into the true
+  function that holds it) and/or `from` (the caller's entry), and exactly one of
+  `to` (the callee's entry) and `import` (an imported name). `kind` is `call`,
+  `tail` or `unknown` (the default).
+* A table lists the targets the tool resolved for one indirect jump; `function`
+  and `table` are optional.
+* A ref's `kind` is `data`, `string` or `code`.
+* A track line the harness cannot read (bad hex, an edge without a callee, a
+  track written twice, an unknown track) is that track's `fail`; the function
+  list is read as before. The export is kept for the as-built input only and is
+  stored with the function list (`found/*.jsonl`) so a later sweep can reuse it.
+* Report what the tool's own analysis found. An adapter translates; it adds no
+  analysis (see `AGENTS.md`).
+
+The reader is `crates/freshbench/src/export.rs`.
