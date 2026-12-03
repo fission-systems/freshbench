@@ -29,6 +29,9 @@ pub mod joern;
 /// the C scorer id: see `scoring_files.rs`.
 pub mod lang {
     pub mod cpp;
+    pub mod cpp_cfg;
+    pub mod cpp_select;
+    pub mod cpp_syntax;
     pub mod go;
     pub mod rust;
 }

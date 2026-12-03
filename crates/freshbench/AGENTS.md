@@ -53,6 +53,16 @@ Root `AGENTS.md` applies. This crate is the v2 scorer and CLI; its output is the
   dispatch calls `lang::<language>::...`. `load_table` refuses a table of two languages, and
   `dataset::targets` refuses a corpus whose language this build has no source reference for
   (`Language::supported`), so a language is never scored by guessing.
+- C++ (`lang/cpp*.rs`, RFC D1a/D3-D6): the source side of a row is the preprocessed TU (`.ii`) the
+  compiler read, a function is found in it by (file, `DW_AT_decl_line`) through the preprocessor's
+  line markers and never by name (`cpp_syntax`), and its graph is `cpp_cfg`'s: the C builder's
+  blocks adapted to the C++ grammar, with `try` as its body (handlers are not in the reference),
+  `throw` as a path to EXIT, a range-for as a loop, a lambda as opaque and anything without a
+  rule (coroutine, SEH, `if constexpr`, statement expression) refused, so the function is not a
+  row. `cpp_select` decides which functions are rows (one instance per source function by the
+  hash of its own key, project headers admitted). `cpp_cfg::finish` is a copy of `cfg.rs`'s: a
+  test requires the same graph on C snippets. Joern's C++ graph is joined by start line and
+  name; the recovery metric and recompilation are not defined for C++ and its rows have none.
 - `tests/golden/c_rows.jsonl` pins C rows: `dataset::tests::c_rows_are_byte_identical_to_the_golden_ones`
   scores a fixed corpus and compares the serialized rows with the scorer id masked. It was written
   by the commit before the language seam (`FRESHBENCH_WRITE_GOLDEN=<path>`); regenerate it only on
