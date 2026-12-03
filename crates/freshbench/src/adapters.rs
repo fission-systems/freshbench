@@ -1269,6 +1269,80 @@ else echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":nul
         assert!(!is_oom_kill("adapter failed: exit status: 1370"));
     }
 
+    /// The adapters that run the tool as a child and catch its death themselves
+    /// (the kuna family: kuna and unlace, and borer) write a per-function error
+    /// under exit status 0. A child killed with SIGKILL, which at the memory
+    /// cap is the kernel's kill, must read as one (`oom`), as a call FreshBench
+    /// ran itself does; an ordinary failure must not. Real adapters, a real
+    /// child that kills itself.
+    #[cfg(unix)]
+    #[test]
+    fn an_adapter_that_catches_its_childs_death_says_how_it_ended() {
+        if Command::new("python3").arg("--version").output().is_err() {
+            return;
+        }
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let elf = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/dwarf/gcc16_lto_aarch64.elf");
+        let funcs: BTreeMap<u64, String> = [(0x10000u64, "f".to_string())].into();
+        use std::os::unix::fs::PermissionsExt;
+        let exec = |p: &Path, text: &str| {
+            std::fs::write(p, text).unwrap();
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        for (adapter, var) in [
+            ("kuna", "KUNA_BIN"),
+            ("unlace", "UNLACE_BIN"),
+            ("borer", "BORER_BIN"),
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            let run_with = |child: &str| -> Vec<Record> {
+                let fake = d.path().join("fake");
+                exec(&fake, &format!("#!/bin/sh\n{child}\n"));
+                let wrapper = d.path().join("run");
+                exec(
+                    &wrapper,
+                    &format!(
+                        "#!/bin/sh\n{var}={} exec python3 {} \"$@\"\n",
+                        fake.display(),
+                        repo.join("adapters").join(adapter).join("run").display()
+                    ),
+                );
+                let tool = Tool::Script {
+                    name: adapter.into(),
+                    command: vec![wrapper.to_string_lossy().into_owned()],
+                };
+                decompile_binary_until(
+                    &tool,
+                    &elf,
+                    "elf",
+                    &funcs,
+                    Duration::from_secs(60),
+                    Duration::from_secs(60),
+                    None,
+                )
+                .unwrap()
+                .0
+            };
+            let killed = run_with("kill -9 $$");
+            assert!(!killed.is_empty());
+            for r in &killed {
+                let e = r.error.as_deref().unwrap_or_default();
+                assert!(is_oom_kill(e), "{adapter}: {e}");
+                assert_eq!(failure_kind(e), "oom", "{adapter}: {e}");
+            }
+            // alone, the kill is the tool's result; beside others it is not
+            assert!(crate::reuse::reusable(&killed, 1), "{adapter}");
+            assert!(!crate::reuse::reusable(&killed, 4), "{adapter}");
+            // an ordinary failure of the child is not a kill
+            for r in &run_with("exit 3") {
+                let e = r.error.as_deref().unwrap_or_default();
+                assert!(!is_oom_kill(e), "{adapter}: {e}");
+                assert!(e.contains("[exit status: 3]"), "{adapter}: {e}");
+            }
+        }
+    }
+
     #[test]
     fn job_deadlines() {
         assert!(job_deadline(None).is_none());

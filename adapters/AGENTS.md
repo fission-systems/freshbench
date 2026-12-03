@@ -46,3 +46,12 @@ There is no adapter unit-test suite that runs real decompilers in CI. For an ada
 4. Run `cargo test --locked -p freshbench` for the Rust-side runner and retry/timeout behaviour.
 
 If the real tool is unavailable, report the adapter check as **Blocked**; do not claim it passed.
+
+## A child's death in an error text
+
+An adapter that runs the tool as a child and catches its death itself (the error goes to a
+function's record under exit status 0) writes how the child ended with
+`adapters/common/exitnote.py` `ended(returncode)`: `[signal: 9 (SIGKILL)]` or `[exit status: N]`, the
+form `freshbench` appends to the calls it runs. The harness reads a SIGKILL as a kill at the job's
+memory cap (`adapters::is_oom_kill`), which is the tool's result only for a binary that ran alone.
+`ci/test_exitnote.py` fails on an adapter line that reports a return code without it.
