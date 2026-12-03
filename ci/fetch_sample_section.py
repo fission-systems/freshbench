@@ -8,6 +8,13 @@ deploy replaces the whole site). Leaves OUTDIR (index.html, results.json,
 SAMPLE.json) when a trustworthy section exists, and nothing otherwise; a
 missing section never fails the caller. Needs GH_TOKEN and GITHUB_REPOSITORY.
 
+Translations: a section built since the site has languages also holds
+ko/index.html and zh/index.html (`freshbench sample site`). They are rendered
+for /ko/sample/ and /zh/sample/ (ci/site_i18n.py: Korean and Chinese mirror the
+English site), so they are moved to OUTDIR/../ko/<name of OUTDIR>/index.html and
+.../zh/...; OUTDIR must therefore be <site>/sample. An older section without them
+is still accepted: the translated pages then link to the English section.
+
 Trust: any run of the repository, a fork's pull request included, can upload an
 artifact named `sample-site`, so artifacts are not searched by name. Instead the
 successful runs of sample.yml on main are listed (the workflow file, the branch,
@@ -31,6 +38,8 @@ from pathlib import Path
 WORKFLOW = ".github/workflows/sample.yml"
 ARTIFACT = "sample-site"
 FILES = {"SAMPLE.json", "index.html", "results.json"}
+# the section's translations, in the artifact as <lang>/index.html
+TRANSLATIONS = {"ko/index.html", "zh/index.html"}
 
 
 def accept_run(run, repo):
@@ -42,11 +51,34 @@ def accept_run(run, repo):
 
 
 def valid_files(root):
-    """Exactly the section's three files, as plain files in one directory."""
+    """Exactly the section's three files, as plain files in one directory, and
+    either no translation or exactly ko/index.html and zh/index.html besides."""
     root = Path(root)
     entries = list(root.rglob("*"))
-    return ({e.name for e in entries} == FILES and len(entries) == len(FILES)
-            and all(e.is_file() and not e.is_symlink() and e.parent == root for e in entries))
+    if any(e.is_symlink() or not (e.is_file() or e.is_dir()) for e in entries):
+        return False
+    files = {e.relative_to(root).as_posix() for e in entries if e.is_file()}
+    dirs = {e.relative_to(root).as_posix() for e in entries if e.is_dir()}
+    if files == FILES and not dirs:
+        return True
+    return files == FILES | TRANSLATIONS and dirs == {f.split("/")[0] for f in TRANSLATIONS}
+
+
+def place(tmp, out):
+    """Move a checked section from `tmp` to `out` and its translations to
+    `out`/../<lang>/<name of out>/; translations of an earlier section there go."""
+    out = Path(out)
+    for t in sorted(TRANSLATIONS):
+        lang = t.split("/")[0]
+        dest = out.parent / lang / out.name
+        shutil.rmtree(dest, ignore_errors=True)
+        if (Path(tmp) / t).is_file():
+            dest.mkdir(parents=True)
+            shutil.move(str(Path(tmp) / t), dest / "index.html")
+            (Path(tmp) / lang).rmdir()
+    shutil.rmtree(out, ignore_errors=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(tmp, out)
 
 
 def has_artifact(artifacts):
@@ -65,9 +97,7 @@ def fetch(repo, out, get, download):
         tmp = tempfile.mkdtemp()
         try:
             if download(run["id"], repo, tmp) and valid_files(tmp):
-                shutil.rmtree(out, ignore_errors=True)
-                Path(out).parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(tmp, out)
+                place(tmp, out)
                 return run["id"]
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -87,9 +117,7 @@ def fetch_current(repo, run_id, out, get, download):
     tmp = tempfile.mkdtemp()
     try:
         if download(run_id, repo, tmp) and valid_files(tmp):
-            shutil.rmtree(out, ignore_errors=True)
-            Path(out).parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(tmp, out)
+            place(tmp, out)
             return run_id
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

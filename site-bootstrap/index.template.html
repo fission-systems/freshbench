@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="{{@lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="{{meta_description}}">
+<title>{{title}}</title>
+{{@alternates}}
+<link rel="stylesheet" href="{{@root}}theme.css">
+<script src="{{@root}}theme.js" defer></script>
+</head>
+<body>
+<!-- TODO: brand logo (assets/logo.svg) in the header once it is on main; this template does not reference it yet -->
+<header class="topbar"><div class="shell"><a class="brand" href="./"><span class="brand-mark" aria-hidden="true">[f]</span>freshbench</a><nav aria-label="{{primary}}"><a href="#leaderboard">{{leaderboard}}</a><a href="#corpus">{{corpus}}</a><a href="#methodology">{{methodology}}</a><!-- sample-link --></nav><div class="end">{{@switcher}}<a href="https://github.com/fission-systems/freshbench">GitHub</a><button type="button" class="theme-toggle" data-theme-toggle data-light="{{light_mode}}" data-dark="{{dark_mode}}" hidden>{{theme}}</button></div></div></header>
+<main class="shell">
+<header><p class="eyebrow">{{eyebrow}}</p><h1>{{heading}}</h1><p class="sub">{{sub}}</p></header>
+<section id="corpus" aria-label="{{corpus_stats}}">
+<div class="stats"><div class="stat"><span>{{stat_rows}}</span><strong>285,875</strong></div><div class="stat"><span>{{stat_identities}}</span><strong>7,885</strong></div><div class="stat"><span>{{stat_builds}}</span><strong>48</strong></div><div class="stat"><span>{{stat_projects}}</span><strong>20</strong></div></div>
+<p class="mute">{{corpus_note}}</p>
+</section>
+<section id="leaderboard">
+<div class="section-nav"><a href="#leaderboard" aria-current="location">{{overview}}</a><a href="#methodology">{{metrics}}</a><a href="#corpus-details">{{corpus_details}}</a></div>
+<h2>{{status_heading}}</h2>
+<p class="statusline"><span class="dot" aria-hidden="true"></span>{{status_line}}</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="{{status_table}}">
+<table><thead><tr><th scope="col">{{th_decompiler}}</th><th scope="col">{{th_ged}}</th><th scope="col">{{th_types}}</th><th scope="col">{{th_boundary}}</th><th scope="col">{{th_cpu}}</th><th scope="col">{{th_status}}</th></tr></thead><tbody>
+<tr><td>angr</td><td>—</td><td>—</td><td>—</td><td>—</td><td class="mute" data-i18n>{{not_published}}</td></tr>
+<tr><td>Borer</td><td>—</td><td>—</td><td>—</td><td>—</td><td class="mute" data-i18n>{{not_published}}</td></tr>
+<tr><td>Fission</td><td>—</td><td>—</td><td>—</td><td>—</td><td class="mute" data-i18n>{{not_published}}</td></tr>
+<tr><td>Ghidra</td><td>—</td><td>—</td><td>—</td><td>—</td><td class="mute" data-i18n>{{not_published}}</td></tr>
+<tr><td>Kuna</td><td>—</td><td>—</td><td>—</td><td>—</td><td class="mute" data-i18n>{{not_published}}</td></tr>
+<tr><td>Unlace</td><td>—</td><td>—</td><td>—</td><td>—</td><td class="mute" data-i18n>{{not_published}}</td></tr>
+</tbody></table></div>
+<p class="mute">{{registered_note}}</p>
+<p><a href="https://github.com/fission-systems/freshbench/actions/workflows/evaluate.yml">{{evaluation_runs}}</a> · <a href="https://github.com/fission-systems/freshbench/actions/workflows/pages.yml">{{publication_workflow}}</a></p>
+</section>
+<section id="methodology"><h2>{{tracks_heading}}</h2><div class="table-scroll method" tabindex="0" role="region" aria-label="{{tracks_table}}"><table><thead><tr><th scope="col">{{th_track}}</th><th scope="col">{{th_measurement}}</th></tr></thead><tbody><tr><td data-i18n>{{track_structure}}</td><td data-i18n>{{track_structure_m}}</td></tr><tr><td data-i18n>{{track_types}}</td><td data-i18n>{{track_types_m}}</td></tr><tr><td data-i18n>{{track_evidence}}</td><td data-i18n>{{track_evidence_m}}</td></tr><tr><td data-i18n>{{track_recompilation}}</td><td data-i18n>{{track_recompilation_m}}</td></tr><tr><td data-i18n>{{track_binary}}</td><td data-i18n>{{track_binary_m}}</td></tr><tr><td data-i18n>{{track_performance}}</td><td data-i18n>{{track_performance_m}}</td></tr></tbody></table></div><p class="mute">{{tracks_note}}</p><a href="https://github.com/fission-systems/freshbench#readme">{{methodology_link}}</a></section>
+<section id="corpus-details"><h2>{{corpus_heading}}</h2><div class="panel"><p class="eyebrow">{{corpus_eyebrow}}</p><p>{{corpus_text}}</p><a href="https://github.com/fission-systems/freshbench/tree/main/corpus/m1">{{corpus_manifests}}</a> · <a href="https://huggingface.co/datasets/sjkim1127/freshbench-v2">{{dataset}}</a></div></section>
+<footer>FreshBench · {{footer}} · <a href="https://github.com/fission-systems/freshbench">{{source_repository}}</a></footer>
+</main></body></html>

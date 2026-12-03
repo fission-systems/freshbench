@@ -104,6 +104,8 @@ pub const NON_SCORING: &[&str] = &[
     // the typed analysis export (tracks) a tool prints beside its function list
     "export.rs",
     "headroom.rs",
+    // the site's strings in every language (report and sample pages)
+    "i18n.rs",
     "internal.rs",
     "intervals.rs",
     "lib.rs",

@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ci.fetch_sample_section import FILES, accept_run, fetch, fetch_current, valid_files
+from ci.fetch_sample_section import FILES, TRANSLATIONS, accept_run, fetch, fetch_current, valid_files
 
 REPO = "fission-systems/freshbench"
 
@@ -17,7 +17,8 @@ def run(i, created="2026-12-01T00:00:00Z", **kw):
 def write(d, names=FILES):
     d = Path(d)
     for n in names:
-        (d / n).write_text("x")
+        (d / n).parent.mkdir(parents=True, exist_ok=True)
+        (d / n).write_text(n)
 
 
 class AcceptRun(unittest.TestCase):
@@ -46,6 +47,18 @@ class ValidFiles(unittest.TestCase):
         self.assertFalse(self.check(lambda d: None))
         # three plain files with other names
         self.assertFalse(self.check(lambda d: write(d, ["a.html", "b.json", "c.json"])))
+
+    def test_the_translations_come_both_or_not_at_all(self):
+        self.assertTrue(self.check(lambda d: write(d, FILES | TRANSLATIONS)))
+        self.assertFalse(self.check(lambda d: write(d, FILES | {"ko/index.html"})))
+        self.assertFalse(self.check(lambda d: write(d, FILES | TRANSLATIONS | {"ko/x.js"})))
+        self.assertFalse(self.check(lambda d: write(d, FILES | TRANSLATIONS | {"fr/index.html"})))
+        self.assertFalse(self.check(lambda d: write(d, TRANSLATIONS)))
+
+        def empty_dir(d):
+            write(d)
+            (d / "ko").mkdir()
+        self.assertFalse(self.check(empty_dir))
 
     def test_no_subdirectory_and_no_symlink(self):
         def nested(d):
@@ -94,6 +107,18 @@ class Fetch(unittest.TestCase):
         # run 3 has no artifact (publish was false): run 2 is the newest with one
         self.assertEqual((got, asked), (2, [2]))
         self.assertEqual({p.name for p in self.out.iterdir()}, FILES)
+
+    def test_translations_go_to_the_language_mirrors_and_stale_ones_go(self):
+        site = self.out.parent
+        got, _ = self.run_fetch([run(1)], {1: self.ART}, {1: FILES | TRANSLATIONS})
+        self.assertEqual(got, 1)
+        self.assertEqual({p.name for p in self.out.iterdir()}, FILES)
+        for lang in ("ko", "zh"):
+            self.assertEqual((site / lang / "sample" / "index.html").read_text(), f"{lang}/index.html")
+        # an older section without translations: the stale ones are removed
+        got, _ = self.run_fetch([run(2)], {2: self.ART}, {2: FILES})
+        self.assertEqual(got, 2)
+        self.assertFalse((site / "ko" / "sample").exists() or (site / "zh" / "sample").exists())
 
     def test_runs_that_are_not_sample_yml_on_main_are_never_downloaded(self):
         runs = [run(5, "2026-12-05T00:00:00Z", head_repository={"full_name": "evil/fork"}),

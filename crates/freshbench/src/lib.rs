@@ -21,6 +21,8 @@ pub mod evidence;
 pub mod export;
 pub mod ged;
 pub mod headroom;
+/// The site's strings in English, Korean and Simplified Chinese.
+pub mod i18n;
 pub mod identity;
 pub mod internal;
 pub mod intervals;
