@@ -280,7 +280,11 @@ impl Starts {
     }
 
     /// One index of several ranges, each decoded on its own: a split
-    /// function's parts. Overlapping ranges are merged.
+    /// function's parts. Adjacent ranges are joined.
+    ///
+    /// Precondition: the ranges do not overlap (`dwarf::ranges` merges them
+    /// first). Two decodings of one byte can disagree on x86, and a union of
+    /// both would hold starts neither decoding of the merged range has.
     pub fn union(all: Vec<Starts>) -> Starts {
         let mut parts = Vec::new();
         let mut starts = Vec::new();
@@ -290,6 +294,10 @@ impl Starts {
         }
         parts.retain(|(a, b)| a < b);
         parts.sort_unstable();
+        debug_assert!(
+            parts.windows(2).all(|w| w[0].1 <= w[1].0),
+            "Starts::union of overlapping ranges: {parts:?}"
+        );
         let mut merged: Vec<(u64, u64)> = Vec::with_capacity(parts.len());
         for (a, b) in parts {
             match merged.last_mut() {

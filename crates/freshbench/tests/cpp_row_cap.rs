@@ -1,7 +1,7 @@
 //! CPP-4's row cap on a real ELF, through the whole preparation of a build
-//! (`cpp_prepare::prepare_build`): 161 eligible source functions, at most
-//! `cpp_select::ROW_CAP` (150) rows, the ones with the smallest
-//! `cpp_select::row_key`. Compiled with `clang++`, linked with `ld.lld`, never
+//! (`cpp_prepare::prepare_build`): 161 eligible source functions; with the
+//! `m2-cpp` rule's cap (150) the rows are the 150 with the smallest
+//! `cpp_select::row_key`, and without a cap (the C++ pilot) all 161 are rows. Compiled with `clang++`, linked with `ld.lld`, never
 //! run (skipped without the two programs unless `FRESHBENCH_REQUIRE_TOOLCHAIN`
 //! is set).
 
@@ -10,6 +10,7 @@ use std::path::Path;
 use std::process::Command;
 
 use freshbench::lang::{cpp_prepare, cpp_select};
+use freshbench::pilot::rule_row_cap;
 
 fn have(p: &str) -> bool {
     Command::new(p)
@@ -93,28 +94,41 @@ fn a_build_has_at_most_150_rows_the_smallest_source_keys() {
         &["-s", "-e", "main", "a.o", "-o", "a.stripped"],
     );
     let tu_log = format!("{}\n", serde_json::json!({"src": src, "i": "/x/a.ii"}));
+    let prepare = |row_cap: Option<usize>, out: &Path| {
+        cpp_prepare::prepare_build(
+            &cpp_prepare::Input {
+                project: "p",
+                arch: "x86_64",
+                compiler: "clang",
+                config: "O0",
+                flags: "-O0",
+                compiler_version: "clang",
+                work_dir: w.to_str().unwrap(),
+                binaries: vec![("a.elf".into(), w.join("a.elf"), w.join("a.stripped"))],
+                tu_log: &tu_log,
+                ii_dir: &w.join("ii"),
+                strip_tool: "ld.lld -s",
+                row_cap,
+            },
+            out,
+        )
+        .unwrap()
+    };
+    // the C++ pilot: no cap, every eligible function is a row, as before
+    let all = prepare(None, &w.join("uncapped"));
+    assert_eq!(all.rows.len() as u64, n + 1);
+    assert_eq!(
+        (all.stats["eligible_rows"], all.stats["x_over_cap"]),
+        (n + 1, 0)
+    );
+    // m2-cpp: the cap its rule sets
+    let cap = rule_row_cap(br#"{"corpus": "m2-cpp", "max_rows_per_project_build": 150}"#).unwrap();
     let out = w.join("prepared");
-    let sel = cpp_prepare::prepare_build(
-        &cpp_prepare::Input {
-            project: "p",
-            arch: "x86_64",
-            compiler: "clang",
-            config: "O0",
-            flags: "-O0",
-            compiler_version: "clang",
-            work_dir: w.to_str().unwrap(),
-            binaries: vec![("a.elf".into(), w.join("a.elf"), w.join("a.stripped"))],
-            tu_log: &tu_log,
-            ii_dir: &w.join("ii"),
-            strip_tool: "ld.lld -s",
-        },
-        &out,
-    )
-    .unwrap();
+    let sel = prepare(Some(cap), &out);
     let st = &sel.stats;
     assert_eq!(st["eligible_rows"], n + 1, "{st:?}");
     assert_eq!((st["rows"], st["x_over_cap"]), (150, n + 1 - 150), "{st:?}");
-    assert_eq!(sel.rows.len(), cpp_select::ROW_CAP);
+    assert_eq!(sel.rows.len(), 150);
     // the rows are the 150 smallest keys of the 161 eligible functions
     let mut all: Vec<(String, String)> = (0..n)
         .map(|i| format!("f{i}"))

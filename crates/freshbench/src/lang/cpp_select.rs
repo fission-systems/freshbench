@@ -694,12 +694,10 @@ pub fn choose(all: Vec<Instance>) -> (Vec<Instance>, u64, Vec<AmbiguousSite>) {
     (out, dropped, ambiguous)
 }
 
-/// CPP-4 (`docs/rfc-m2-corpus.md`, owner decision 2026-12-04): at most this
-/// many rows per (project, build). There is no maximum on the eligible
-/// functions; the cap takes the first by [`row_key`].
-pub const ROW_CAP: usize = 150;
-
-/// The key the cap orders the rows of a (project, build) by (CPP-4): sha256
+/// The key the row cap of a corpus orders the rows of a (project, build) by
+/// (CPP-4 of RFC #119, `docs/rfc-m2-corpus.md`, owner decision 2026-12-04:
+/// at most `max_rows_per_project_build` of the corpus's selection rule, 150
+/// for `m2-cpp`; no maximum on the eligible functions): sha256
 /// of the source function's key, (project, declaration file, declaration
 /// line, qualified name), the name without the template arguments of the
 /// instance ([`Instance::site`]). It depends on the source only: on no tool,
@@ -714,7 +712,8 @@ pub fn row_key(project: &str, inst: &Instance) -> String {
 
 /// Keep at most `cap` rows of the selection, the ones with the smallest
 /// [`row_key`] (ties, two functions of one line under one name, by the rest of
-/// the site, then binary and entry), in their order before. Counts the rows
+/// the site, then binary and entry), in their order before. `usize::MAX` keeps
+/// every row (a corpus without a cap, such as the C++ pilot) and still counts. Counts the rows
 /// before the cap (`eligible_rows`), those the cap left out (`x_over_cap`),
 /// the rows after it (`rows`), and the split functions among the rows
 /// (`rows_ranges_only`).
@@ -1242,7 +1241,6 @@ mod tests {
     /// binary, address and template arguments are not.
     #[test]
     fn the_row_cap_keeps_the_smallest_source_keys() {
-        assert_eq!(ROW_CAP, 150);
         let rows: Vec<Selected> = (0..10u32)
             .map(|n| row(inst("b", None, &format!("f{n}"), ("src/a.cpp", n + 1, "x"))))
             .collect();
@@ -1296,6 +1294,45 @@ mod tests {
         assert_ne!(row_key("p", &a), row_key("q", &a));
     }
 
+    /// The cap orders by the source key alone, across the binaries of a
+    /// build: the two rows with the smallest keys are in binary `z`, at the
+    /// highest entries, and the others in binary `a`, so an order that puts
+    /// the binary or the entry before the key keeps the wrong two.
+    #[test]
+    fn the_row_cap_orders_by_key_before_binary_and_entry() {
+        let mut all: Vec<Instance> = (0..8u32)
+            .map(|n| {
+                let q = format!("g{n}");
+                inst("a", None, &q, ("src/a.cpp", 10 + n, &q))
+            })
+            .collect();
+        all.sort_by_key(|i| row_key("p", i));
+        for (k, i) in all.iter_mut().enumerate() {
+            if k < 2 {
+                i.binary = "z".into();
+                i.entry = 0x9000 + k as u64;
+            } else {
+                i.entry = 0x1000 + k as u64;
+            }
+        }
+        let want: std::collections::BTreeSet<String> =
+            all[..2].iter().map(|i| i.qualified.clone()).collect();
+        all.reverse();
+        let mut sel = Selection {
+            rows: all.into_iter().map(row).collect(),
+            ..Default::default()
+        };
+        cap_rows(&mut sel, "p", 2);
+        let got: std::collections::BTreeSet<String> =
+            sel.rows.iter().map(|r| r.inst.qualified.clone()).collect();
+        assert_eq!(got, want);
+        assert!(sel.rows.iter().all(|r| r.inst.binary == "z"));
+        // no cap: every row, in its order, and counted
+        let n = sel.rows.len();
+        cap_rows(&mut sel, "p", usize::MAX);
+        assert_eq!((sel.rows.len(), sel.stats["x_over_cap"]), (n, 0));
+    }
+
     /// M2-D18: a split (`DW_AT_ranges`-only) function is a row and is counted
     /// (`ranges_only`, as C's `prepare` counts it), and among the rows the
     /// cap kept (`rows_ranges_only`). `f` of `tests/fixtures/cpp` is one.
@@ -1327,7 +1364,7 @@ mod tests {
             .collect();
         assert!(rows.contains(&("f", true)), "{rows:?} {:?}", sel.stats);
         assert_eq!(sel.stats["ranges_only"], 1, "{:?}", sel.stats);
-        cap_rows(&mut sel, "p", ROW_CAP);
+        cap_rows(&mut sel, "p", 150);
         assert_eq!(sel.stats["rows_ranges_only"], 1);
     }
 

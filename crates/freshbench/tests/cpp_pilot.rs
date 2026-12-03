@@ -114,8 +114,12 @@ fn the_pilot_prepares_as_a_corpus_and_its_truth_artifact_verifies() {
     let work = tempfile::tempdir().unwrap();
     let corpus = work.path().join("corpus");
     let opened = freshbench::pilot::open(&dir, &pin).unwrap();
-    let summary = freshbench::pilot::prepare(&opened, &corpus, &[], "zstd").unwrap();
+    // the pilot has no row cap: every eligible function is a row
+    let summary = freshbench::pilot::prepare(&opened, &corpus, &[], "zstd", None).unwrap();
     let rows = summary.total["rows"];
+    assert_eq!(summary.row_cap, None);
+    assert_eq!(summary.total["x_over_cap"], 0);
+    assert_eq!(summary.total["eligible_rows"], rows);
     let targets = freshbench::dataset::targets(&corpus).unwrap();
     assert_eq!(targets.len() as u64, rows);
     assert!(targets
