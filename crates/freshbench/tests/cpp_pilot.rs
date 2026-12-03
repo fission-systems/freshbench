@@ -59,6 +59,23 @@ fn the_pilot_selects_and_builds_a_graph_for_every_row() {
             binaries.sort();
             let sel = select(&binaries, &tus, work, compiler, config).unwrap();
             let (rows, stats) = (&sel.rows, sel.stats);
+            let mut nodes: Vec<u32> = rows.iter().map(|r| r.nodes).collect();
+            nodes.sort();
+            if !nodes.is_empty() {
+                println!(
+                    "  graph nodes: min {} median {} max {}; {} are a single block",
+                    nodes[0],
+                    nodes[nodes.len() / 2],
+                    nodes[nodes.len() - 1],
+                    nodes.iter().filter(|n| **n == 2).count()
+                );
+            }
+            for r in rows.iter().filter(|r| r.nodes > 25).take(2) {
+                println!(
+                    "  big: {} {} nodes {}",
+                    r.inst.source, r.inst.qualified, r.nodes
+                );
+            }
             for r in &sel.refused {
                 println!(
                     "  refused {}:{} {} {}",
