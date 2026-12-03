@@ -91,11 +91,19 @@ jobs:
         env:
           INDEX: ${{ matrix.cand.index }}
         run: |
-          python3 build/m2_qualify.py screen "$RULE" "$CANDIDATES" "$INDEX" "$RUNNER_TEMP/out/screen-$INDEX" "$RUNNER_TEMP/tree"
-          cat "$RUNNER_TEMP/out/screen-$INDEX/screen.json"
+          python3 build/m2_qualify.py screen "$RULE" "$CANDIDATES" "$INDEX" "$RUNNER_TEMP/screen" "$RUNNER_TEMP/tree" "$RUNNER_TEMP/license"
+          cat "$RUNNER_TEMP/screen/screen.json"
+      # screen-<i> holds screen.json alone: decide reads it at that fixed path and nothing else
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
-        with: { name: "screen-${{ matrix.cand.index }}", path: "${{ runner.temp }}/out", retention-days: 90 }
+        with: { name: "screen-${{ matrix.cand.index }}", path: "${{ runner.temp }}/screen/screen.json", retention-days: 90 }
+      # the candidate's licence files (they ship with the corpus), in an artifact decide never reads
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: "license-${{ matrix.cand.index }}"
+          path: "${{ runner.temp }}/license"
+          retention-days: 90
+          if-no-files-found: ignore
       # the screened tree, for this run's build jobs only
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -142,8 +150,8 @@ jobs:
     needs: [plan, gather, freshbench]
     if: ${{ !cancelled() && needs.gather.result == 'success' && needs.freshbench.result == 'success' && needs.gather.outputs.passed != '[]' }}
     runs-on: ubuntu-24.04
-    # rule.json budget_s: 6 builds x 25 min + 2 counts x 15 min + 6 strips x 10 min + 30 min
-    # (setup, image pull, packing) = 270 min; ci/test_m2_qualify.py checks the sum fits
+    # rule.json budget_s: 6 builds x 27 min + 2 counts x 15 min + 6 strips x 10 min + pack 10 min
+    # + 30 min (setup, image pull) = 292 min; ci/test_m2_qualify.py checks the sum fits
     timeout-minutes: 330
     permissions: { contents: read, packages: read }
     strategy:
@@ -180,7 +188,7 @@ jobs:
           FB_IMAGE: ${{ needs.plan.outputs.image }}
         run: |
           python3 build/m2_qualify.py build "$RULE" "$CANDIDATES" "$INDEX" "$ARCH" "$RUNNER_TEMP/q" \
-            "$RUNNER_TEMP/tree/src.tar.gz" "$RUNNER_TEMP/screen/screen-$INDEX/screen.json"
+            "$RUNNER_TEMP/tree/src.tar.gz" "$RUNNER_TEMP/screen/screen.json"
           cat "$RUNNER_TEMP/q/verdict.json"
       - name: pack
         if: always()
@@ -188,17 +196,22 @@ jobs:
           INDEX: ${{ matrix.index }}
           ARCH: ${{ matrix.arch }}
         run: |
+          # only runner-written files: logs/ (outside every mount) and snap/ (copies made without
+          # following a link, at most max_build_output_bytes per build); builds/ is the
+          # candidates' /out and is never packed
           d="$RUNNER_TEMP/q"
           mkdir -p "$RUNNER_TEMP/v" "$RUNNER_TEMP/t"
           cp "$d/verdict.json" "$RUNNER_TEMP/v/" 2>/dev/null || true
-          (cd "$d" && tar -czf "$RUNNER_TEMP/v/logs.tgz" builds/*.log builds/*/build.json builds/*/postbuild.json 2>/dev/null || true)
-          # a qualifying (candidate, arch) keeps its builds for the corpus assembly
+          (cd "$d" && tar -czf "$RUNNER_TEMP/v/logs.tgz" logs snap/*/build.json snap/*/postbuild.json 2>/dev/null || true)
+          # a qualifying (candidate, arch) keeps its snapshot for the corpus assembly
           if [ -f "$d/verdict.json" ] && jq -e '.result == "qualifies"' "$d/verdict.json" > /dev/null; then
-            tar -C "$d" -cf - builds | zstd -q -19 -T0 -o "$RUNNER_TEMP/t/builds.tar.zst"
+            # shellcheck disable=SC2016  # $1 and $2 are the inner shell's arguments
+            timeout 600 sh -c 'tar -C "$1" -cf - snap | zstd -q -10 -T0 -o "$2"' pack "$d" "$RUNNER_TEMP/t/snap.tar.zst"
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: "build-${{ matrix.index }}-${{ matrix.arch }}", path: "${{ runner.temp }}/v", retention-days: 90 }
+      # verdict.json and logs.tgz only; the snapshot travels in tree-<i>-<arch>
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

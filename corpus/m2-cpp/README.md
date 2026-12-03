@@ -48,41 +48,54 @@ A candidate qualifies when, in this order (the first failure is its verdict):
 3. it clones at the pin with submodules. git may use https only, symlinks are checked out as plain
    files, LFS objects are not fetched;
 4. a C++ source outside vendored and test directories defines `main` (`no_main`);
-5. the licence gate (`build/m2_license.py`), fail closed (`license_scan_failed`):
-   * **which files.** A name whose stem is `LICENSE`, `LICENCE`, `COPYING`, `UNLICENSE`, `NOTICE` or
-     `COPYRIGHT`, in any case, followed by a non-letter, `v<digit>` or the end (`COPYING3`, `COPYINGv2`,
-     `LICENSE_GPL.txt`, `LICENSE-MIT`, `LICENSE.html`, `COPYING.in`); a name whose stem is a licence id
-     (`gpl-3.0.txt`, `LGPL.txt`, `MPL-2.0.txt`, `CC0`); every file under a `LICENSES/` directory of any
+5. the licence gate (`build/m2_license.py`), fail closed (`license_scan_failed`). Every file is first
+   cleared of Unicode format characters (zero-width spaces, soft hyphens, bidi controls), and any word
+   that mixes scripts (a Cyrillic `е` in `License`) fails the file (`confusable_text`):
+   * **which files.** A name whose stem is `LICENSE`, `LICENCE`, `COPYING`, `UNLICENSE`, `NOTICE`,
+     `COPYRIGHT`, `LEGAL` or `EULA`, in any case, followed by a non-letter, `v<digit>` or the end
+     (`COPYING3`, `COPYINGv2`, `LICENSE_GPL.txt`, `LICENSE-MIT`, `LICENSE.html`, `COPYING.in`,
+     `EULA.txt`); a name whose stem is a licence id (`gpl-3.0.txt`, `LGPL.txt`, `MPL-2.0.txt`, `CC0`,
+     `GPL.texi`); every file under a `LICENSES/`, `LICENCES/`, `license/` or `licence/` directory of any
      case. Never a programming-language source file: **source files are not scanned, so a GPL header
-     inside a vendored `.cpp` passes.** On a review fixture the gate rejects everything the C++ pilot's
-     scan rejects (`ci/test_m2_license.py`); it does not read `LicenseManager.cpp`, which the pilot's
-     prefix match did;
+     inside a vendored `.cpp` passes.** `PATENTS` and `TERMS*` files are not read. On a review fixture
+     the gate rejects everything the C++ pilot's scan rejects (`ci/test_m2_license.py`); it does not read
+     `LicenseManager.cpp`, which the pilot's prefix match did;
    * **what each file must be.** Exactly one of the ten permitted licences, by a positive match of the
      whole file against that licence's canonical text (`build/m2_licenses/`). Before matching, case,
      whitespace, curly quotes, dashes, bullets, numbering, comment and Markdown decoration and URL
-     schemes are normalised. What may vary is what the SPDX matching guidelines let vary here: copyright
-     lines, `All rights reserved`, the licence's title or SPDX line before the text, and bounded name
-     slots (the holder in "IN NO EVENT SHALL ... BE LIABLE", at most 100 characters and no operative
-     word). Anything else in the file fails: a second licence, an added restriction, unknown prose.
-     Apache-2.0 is also accepted as its own boilerplate notice (from its appendix). MIT-0, 0BSD and
-     BSD-2-Clause are positive matches, never what is left over;
+     schemes are normalised. What may vary is what the SPDX matching guidelines let vary here, and only
+     as a name:
+     * before the text, copyright lines (`Copyright (c) <years> <holder>`, at most 160 characters, an
+       optional `All rights reserved`), the holder lines that continue one, the licence's title and its
+       SPDX line;
+     * the name slots of the text (the holder in "IN NO EVENT SHALL ... BE LIABLE"): at most 10 words
+       and 100 characters, no parentheses, no `;:!?`;
+     * Apache-2.0's appendix notice, with one or more copyright lines.
+
+     A name or holder is a name: no sentence break (abbreviations, initials, e-mail addresses and host
+     names aside), parentheses only around a name in a copyright or holder line, and no word of
+     `FUNCTION_WORDS` (`is`, `for`, `only`, `not`, `fee`, `military`, `source`, `works`, ...). Anything
+     else in the file fails: a second licence, an added restriction, a rider in a name, unknown prose.
+     Apache-2.0 is also accepted as its own boilerplate notice. MIT-0, 0BSD and BSD-2-Clause are
+     positive matches, never what is left over;
    * **markers.** Any file naming a non-permissive family by its name, SPDX id or operative phrase
-     (GPL, LGPL, AGPL, MPL, EPL, CDDL, EUPL, OSL, SSPL, CC-BY-SA, CC-NC, BUSL, Commons Clause, "GNU GPL")
-     fails with the family named. A NOTICE or COPYRIGHT file (`NOTICE*`, `COPYRIGHT`, `COPYRIGHT.*`,
-     `COPYRIGHT-*`) is attribution, a list of holders or a summary, not licence terms: it fails only on
-     a marker, unless it holds a recognisable full licence text (a canonical text of the ten, or Creative
-     Commons / CC0 operative text). Then it is a licence text and must be one of the ten, so the rule
-     never depends on a file's name: CC0 in a COPYRIGHT file fails as it does in a LICENSE file;
+     (GPL, LGPL, AGPL, MPL, EPL, CDDL, EUPL, OSL, SSPL, CC-BY-SA, CC-NC, BUSL, Commons Clause, Elastic,
+     PolyForm; a bare "GPL", "LGPL" or "AGPL" too) fails with the family named;
+   * **attribution files.** A NOTICE or COPYRIGHT file (`NOTICE*`, `COPYRIGHT`, `COPYRIGHT.*`,
+     `COPYRIGHT-*`) may hold only copyright lines, holder lines and `All rights reserved`, besides blank
+     and decoration lines (an allow-list): any other line fails (`attribution_with_terms`). One that
+     holds a recognisable full licence text (a canonical text of the ten, or Creative Commons / CC0
+     operative text) is a licence text instead and must be one of the ten, so the rule never depends on
+     a file's name: CC0 in a COPYRIGHT file fails as it does in a LICENSE file;
    * at least one licence text: a file other than NOTICE and COPYRIGHT, or one of those holding a full
      licence text (`no_license_text`). Every licence file (regular files only, never a symlink) ships
-     with the corpus.
+     with the corpus, in its own `license-<index>` artifact.
 
-   On 3,037 licence files of a local crates.io cache, 2,792 pass: 2,735 named as one of the ten (1,465
-   MIT, 1,147 Apache-2.0) and 57 NOTICE and COPYRIGHT files without a marker (treating COPYRIGHT as
-   attribution turned 56 files from fail to pass, all of them COPYRIGHT, and none the other way; reading
-   a full licence text in an attribution file as a licence text changed none of the 3,037). The 245
-   that fail are licences outside the ten, Apache-2.0 WITH LLVM-exception and licence texts with extra
-   prose;
+   On 3,037 licence files of a local crates.io cache, 2,734 pass and 303 fail. Against the gate of
+   `4031fbc` no file goes from fail to pass and 58 go from pass to fail: 56 Rust `COPYRIGHT` summaries,
+   which hold sentences and now fail the attribution allow-list, one MIT file whose copyright line is
+   `2022-*`, and one NOTICE naming the GPL. The rest that fail are licences outside the ten,
+   Apache-2.0 WITH LLVM-exception and licence texts with extra prose;
 6. on each of x86-64 and AArch64, on the screened tree (the build jobs do not clone again), the six builds
    (`fbcxx-gcc`, `fbcxx-clang` x `O0`, `O2`, `Os`) succeed in the pinned image, offline and confined
    (`--network none`, all capabilities dropped, no privilege gain, the runner's non-root user, 12 GB and
@@ -90,6 +103,14 @@ A candidate qualifies when, in this order (the first failure is its verdict):
    have at least 50 eligible project-owned source functions, counted by `freshbench pilot count`, the
    selection `prepare` runs (`too_few_functions`); every unstripped binary has `.rela.text`
    (`no_rela_text`); the pinned `llvm-strip` output is verified (`strip_failed`).
+
+   **Everything a build writes is the candidate's.** Each build gets a fresh directory of its own as
+   `/out`, so no build can reach another's; build logs are written outside every mount; the runner never
+   writes into a build's `/out` and never follows a link in it. What the runner needs (`build.json`, the
+   listed binaries, `tu_log.jsonl`, the regular files of `i/`) is copied into a runner-only snapshot
+   with `O_NOFOLLOW` on every path component, at most 2 GiB per build (`output_too_large`). The count,
+   `.rela.text`, the strip and the `tree-<index>-<arch>` artifact all read the snapshot, which holds no
+   link. `freshbench` and the other runner tools must live outside every mount, or the job stops.
 
 Builds are named as in M1: `gcc-O0` ... `clang-Os` (x86-64), `aarch64-gcc-O0` ... `aarch64-clang-Os`.
 Every limit is in `rule.json` (`budget_s`, `container`); the build job's worst case fits its timeout.
@@ -101,7 +122,10 @@ candidate's verdict. It is retried in a later window. After `max_infrastructure_
 always crashes cannot hold the corpus back, and none is decided by hand. Every attempt is recorded with
 its run id.
 
-`decide` walks the candidates in hash order; the corpus is the first 30 qualifiers. If the list runs out
+`decide` reads only `screen-<index>/screen.json` and `build-<index>-<arch>/verdict.json` of the
+window's candidates, at those fixed paths. A record there that cannot be read or is not the one its
+path promises (another candidate, commit, run or architecture) is an `infrastructure_error` attempt, not
+a crash. It walks the candidates in hash order; the corpus is the first 30 qualifiers. If the list runs out
 first, the corpus is every qualifier and the shortfall is stated here. Every verdict is kept, including
 those after the 30th qualifier. A committed verdict whose index, repository or commit is not the
 candidate's is refused, and `plan` refuses a new window while a finished run's results are not committed.
@@ -115,9 +139,12 @@ In order; each is its own change, and nothing is dispatched before the owner has
 2. **Qualification.** One `qualify-m2-cpp.yml` window at a time; commit each window's
    `qualification.jsonl` to `selection/m2-cpp/` before the next.
 3. **Assembly and `prepare`, after the multi-range index (M2-D18, #123) lands.** Assemble the qualifying
-   builds (`tree-<index>-<arch>` artifacts) and the licence texts (`screen-<index>`) into the pilot layout
-   (`builds/`, `binaries/`, `stripped/`, `preprocessed/`, `projects/`, `sources/` re-fetched at the pin,
-   `manifest.jsonl.gz`), then
+   builds (`tree-<index>-<arch>`: `snap.tar.zst`, the runner's snapshots) and the licence texts
+   (`license-<index>`) into the pilot layout. The archives hold no link, and assembly must still extract
+   them refusing any link member and any path outside the destination (Python's `tarfile` `data`
+   filter, plus an explicit check that no member is a link). The layout is `builds/`, `binaries/`,
+   `stripped/`, `preprocessed/`, `projects/`, `sources/` re-fetched at the pin, and `manifest.jsonl.gz`;
+   then
    `freshbench pilot prepare <m2-cpp> --pin <manifest sha256> --out <corpus> --rule selection/m2-cpp/rule.json`.
    `--rule` (#123) applies `max_rows_per_project_build` (150, CPP-4); without it there is no cap. #123 also
    brings the C++ `ranges_only` counter, so the C++ scorer id moves once.
@@ -136,8 +163,8 @@ In order; each is its own change, and nothing is dispatched before the owner has
    files and a folder under 10k entries. The free plan's storage beyond the first few gigabytes is
    best effort.
 
-**Deadline.** The builds exist only as workflow artifacts: `tree-<index>-<arch>` and `screen-<index>`
-expire **90 days after the run that made them** (`src-<index>`, the screened tree, after 7 days; only that
+**Deadline.** The builds exist only as workflow artifacts: `tree-<index>-<arch>`, `screen-<index>` and
+`license-<index>` expire **90 days after the run that made them** (`src-<index>`, the screened tree, after 7 days; only that
 run's build jobs read it). Assembly (step 3) must download every selected project's trees before the
 earliest of those runs is 90 days old, and the upload (step 7) must follow; a tree that expired first
 means rebuilding that project, which is a new build of the corpus.

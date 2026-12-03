@@ -1,30 +1,31 @@
 #!/usr/bin/env python3
 """The licence gate of an M2 corpus (docs/rfc-m2-corpus.md, CPP-7), fail closed.
 
-Three parts, each its own function:
+Every file is first cleared of Unicode format characters (`strip_format`: zero-width spaces, soft
+hyphens, bidi controls); a word mixing two scripts fails the file (`confusable`). Then:
 
 * `is_license_file(rel)`: which files of a tree are licence files. A name whose stem is LICENSE,
-  LICENCE, COPYING, UNLICENSE, NOTICE or COPYRIGHT, in any case, followed by a non-letter or the end
-  or by `v<digit>` (`COPYING3`, `COPYINGv2`, `LICENSE_GPL.txt`, `LICENSE-MIT`, `LICENSE.html`; not
-  `LicenseManager.cpp`); a name
-  whose stem is a licence id (`gpl-3.0.txt`, `LGPL.txt`, `MPL-2.0.txt`, `CC0`); anything under a
-  `LICENSES/` directory of any case (REUSE). A file with a programming-language source extension
-  never is: source files are not scanned, so a GPL header inside a vendored `.cpp` is not seen.
+  LICENCE, COPYING, UNLICENSE, NOTICE, COPYRIGHT, LEGAL or EULA, in any case, followed by a
+  non-letter, `v<digit>` or the end (`COPYING3`, `COPYINGv2`, `LICENSE_GPL.txt`, `EULA.txt`; not
+  `LicenseManager.cpp`); a name whose stem is a licence id (`gpl-3.0.txt`, `LGPL.txt`, `CC0`);
+  anything under a `LICENSES/`, `LICENCES/`, `license/` or `licence/` directory of any case. A file
+  with a programming-language source extension never is: source files are not scanned, so a GPL
+  header inside a vendored `.cpp` is not seen.
 * `classify(text)`: the one of CPP-7's ten SPDX ids whose canonical text (`build/m2_licenses/`) the
-  whole file is, or why not. Before matching, both sides are normalised: Unicode compatibility forms,
-  curly quotes and dashes, case, whitespace, list bullets and numbering, comment and Markdown
-  decoration, `http(s)://www.` and `<...>` around URLs. What may vary is what the SPDX matching
-  guidelines let vary in these licences: lines before the text that are copyright statements,
-  `All rights reserved`, the licence's own title or its SPDX identifier, and the bounded name slots of
-  the template (`<<var>>`: the holder in "IN NO EVENT SHALL ... BE LIABLE" and the like; at most 100
-  characters, no `;:!?`, and none of the words of `OPERATIVE`). Anything else in the file, before or
-  after the text, is extra text and fails: a second licence, an added restriction, unknown prose.
-* `markers(text)`: the non-permissive licence families whose name, SPDX id or operative phrase
-  appears anywhere in the text (GPL, LGPL, AGPL, MPL, EPL, CDDL, EUPL, OSL, SSPL, CC-BY-SA, CC-NC,
-  BUSL, Commons Clause). A file with a marker fails whatever else it holds; a NOTICE or COPYRIGHT
-  file (attribution: holders or a summary, not licence terms) fails only on a marker, unless it holds
-  a full licence text (`full_license_text`: a canonical text of the ten, or Creative Commons / CC0
-  operative text), which must then be one of the ten like any licence file.
+  whole file is, or why not. Both sides are normalised: Unicode compatibility forms, curly quotes and
+  dashes, case, whitespace, list bullets and numbering, comment and Markdown decoration, URL schemes.
+  What may vary is what the SPDX matching guidelines let vary here, and only as a name: copyright
+  lines (`copyright_line`) and the holder lines that continue one, the title or SPDX line, the name
+  slots (`<<var>>`, `name_like` without parentheses: at most 10 words, no sentence break, no word of
+  `FUNCTION_WORDS`) and Apache-2.0's appendix copyright lines (`<<copyright>>`). Anything else in
+  the file fails: a second licence, an added restriction, a rider in a name, unknown prose.
+* `markers(text)`: the non-permissive families named anywhere in the text by name, SPDX id or
+  operative phrase (GPL, LGPL, AGPL, MPL, EPL, CDDL, EUPL, OSL, SSPL, CC-BY-SA, CC-NC, BUSL, Commons
+  Clause, Elastic, PolyForm). A file with a marker fails whatever else it holds.
+* `attribution_ok(text)`: a NOTICE or COPYRIGHT file may hold only copyright lines, holder lines
+  and `All rights reserved` (an allow-list), unless it holds a full licence text
+  (`full_license_text`: a canonical text of the ten, or Creative Commons / CC0 operative text), which
+  must then be one of the ten like any licence file.
 
 `scan(src, texts, allowed)` applies them to the licence files of a tree. The C++ pilot's classifier
 (`lang_pilot.classify`) is not used and not changed, so the pilots' verdicts stay reproducible.
@@ -34,7 +35,7 @@ import os, re, unicodedata
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATES = os.path.join(HERE, "m2_licenses")
 
-STEM = re.compile(r"^(?:licen[cs]e|copying|unlicen[cs]e|notice|copyright)(?:(?![a-z])|v[0-9])", re.I)
+STEM = re.compile(r"^(?:licen[cs]e|copying|unlicen[cs]e|notice|copyright|legal|eula)(?:(?![a-z])|v[0-9])", re.I)
 ID_STEM = re.compile(
     r"^(?:(?:a|l)?gpl|mpl|epl|cddl|eupl|osl|sspl|busl|cc0|cc-by(?:-[a-z]+)*|mit(?:-0)?|apache|"
     r"bsd|0bsd|isc|zlib|bsl|boost|unlicense|wtfpl|artistic|mpl)(?:[-_ .]?v?[0-9][0-9.]*)?"
@@ -43,7 +44,8 @@ ID_STEM = re.compile(
 SOURCE_EXT = (".c", ".cc", ".cpp", ".cxx", ".c++", ".cp", ".h", ".hh", ".hpp", ".hxx", ".h++", ".ipp",
               ".inl", ".tcc", ".ixx", ".cppm", ".m", ".mm", ".s", ".asm", ".py", ".go", ".rs", ".zig",
               ".java", ".kt", ".js", ".ts", ".cs", ".swift", ".sh", ".cmake")
-TEXT_EXT = (".txt", ".md", ".rst", ".html", ".htm", ".text", ".markdown")
+TEXT_EXT = (".txt", ".md", ".rst", ".html", ".htm", ".text", ".markdown", ".texi")
+LICENSE_DIRS = {"licenses", "licences", "license", "licence"}
 
 
 def is_license_file(rel):
@@ -53,7 +55,7 @@ def is_license_file(rel):
     low = name.lower()
     if low.endswith(SOURCE_EXT):
         return False
-    if any(p.lower() == "licenses" for p in parts[:-1]):
+    if any(p.lower() in LICENSE_DIRS for p in parts[:-1]):
         return True
     if STEM.match(name):
         return True
@@ -98,27 +100,49 @@ def norm_line(line):
     return " ".join(s.split())
 
 
+def strip_format(text):
+    """Unicode format characters (category Cf: zero-width spaces and joiners, soft hyphens, bidi
+    controls) removed: invisible, they could split a word so that no rule sees it."""
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+
+
 def norm(text):
     """The text, line by line, normalised; lines joined with newlines."""
-    return "\n".join(norm_line(l) for l in text.splitlines())
+    return "\n".join(norm_line(l) for l in strip_format(text).splitlines())
+
+
+def script(ch):
+    try:
+        return unicodedata.name(ch).split()[0]
+    except ValueError:
+        return "UNKNOWN"
+
+
+def confusable(text):
+    """True if a word mixes letters of two scripts (a Cyrillic `е` in `License`): the shape of a
+    homoglyph. A word wholly in one script, accented Latin included, is not."""
+    t = unicodedata.normalize("NFKC", strip_format(text))
+    for word in re.findall(r"[^\W\d_]+", t):
+        if len({script(ch) for ch in word}) > 1:
+            return True
+    return False
 
 
 # ---- canonical texts ------------------------------------------------------------------------
 
-SLOT = r"[^;:!?]{1,100}?"
-# words a name slot, a copyright line or a title never holds: an operative clause hidden in a slot
-OPERATIVE = re.compile(r"\b(?:licen[cs]\w*|gpl\w*|commercial\w*|noncommercial|permi\w+|prohibit\w*|"
-                       r"restrict\w*|terms?|conditions?|except\w*|provided|only|shall|must|may|not|"
-                       r"warrant\w*|liabl\w*|use|sell|distribut\w*|redistribut\w*|modif\w*|grant\w*)\b")
+SLOT = r"[^;:!?]{1,100}?"  # what a slot may hold is checked after the match (name_like, no parentheses)
 
 
 def compile_template(text):
     """A canonical text with `<<var>>` slots and `[[...]]` optional parts, as a regex over `norm`."""
     t = norm(text)
     out, slot = [], 0
-    for tok in re.split(r"(<<var>>|\[\[|\]\])", t):
+    for tok in re.split(r"(<<var>>|<<copyright>>|\[\[|\]\])", t):
         if tok == "<<var>>":
             out.append(f"(?P<v{slot}>{SLOT})")
+            slot += 1
+        elif tok == "<<copyright>>":  # one or more copyright lines (Apache-2.0's appendix notice)
+            out.append(f"(?P<c{slot}>(?:copyright|\\(c\\))[^\\n]{{0,160}}(?:\\n[ \\t]*\\S[^\\n]{{0,160}}){{0,15}})")
             slot += 1
         elif tok == "[[":
             out.append("(?:")
@@ -164,6 +188,61 @@ TITLES = {
 }
 
 
+# a name, a copyright line or a holder line never holds these: a rider in a name is a sentence
+FUNCTION_WORDS = re.compile(
+    r"\b(?:is|are|was|be|been|being|for|use|used|uses|using|only|no|not|never|nor|must|may|might|"
+    r"shall|should|would|cannot|could|without|except|unless|if|provided|permitted|allowed|"
+    r"forbidden|prohibited|licen[cs]ed|licen[cs]es?|terms?|conditions?|commercial|noncommercial|"
+    r"military|fees?|payment|pay|paid|due|sell|sale|under|see|per|copies|copy|distribute|distribution|"
+    r"modify|modified|purposes?|any|all|every|publish\w*|source|derivative|works?|agree\w*|grant\w*|"
+    r"warrant\w*|liabl\w*|reserved?)\b")
+ABBREVIATION = re.compile(r"\b(?:inc|ltd|llc|co|corp|gmbh|ag|bv|plc|pty|jr|sr|dr|st|e\.v|s\.a|[a-z])\.")
+
+
+URLISH = re.compile(r"\S+@\S+|\S*[\w-]\.(?:com|org|net|io|dev|edu|gov|info|me|de|fr|uk|cn|jp|ru)\b\S*")
+
+
+def sentence_break(s):
+    """A full stop followed by more text, abbreviations, initials, e-mail addresses and host names
+    aside."""
+    return bool(re.search(r"\.\s+\S", ABBREVIATION.sub(" ", URLISH.sub(" ", s))))
+
+
+def name_like(s, max_words=10, parens=True):
+    """A name: a few words of letters, digits, `.,&'@<>/+-_[]{}` (Apache-2.0's appendix keeps
+    `[yyyy] [name of copyright owner]`), a parenthesised single token (an
+    e-mail address, a handle), no sentence break and no function word."""
+    if len(s) > 100 or len(s.split()) > max_words or sentence_break(s.rstrip(".")):
+        return False
+    if parens:  # a holder line may name in parentheses ("(Jane Doe)", "(apple, google)"), a slot may not
+        inner = re.findall(r"\(([^()]*)\)", s)
+        if any(not name_like(i, max_words=6, parens=False) for i in inner if i.strip()):
+            return False
+        s = re.sub(r"\([^()]*\)", " ", s)
+    return bool(re.fullmatch(r"[\w .,&'@<>/+\[\]{}-]+", s)) and not FUNCTION_WORDS.search(s)
+
+
+def copyright_line(s):
+    """`Copyright (c) 2026 Holder`, `(c) Holder`, with an optional `All rights reserved`: a holder
+    after the copyright word, nothing else."""
+    m = re.fullmatch(r"(?:copyright\b\s*(?:\(c\)\s*)?|\(c\)\s*)(.*?)(?:[.,]?\s*all rights reserved\.?)?", s)
+    if not m or len(s) > 160:
+        return False
+    rest = m.group(1).strip()
+    return not rest or name_like(rest, max_words=16)
+
+
+def attribution_ok(text):
+    """An attribution file (NOTICE, COPYRIGHT) may hold only copyright lines, holder lines and
+    `All rights reserved`, besides blank and decoration lines; anything else fails."""
+    for line in norm(text).split("\n"):
+        s = line.strip()
+        if not s or re.fullmatch(r"all rights reserved\.?", s) or copyright_line(s) or name_like(s.rstrip(":")):
+            continue
+        return False
+    return True
+
+
 def _preamble_ok(lines, spdx):
     """The lines before the canonical text: copyright statements (and the name lines that continue
     one), `All rights reserved`, the licence's title or SPDX id line, blank lines. Nothing else."""
@@ -179,10 +258,10 @@ def _preamble_ok(lines, spdx):
             continue
         if re.fullmatch(r"all rights reserved\.?", s):
             continue
-        if re.match(r"(?:copyright\b|\(c\))", s) and not OPERATIVE.search(s):
+        if copyright_line(s):
             in_copyright = True
             continue
-        if in_copyright and len(s) <= 100 and re.fullmatch(r"[\w .,&()'@<>/+-]+", s) and not OPERATIVE.search(s):
+        if in_copyright and name_like(s):
             continue
         return False
     return True
@@ -199,7 +278,12 @@ def classify(text):
         if not m:
             continue
         seen = seen or spdx
-        if any(OPERATIVE.search(v) for v in m.groupdict().values() if v):
+        groups = {k: " ".join(v.split()) for k, v in m.groupdict().items() if v}
+        if not all(name_like(v, parens=False) for k, v in groups.items() if k.startswith("v")):
+            continue
+        cblocks = [[l.strip() for l in v.split("\n") if l.strip()] for k, v in m.groupdict().items()
+                   if v and k.startswith("c")]
+        if not all(copyright_line(b[0]) and all(copyright_line(l) or name_like(l) for l in b[1:]) for b in cblocks):
             continue
         if t[m.end():].strip():
             continue
@@ -212,10 +296,11 @@ def classify(text):
 # ---- non-permissive markers -----------------------------------------------------------------
 
 MARKERS = {
-    "GPL": [r"\bgnu general public licen[cs]e\b", r"\bgnu gpl\b", r"\bgplv?-?[123](?:\.[0-9])?\b"],
+    "GPL": [r"\bgnu general public licen[cs]e\b", r"\bgnu gpl\b", r"\bgplv?-?[123](?:\.[0-9])?\b", r"\bgpl\b"],
     "LGPL": [r"\bgnu (?:lesser|library) general public licen[cs]e\b", r"\bgnu lgpl\b",
-             r"\blgplv?-?[23](?:\.[0-9])?\b"],
-    "AGPL": [r"\bgnu affero general public licen[cs]e\b", r"\bgnu agpl\b", r"\bagplv?-?[13](?:\.[0-9])?\b"],
+             r"\blgplv?-?[23](?:\.[0-9])?\b", r"\blgpl\b"],
+    "AGPL": [r"\bgnu affero general public licen[cs]e\b", r"\bgnu agpl\b", r"\bagplv?-?[13](?:\.[0-9])?\b",
+             r"\bagpl\b"],
     "MPL": [r"\bmozilla public licen[cs]e\b", r"\bmpl-?[12]\.[01]\b"],
     "EPL": [r"\beclipse public licen[cs]e\b", r"\bepl-[12]\.0\b"],
     "CDDL": [r"\bcommon development and distribution licen[cs]e\b", r"\bcddl\b"],
@@ -226,6 +311,8 @@ MARKERS = {
     "CC-NC": [r"\bcc-by-nc\b", r"\battribution-noncommercial\b"],
     "BUSL": [r"\bbusiness source licen[cs]e\b", r"\bbusl\b"],
     "Commons-Clause": [r"\bcommons clause\b"],
+    "Elastic": [r"\belastic licen[cs]e\b", r"\belv2\b"],
+    "PolyForm": [r"\bpolyform\b"],
 }
 MARKER_RX = {f: [re.compile(p) for p in ps] for f, ps in MARKERS.items()}
 
@@ -269,11 +356,16 @@ def scan(src, texts, allowed):
     for rel in texts:
         with open(os.path.join(src, rel), errors="replace") as fh:
             text = fh.read()
+        if confusable(text):
+            bad.append(f"{rel}:confusable_text")
+            continue
         fams = markers(text)
         if fams:
             bad.append(f"{rel}:nonpermissive-{','.join(fams)}")
             continue
         if is_attribution(rel) and not full_license_text(text):
+            if not attribution_ok(text):
+                bad.append(f"{rel}:attribution_with_terms")
             continue
         spdx, why = classify(text)
         if spdx is None:

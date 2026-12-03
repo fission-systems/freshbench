@@ -54,10 +54,12 @@
   "build": 1500,
   "count": 900,
   "strip": 600,
-  "build_job_overhead": 1800
+  "build_job_overhead": 1800,
+  "pack": 600
  },
  "container": {
   "memory": "12g",
   "pids_limit": 4096
- }
+ },
+ "max_build_output_bytes": 2147483648
 }

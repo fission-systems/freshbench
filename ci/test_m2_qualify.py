@@ -158,7 +158,7 @@ class ScreenTest(RepoCase):
         v = self.screen("ok", {"src/main.cpp": MAIN, "LICENSE": MIT, "third_party/x/COPYING3": MIT})
         self.assertEqual(v["result"], "screened", v)
         self.assertEqual(v["license_files"], ["LICENSE", "third_party/x/COPYING3"])
-        self.assertTrue((self.out / "ok" / "license" / "third_party" / "x" / "COPYING3").is_file())
+        self.assertTrue((self.out / "ok" / "third_party" / "x" / "COPYING3").is_file())
         tree = self.out / "ok-tree" / "src.tar.gz"
         self.assertEqual(v["tree_sha256"], mq.sha256_file(tree))
         dest = self.work / "unpacked"
@@ -189,7 +189,7 @@ class ScreenTest(RepoCase):
                         links=[("third_party/LICENSE", "/etc/passwd"), ("src/gone.cpp", "missing.cpp")])
         self.assertEqual(v["result"], "license_scan_failed", v)
         self.assertEqual(v["why"], ["third_party/LICENSE:UNCLASSIFIED"])
-        copied = self.out / "links" / "license" / "third_party" / "LICENSE"
+        copied = self.out / "links" / "third_party" / "LICENSE"
         self.assertEqual(copied.read_text(), "/etc/passwd")
 
     def test_has_main_and_license_texts_skip_symlinks(self):
@@ -288,12 +288,19 @@ image, a = a[i], a[i + 1:]
 fail = os.environ.get("FAKE_FAIL", "")
 if a[:1] == ["timeout"] and a[2] == "build_project":
     _, _, _, src, comp, cfg, out, arch = a
-    name = os.path.basename(out)
+    d = mounts["/out"] + out[len("/out"):]
+    name = os.path.basename(d)
+    evil = os.environ.get("FAKE_EVIL")
+    if evil:  # what a hostile build can do to whatever /out is: plant links to runner paths
+        for n in ("gcc-O0", "clang-O0", "gcc-O2", "clang-O2", "gcc-Os", "clang-Os"):
+            for p, t in ((f"aarch64-{n}.log", os.environ["FRESHBENCH_BIN"]), (f"aarch64-{n}", evil)):
+                q = os.path.join(mounts["/out"], p)
+                if not os.path.lexists(q):
+                    os.symlink(t, q)
     if name == os.environ.get("FAKE_SLEEP"):
         time.sleep(30)
     if name == os.environ.get("FAKE_RC"):
         sys.exit(int(os.environ["FAKE_RC_CODE"]))
-    d = mounts["/out"] + out[len("/out"):]
     os.makedirs(d + "/bin", exist_ok=True)
     shutil.copy(os.environ["FAKE_ELF_NORELA" if name == os.environ.get("FAKE_NORELA") else "FAKE_ELF"], d + "/bin/prog")
     rec = {"compiler": comp, "config": cfg, "arch": arch, "success": name != fail, "binaries": [{"file": "prog"}]}
@@ -301,6 +308,16 @@ if a[:1] == ["timeout"] and a[2] == "build_project":
         rec["binaries"] = [{"file": "../../escape"}]
     if name == os.environ.get("FAKE_NOTDICT"):
         rec = ["not", "a", "record"]
+    if name == os.environ.get("FAKE_BINLINK"):  # the binary is a link to a runner file
+        os.remove(d + "/bin/prog")
+        os.symlink(os.environ["FRESHBENCH_BIN"], d + "/bin/prog")
+    if name == os.environ.get("FAKE_BIG"):
+        with open(d + "/bin/prog", "ab") as f:
+            f.write(b"\0" * 4096)
+    os.makedirs(d + "/i", exist_ok=True)
+    open(d + "/i/a.ii", "w").write("int f() { return 0; }\n")
+    if os.environ.get("FAKE_EVIL"):
+        os.symlink("/etc/hosts", d + "/i/hosts.ii")
     json.dump(rec, open(d + "/build.json", "w"))
 elif a[0] == "fb_postbuild":
     d = mounts["/out"]
@@ -312,6 +329,8 @@ elif a[0] == "fb_postbuild":
 FAKE_FRESHBENCH = r'''#!/usr/bin/env python3
 import json, os, sys
 assert sys.argv[1:3] == ["pilot", "count"], sys.argv
+if "/snap/" not in sys.argv[3]:  # the count must read the runner's snapshot, never the build's /out
+    sys.exit("counted a build directory the candidate wrote")
 n = int(os.environ.get("FAKE_ROWS_" + os.path.basename(sys.argv[3]).replace("-", "_"), os.environ["FAKE_ROWS"]))
 print(json.dumps({"rows": n, "stats": {"rows": n}}))
 '''
@@ -319,7 +338,7 @@ print(json.dumps({"rows": n, "stats": {"rows": n}}))
 IMAGE = "ghcr.io/fission-systems/freshbench-build-lang@sha256:" + "a" * 64
 
 
-class BuildTest(RepoCase):
+class BuildBase(RepoCase):
     def setUp(self):
         super().setUp()
         t = Path(self.tmp.name)
@@ -347,11 +366,16 @@ class BuildTest(RepoCase):
         super().tearDown()
 
     def build(self, arch="aarch64", rule=RULE, sha=None):
-        return mq.build(rule, cand(0, "p", "c" * 40), arch, str(self.out), str(self.work), str(self.tree),
-                        sha or self.sha)
+        # each call is a new job: its own out and work directories, as on a runner
+        self.n = getattr(self, "n", 0) + 1
+        out, work = self.out / f"job{self.n}", self.work / f"job{self.n}"
+        return mq.build(rule, cand(0, "p", "c" * 40), arch, str(out), str(work), str(self.tree), sha or self.sha)
 
     def calls(self):
         return [json.loads(l) for l in self.log.read_text().splitlines()]
+
+
+class BuildTest(BuildBase):
 
     def test_all_six_builds_offline_confined_then_strip_verified(self):
         v = self.build()
@@ -383,13 +407,24 @@ class BuildTest(RepoCase):
     def test_each_gate_is_the_verdict_it_names(self):
         for env, want in (("FAKE_FAIL", "build_failed"), ("FAKE_NORELA", "no_rela_text"),
                           ("FAKE_STRIPBAD", "strip_failed"), ("FAKE_BADNAME", "bad_binary_record"),
-                          ("FAKE_NOTDICT", "build_failed"), ("FAKE_RC", "docker_error")):
+                          ("FAKE_NOTDICT", "build_failed"), ("FAKE_RC", "docker_error"),
+                          ("FAKE_BINLINK", "bad_binary_record")):
             os.environ[env] = "aarch64-gcc-Os"
             v = self.build()
             self.assertEqual((v["result"], v["failed_build"]), (want, "aarch64-gcc-Os"), env)
             os.environ.pop(env)
         self.assertEqual(mq.kind("docker_error"), "infrastructure")
         self.assertEqual(mq.kind("build_failed"), "candidate")
+        # a build that exits 1 without a record is the candidate's failure, not docker's
+        os.environ.update(FAKE_RC="aarch64-gcc-O0", FAKE_RC_CODE="1")
+        self.assertEqual(self.build()["result"], "build_failed")
+
+    def test_output_is_bounded(self):
+        rule = json.loads(json.dumps(RULE))
+        rule["max_build_output_bytes"] = 2048
+        os.environ["FAKE_BIG"] = "aarch64-gcc-O0"
+        v = self.build(rule=rule)
+        self.assertEqual((v["result"], v["failed_build"]), ("output_too_large", "aarch64-gcc-O0"))
 
     def test_a_build_over_budget_is_killed_and_is_the_candidates(self):
         rule = json.loads(json.dumps(RULE))
@@ -411,7 +446,10 @@ class BuildTest(RepoCase):
         b = RULE["budget_s"]
         builds = len(RULE["compilers"]) * len(RULE["configs"])
         worst = builds * (b["build"] + 120) + len(RULE["compilers"]) * b["count"] + builds * b["strip"] \
-            + b["build_job_overhead"]
+            + b["pack"] + b["build_job_overhead"]
+        pack = next(s for s in wf["jobs"]["build"]["steps"] if s.get("name") == "pack")["run"]
+        self.assertIn(f"timeout {b['pack']}", pack)  # the pack step is bounded by its budget
+        self.assertIn("snap", pack)  # it packs the runner's snapshot, never /out
         self.assertLessEqual(worst, wf["jobs"]["build"]["timeout-minutes"] * 60)
         self.assertLessEqual(b["screen"] + 600, wf["jobs"]["screen"]["timeout-minutes"] * 60)
 
@@ -426,10 +464,11 @@ def final(i, result):
 
 
 def write_screen(d, i, result, run="7", **extra):
-    p = Path(d) / f"screen-{i}" / f"screen-{i}"
+    p = Path(d) / f"screen-{i}"
     p.mkdir(parents=True)
-    (p / "screen.json").write_text(json.dumps({**mq.base_record(cand(i, f"r{i}", "c" * 40)), "result": result,
-                                               "run": {"run_id": run}, **extra}))
+    rec = {**mq.base_record(cand(i, f"r{i}", "c" * 40)), "result": result, "run": {"run_id": run}}
+    rec.update(extra)
+    (p / "screen.json").write_text(json.dumps(rec))
 
 
 def write_build(d, i, arch, result, run="7"):
@@ -437,6 +476,100 @@ def write_build(d, i, arch, result, run="7"):
     p.mkdir(parents=True)
     (p / "verdict.json").write_text(json.dumps({**mq.base_record(cand(i, f"r{i}", "c" * 40)), "arch": arch,
                                                 "result": result, "run": {"run_id": run}}))
+
+
+class HostileOutputTest(BuildBase):
+    """Everything under a build's /out is the candidate's: it must not reach the runner (review D)."""
+
+    def test_a_malicious_build_cannot_redirect_runner_writes(self):
+        victim = Path(self.tmp.name) / "victim"
+        victim.mkdir()
+        fb = Path(os.environ["FRESHBENCH_BIN"])
+        before = mq.sha256_file(fb)
+        os.environ["FAKE_EVIL"] = str(victim)
+        v = self.build()
+        self.assertEqual(mq.sha256_file(fb), before)  # the runner's freshbench is untouched
+        self.assertEqual(list(victim.iterdir()), [])  # nothing written through a planted link
+        self.assertEqual(v["result"], "qualifies", v)
+        # the runner's snapshot holds no link: i/hosts.ii (a link to /etc/hosts) was not copied
+        snap = self.out / f"job{self.n}" / "snap"
+        self.assertFalse([p for p in snap.rglob("*") if p.is_symlink()])
+        self.assertFalse((snap / "aarch64-gcc-O0" / "i" / "hosts.ii").exists())
+        self.assertTrue((snap / "aarch64-gcc-O0" / "i" / "a.ii").is_file())
+        # logs are written outside every mount
+        self.assertTrue((self.out / f"job{self.n}" / "logs" / "aarch64-gcc-O0.log").is_file())
+
+    def test_runner_tools_must_live_outside_the_mounts(self):
+        inside = self.out / "job9" / "freshbench"
+        inside.parent.mkdir(parents=True)
+        inside.write_text("")
+        os.environ["FRESHBENCH_BIN"] = str(inside)
+        with self.assertRaises(SystemExit):
+            mq.build(RULE, cand(0, "p", "c" * 40), "aarch64", str(self.out / "job9"), str(self.work / "job9"),
+                     str(self.tree), self.sha)
+
+    def test_a_planted_build_dir_is_refused_not_written_through(self):
+        victim = Path(self.tmp.name) / "victim"
+        victim.mkdir()
+        builds = self.out / "builds"
+        builds.mkdir(parents=True)
+        os.symlink(victim, builds / "aarch64-gcc-O0")
+        with self.assertRaises(OSError):
+            mq.run_build(RULE, IMAGE, str(self.work), str(builds), "aarch64-gcc-O0", "gcc", "O0", "aarch64")
+        self.assertEqual(list(victim.iterdir()), [])
+
+    def test_candidate_records_are_never_read_through_a_link(self):
+        d = Path(self.tmp.name) / "rec"
+        d.mkdir()
+        (d / "clean.json").write_text("[]")
+        os.symlink(d / "clean.json", d / "postbuild.json")
+        self.assertIsNone(mq.read_record(str(d / "postbuild.json"), list))
+        (d / "sub").mkdir()
+        os.symlink(d / "sub", d / "linkdir")
+        (d / "sub" / "build.json").write_text("{}")
+        self.assertIsNone(mq.read_record(str(d / "linkdir" / "build.json"), dict, root=str(d)))
+
+
+class ForgedArtifactTest(RepoCase):
+    def test_a_licence_file_named_like_a_record_cannot_stop_decide(self):
+        # the review's forge: a repository file LICENSES/verdict.json = {} sat in the screen artifact
+        head = make_repo(self.base, "evil", {"main.cpp": MAIN, "LICENSE": MIT, "LICENSES/verdict.json": "{}\n",
+                                             "LICENSES/screen.json": "{}\n"})
+        c = {"repos": [cand(0, "evil", head)]}
+        d = Path(self.tmp.name)
+        (d / "c.json").write_text(json.dumps(c))
+        (d / "w.json").write_text(json.dumps([{"index": 0}]))
+        env = dict(os.environ, FB_WORK=str(d / "work"), GITHUB_RUN_ID="77")
+        run = lambda *a: subprocess.run([sys.executable, str(ROOT / "build" / "m2_qualify.py"), *a],  # noqa: E731
+                                        env=env, capture_output=True, text=True)
+        rule = str(ROOT / "selection" / "m2-cpp" / "rule.json")
+        r = run("screen", rule, str(d / "c.json"), "0", str(d / "art" / "screen-0"), str(d / "tree"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # a forged record deeper in the artifact claims the candidate was screened
+        forged = d / "art" / "screen-0" / "license" / "x" / "screen.json"
+        forged.parent.mkdir(parents=True)
+        forged.write_text(json.dumps({**mq.base_record(c["repos"][0]), "result": "screened", "tree_sha256": "ab",
+                                      "run": {"run_id": "77"}}))
+        r = run("passed", str(d / "art"))
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "[]"), r.stderr)
+        r = run("decide", rule, str(d / "c.json"), str(d / "art"), "--out", str(d / "q"), "--window", str(d / "w.json"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rec = json.loads((d / "q" / "qualification.jsonl").read_text())
+        # the candidate gets its own verdict: the {} files are unclassifiable licence texts
+        self.assertEqual((rec["result"], rec["final"]), ("license_scan_failed", True))
+
+    def test_a_malformed_record_of_this_run_is_an_infrastructure_attempt(self):
+        c = cands(2)
+        with tempfile.TemporaryDirectory() as d:
+            write_screen(d, 0, "no_main", repo="owner/someone-else")  # names another repository
+            p = Path(d) / "screen-1"
+            p.mkdir()
+            (p / "screen.json").write_text("[1, 2")  # not JSON
+            allv, dec = mq.decide_run(RULE, c, d, {0, 1}, {}, "7")
+        for i in (0, 1):
+            self.assertEqual(allv[i]["attempts"][0]["result"], "infrastructure_error", allv[i])
+            self.assertFalse(allv[i]["final"])
+        self.assertEqual(dec["unfinished"], [0, 1])
 
 
 class DecideTest(unittest.TestCase):
@@ -498,11 +631,17 @@ class DecideTest(unittest.TestCase):
 
     def test_records_are_checked_against_the_candidates_and_the_run(self):
         c = cands(2)
-        for kw, win, what in (({"run": "8"}, {1}, "another run"), ({}, {0}, "outside the window")):
-            with tempfile.TemporaryDirectory() as d:
-                write_screen(d, 1, "no_main", **kw)
-                with self.assertRaises(SystemExit, msg=what):
-                    mq.decide_run(RULE, c, d, win, {}, "7")
+        with tempfile.TemporaryDirectory() as d:
+            write_screen(d, 1, "no_main", run="8")  # another run's record at this run's path
+            write_screen(d, 0, "no_main", commit="d" * 40)  # another commit
+            allv, _ = mq.decide_run(RULE, c, d, {0, 1}, {}, "7")
+        for i in (0, 1):
+            self.assertEqual(allv[i]["attempts"][0]["result"], "infrastructure_error", allv[i])
+        with tempfile.TemporaryDirectory() as d:
+            write_screen(d, 1, "no_main")  # outside the window: never read
+            allv, dec = mq.decide_run(RULE, c, d, {0}, {}, "7")
+            self.assertEqual(sorted(allv), [0])
+            self.assertEqual(allv[0]["attempts"][0]["result"], "unfinished")
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "q.jsonl"
             p.write_text(json.dumps({**final(0, "qualifies"), "repo": "someone/else"}) + "\n")
