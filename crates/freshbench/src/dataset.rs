@@ -303,7 +303,9 @@ pub fn rescore_records(
     cache: &ScoreCache,
     builds: &[String],
 ) -> Result<Vec<Row>> {
-    rescore_records_with(root, code, tool, limit_tus, budget, cache, builds, None)
+    rescore_records_with(
+        root, code, tool, limit_tus, budget, cache, builds, None, None,
+    )
 }
 
 /// [`rescore`] with the ground truth read from a truth artifact
@@ -331,6 +333,52 @@ pub fn rescore_with_truth(
         cache,
         builds,
         Some(truth),
+        None,
+    )
+}
+
+/// [`rescore`] / [`rescore_with_truth`] for one shard of a job's binaries
+/// ([`crate::shard`]): only the binaries the shard holds are scored, so a job
+/// that decompiled its shard emits no `no_record` row for the others'.
+#[allow(clippy::too_many_arguments)]
+pub fn rescore_shard(
+    root: &Path,
+    tool: &str,
+    limit_tus: Option<usize>,
+    budget: u64,
+    cache: &ScoreCache,
+    builds: &[String],
+    truth: Option<&crate::truth::Store>,
+    shard: crate::shard::Shard,
+) -> Result<Vec<Row>> {
+    // a shard that holds no binary of the job's builds decompiled nothing and
+    // left no results: a valid, empty result, not a missing one
+    let holds_any = crate::corpus::units(root)?
+        .iter()
+        .filter(|u| builds.is_empty() || builds.contains(&u.build))
+        .any(|u| {
+            u.targets
+                .binaries
+                .keys()
+                .any(|b| shard.keeps(&u.build, &u.targets.project, b))
+        });
+    if !holds_any {
+        return Ok(Vec::new());
+    }
+    let code = {
+        let _p = profile::phase(Stage::CorpusLoad);
+        records(root, tool)?
+    };
+    rescore_records_with(
+        root,
+        &code,
+        tool,
+        limit_tus,
+        budget,
+        cache,
+        builds,
+        truth,
+        Some(&shard),
     )
 }
 
@@ -348,6 +396,7 @@ pub fn rescore_records_with(
     cache: &ScoreCache,
     builds: &[String],
     truth: Option<&crate::truth::Store>,
+    shard: Option<&crate::shard::Shard>,
 ) -> Result<Vec<Row>> {
     let mut targets = {
         let _p = profile::phase(Stage::CorpusLoad);
@@ -358,6 +407,10 @@ pub fn rescore_records_with(
             let b = crate::rows::build_name(&t.key.arch, &t.key.compiler, &t.key.config);
             builds.contains(&b)
         });
+    }
+    if shard.is_some() {
+        targets
+            .retain(|t| crate::shard::keeps(shard, &t.key.build(), &t.key.project, &t.key.binary));
     }
     if let Some(store) = truth {
         let _p = profile::phase(Stage::TruthLoad);
@@ -602,6 +655,22 @@ pub fn binary_imports(root: &Path, targets: &[Target]) -> Result<ImportsMap> {
 /// binary or address): a truth or infrastructure failure, never the tool's.
 pub const NO_INSTRUCTION_INDEX: &str = "no_instruction_index";
 
+/// Tag of a row whose function the job's own deadline cut off before the tool
+/// was run on it (or while it ran under the shortened limit): the job ran out
+/// of CI time, which says nothing about the tool. FreshBench's failure, so the
+/// publication gate refuses it and the sweep is rerun; the tool's own per-call
+/// and per-binary time limits stay tool timeouts.
+pub const JOB_DEADLINE: &str = "job_deadline";
+
+/// The text `adapters::within_job` and `decompile_binary_until` put on a
+/// function the job's deadline cut off.
+const JOB_BUDGET_TEXT: &str = "the job's time budget is spent";
+
+/// Whether a record's error is the job deadline's, not the tool's.
+pub fn is_job_deadline(error: &str) -> bool {
+    error.contains(JOB_BUDGET_TEXT)
+}
+
 /// Tag of an output that is not scored because no line maps to an instruction
 /// of the function.
 pub const NO_LINE_MAPPINGS: &str = "no_line_mappings";
@@ -792,6 +861,17 @@ fn score_tu(
             .map(|(c, _, _)| c)
             .filter(|c| !c.trim().is_empty())
         else {
+            if code
+                .get(&t.key)
+                .and_then(|(_, e, _)| e.as_deref())
+                .is_some_and(is_job_deadline)
+            {
+                row.outcome = Outcome::Unscored;
+                row.tags = vec![JOB_DEADLINE.into()];
+                row.failure = Some(JOB_DEADLINE.into());
+                out.push(row);
+                continue;
+            }
             row.failure = Some(
                 match code.get(&t.key) {
                     // the run never produced a record for this row
@@ -1107,6 +1187,33 @@ pub(crate) mod tests {
 
     /// #43: identities come from the unstripped binary's DWARF; truth that
     /// records a DIE must agree with it.
+    /// The job's deadline is told apart from the tool's own time limits by
+    /// the texts the harness really produces, not by a copy of them.
+    #[test]
+    fn only_the_job_deadline_is_the_jobs_failure() {
+        use std::time::{Duration, Instant};
+        // the text `within_job` gives once the job's time is spent
+        let spent = Some((
+            Instant::now() - Duration::from_secs(1),
+            Duration::from_secs(17400),
+        ));
+        let job = crate::adapters::within_job(Duration::from_secs(300), spent).unwrap_err();
+        assert!(is_job_deadline(&job), "{job}");
+        assert!(is_job_deadline(
+            "adapter failed: timeout after 17400s: the job's time budget is spent"
+        ));
+        // the tool's per-function, per-binary limits and its crashes stay the tool's
+        for tool in [
+            "adapter failed: timeout after 300s",
+            "timeout after 3600s: the binary's time budget is spent",
+            "adapter failed: revng project init failed: exit status -9",
+            "fission_cli failed: Segmentation fault",
+        ] {
+            assert!(!is_job_deadline(tool), "{tool}");
+        }
+        assert_eq!(JOB_DEADLINE, "job_deadline");
+    }
+
     #[test]
     fn identities_read_the_die_and_check_it_against_the_truth() {
         use crate::identity::fixtures::*;
@@ -1526,6 +1633,53 @@ pub(crate) mod tests {
                 )
                 .unwrap();
             }
+        }
+    }
+
+    /// The scorer itself (`score_tu`) tells a function the CI job's deadline
+    /// cut off from the tool's own timeout: reverting that branch makes the
+    /// first assertion fail.
+    #[test]
+    fn a_record_the_job_deadline_cut_is_a_job_deadline_row_not_a_tool_timeout() {
+        let d = tempfile::tempdir().unwrap();
+        tree(d.path());
+        let p = d.path().join("results/t/gcc-O3/p/records.jsonl.gz");
+        let read = || -> Vec<Record> {
+            use std::io::BufRead;
+            std::io::BufReader::new(flate2::read::GzDecoder::new(
+                std::fs::File::open(&p).unwrap(),
+            ))
+            .lines()
+            .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
+            .collect()
+        };
+        let row_with = |error: &str| {
+            let mut r = read();
+            r[0].code = None;
+            r[0].evidence = None;
+            r[0].error = Some(error.into());
+            write_records(&p, &r).unwrap();
+            let rows = rescore(d.path(), "t", None, 1000, &ScoreCache::default(), &[]).unwrap();
+            rows.into_iter().find(|r| r.key.config == "O3").unwrap()
+        };
+        let cut = row_with("timeout after 17400s: the job's time budget is spent");
+        assert_eq!(cut.outcome, Outcome::Unscored);
+        assert_eq!(cut.tags, [JOB_DEADLINE]);
+        assert_eq!(cut.failure.as_deref(), Some(JOB_DEADLINE));
+        assert_eq!(
+            cut.status().ged,
+            crate::rows::MetricStatus::InfrastructureError
+        );
+        // the tool's own limits are the tool's failure
+        for own in [
+            "adapter failed: timeout after 300s",
+            "timeout after 3600s: the binary's time budget is spent",
+        ] {
+            let r = row_with(own);
+            assert_eq!(r.outcome, Outcome::NoOutput, "{own}");
+            assert_eq!(r.failure.as_deref(), Some("timeout"), "{own}");
+            assert_eq!(r.status().ged, crate::rows::MetricStatus::Fail, "{own}");
+            assert!(r.tags.is_empty(), "{own}");
         }
     }
 
@@ -1967,6 +2121,84 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(part.len(), 1);
         assert_eq!(lines(&part), lines(&plain[1..2]));
+        // a shard with no binary of this job is an empty result even though its
+        // job left no `results/` at all
+        let bare = tempfile::tempdir().unwrap();
+        tree(bare.path());
+        std::fs::remove_dir_all(bare.path().join("results")).unwrap();
+        let units = crate::corpus::units(bare.path()).unwrap();
+        let none = (0..64u32)
+            .map(|index| crate::shard::Shard { index, count: 64 })
+            .find(|sh| {
+                !units.iter().any(|u| {
+                    u.targets
+                        .binaries
+                        .keys()
+                        .any(|b| sh.keeps(&u.build, &u.targets.project, b))
+                })
+            })
+            .unwrap();
+        let empty = rescore_shard(
+            bare.path(),
+            "t",
+            None,
+            1000,
+            &ScoreCache::default(),
+            &[],
+            None,
+            none,
+        )
+        .unwrap();
+        assert!(empty.is_empty());
+        // while a shard that does hold binaries and has no results is still an error
+        let all = crate::shard::Shard { index: 0, count: 1 };
+        assert!(rescore_shard(
+            bare.path(),
+            "t",
+            None,
+            1000,
+            &ScoreCache::default(),
+            &[],
+            None,
+            all
+        )
+        .is_err());
+        // shards of a job: together exactly the rows of the whole, none twice,
+        // and a shard scores only its own binaries (no `no_record` for the rest)
+        for count in [1u32, 2, 3] {
+            let mut got = Vec::new();
+            for index in 0..count {
+                let shard = crate::shard::Shard { index, count };
+                let mine = rescore_shard(
+                    d.path(),
+                    "t",
+                    None,
+                    1000,
+                    &ScoreCache::default(),
+                    &[],
+                    Some(&store),
+                    shard,
+                )
+                .unwrap();
+                assert!(mine.iter().all(|r| shard.keeps(
+                    &r.key.build(),
+                    &r.key.project,
+                    &r.key.binary
+                )));
+                got.extend(mine);
+            }
+            let mut a: Vec<_> = got
+                .iter()
+                .map(|r| serde_json::to_string(r).unwrap())
+                .collect();
+            let mut b: Vec<_> = plain
+                .iter()
+                .map(|r| serde_json::to_string(r).unwrap())
+                .collect();
+            a.sort();
+            b.sort();
+            assert_eq!(a, b, "{count} shards");
+        }
         // an artifact that lacks a build scored here is an error, not a rebuild
         let e = rescore_with_truth(d.path(), "t", None, 1000, &ScoreCache::default(), &[], &one)
             .unwrap_err();

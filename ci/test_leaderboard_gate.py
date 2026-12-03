@@ -58,6 +58,7 @@ class LeaderboardGateTest(unittest.TestCase):
     def test_our_own_failures_are_never_published_as_the_tools(self):
         # an unscored row is charged to the tool; these two are FreshBench's
         for tag, what in (("scorer_panic", "scorer panicked"),
+                          ("job_deadline", "job's own deadline"),
                           ("no_instruction_index", "instruction index")):
             self.write("a", self.keys)
             self.write("b", self.keys, tags=[tag])
@@ -493,6 +494,18 @@ class BoundaryGateTest(unittest.TestCase):
         self.write("1", "b", "as-built", self.bins, error="timeout after 60s")
         self.write("1", "b", "no-unwind", self.bins)
         self.assertEqual(validate_boundaries([self.root], self.bins, self.registry), {"a", "b"})
+
+    def test_a_row_cut_off_by_the_job_deadline_is_refused_but_the_tools_limits_are_not(self):
+        self.both("a", self.bins)
+        for tool_limit in ("timeout after 60s", "timeout after 3600s: the binary's time budget is spent"):
+            self.write("1", "b", "as-built", self.bins, error=tool_limit)
+            self.write("1", "b", "no-unwind", self.bins)
+            self.assertEqual(validate_boundaries([self.root], self.bins, self.registry), {"a", "b"})
+            (self.root / "1" / "bound-b" / "boundaries" / "b-as-built.jsonl").unlink()
+        self.write("1", "b", "as-built", {min(self.bins)}, error="timeout after 17400s: the job's time budget is spent")
+        self.write("1", "b", "as-built", self.bins - {min(self.bins)})
+        with self.assertRaisesRegex(ValueError, "job's own deadline"):
+            validate_boundaries([self.root], self.bins, self.registry)
 
     def test_a_cancelled_job_leaves_a_tool_incomplete(self):
         self.both("a", self.bins)

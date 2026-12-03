@@ -28,7 +28,7 @@ jobs:
           TOTAL: "${{ inputs.total_parallel }}"
         run: |
           python ci/sweep_plan.py --split "$SPLIT" --total-parallel "$TOTAL" > plan.json
-          jq -r '.[] | "\(.arch) \(.track): \(.tools | length) tools x \(.projects | length) projects x \(.builds | length) builds, \(.max_parallel) at once"' plan.json
+          jq -r '.[] | "\(.arch) \(.track): \(.tools | length) tools x \(.projects | length) projects x \(.builds | length) builds x \(.shards | length) shards, \(.max_parallel) at once"' plan.json
       - name: tag the commit and dispatch every evaluate run from the tag
         env:
           GH_TOKEN: "${{ github.token }}"
@@ -75,7 +75,7 @@ jobs:
           if [ -n "$weight_runs" ]; then
             python ci/sweep_plan.py --split "$SPLIT" --total-parallel "$TOTAL" --weights weights.json > plan.json
             echo "shares weighted by the job times of runs $weight_runs:"
-            jq -r '.[] | "\(.arch) \(.track): \(.projects | length) projects x \(.builds | length) builds, \(.max_parallel) at once"' plan.json
+            jq -r '.[] | "\(.arch) \(.track): \(.projects | length) projects x \(.builds | length) builds x \(.shards | length) shards, \(.max_parallel) at once"' plan.json
           else
             echo "::warning::no earlier sweep's job times could be read: every run gets an equal share"
           fi
@@ -88,7 +88,7 @@ jobs:
               -f reuse_runs="$reuse_runs" \
               -f arch="$(jq -r .arch <<< "$s")" -f track="$(jq -r .track <<< "$s")" \
               -f tools="$(jq -c .tools <<< "$s")" -f projects="$(jq -c .projects <<< "$s")" \
-              -f builds="$(jq -c .builds <<< "$s")"
+              -f builds="$(jq -c .builds <<< "$s")" -f shards="$(jq -c .shards <<< "$s")"
             sleep 2
           done
           # the dispatch API returns no run id: list the runs that carry the sweep id

@@ -319,7 +319,12 @@ fn class(r: &Row) -> Class {
     let has = |t: &str| r.tags.iter().any(|x| x == t);
     match r.outcome {
         Outcome::Scored => Class::Scored,
-        _ if has(crate::dataset::NO_INSTRUCTION_INDEX) || has("scorer_panic") => Class::Ours,
+        _ if has(crate::dataset::NO_INSTRUCTION_INDEX)
+            || has(crate::dataset::JOB_DEADLINE)
+            || has("scorer_panic") =>
+        {
+            Class::Ours
+        }
         _ if has("source_missing") => Class::TruthGap,
         Outcome::NoOutput | Outcome::Abstain => Class::Tool,
         Outcome::Unscored
@@ -974,7 +979,7 @@ mod tests {
     /// Every way a row goes unscored, and whose failure it is.
     #[test]
     fn unscored_rows_map_to_the_status_of_whoever_failed() {
-        let cases: [(Outcome, &[&str], MetricStatus); 9] = [
+        let cases: [(Outcome, &[&str], MetricStatus); 10] = [
             // FreshBench's own
             (
                 Outcome::Unscored,
@@ -982,6 +987,8 @@ mod tests {
                 InfrastructureError,
             ),
             (Outcome::Unscored, &["scorer_panic"], InfrastructureError),
+            // the CI job ran out of time: never charged to the tool
+            (Outcome::Unscored, &["job_deadline"], InfrastructureError),
             // a truth gap, the same for every tool
             (Outcome::Unscored, &["source_missing"], NotMeasured),
             // the tool's
