@@ -935,12 +935,13 @@ mod tests {
         assert_eq!((k.low_pc, k.entry), (Some(0x5200), 0x5200));
         assert_eq!(k.ranges, [(0x5200, 0x5210)]);
         // `dwarf::ranges` (the instruction-start path) indexes a split
-        // function from its entry to the end of the part that holds it, not
-        // to the end of the section (it used to have no entry for one)
+        // function by its entry, in every part of it (M2-D18), not to the end
+        // of the section (it used to have no entry for one); a cold part is no
+        // function's key
         let idx = crate::dwarf::ranges(&elf).unwrap();
-        assert_eq!(idx.get(&0x5200), Some(&0x5210));
-        assert_eq!(idx.get(&0x5000), Some(&0x5040));
-        assert_eq!(idx.get(&0x5100), Some(&0x5110));
+        assert_eq!(idx[&0x5200], [(0x5200, 0x5210)]);
+        assert_eq!(idx[&0x5000], [(0x5000, 0x5040), (0x6000, 0x6010)]);
+        assert_eq!(idx[&0x5100], [(0x5100, 0x5110), (0x7000, 0x7008)]);
         assert!(!idx.contains_key(&0x6000) && !idx.contains_key(&0x7000));
         // and the split function is selectable by its entry address
         let (r, hit) = resolve(&subs, "g", 0x5000, None);

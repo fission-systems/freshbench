@@ -7,13 +7,21 @@
 //!
 //! Ground truth, per binary: every `STT_FUNC` symbol with a size whose start
 //! lies in an executable section that has bytes in the file, and every DWARF
-//! subprogram with code there (`dwarf::ranges`: `[low_pc, high_pc)`, or for a
-//! function split into hot and cold parts, its entry to the end of the part
-//! that holds it). Addresses with the same
-//! start are one function (aliases); DWARF's end wins over the symbol size.
-//! Functions with DWARF are the project's own (`project`); the rest are
+//! subprogram with code there (`dwarf::ranges`: `[low_pc, high_pc)`, or every
+//! part of a function split into a hot and a cold part). Addresses with the
+//! same start are one function (aliases); DWARF's end wins over the symbol
+//! size. Functions with DWARF are the project's own (`project`); the rest are
 //! runtime and linker code (`_start`, `frame_dummy`, ...), counted separately
 //! because they are the same in every binary.
+//!
+//! A split function is one function: it starts at its entry, its `end` is the
+//! end of the part that holds the entry, and its other parts are in `parts`.
+//! Its cold part is not a function of its own, so the start of that part is
+//! not a true start even where a symbol names it (`split.cold`): a tool that
+//! lists it as a function has found a start that is not one, like a callee
+//! address inside a function that is not its entry in the RE-track RFC (#95,
+//! 5.3), and a tool that leaves it out misses nothing. The instruction index
+//! of the decompilation metrics covers the same parts (FreshBench M2-D18).
 //!
 //! Scores: a found start equal to a true start is a start match (precision
 //! over found, recall over truth). A start match whose end equals the true end
@@ -35,8 +43,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrueFunction {
     pub start: u64,
+    /// the end of the range that holds the start
     pub end: u64,
     pub project: bool,
+    /// every address range of the function, sorted: `[start, end)`, and for a
+    /// function split into a hot and a cold part its other parts too
+    pub parts: Vec<(u64, u64)>,
 }
 
 fn exec_ranges(f: &object::File) -> Vec<(u64, u64)> {
@@ -80,22 +92,38 @@ pub fn truth(data: &[u8]) -> Result<Vec<TrueFunction>> {
             start,
             end: start + s.size(),
             project: false,
+            parts: vec![(start, start + s.size())],
         });
     }
-    for (lo, hi) in crate::dwarf::ranges(data)? {
-        let start = clear(lo);
+    // the parts of split functions that do not hold their entry
+    let mut other_parts = Vec::new();
+    for (entry, ranges) in crate::dwarf::ranges(data)? {
+        let start = clear(entry);
+        let Some((lo, hi)) = crate::dwarf::entry_part(entry, &ranges) else {
+            continue;
+        };
         if !inside(start) || hi <= lo {
             continue;
         }
+        let end = clear(hi).max(start + 1);
+        let mut parts = vec![(start, end)];
+        for &(a, b) in ranges.iter().filter(|&&r| r != (lo, hi)) {
+            parts.push((clear(a), clear(b)));
+            other_parts.push((clear(a), clear(b)));
+        }
+        parts.sort_unstable();
         out.insert(
             start,
             TrueFunction {
                 start,
-                end: clear(hi).max(start + 1),
+                end,
                 project: true,
+                parts,
             },
         );
     }
+    // a symbol at a cold part names a piece of that function, not a function
+    out.retain(|&a, f| f.project || !other_parts.iter().any(|&(lo, hi)| lo <= a && a < hi));
     Ok(out.into_values().collect())
 }
 
@@ -453,6 +481,7 @@ mod tests {
             start,
             end,
             project,
+            parts: vec![(start, end)],
         }
     }
 
