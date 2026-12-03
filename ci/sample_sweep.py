@@ -30,7 +30,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ci.sample_others import registered_tools, select, wanted_pairs
+# Run as `python3 ci/sample_sweep.py` (how the workflows call every ci script),
+# sys.path[0] is ci/, not the repository root, so `ci.` imports need the root.
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from ci.sample_others import registered_tools, select, wanted_pairs  # noqa: E402
 
 SWEEP_ID = re.compile(r"[0-9a-f]{9}-[0-9]+")
 TITLE = re.compile(r"^evaluate (\S+) (\S+)")
