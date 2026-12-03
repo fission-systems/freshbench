@@ -35,6 +35,11 @@ pub struct Target {
     pub truth_die: Option<(u64, u64)>,
     /// the language of the corpus the target is from (`Language`)
     pub language: crate::language::Language,
+    /// the declaration line, the qualified name and the linkage name the truth
+    /// recorded (`SelectedFunction`); None for C
+    pub line: Option<u32>,
+    pub qualified_name: Option<String>,
+    pub linkage_name: Option<String>,
 }
 
 /// Targets in an assembled corpus or per-project prepared tree.
@@ -84,6 +89,9 @@ fn prepared_targets(root: &Path) -> Result<Vec<Target>> {
                         binary_sha256: b.sha256.clone(),
                         truth_die: f.die_offset.zip(f.cu_offset),
                         language: pb.language,
+                        line: f.line,
+                        qualified_name: f.qualified_name.clone(),
+                        linkage_name: f.linkage_name.clone(),
                     },
                 );
             }
@@ -614,6 +622,34 @@ pub(crate) fn resolve_target<'a>(
 )> {
     use crate::identity::{resolve, FunctionIdentity};
     let address = t.address.unwrap_or(0);
+    // C resolves a target by its name (and source file) among the DIEs at its
+    // address. Another language's name key is not a DWARF name (C++ overloads,
+    // methods and template instances share names): its truth always records
+    // the DIE, and the DIE is the function.
+    if !t.language.is_c() {
+        let Some((die, cu)) = t.truth_die else {
+            anyhow::bail!(
+                "{}: a {} target has no recorded DIE: the corpus's truth is incomplete",
+                t.key,
+                t.language
+            );
+        };
+        let hit = subs
+            .iter()
+            .find(|s| s.die_offset == die && s.cu_offset == cu && s.entry == address);
+        let Some(s) = hit else {
+            anyhow::bail!(
+                "{}: the truth records DIE {die:#x} at {address:#x} but the DWARF of {} has no such function",
+                t.key,
+                binary.display()
+            );
+        };
+        return Ok((
+            FunctionIdentity::of(&t.binary_sha256, s),
+            Some(s),
+            crate::identity::Resolved::Name,
+        ));
+    }
     let (how, hit) = resolve(subs, &t.key.function, address, Some(&t.source));
     if t.truth_die.is_some() && hit.is_none() {
         anyhow::bail!(
@@ -874,6 +910,8 @@ fn score_tu(
             status: None,
             function_id: ids.get(&t.key).cloned(),
             language: t.language,
+            qualified_name: t.qualified_name.clone(),
+            linkage_name: t.linkage_name.clone(),
         };
         // the source graph is ground truth: recorded on every row, whatever
         // the tool did, so no denominator depends on another tool's result
@@ -896,7 +934,9 @@ fn score_tu(
             imports: imp.clone(),
             labels: labels.clone(),
         };
-        row.text = src.map(|(_, sf, _)| crate::recovery::TextScore::truth_only(sf, &names));
+        row.text = src
+            .filter(|_| t.language.has_text_truth())
+            .map(|(_, sf, _)| crate::recovery::TextScore::truth_only(sf, &names));
         let Some(text) = code
             .get(&t.key)
             .map(|(c, _, _)| c)
@@ -1017,7 +1057,7 @@ fn score_tu(
                     &t.key.function,
                     budget,
                     &ev,
-                    &names,
+                    t.language.has_text_truth().then_some(&names),
                 )
             }))
             .unwrap_or_else(|_| Cached {
@@ -1059,7 +1099,7 @@ pub fn score_output(
     function: &str,
     budget: u64,
     ev: &crate::evidence::Evidence,
-    names: &crate::recovery::Names,
+    names: Option<&crate::recovery::Names>,
 ) -> Cached {
     let unscored = |tag: &str| Cached {
         outcome: Outcome::Unscored,
@@ -1114,7 +1154,7 @@ pub fn score_output(
     let types = truth
         .filter(|t| t.type_checkable())
         .map(|t| crate::types::compare_evidence(t, ev, dm));
-    let text = Some(crate::recovery::score(sf, &of, names));
+    let text = names.map(|n| crate::recovery::score(sf, &of, n));
     drop(types_span);
     Cached {
         outcome: Outcome::Scored,
@@ -1303,6 +1343,9 @@ pub(crate) mod tests {
             binary_sha256: sha.clone(),
             truth_die,
             language: Default::default(),
+            line: None,
+            qualified_name: None,
+            linkage_name: None,
         };
         let subs = crate::dwarf::subprograms(&elf).unwrap();
         let cu_of = |die: u64| subs.iter().find(|s| s.die_offset == die).unwrap().cu_offset;
@@ -1338,6 +1381,84 @@ pub(crate) mod tests {
         other.binary_sha256 = "0".repeat(64);
         let e = format!("{:#}", identities(d.path(), &[other]).unwrap_err());
         assert!(e.contains("the truth says"), "{e}");
+    }
+
+    /// A target of another language is its recorded DIE, whatever its name key
+    /// is: C++ overloads and methods share a plain name, so the name cannot
+    /// find the function. C still resolves by name.
+    #[test]
+    fn a_target_of_another_language_resolves_by_its_die_not_its_name() {
+        use crate::identity::fixtures::*;
+        let (elf, offs) = elf(
+            &[Unit {
+                name: "src/a.cpp",
+                dies: vec![
+                    Die {
+                        label: "f",
+                        name: Some("f"),
+                        code: Code::Pc(0x1000, 0x20),
+                        origin: None,
+                    },
+                    Die {
+                        label: "g",
+                        name: Some("f"),
+                        code: Code::Pc(0x1100, 0x20),
+                        origin: None,
+                    },
+                ],
+            }],
+            &[],
+        );
+        let sha = manifest::sha256_bytes(&elf);
+        let subs = crate::dwarf::subprograms(&elf).unwrap();
+        let cu = subs[0].cu_offset;
+        let target = |function: &str, address: u64, die: Option<u64>, language| Target {
+            key: RowKey {
+                project: "p".into(),
+                arch: "x86_64".into(),
+                compiler: "gcc".into(),
+                config: "O0".into(),
+                binary: "b".into(),
+                function: function.into(),
+            },
+            address: Some(address),
+            source_path: String::new(),
+            source: "src/a.cpp".into(),
+            binary_path: None,
+            flags: String::new(),
+            binary_sha256: sha.clone(),
+            truth_die: die.map(|d| (d, cu)),
+            language,
+            line: Some(3),
+            qualified_name: Some("ns::f".into()),
+            linkage_name: Some("_ZN2ns1fEv".into()),
+        };
+        let p = Path::new("b");
+        let cpp = Language::Cpp;
+        // the name key is the mangled name, which no DIE of this fixture has
+        let (id, hit, how) = resolve_target(
+            &subs,
+            &target("_ZN2ns1fEv", 0x1100, Some(offs[0][1].1), cpp),
+            p,
+        )
+        .unwrap();
+        assert_eq!(id.die_offset, Some(offs[0][1].1));
+        assert_eq!(hit.map(|s| s.entry), Some(0x1100));
+        assert_eq!(how, crate::identity::Resolved::Name);
+        // no recorded DIE, a DIE that is not at the address, a DIE that is
+        // not in the binary: errors of the corpus, never a guess
+        for bad in [
+            target("_ZN2ns1fEv", 0x1100, None, cpp),
+            target("_ZN2ns1fEv", 0x1000, Some(offs[0][1].1), cpp),
+            target("_ZN2ns1fEv", 0x1100, Some(0xdead), cpp),
+        ] {
+            assert!(resolve_target(&subs, &bad, p).is_err(), "{:?}", bad.key);
+        }
+        // C: the name resolves, and two DIEs that share it are still told
+        // apart by their address
+        let (_, _, how) =
+            resolve_target(&subs, &target("f", 0x1100, None, Language::C), p).unwrap();
+        assert_eq!(how, crate::identity::Resolved::Name);
     }
 
     /// Two units define one name at one address: the truth's DIE alone does
@@ -1384,6 +1505,9 @@ pub(crate) mod tests {
             binary_sha256: manifest::sha256_bytes(&elf),
             truth_die: Some((offs[0][0].1, 0)),
             language: Default::default(),
+            line: None,
+            qualified_name: None,
+            linkage_name: None,
         };
         let e = format!(
             "{:#}",
@@ -1437,7 +1561,10 @@ pub(crate) mod tests {
                             die_offset: None,
                             cu_offset: None,
                             ranges: Vec::new(),
-                        }],
+                        line: None,
+                        qualified_name: None,
+                        linkage_name: None,
+}],
                     },
                 )]
                 .into(),
@@ -1638,6 +1765,9 @@ pub(crate) mod tests {
                                     die_offset: None,
                                     cu_offset: None,
                                     ranges: Vec::new(),
+                                    line: None,
+                                    qualified_name: None,
+                                    linkage_name: None,
                                 })
                                 .collect(),
                         },
@@ -1906,7 +2036,7 @@ pub(crate) mod tests {
                 "f",
                 1000,
                 &ev,
-                &Default::default(),
+                Some(&Default::default()),
             )
             .types
         };

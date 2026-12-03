@@ -236,6 +236,14 @@ pub struct Row {
     /// tables: `load_table` refuses a table of rows of two languages.
     #[serde(default, skip_serializing_if = "crate::language::Language::is_c")]
     pub language: crate::language::Language,
+    /// The function as the language spells it (`ns::Class::method`) and the
+    /// toolchain's own name for it (the Itanium linkage name), verbatim from
+    /// the truth: attributes, never demangled and never the row's identity
+    /// (`function_id` is). Absent on a C row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualified_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linkage_name: Option<String>,
 }
 
 /// The row schema this build writes and the newest it reads. Schema 1 adds
@@ -779,6 +787,53 @@ mod tests {
         assert!(serde_json::to_string(&cpp)
             .unwrap()
             .contains("\"language\":\"cpp\""));
+    }
+
+    /// Real rows read and written back are the same bytes (RFC 8.4, schema):
+    /// the `language` field does not appear on a C row. Runs when
+    /// `FRESHBENCH_ROWS_DIR` names a directory of `*.jsonl` row files (the
+    /// sample set's published rows); skipped otherwise, since the rows are
+    /// not in this repository.
+    #[test]
+    fn real_rows_roundtrip_byte_for_byte() {
+        let Some(dir) = std::env::var_os("FRESHBENCH_ROWS_DIR") else {
+            return;
+        };
+        let (mut n, mut checked) = (0, std::collections::BTreeSet::new());
+        for f in row_files(Path::new(&dir)).unwrap() {
+            if is_recompile_file(&f) {
+                continue;
+            }
+            for line in open_lines(&f).unwrap().lines() {
+                let line = line.unwrap();
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let row = parse_row(&line).unwrap();
+                assert!(row.language.is_c());
+                let back = serde_json::to_string(&row).unwrap();
+                if back != line {
+                    let i = back
+                        .bytes()
+                        .zip(line.bytes())
+                        .take_while(|(a, b)| a == b)
+                        .count();
+                    panic!(
+                        "{}: row differs at byte {i}: wrote ...{} but read ...{}",
+                        f.display(),
+                        &back[i.saturating_sub(40)..(i + 60).min(back.len())],
+                        &line[i.saturating_sub(40)..(i + 60).min(line.len())]
+                    );
+                }
+                checked.insert(row.tool);
+                n += 1;
+            }
+        }
+        assert!(n > 0, "no rows under {}", Path::new(&dir).display());
+        eprintln!(
+            "{n} real rows of {} tools round-trip byte for byte",
+            checked.len()
+        );
     }
 
     #[test]

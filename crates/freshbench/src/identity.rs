@@ -909,6 +909,9 @@ mod tests {
             die_offset: None,
             cu_offset: None,
             ranges: Vec::new(),
+            line: None,
+            qualified_name: None,
+            linkage_name: None,
         };
         let pb = PreparedBuild {
             language: Default::default(),

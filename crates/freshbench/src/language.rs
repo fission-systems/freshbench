@@ -52,6 +52,17 @@ impl Language {
         *self == Language::C
     }
 
+    /// Whether the recovery metric (`recovery.rs`: constants, strings, calls to
+    /// imported functions and member accesses, counted in the source and in
+    /// the output) is defined for the language. It is defined for C, where the
+    /// names a source calls are the names the binary imports; for another
+    /// language it is not, until that language has its own definition: its
+    /// rows carry no `text` and the truth artifact no `text_truth`, so no
+    /// number is invented from C's counting rules.
+    pub fn has_text_truth(self) -> bool {
+        self.is_c()
+    }
+
     /// Whether this build can build a source reference for the language. C is
     /// the built-in path; the others are modules of `crate::lang`.
     pub fn supported(self) -> bool {
@@ -116,6 +127,15 @@ mod tests {
         }
         assert_eq!(Language::parse("C"), None);
         assert!(serde_json::from_str::<Language>("\"fortran\"").is_err());
+    }
+
+    #[test]
+    fn only_c_has_the_recovery_metric() {
+        assert!(Language::C.has_text_truth());
+        assert!(Language::ALL
+            .iter()
+            .filter(|l| !l.is_c())
+            .all(|l| !l.has_text_truth()));
     }
 
     #[test]

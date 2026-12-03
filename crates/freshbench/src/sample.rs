@@ -1552,6 +1552,9 @@ mod tests {
                     die_offset: None,
                     cu_offset: None,
                     ranges: Vec::new(),
+                    line: None,
+                    qualified_name: None,
+                    linkage_name: None,
                 };
                 std::fs::create_dir_all(dir.join(format!("sources/{arch}/{p}"))).unwrap();
                 std::fs::write(dir.join(&tu), text).unwrap();

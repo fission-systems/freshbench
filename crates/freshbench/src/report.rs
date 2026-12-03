@@ -1575,6 +1575,8 @@ mod tests {
             status: None,
             function_id: None,
             language: Default::default(),
+            qualified_name: None,
+            linkage_name: None,
         }
     }
 

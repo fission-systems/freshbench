@@ -1214,7 +1214,9 @@ fn build_into(root: &Path, dir: &Path, opts: &BuildOptions) -> Result<Header> {
                         }),
                         source_graph,
                         joern_graph: jg.map(GraphRec::of),
-                        text_truth: src.map(|(_, sf, _)| TextScore::truth_only(sf, &names)),
+                        text_truth: src
+                            .filter(|_| language.has_text_truth())
+                            .map(|(_, sf, _)| TextScore::truth_only(sf, &names)),
                         signature,
                         binary: BinaryRec {
                             sha256: t.binary_sha256.clone(),
