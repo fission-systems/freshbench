@@ -791,6 +791,12 @@ pub struct Selection {
     pub stats: BTreeMap<String, u64>,
     /// the source functions whose chosen instance had no source reference
     pub refused: Vec<Refused>,
+    /// rows with no Joern graph and why (`cpp_prepare::joern_report`); empty
+    /// until that has run
+    pub joern_misses: Vec<crate::lang::cpp::JoernMissRow>,
+    /// run diagnostics that are not part of any row: rust-joern's error text
+    /// per TU it could not read
+    pub diagnostics: Vec<String>,
 }
 
 /// Select the rows of one build and read the source truth of each.
@@ -897,6 +903,7 @@ pub fn select(
         rows: out,
         stats,
         refused,
+        ..Default::default()
     })
 }
 
