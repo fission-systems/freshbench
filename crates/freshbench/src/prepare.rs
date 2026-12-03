@@ -3,7 +3,11 @@
 //! A function is eligible in a build when all of these hold:
 //! * it is a DWARF subprogram with a `low_pc` (name and decl_file read through
 //!   `DW_AT_abstract_origin` / `DW_AT_specification`, so out-of-line bodies of
-//!   partly inlined functions count) in a binary of the build;
+//!   partly inlined functions count) in a binary of the build, or one with
+//!   only `DW_AT_ranges` (a function split into a hot and a cold part, entered
+//!   at its first listed range: owner decision 2026-12-03; before, it was
+//!   dropped before any counter, and M1's pinned truth was selected that way
+//!   and does not change); "`low_pc`" below is that entry;
 //! * its compile unit is C and its `DW_AT_producer` shows the pinned compiler
 //!   and optimization (the wrapper really ran);
 //! * `low_pc` lies in an executable section that has bytes in the file (a
@@ -14,6 +18,9 @@
 //! * exactly one preprocessed text (system headers aside) exists for that
 //!   source in the build, and that text defines the function exactly once
 //!   (tree-sitter, `csyntax::definitions`);
+//! * the code at its entry is the function, not a compiler clone of it: the
+//!   symbols at the entry are not all derived names `<name>.<suffix>`
+//!   (`identity::compiler_clone`; counted as `x_compiler_clone`);
 //! * its name has one address in the binary;
 //! * it does not appear in an excluded corpus (token fingerprint, see
 //!   [`fingerprint`]).
@@ -290,7 +297,12 @@ pub struct BinaryResult {
 
 struct DwarfFn {
     name: String,
+    /// the entry: `low_pc`, else (a function with only `DW_AT_ranges`) the
+    /// entry as `dwarf::subprograms` reads it
     low: u64,
+    /// the DIE has no `low_pc`, only a range list: a function split into a
+    /// hot and a cold part
+    ranges_only: bool,
     high: Option<u64>,
     decl: Option<PathBuf>,
     die_offset: u64,
@@ -298,7 +310,8 @@ struct DwarfFn {
     ranges: Vec<(u64, u64)>,
 }
 
-/// Every subprogram with a low_pc in C compile units: (cu primary source, producer, fns).
+/// Every subprogram with code (a `low_pc`, or only `DW_AT_ranges`) in C
+/// compile units: (cu primary source, producer, fns).
 fn dwarf_functions(data: &[u8]) -> Result<Vec<(PathBuf, String, Vec<DwarfFn>)>> {
     let file = object::File::parse(data)?;
     let endian = if file.is_little_endian() {
@@ -349,16 +362,40 @@ fn dwarf_functions(data: &[u8]) -> Result<Vec<(PathBuf, String, Vec<DwarfFn>)>> 
             if die.tag() != gimli::DW_TAG_subprogram {
                 continue;
             }
-            let Some(lowv) = die.attr_value(gimli::DW_AT_low_pc) else {
-                continue;
-            };
-            let Some(low) = u.attr_address(lowv)? else {
-                continue;
-            };
-            let high = match die.attr_value(gimli::DW_AT_high_pc) {
-                Some(AttributeValue::Udata(len)) => Some(low + len),
-                Some(v) => u.attr_address(v)?,
-                None => None,
+            let (low, high, ranges_only) = match die.attr_value(gimli::DW_AT_low_pc) {
+                Some(lowv) => {
+                    let Some(low) = u.attr_address(lowv)? else {
+                        continue;
+                    };
+                    let high = match die.attr_value(gimli::DW_AT_high_pc) {
+                        Some(AttributeValue::Udata(len)) => Some(low + len),
+                        Some(v) => u.attr_address(v)?,
+                        None => None,
+                    };
+                    (low, high, false)
+                }
+                // no low_pc: a range list only (a hot and a cold part), entered
+                // at its first listed range, as `dwarf::subprograms` reads it
+                None if die.attr_value(gimli::DW_AT_ranges).is_some() => {
+                    let mut listed = Vec::new();
+                    if let Ok(mut it) = dwarf.die_ranges(&unit, die) {
+                        while let Ok(Some(r)) = it.next() {
+                            listed.push((r.begin, r.end));
+                        }
+                    }
+                    let entry_pc = match die.attr_value(gimli::DW_AT_entry_pc) {
+                        Some(v @ AttributeValue::Addr(_))
+                        | Some(v @ AttributeValue::DebugAddrIndex(_)) => {
+                            u.attr_address(v).ok().flatten()
+                        }
+                        _ => None,
+                    };
+                    let Some(entry) = crate::dwarf::entry_of(None, entry_pc, &listed) else {
+                        continue;
+                    };
+                    (entry, None, true)
+                }
+                None => continue,
             };
             // name and decl_file, following abstract_origin / specification
             let (mut name, mut decl) = (None, None);
@@ -399,6 +436,7 @@ fn dwarf_functions(data: &[u8]) -> Result<Vec<(PathBuf, String, Vec<DwarfFn>)>> 
                 fns.push(DwarfFn {
                     name,
                     low,
+                    ranges_only,
                     high,
                     decl,
                     die_offset: unit.header.offset().0 as u64 + die.offset().0 as u64,
@@ -453,6 +491,7 @@ pub fn analyse_binary(data: &[u8], cx: &BuildContext, cache: &mut TuCache) -> Re
     let mut r = BinaryResult::default();
     let mut bump = |k: &str| *r.stats.entry(k.to_string()).or_default() += 1;
     let ranges = code_ranges(data)?;
+    let symbols = crate::identity::function_symbols(data)?;
     let work = cx.work_dir.trim_end_matches('/');
     let mut found: BTreeMap<String, Vec<Candidate>> = BTreeMap::new();
     for (cu_src, producer, fns) in dwarf_functions(data)? {
@@ -535,6 +574,18 @@ pub fn analyse_binary(data: &[u8], cx: &BuildContext, cache: &mut TuCache) -> Re
             if cx.excluded_fingerprints.contains(&fp) {
                 bump("x_excluded_corpus_overlap");
                 continue;
+            }
+            // the code at the entry is a compiler clone (`.constprop`,
+            // `.isra`, `.part`), not the function the source defines
+            let at_entry = symbols.get(&f.low).map(Vec::as_slice).unwrap_or(&[]);
+            if crate::identity::compiler_clone(at_entry).is_some() {
+                bump("x_compiler_clone");
+                continue;
+            }
+            // a function split into a hot and a cold part is a row like any
+            // other (owner decision 2026-12-03), counted so that it shows
+            if f.ranges_only {
+                bump("ranges_only");
             }
             found.entry(f.name.clone()).or_default().push(Candidate {
                 name: f.name,
@@ -1009,6 +1060,61 @@ pub fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A real gcc -O2 binary (`tests/fixtures/clones/README.md`): `scale` was
+    /// emitted only as `scale.constprop.0`, `both` as itself and as a clone,
+    /// and `split` in a hot and a cold part.
+    ///
+    /// A clone is not the function the source defines, so it is never a row
+    /// (`x_compiler_clone`), and `both`, which before had two addresses
+    /// (`x_name_not_unique_in_binary`), is selected at the function's own. A
+    /// split function is a row at its entry (the hot part), with its full
+    /// range list, and is counted (`ranges_only`); it used to vanish before
+    /// every counter.
+    #[test]
+    fn compiler_clones_are_never_rows_and_split_functions_are() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clones");
+        let data = std::fs::read(dir.join("clones-x86_64.elf")).unwrap();
+        let tus = BTreeMap::from([(
+            "/w/clones.c".to_string(),
+            BTreeMap::from([("tu".to_string(), dir.join("clones.c"))]),
+        )]);
+        let cx = BuildContext {
+            compiler: "gcc",
+            config: "O2",
+            work_dir: "/w",
+            submodules: &[],
+            tus: &tus,
+            excluded_fingerprints: &BTreeSet::new(),
+        };
+        let r = analyse_binary(&data, &cx, &mut TuCache::new()).unwrap();
+        let rows: BTreeMap<&str, u64> = r
+            .rows
+            .iter()
+            .map(|(n, c)| (n.as_str(), c.address))
+            .collect();
+        assert_eq!(
+            rows,
+            BTreeMap::from([
+                ("both", 0x4010a0),
+                ("c1", 0x401130),
+                ("c2", 0x401140),
+                ("main", 0x401040),
+                ("rare", 0x401000),
+                ("split", 0x401150),
+            ]),
+            "stats: {:?}",
+            r.stats
+        );
+        // scale.constprop.0 and both.constprop.0
+        assert_eq!(r.stats.get("x_compiler_clone"), Some(&2));
+        assert_eq!(r.stats.get("ranges_only"), Some(&1));
+        let split = &r.rows["split"];
+        assert_eq!(split.high_pc, None);
+        assert_eq!(split.ranges.len(), 2);
+        assert!(split.ranges.iter().any(|r| r.0 == 0x401150));
+        assert_eq!(r.stats.get("x_name_not_unique_in_binary"), None);
+    }
 
     #[test]
     fn producers() {

@@ -321,7 +321,8 @@ enum Class {
     Scored,
     /// FreshBench's own failure: `no_instruction_index`, `scorer_panic`
     Ours,
-    /// the truth has no source graph (`source_missing`): the same for every tool
+    /// the truth has no source graph (`source_missing`), or the target's entry
+    /// holds a compiler clone (`compiler_clone`): the same for every tool
     TruthGap,
     /// the tool's: no output, abstained, output that cannot be scored
     Tool,
@@ -339,7 +340,7 @@ fn class(r: &Row) -> Class {
         {
             Class::Ours
         }
-        _ if has("source_missing") => Class::TruthGap,
+        _ if has("source_missing") || has(crate::dataset::COMPILER_CLONE) => Class::TruthGap,
         Outcome::NoOutput | Outcome::Abstain => Class::Tool,
         Outcome::Unscored
             if has(crate::dataset::NO_LINE_MAPPINGS)
@@ -383,6 +384,9 @@ impl Statuses {
     pub fn derive(r: &Row) -> Statuses {
         let c = class(r);
         let recompile = match &r.recompile {
+            // a compiler clone is out of recompilation too, whatever a side
+            // file says (owner decision 2026-12-03)
+            _ if is_compiler_clone(r) => c.unscored(),
             Some(rc) if rc.exact => MetricStatus::Pass,
             Some(_) => MetricStatus::Fail,
             None if c == Class::Scored => MetricStatus::NotMeasured,
@@ -680,6 +684,21 @@ fn recompile_scorer(id: &str) -> Option<&str> {
 /// occurs twice with different content (two runs of one tool collected
 /// together); an identical duplicate is kept once.
 pub fn load_table(root: &Path) -> Result<Table> {
+    Ok(load_table_and_clones(root)?.0)
+}
+
+/// Whether a row is a compiler clone's (`dataset::COMPILER_CLONE`): the code
+/// at its entry is not the source function, for every tool.
+pub fn is_compiler_clone(r: &Row) -> bool {
+    r.tags.iter().any(|t| t == crate::dataset::COMPILER_CLONE)
+}
+
+/// [`load_table`], and the functions it leaves out: those whose rows are
+/// compiler clones (owner decision 2026-12-03). A clone is in no metric for
+/// any tool: not in the table, so in no denominator (`report`), and no
+/// recompile side file attaches to it. The rows still exist, are counted
+/// here and are what the publication gate checks for completeness.
+pub fn load_table_and_clones(root: &Path) -> Result<(Table, std::collections::BTreeSet<RowKey>)> {
     let mut t = Table::new();
     let mut scorers = std::collections::BTreeSet::new();
     let mut conflicts = Vec::new();
@@ -747,6 +766,25 @@ pub fn load_table(root: &Path) -> Result<Table> {
             conflicts[0]
         );
     }
+    // a compiler clone is one for every tool's row of the function (the same
+    // truth); it leaves the table before recompile scores are attached
+    let mut clones = std::collections::BTreeSet::new();
+    for (k, per) in &t {
+        let n = per.values().filter(|r| is_compiler_clone(r)).count();
+        if n == per.len() {
+            clones.insert(k.clone());
+        } else if n > 0 {
+            conflicts.push(format!("{k:?}"));
+        }
+    }
+    if !conflicts.is_empty() {
+        anyhow::bail!(
+            "{} functions are a compiler clone in some tools' rows only, e.g. {}",
+            conflicts.len(),
+            conflicts[0]
+        );
+    }
+    t.retain(|k, _| !clones.contains(k));
     let mut stale = Vec::new();
     // one recompile definition per table, and one toolchain per build: a
     // number from another definition or compiler is a number of another metric
@@ -840,7 +878,7 @@ pub fn load_table(root: &Path) -> Result<Table> {
             stale[0]
         );
     }
-    Ok(t)
+    Ok((t, clones))
 }
 
 #[cfg(test)]
@@ -1050,6 +1088,131 @@ mod tests {
             line("t", "g", Some(id(0x10, 0x60))),
         );
         assert_eq!(load_table(d.path()).unwrap().len(), 2);
+    }
+
+    /// Owner decision 2026-12-03: a compiler clone is in no metric for any
+    /// tool. Its rows leave the table (so every denominator of the report),
+    /// are counted as clones, and take no recompile score from a side file;
+    /// a function that is a clone for some tools only is refused.
+    #[test]
+    fn compiler_clone_rows_leave_the_table_and_every_metric() {
+        let scored = |tool: &str| {
+            let mut r = native_row();
+            r.tool = tool.into();
+            r
+        };
+        let clone = |tool: &str| {
+            let mut r = native_row();
+            r.tool = tool.into();
+            r.key.function = "g".into();
+            r.outcome = Outcome::Unscored;
+            r.ged = None;
+            r.tags = vec![crate::dataset::COMPILER_CLONE.into()];
+            r.code_sha256 = Some("c".into());
+            r
+        };
+        let side = |r: &Row| {
+            serde_json::to_string(&RecompileLine {
+                key: r.key.clone(),
+                tool: r.tool.clone(),
+                code_sha256: r.code_sha256.clone(),
+                recompile_id: Some(RID.into()),
+                toolchain: Some(TC.into()),
+                not_measured: None,
+                not_measured_class: None,
+                recompile: Some(rscore(true)),
+            })
+            .unwrap()
+                + "\n"
+        };
+        let d = tempfile::tempdir().unwrap();
+        let rows = d.path().join("rows");
+        std::fs::create_dir_all(&rows).unwrap();
+        let mut text = String::new();
+        let mut sides = String::new();
+        for tool in ["t", "u"] {
+            for r in [scored(tool), clone(tool)] {
+                text += &(serde_json::to_string(&r).unwrap() + "\n");
+                sides += &side(&r);
+            }
+        }
+        std::fs::write(rows.join("all.jsonl"), &text).unwrap();
+        std::fs::write(rows.join("all.recompile.jsonl"), &sides).unwrap();
+        let (t, clones) = load_table_and_clones(d.path()).unwrap();
+        let g = clone("t").key;
+        assert_eq!(clones, std::collections::BTreeSet::from([g.clone()]));
+        assert_eq!(
+            t.keys().map(|k| k.function.as_str()).collect::<Vec<_>>(),
+            ["f"]
+        );
+        assert_eq!(load_table(d.path()).unwrap(), t);
+        // the report's denominators: one row per tool, not two
+        let s = crate::report::summarize(&t, 10);
+        assert_eq!(
+            (s.rows, s.overall["t"].rows, s.overall["u"].rows),
+            (1, 1, 1)
+        );
+        // the corpus's targets complete the table, clones aside
+        let target = |k: &RowKey| crate::dataset::Target {
+            key: k.clone(),
+            address: Some(0x10),
+            source_path: String::new(),
+            source: String::new(),
+            binary_path: None,
+            flags: String::new(),
+            binary_sha256: String::new(),
+            truth_die: None,
+            language: Default::default(),
+            line: None,
+            qualified_name: None,
+            linkage_name: None,
+        };
+        let mut h = RowKey {
+            function: "h".into(),
+            ..g.clone()
+        };
+        let mut t2 = t.clone();
+        let added = crate::report::add_corpus_targets(
+            &mut t2,
+            &[target(&g), target(&h)],
+            &[g.clone()].into(),
+        );
+        assert_eq!(added, 1);
+        assert!(t2.contains_key(&h) && !t2.contains_key(&g));
+        // a clone for one tool only is a contradiction in the truth
+        h.function = "f".into();
+        let mut odd = scored("u");
+        odd.tags = vec![crate::dataset::COMPILER_CLONE.into()];
+        std::fs::write(
+            rows.join("all.jsonl"),
+            serde_json::to_string(&scored("t")).unwrap()
+                + "\n"
+                + &serde_json::to_string(&odd).unwrap()
+                + "\n",
+        )
+        .unwrap();
+        std::fs::remove_file(rows.join("all.recompile.jsonl")).unwrap();
+        let e = format!("{:#}", load_table(d.path()).unwrap_err());
+        assert!(e.contains("compiler clone in some tools' rows only"), "{e}");
+    }
+
+    /// A clone row's recompile status is not measured even with a score on
+    /// it, so it can make no row union-perfect.
+    #[test]
+    fn a_compiler_clone_has_no_recompile_status() {
+        let mut r = native_row();
+        r.outcome = Outcome::Unscored;
+        r.ged = None;
+        r.tags = vec![crate::dataset::COMPILER_CLONE.into()];
+        r.recompile = Some(crate::recompile::RecompileScore {
+            compiles: true,
+            exact: true,
+            ..Default::default()
+        });
+        let st = r.status();
+        assert_eq!(st.recompile, MetricStatus::NotMeasured);
+        assert_eq!(st.ged, MetricStatus::NotMeasured);
+        assert!(!r.union_perfect());
     }
 
     /// A recompile side file from an older decompilation of the same row is refused.

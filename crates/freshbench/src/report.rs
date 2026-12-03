@@ -347,6 +347,23 @@ fn distances(table: &Table, tools: &[String], out: &mut BTreeMap<String, Distanc
     unmeasured
 }
 
+/// Complete a table with the corpus's targets no tool has a row for (each
+/// tool's `missing`), except compiler clones (`rows::load_table_and_clones`),
+/// which are in no denominator. Returns how many were added.
+pub fn add_corpus_targets(
+    table: &mut Table,
+    targets: &[crate::dataset::Target],
+    clones: &std::collections::BTreeSet<crate::rows::RowKey>,
+) -> usize {
+    let before = table.len();
+    for t in targets {
+        if !clones.contains(&t.key) {
+            table.entry(t.key.clone()).or_default();
+        }
+    }
+    table.len() - before
+}
+
 pub fn summarize(table: &Table, resamples: usize) -> Summary {
     let mut s = Summary::default();
     let mut tools: Vec<String> = table.values().flat_map(|p| p.keys().cloned()).collect();
