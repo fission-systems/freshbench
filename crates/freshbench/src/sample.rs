@@ -1262,6 +1262,7 @@ pub fn site(
                 tx::SKIPPED.fill(l, &[&esc(&info.others.skipped.join("; "))])
             );
         }
+        let _ = writeln!(b, "<p class=mute>{}</p>", tx::NOTATION.get(l));
         for n in policy_notes {
             let _ = writeln!(b, "<p class=mute>{}</p>", esc(n));
         }
@@ -2341,6 +2342,11 @@ mod tests {
                 "{n}"
             );
             assert!(p.contains("href=\"../../sample/results.json\""), "{n}");
+            // the English notation inside the cells is explained in the page's language
+            assert!(
+                p.contains(tx::NOTATION.get(if tag == "ko" { Lang::Ko } else { Lang::Zh })),
+                "{n}"
+            );
             assert!(
                 p.contains("href=\"../../sample/index.html\" hreflang=en"),
                 "{n}"

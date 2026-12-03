@@ -35,6 +35,8 @@ class AssembleLanding(unittest.TestCase):
                 self.assertIn('<a href="../index.html" hreflang=en lang=en>English</a>', page)
             for page in (en, (out / "ko" / "index.html").read_text()):
                 self.assertNotIn("{{", page)
+                self.assertNotIn("TODO", page)  # template notes are not published
+                self.assertNotIn("}}", page)
                 self.assertNotIn(SAMPLE_ANCHOR, page)
                 self.assertNotIn("sample/index.html", page)  # no section, no link
                 self.assertNotIn("summary.json", page)  # no leaderboard is claimed

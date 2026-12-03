@@ -37,6 +37,8 @@ def render(template, table, lang, sample_link=None):
             return i18n.alternates(lang, "", "index.html")
         return i18n.t(table, lang, key)
 
+    # {{! ... }}: a note for the template's readers, never published
+    template = re.sub(r"\{\{!.*?\}\}\n?", "", template, flags=re.S)
     html = re.sub(r"\{\{([@a-z_]+)\}\}", fill, template)
     if "{{" in html or SAMPLE_ANCHOR not in html:
         raise ValueError("the landing template has an unknown placeholder or no primary nav anchor")

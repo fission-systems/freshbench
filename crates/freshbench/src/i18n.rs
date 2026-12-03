@@ -833,6 +833,25 @@ pub mod sample {
         P_SCORER: "scorer", "채점기", "评分器";
         P_SWEEP: "sweep of the imported outputs", "가져온 출력의 스윕", "导入输出所属的全量运行";
         BACK: "\u{2190} Official leaderboard", "\u{2190} 공식 리더보드", "\u{2190} 官方排行榜";
+        NOTATION:
+            "Notation inside table cells is the same in every language, so the cells are identical across translations: \
+    <code>workflow run</code> the workflow run that ran the tool on the sample; <code>sweep evaluate run</code> the sweep's evaluate run an output \
+    came from; <code>outputs for</code> ... <code>of the</code> ... <code>sample binaries</code> for how many of the sample's binaries that sweep had \
+    an output; <code>(artifact file date)</code> the date of the artifact file, given when the run's own date is unknown; <code>binaries</code>, \
+    <code>projects</code>, <code>corpus</code> ... <code>at</code> the sample's size and the corpus revision; <code>partial</code> a count that holds \
+    for the whole sample only; <code>none</code> no sweep was imported.",
+            "표 셀 안의 표기는 번역과 관계없이 모든 언어에서 같으므로 셀 내용은 언어마다 동일합니다: \
+    <code>workflow run</code> 샘플에서 도구를 실행한 워크플로 실행, <code>sweep evaluate run</code> 출력을 가져온 스윕의 evaluate \
+    실행, <code>outputs for</code> ... <code>of the</code> ... <code>sample binaries</code> 그 스윕에 출력이 있던 샘플 바이너리의 \
+    수, <code>(artifact file date)</code> 실행 자체의 날짜를 알 수 없을 때 대신 쓰는 아티팩트 파일의 날짜, <code>binaries</code>, \
+    <code>projects</code>, <code>corpus</code> ... <code>at</code> 샘플의 크기와 코퍼스 리비전, <code>partial</code> 샘플 전체에서만 \
+    성립하는 수, <code>none</code> 가져온 스윕 없음.",
+            "表格单元格内的记号在所有语言中都相同，因此各译本的单元格内容完全一致：\
+    <code>workflow run</code> 在样本上运行该工具的工作流运行；<code>sweep evaluate run</code> 输出所来自的全量运行中的 evaluate \
+    运行；<code>outputs for</code> ... <code>of the</code> ... <code>sample binaries</code> 该全量运行对样本中多少个二进制文件\
+    有输出；<code>(artifact file date)</code> 运行自身日期未知时给出的制品文件日期；<code>binaries</code>、\
+    <code>projects</code>、<code>corpus</code> ... <code>at</code> 样本规模与语料库版本；<code>partial</code> 只对整个样本成立\
+    的计数；<code>none</code> 没有导入任何全量运行。";
     }
 }
 

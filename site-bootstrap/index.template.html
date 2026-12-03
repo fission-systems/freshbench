@@ -10,7 +10,7 @@
 <script src="{{@root}}theme.js" defer></script>
 </head>
 <body>
-<!-- TODO: brand logo (assets/logo.svg) in the header once it is on main; this template does not reference it yet -->
+{{! TODO: brand logo (assets/logo.svg) in the header once it is on main. This note is the template's own and is never published. }}
 <header class="topbar"><div class="shell"><a class="brand" href="./"><span class="brand-mark" aria-hidden="true">[f]</span>freshbench</a><nav aria-label="{{primary}}"><a href="#leaderboard">{{leaderboard}}</a><a href="#corpus">{{corpus}}</a><a href="#methodology">{{methodology}}</a><!-- sample-link --></nav><div class="end">{{@switcher}}<a href="https://github.com/fission-systems/freshbench">GitHub</a><button type="button" class="theme-toggle" data-theme-toggle data-light="{{light_mode}}" data-dark="{{dark_mode}}" hidden>{{theme}}</button></div></div></header>
 <main class="shell">
 <header><p class="eyebrow">{{eyebrow}}</p><h1>{{heading}}</h1><p class="sub">{{sub}}</p></header>
