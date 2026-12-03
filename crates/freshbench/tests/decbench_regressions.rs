@@ -243,6 +243,54 @@ fn decbench_075_two_runs_write_the_same_error() {
     assert!(!e.contains('/'), "{e}");
 }
 
+/// #75, the locale: GCC quotes with `'` in the C locale and with `‘’` in a
+/// UTF-8 one (and translates messages in another language), so the same row
+/// stored different bytes on two machines and `load_table` refused the two
+/// runs' side files. The compiler runs in the C locale whatever the caller's.
+#[test]
+fn decbench_075_the_stored_error_does_not_depend_on_the_locale() {
+    let out = "int h(int a)\n{\n  return a->b;\n}\n";
+    for family in ["gcc", "clang"] {
+        let Some(mut tc) = x86_64(family) else {
+            continue;
+        };
+        let mut errors = Vec::new();
+        for locale in ["C", "C.UTF-8", "en_US.UTF-8"] {
+            tc.env = vec![
+                ("LC_ALL".into(), locale.into()),
+                ("LANG".into(), locale.into()),
+            ];
+            errors.push(compiles(&tc, out).error.unwrap());
+        }
+        assert!(errors.iter().all(|e| e.is_ascii()), "{family}: {errors:?}");
+        assert!(
+            errors.iter().all(|e| *e == errors[0]),
+            "{family}: {errors:?}"
+        );
+        // whether this compiler would have shown it: its own text in UTF-8
+        let raw = std::process::Command::new(&tc.cc[0])
+            .args(&tc.cc[1..])
+            .args(["-fsyntax-only", "-x", "c", "-"])
+            .env("LC_ALL", "C.UTF-8")
+            .env("LANG", "C.UTF-8")
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write;
+                c.stdin.take().unwrap().write_all(out.as_bytes())?;
+                c.wait_with_output()
+            })
+            .map(|o| String::from_utf8_lossy(&o.stderr).into_owned())
+            .unwrap_or_default();
+        if raw.is_ascii() {
+            eprintln!(
+                "NOTE: {family} prints ASCII quotes in C.UTF-8 here; the defect does not show"
+            );
+        }
+    }
+}
+
 /// #99 (rust-joern's strict parse changed GED a lot): the output's Joern CFG
 /// is built leniently, and rust-joern's error diagnostics were dropped. A
 /// graph built around an error inside the function is now flagged.

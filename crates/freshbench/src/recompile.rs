@@ -161,6 +161,7 @@ fn version_line(
     let o = Command::new(program)
         .args(args)
         .envs(env.iter().map(|(k, v)| (k, v)))
+        .envs(C_LOCALE)
         .output()
         .with_context(|| format!("run {}", program.display()))?;
     if !o.status.success() {
@@ -174,13 +175,31 @@ fn version_line(
         .with_context(|| format!("{} printed no version", program.display()))
 }
 
+/// `program` as `Command` finds it: a path, or the first match on `PATH`.
+fn resolve(program: &Path) -> Option<PathBuf> {
+    if program.components().count() > 1 {
+        return Some(program.to_path_buf());
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|d| d.join(program))
+        .find(|p| p.is_file())
+}
+
 /// What compiles and disassembles: `<compiler command>: <its version line>;
-/// objdump: <llvm-objdump's version line>`. The command is the program's file
-/// name and its target arguments, never a directory, so one toolchain reads
-/// the same on every machine; `fbcc-*` is the build image's wrapper.
+/// cc sha256: <16 hex>; objdump: <llvm-objdump's version line>`. The command
+/// is the program's file name and its target arguments, never a directory,
+/// so one toolchain reads the same on every machine; `fbcc-*` is the build
+/// image's wrapper. The version line is the real compiler's (the wrapper
+/// prints it with its target); the hash is of the file `cc[0]` names, links
+/// followed: for the image that is `fbcc.py` itself, so the flags it adds
+/// (`-g -fno-builtin`, the default `-std`, Clang's `-Wno-error`) are in the
+/// identity, and for a local LLVM it is the compiler binary.
 pub fn identify(tc: &Toolchain) -> Result<String> {
     let cc = Path::new(&tc.cc[0]);
     let version = version_line(cc, &tc.version_args, &tc.env, |_| true)?;
+    let program = resolve(cc).with_context(|| format!("find {}", cc.display()))?;
+    let bytes = std::fs::read(&program).with_context(|| format!("read {}", program.display()))?;
+    let digest = crate::manifest::sha256_bytes(&bytes);
     // llvm-objdump prints a banner line before the one with the version
     let objdump = version_line(&tc.objdump, &["--version".into()], &[], |l| {
         l.contains("version")
@@ -191,8 +210,9 @@ pub fn identify(tc: &Toolchain) -> Result<String> {
         .unwrap_or_default()];
     command.extend(tc.cc[1..].iter().cloned());
     Ok(format!(
-        "{}: {version}; objdump: {objdump}",
-        command.join(" ")
+        "{}: {version}; cc sha256: {}; objdump: {objdump}",
+        command.join(" "),
+        &digest[..16]
     ))
 }
 
@@ -246,14 +266,26 @@ pub struct RecompileScore {
     pub error: Option<String>,
 }
 
+/// The environment every tool this file runs gets last, whatever the caller's
+/// or the toolchain's: the C locale, so a diagnostic is the same bytes on every
+/// machine (GCC quotes with `'` in C and with `‘’` in a UTF-8 locale) and no
+/// message is translated.
+const C_LOCALE: [(&str, &str); 3] = [("LC_ALL", "C"), ("LANG", "C"), ("LANGUAGE", "C")];
+
 fn compile(tc: &Toolchain, src: &Path, obj: &Path) -> Result<(bool, String)> {
     let mut c = Command::new(&tc.cc[0]);
-    c.envs(tc.env.iter().map(|(k, v)| (k, v)));
+    c.envs(tc.env.iter().map(|(k, v)| (k, v))).envs(C_LOCALE);
     let permissive = permissive_flags(&tc.compiler)
         .with_context(|| format!("no permissive flags for the compiler {}", tc.compiler))?;
     c.args(&tc.cc[1..])
         .args(&tc.flags)
-        .args(["-c", "-w", "-std=gnu17", "-fno-builtin"])
+        .args([
+            "-c",
+            "-w",
+            "-std=gnu17",
+            "-fno-builtin",
+            "-fdiagnostics-color=never",
+        ])
         .args(permissive);
     c.arg(src).arg("-o").arg(obj);
     let o = c.output().with_context(|| format!("run {}", tc.cc[0]))?;
@@ -523,14 +555,19 @@ pub fn edit_distance(a: &[Insn], b: &[Insn]) -> usize {
     prev[b.len()]
 }
 
-fn objdump(tc: &Toolchain, args: &[String], file: &Path) -> Result<String> {
+/// `llvm-objdump -d` of `file` (`what` names it in an error). A failure is
+/// stored in the row's side file, so its text names no path and no
+/// machine-dependent message: only what failed and the exit status.
+fn objdump(tc: &Toolchain, args: &[String], file: &Path, what: &str) -> Result<String> {
     let o = Command::new(&tc.objdump)
         .args(["-d", "--no-show-raw-insn"])
         .args(args)
         .arg(file)
-        .output()?;
+        .envs(C_LOCALE)
+        .output()
+        .map_err(|_| anyhow::anyhow!("llvm-objdump could not be run on the {what}"))?;
     if !o.status.success() {
-        bail!("llvm-objdump: {}", String::from_utf8_lossy(&o.stderr));
+        bail!("llvm-objdump failed on the {what} ({})", o.status);
     }
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
@@ -619,6 +656,7 @@ pub fn score(
             format!("--stop-address={high:#x}"),
         ],
         binary,
+        "original",
     )
     .map(|t| parse_disassembly(&t, &tc.arch));
     // the recompiled function is cut the same way as the original, by its
@@ -634,6 +672,7 @@ pub fn score(
                 format!("--stop-address={hi:#x}"),
             ],
             &obj,
+            "recompiled object",
         )
         .map(|t| parse_disassembly(&t, &tc.arch))
     });

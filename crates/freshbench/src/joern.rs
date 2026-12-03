@@ -77,7 +77,11 @@ pub struct OutputCfg {
 
 /// Joern CFG of the function a decompiler printed: the one named `name`, else the only one.
 /// rust-joern parses leniently (not `strict`, as the source side does) and its
-/// error diagnostics within the function's lines set `recovered`.
+/// error diagnostics within the function's lines set `recovered`. rust-joern
+/// gives a function's extent in lines only, so an error on a line the function
+/// shares with another (`} int g(void) {` on one line) is counted for both: a
+/// false flag, never a missed one, and decompilers print one function per
+/// several lines.
 pub fn output_cfg(text: &str, name: &str) -> Option<OutputCfg> {
     // parsed exactly as printed: no keyword rewriting or other dialect fixups
     // (the FreshBench CFG does none either)
@@ -184,6 +188,10 @@ mod tests {
         // what rust-joern recovers from without a diagnostic (Joern's own
         // CDT-style problem statements) is part of the Joern graph's
         // definition and is not flagged: nothing reports it
+        // the function's last line is its own (the range is inclusive)
+        let last = "int f(int a)\n{\n  if (a) goto *(a + 8); return 0; }\n";
+        let l = output_cfg(last, "f").unwrap();
+        assert!(l.recovered, "{l:?}");
         let silent = "int f(int a)\n{\n  if (a) return 1;\n  x = = 3;\n  return 0;\n}\n";
         assert!(!output_cfg(silent, "f").unwrap().recovered);
     }

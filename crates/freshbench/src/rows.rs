@@ -1545,6 +1545,9 @@ mod tests {
             ("u.recompile.jsonl", clang)
         ])
         .contains("two toolchains"));
+        // a line is a score or a reason it was not measured, never both
+        let both = side(|l| l.not_measured = Some("no toolchain".into()));
+        assert!(err(&[("t.recompile.jsonl", both)]).contains("has a score and a toolchain"));
         // a measured line must say what measured it
         let anonymous = side(|l| l.toolchain = None);
         assert!(err(&[("t.recompile.jsonl", anonymous)]).contains("has a score and a toolchain"));

@@ -163,8 +163,9 @@ class RecompileGateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "two toolchains for the x86_64 gcc build"):
             self.check()
         (self.rows / "b.recompile.jsonl").unlink()
-        self.side(toolchain=None, recompile=None, not_measured="no toolchain")
-        with self.assertRaisesRegex(ValueError, "not measured"):
+        # a valid image toolchain, so only the not-measured check can refuse it
+        self.side(recompile=None, not_measured="no toolchain")
+        with self.assertRaisesRegex(ValueError, "line that was not measured: no toolchain"):
             self.check()
 
     def test_a_line_of_another_target_or_tool_is_refused(self):
