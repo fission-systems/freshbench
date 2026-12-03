@@ -44,15 +44,49 @@ use crate::manifest::sha256_bytes;
 /// Format tag of a pack.
 pub const FORMAT: &str = "freshbench-re-truth/1";
 
-/// The identity of this truth builder: a hash of its own source (RFC 8.3,
-/// `track_truth_id`). A pack built by another revision of the rules carries
-/// another id.
+/// The identity of this truth builder (RFC 8.3, `track_truth_id`): a hash of
+/// every source a pack's contents depend on (this module, the load-image rule,
+/// the function list and PLT ranges of `boundaries.rs`, the DIEs of
+/// `dwarf.rs`, `identity.rs`'s symbols and keys, the manifest reader) and of
+/// the locked versions of the ELF and DWARF readers (`object`, `gimli`). A
+/// pack built by other rules or readers carries another id.
 pub fn track_truth_id() -> String {
-    let src: Vec<u8> = include_str!("retruth.rs")
-        .bytes()
-        .filter(|&b| b != b'\r')
-        .collect();
-    format!("re-truth-1+{}", &sha256_bytes(&src)[..16])
+    let mut all = Vec::new();
+    for (name, text) in truth_id_inputs() {
+        let text: Vec<u8> = text.bytes().filter(|&b| b != b'\r').collect();
+        all.extend_from_slice(format!("{name}\0{}\0", text.len()).as_bytes());
+        all.extend_from_slice(&text);
+    }
+    format!("re-truth-1+{}", &sha256_bytes(&all)[..16])
+}
+
+/// What [`track_truth_id`] hashes: (label, contents).
+fn truth_id_inputs() -> Vec<(&'static str, String)> {
+    vec![
+        ("retruth.rs", include_str!("retruth.rs").to_string()),
+        (
+            "retruth_image.rs",
+            include_str!("retruth_image.rs").to_string(),
+        ),
+        ("boundaries.rs", include_str!("boundaries.rs").to_string()),
+        ("dwarf.rs", include_str!("dwarf.rs").to_string()),
+        ("identity.rs", include_str!("identity.rs").to_string()),
+        ("manifest.rs", include_str!("manifest.rs").to_string()),
+        ("readers", locked_readers()),
+    ]
+}
+
+/// The Cargo.lock entries of the readers the truth is extracted with.
+fn locked_readers() -> String {
+    include_str!("../../../Cargo.lock")
+        .split("[[package]]")
+        .filter(|p| {
+            p.lines()
+                .any(|l| l == "name = \"object\"" || l == "name = \"gimli\"")
+        })
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The evidence labels of RFC 5.1 (and `plt_jump_slot` for an import that
@@ -79,6 +113,7 @@ const STT_OBJECT: u8 = 1;
 const STT_FUNC: u8 = 2;
 const STT_SECTION: u8 = 3;
 const STT_TLS: u8 = 6;
+const STT_GNU_IFUNC: u8 = 10;
 const STB_LOCAL: u8 = 0;
 
 fn hx(v: u64) -> String {
@@ -92,6 +127,8 @@ fn hx(v: u64) -> String {
 pub struct Pack {
     pub format: String,
     pub track_truth_id: String,
+    /// `score::SCORER` of the build that wrote the pack
+    pub scorer_c: String,
     pub lang: String,
     pub build: String,
     pub project: String,
@@ -105,12 +142,12 @@ pub struct Pack {
 pub struct PackInputs {
     /// sha256 of the uncompressed corpus manifest the identities come from
     pub manifest_sha256: String,
-    /// the strip command's tool, as `freshbench prepare` ran it
+    /// the version line of the strip tool (`freshbench prepare`'s strip)
     pub strip_tool: String,
-    /// first line of `llvm-objdump --version` (the audit)
+    /// the version line of `llvm-objdump` (the audit)
     pub audit_tool: String,
-    /// the M1 unstripped binaries were read: DWARF compared, refusals diagnosed
-    pub m1_compared: bool,
+    /// [`IDENTITY_RULE`]
+    pub identity_rule: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,20 +171,26 @@ pub struct BinaryTruth {
     pub binary_sha256: String,
     /// sha256 of the M1 unstripped file: the `FunctionIdentity` binary
     pub unstripped_sha256: String,
-    /// sha256 of the rebuilt file (with relocations) the truth was read from
+    /// sha256 of the plain link (M1's own link, rebuilt)
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rebuilt_sha256: Option<String>,
-    /// sha256 of the rebuilt file stripped as M1 was
+    pub plain_sha256: Option<String>,
+    /// sha256 of the plain link stripped as M1 was: must be `binary_sha256`
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rebuilt_stripped_sha256: Option<String>,
+    pub plain_stripped_sha256: Option<String>,
+    /// sha256 of the relocation copy the truth is read from
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relocs_sha256: Option<String>,
+    /// what of the relocation copy was compared with the plain link and M1
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compared: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truth: Option<Truth>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Refusal {
-    /// `not_rebuilt`, `stripped_sha256_mismatch`, `dwarf_mismatch`,
-    /// `no_relocations`, `unreadable`
+    /// `not_rebuilt`, `stripped_sha256_mismatch`, `relocs_copy_missing`,
+    /// `relocs_copy_differs`, `dwarf_mismatch`, `no_relocations`, `unreadable`
     pub reason: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub detail: Vec<String>,
@@ -199,8 +242,14 @@ pub struct EdgeOut {
     pub to: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub import: Option<String>,
-    /// `call`, `tail` or `unknown` (an x86 relocation alone)
+    /// `tail` when any evidence shows a jump to the callee in place of a call
+    /// (`DW_AT_call_tail_call` true, a jump relocation type, an x86 `jmp`/`jcc`
+    /// opcode), else `call` when any shows a call, else `unknown`. A caller that
+    /// both calls and tail-calls one callee has `tail` and `also_call`: the
+    /// tail-edge metric counts it, the edge set has it once.
     pub kind: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub also_call: bool,
     pub evidence: Vec<String>,
 }
 
@@ -215,6 +264,17 @@ pub struct CallgraphOut {
     /// by reason; none of them is an edge
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unresolved: BTreeMap<String, u32>,
+    /// callers the metadata itself cannot give every edge of (`ifunc`,
+    /// `got_reference_to_import`, `opcode_unknown`): `truth_incomplete` for
+    /// `callgraph`, as the audit's
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub incomplete: Vec<MetadataIncomplete>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MetadataIncomplete {
+    pub function: String,
+    pub reasons: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -472,6 +532,9 @@ struct Rel {
     addend: Option<i64>,
     /// the 4 bytes at the place (REL addends, ARM branch and MOVW/MOVT fields)
     bytes: Option<[u8; 4]>,
+    /// the 2 bytes before the place: on x86 the opcode or ModRM byte(s) the
+    /// displacement follows ([`x86_site_role`])
+    before: Option<[u8; 2]>,
     /// the relocated section is executable
     code: bool,
     /// the relocated section is writable
@@ -500,6 +563,8 @@ struct Dwarf {
     names: BTreeMap<u64, DieName>,
     /// compilation units (header offsets) that have call-site DIEs
     cus_with_sites: BTreeSet<u64>,
+    /// `DW_AT_producer` of each compilation unit (header offset)
+    producers: BTreeMap<u64, String>,
 }
 
 /// Everything the rules read from one ELF file.
@@ -588,12 +653,17 @@ fn read_model(data: &[u8]) -> Result<Model> {
                 let word = bytes
                     .get(off..off.saturating_add(4))
                     .and_then(|b| <[u8; 4]>::try_from(b).ok());
+                let before = off
+                    .checked_sub(2)
+                    .and_then(|o| bytes.get(o..off))
+                    .and_then(|b| <[u8; 2]>::try_from(b).ok());
                 relocs.push(Rel {
                     place,
                     r_type,
                     sym: idx.0,
                     addend: (!r.has_implicit_addend()).then(|| r.addend()),
                     bytes: word,
+                    before,
                     code: sect.exec,
                     write: sect.write,
                 });
@@ -652,6 +722,12 @@ fn le(b: &[u8]) -> u64 {
         .fold(0u64, |acc, &x| (acc << 8) | u64::from(x))
 }
 
+/// A label of data the compiler made (a string literal's `.LC0`, `.L.str`): a
+/// local, named, not-a-function symbol; never a section anchor.
+fn is_label(s: &Sym) -> bool {
+    s.named() && s.bind == STB_LOCAL && s.typ != STT_FUNC && !s.name.starts_with(".LANCHOR")
+}
+
 /// `$a`, `$t`, `$d`, `$x`, optionally `.<suffix>`: they mark code and data
 /// inside sections, they name nothing.
 pub fn is_mapping_symbol(n: &str) -> bool {
@@ -680,6 +756,7 @@ fn dwarf_calls(data: &[u8]) -> Result<Dwarf> {
         sites: Vec::new(),
         names: BTreeMap::new(),
         cus_with_sites: BTreeSet::new(),
+        producers: BTreeMap::new(),
     };
     let mut headers = dwarf.units();
     while let Some(header) = headers.next()? {
@@ -694,6 +771,12 @@ fn dwarf_calls(data: &[u8]) -> Result<Dwarf> {
         let mut cursor = unit.entries();
         while let Some(die) = cursor.next_dfs()? {
             let at = cu + die.offset().0 as u64;
+            if die.tag() == gimli::DW_TAG_compile_unit {
+                if let Some(p) = string(die.attr_value(gimli::DW_AT_producer)) {
+                    out.producers.insert(cu, p);
+                }
+                continue;
+            }
             if die.tag() == gimli::DW_TAG_subprogram {
                 out.names.insert(
                     at,
@@ -720,8 +803,8 @@ fn dwarf_calls(data: &[u8]) -> Result<Dwarf> {
                     AttributeValue::DebugInfoRef(o) => Some(o.0 as u64),
                     _ => None,
                 });
-            let tail = die.attr_value(gimli::DW_AT_call_tail_call).is_some()
-                || die.attr_value(gimli::DW_AT_GNU_tail_call).is_some();
+            let tail = flag_value(die.attr_value(gimli::DW_AT_call_tail_call))
+                || flag_value(die.attr_value(gimli::DW_AT_GNU_tail_call));
             let addr = |a| {
                 die.attr_value(a)
                     .and_then(|v| u.attr_address(v).ok().flatten())
@@ -738,6 +821,16 @@ fn dwarf_calls(data: &[u8]) -> Result<Dwarf> {
         }
     }
     Ok(out)
+}
+
+/// The value of a flag attribute: `DW_FORM_flag_present` is true, `DW_FORM_flag`
+/// is its byte (a flag of 0 is false, not "present"), absent is false.
+pub fn flag_value<R: gimli::Reader>(v: Option<gimli::AttributeValue<R>>) -> bool {
+    match v {
+        None => false,
+        Some(gimli::AttributeValue::Flag(b)) => b,
+        Some(_) => true,
+    }
 }
 
 /// An address inside a call site's instruction: `DW_AT_call_pc`, else the
@@ -852,6 +945,8 @@ pub struct Derived {
     subprograms: Vec<crate::dwarf::Subprogram>,
     /// PLT sections (`boundaries::plt_ranges`)
     plt: Vec<(u64, u64)>,
+    /// callers whose edges the metadata cannot all name, with why
+    cg_incomplete: BTreeMap<usize, BTreeSet<String>>,
 }
 
 /// The value of a relocation's place in a linked REL file, sign-extended.
@@ -1024,7 +1119,7 @@ impl Model {
         let mut labels: Vec<&Sym> = self
             .syms
             .iter()
-            .filter(|s| s.defined && s.named() && s.value == a && s.typ != STT_FUNC)
+            .filter(|s| s.defined && s.value == a && is_label(s))
             .collect();
         labels.sort_by(|x, y| x.name.cmp(&y.name));
         if let Some(l) = labels.first() {
@@ -1050,9 +1145,10 @@ impl Model {
             };
         }
         // a symbol without a size (a string literal's label) may still lie in
-        // an object
+        // an object; a global one (a linker symbol such as `__bss_start`) is no
+        // label of what it points at
         match self.entity_at(s.value, funcs) {
-            Entity::Address(_) => Entity::Label {
+            Entity::Address(_) if is_label(s) => Entity::Label {
                 start: s.value,
                 name: s.name.clone(),
             },
@@ -1064,13 +1160,20 @@ impl Model {
 /// Every candidate's entity; one distinct entity places the reference.
 fn place_candidates(m: &Model, cands: &[u64], funcs: &Functions) -> Result<Entity, Vec<String>> {
     let found: Vec<Entity> = cands.iter().map(|&c| m.entity_at(c, funcs)).collect();
-    let named: BTreeSet<&Entity> = found
-        .iter()
-        .filter(|e| !matches!(e, Entity::Address(_)))
-        .collect();
-    match named.len() {
-        1 => Ok((*named.iter().next().expect("one")).clone()),
-        0 if cands.len() == 1 => Ok(found[0].clone()),
+    if found.len() == 1 {
+        return Ok(found[0].clone());
+    }
+    // several candidates (the x86-64 immediate size): placed only when every
+    // one is inside the same object; an address no object holds, a label (no
+    // extent) or two objects leave it ambiguous
+    match &found[0] {
+        Entity::Object { start, .. }
+            if found
+                .iter()
+                .all(|e| matches!(e, Entity::Object { start: s, .. } if s == start)) =>
+        {
+            Ok(found[0].clone())
+        }
         _ => Err(found.iter().map(Entity::describe).collect()),
     }
 }
@@ -1113,6 +1216,7 @@ fn derive_from(data: &[u8], with_dwarf: bool) -> Result<Derived> {
         names: crate::identity::function_symbols(data)?,
         subprograms: crate::dwarf::subprograms(data)?,
         plt: crate::boundaries::plt_ranges(data)?,
+        cg_incomplete: BTreeMap::new(),
     };
     Ok(apply_rules(&m, &dw, d))
 }
@@ -1129,6 +1233,22 @@ fn apply_rules(m: &Model, dw: &Dwarf, mut d: Derived) -> Derived {
     let mut table_refs: BTreeMap<u64, BTreeSet<usize>> = BTreeMap::new();
     let mut table_ref_sets: Vec<(usize, Vec<u64>)> = Vec::new();
     let mut movs: Vec<(usize, &Rel, Class)> = Vec::new();
+    // functions GCC may have compiled with section anchors (ARM, AArch64): a
+    // reference through an anchor names the block, the object is reached by a
+    // displacement in a later instruction. Clang does not use anchors there.
+    // A function without a DIE is counted as one: what built it is unknown.
+    let mut cu_of: BTreeMap<u64, u64> = BTreeMap::new();
+    for s in &d.subprograms {
+        cu_of.entry(arch.clear(s.entry)).or_insert(s.cu_offset);
+    }
+    let gnu_callers: BTreeSet<usize> = (0..d.funcs.list.len())
+        .filter(|&i| {
+            cu_of
+                .get(&d.funcs.list[i].start)
+                .and_then(|cu| dw.producers.get(cu))
+                .is_none_or(|p| !p.contains("clang"))
+        })
+        .collect();
     for r in m.relocs.iter().filter(|r| r.code) {
         let Some(caller) = d.funcs.at(arch.clear(r.place)) else {
             continue;
@@ -1137,37 +1257,55 @@ fn apply_rules(m: &Model, dw: &Dwarf, mut d: Derived) -> Derived {
             continue;
         };
         let c = class(arch, r.r_type);
+        // x86: the opcode or ModRM byte before the displacement says what the
+        // instruction does with the address (a call, a jump, a memory operand)
+        let role = if arch.is_x86() {
+            r.before.map(x86_site_role)
+        } else {
+            None
+        };
+        let x86_kind = match role {
+            Some(X86Role::Call) => Some(false),
+            Some(X86Role::Jump) => Some(true),
+            _ => None,
+        };
         match c {
             Class::Branch { tail } => {
-                let callee = if !sym.defined {
-                    if sym.name.is_empty() {
-                        bump(&mut d.unresolved, "undefined_nameless");
-                        continue;
-                    }
-                    Callee::Import(clean_name(&sym.name).to_string())
-                } else if sym.named() && sym.typ == STT_FUNC {
-                    match d.funcs.entry(arch.clear(sym.value)) {
-                        Some(f) => Callee::Entry(d.funcs.list[f].start),
-                        None => {
-                            bump(&mut d.unresolved, "branch_symbol_not_an_entry");
-                            continue;
+                let tail = if arch.is_x86() { x86_kind } else { tail };
+                add_branch(&mut d, m, caller, r, sym, tail);
+            }
+            // x86-64: a PC32 is an address unless the instruction is a call or
+            // a jump; GNU as writes PC32 against a section symbol for a call to
+            // a local function in another section (.text.startup, .text.unlikely)
+            Class::Pc if arch == Arch::X86_64 && role != Some(X86Role::Memory) => match role {
+                Some(X86Role::Call) | Some(X86Role::Jump) => {
+                    add_branch(&mut d, m, caller, r, sym, x86_kind);
+                }
+                _ => {
+                    d.ambiguous
+                        .push((caller, "opcode_unknown".into(), Vec::new()));
+                    flag_callgraph(&mut d, caller, "opcode_unknown");
+                }
+            },
+            // a call through the GOT (-fno-plt): on x86 the ModRM says call or jmp
+            Class::GotSym if !sym.defined => {
+                if sym.name.is_empty() {
+                    continue;
+                }
+                let import = Callee::Import(clean_name(&sym.name).to_string());
+                match role {
+                    Some(X86Role::IndirectCall) | Some(X86Role::IndirectJump) => {
+                        let e = d.edges.entry((caller, import)).or_default();
+                        e.evidence.insert(evidence::RELOC);
+                        if role == Some(X86Role::IndirectJump) {
+                            e.tail = true;
+                        } else {
+                            e.call = true;
                         }
                     }
-                } else {
-                    match m.branch_dest(r).and_then(|a| d.funcs.entry(a)) {
-                        Some(f) => Callee::Entry(d.funcs.list[f].start),
-                        None => {
-                            bump(&mut d.unresolved, "branch_target_not_an_entry");
-                            continue;
-                        }
-                    }
-                };
-                let e = d.edges.entry((caller, callee)).or_default();
-                e.evidence.insert(evidence::RELOC);
-                match tail {
-                    Some(true) => e.tail = true,
-                    Some(false) => e.call = true,
-                    None => {}
+                    Some(_) => {} // the import's address, loaded
+                    // AArch64/ARM: a GOT load of an import may be a call
+                    None => flag_callgraph(&mut d, caller, "got_reference_to_import"),
                 }
             }
             Class::Other => {
@@ -1176,7 +1314,14 @@ fn apply_rules(m: &Model, dw: &Dwarf, mut d: Derived) -> Derived {
                     .or_default() += 1;
             }
             Class::MovLo | Class::MovHi => {
-                if sym.named() && sym.defined {
+                if gnu_callers.contains(&caller)
+                    && (!sym.named() || sym.name.starts_with(".LANCHOR"))
+                {
+                    if c == Class::MovLo {
+                        d.ambiguous
+                            .push((caller, "section_anchor".into(), Vec::new()));
+                    }
+                } else if sym.named() && sym.defined {
                     let e = m.entity_of_sym(sym, &d.funcs);
                     add_ref(&mut d, caller, e);
                 } else {
@@ -1186,6 +1331,19 @@ fn apply_rules(m: &Model, dw: &Dwarf, mut d: Derived) -> Derived {
             Class::Abs | Class::Pc | Class::GotOff | Class::GotSym => {
                 if !sym.defined {
                     continue; // an imported object or function through the GOT
+                }
+                let anchor = matches!(arch, Arch::Aarch64 | Arch::Armv7)
+                    && gnu_callers.contains(&caller)
+                    && (!sym.named() || sym.name.starts_with(".LANCHOR"));
+                if anchor && c != Class::GotSym {
+                    let sa = m.s_plus_a(r, c);
+                    d.ambiguous.push((
+                        caller,
+                        "section_anchor".into(),
+                        sa.map(|v| vec![m.entity_at(v as u64, &d.funcs).describe()])
+                            .unwrap_or_default(),
+                    ));
+                    continue;
                 }
                 if sym.named() {
                     let e = m.entity_of_sym(sym, &d.funcs);
@@ -1241,9 +1399,18 @@ fn apply_rules(m: &Model, dw: &Dwarf, mut d: Derived) -> Derived {
     }
     // ARM MOVW/MOVT through a section symbol: the pair gives the address
     for &(caller, hi, _) in movs.iter().filter(|(_, _, c)| *c == Class::MovHi) {
+        // the MOVW that wrote the same register, below the MOVT
+        let rd = |r: &Rel| r.bytes.and_then(|b| arm_mov_rd(r.r_type, b));
         let los: Vec<&(usize, &Rel, Class)> = movs
             .iter()
-            .filter(|(f, lo, c)| *c == Class::MovLo && *f == caller && lo.sym == hi.sym)
+            .filter(|(f, lo, c)| {
+                *c == Class::MovLo
+                    && *f == caller
+                    && lo.sym == hi.sym
+                    && rd(lo).is_some()
+                    && rd(lo) == rd(hi)
+                    && lo.place < hi.place
+            })
             .collect();
         let best = los
             .iter()
@@ -1403,6 +1570,112 @@ fn apply_rules(m: &Model, dw: &Dwarf, mut d: Derived) -> Derived {
         d.jt_sizes_mismatches = mismatches;
     }
     d
+}
+
+/// What an x86 instruction does with the 32-bit field a relocation fills,
+/// read from the two bytes before the field (no decoder: the forms are fixed).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum X86Role {
+    /// `e8 rel32`
+    Call,
+    /// `e9 rel32`, `0f 8x rel32`
+    Jump,
+    /// `ff /2` with a memory operand: `call *disp`
+    IndirectCall,
+    /// `ff /4`: `jmp *disp`
+    IndirectJump,
+    /// another instruction with a RIP-relative or absolute memory operand
+    Memory,
+    /// none of these
+    Unknown,
+}
+
+pub fn x86_site_role(b: [u8; 2]) -> X86Role {
+    let (op, modrm) = (b[0], b[1]);
+    if modrm == 0xe8 {
+        return X86Role::Call;
+    }
+    if modrm == 0xe9 || (op == 0x0f && (0x80..=0x8f).contains(&modrm)) {
+        return X86Role::Jump;
+    }
+    // a ModRM byte with a 32-bit displacement: mod 00 rm 101 (RIP or
+    // absolute), or mod 10 (a base register plus disp32, i386 GOT forms)
+    let memory = modrm & 0xc7 == 0x05 || modrm & 0xc0 == 0x80;
+    if memory && op == 0xff {
+        return match (modrm >> 3) & 7 {
+            2 => X86Role::IndirectCall,
+            4 => X86Role::IndirectJump,
+            _ => X86Role::Memory,
+        };
+    }
+    if memory {
+        X86Role::Memory
+    } else {
+        X86Role::Unknown
+    }
+}
+
+/// The register a MOVW/MOVT writes (Thumb-2 T3, ARM A2).
+pub fn arm_mov_rd(r_type: u32, bytes: [u8; 4]) -> Option<u8> {
+    use object::elf::*;
+    match r_type {
+        R_ARM_THM_MOVW_ABS_NC | R_ARM_THM_MOVT_ABS => {
+            Some(((u16::from_le_bytes([bytes[2], bytes[3]]) >> 8) & 0xf) as u8)
+        }
+        R_ARM_MOVW_ABS_NC | R_ARM_MOVT_ABS => Some(((u32::from_le_bytes(bytes) >> 12) & 0xf) as u8),
+        _ => None,
+    }
+}
+
+fn flag_callgraph(d: &mut Derived, caller: usize, reason: &str) {
+    d.cg_incomplete
+        .entry(caller)
+        .or_default()
+        .insert(reason.to_string());
+}
+
+/// A call or jump from `caller` through relocation `r` against `sym`: an
+/// edge to an import (by name) or to the function entry it reaches. A jump
+/// inside the caller (into its own cold part) is a branch, not an edge. A call
+/// to an IFUNC symbol reaches its resolver, not the function the program
+/// runs: no edge, the caller is `truth_incomplete`.
+fn add_branch(d: &mut Derived, m: &Model, caller: usize, r: &Rel, sym: &Sym, tail: Option<bool>) {
+    let arch = m.arch;
+    let bump = |d: &mut Derived, k: &str| *d.unresolved.entry(k.to_string()).or_default() += 1;
+    if sym.typ == STT_GNU_IFUNC {
+        flag_callgraph(d, caller, "ifunc");
+        return;
+    }
+    let callee = if !sym.defined {
+        if sym.name.is_empty() {
+            bump(d, "undefined_nameless");
+            return;
+        }
+        Callee::Import(clean_name(&sym.name).to_string())
+    } else {
+        let dest = if sym.named() && sym.typ == STT_FUNC {
+            Some(arch.clear(sym.value))
+        } else {
+            m.branch_dest(r)
+        };
+        match dest.and_then(|a| d.funcs.entry(a)) {
+            Some(f) => Callee::Entry(d.funcs.list[f].start),
+            None => {
+                if tail != Some(false) && dest.and_then(|a| d.funcs.at(a)) == Some(caller) {
+                    return;
+                }
+                bump(d, "branch_target_not_an_entry");
+                return;
+            }
+        }
+    };
+    let e = d.edges.entry((caller, callee)).or_default();
+    e.evidence.insert(evidence::RELOC);
+    match tail {
+        Some(true) => e.tail = true,
+        Some(false) => e.call = true,
+        None => {}
+    }
 }
 
 fn add_ref(d: &mut Derived, caller: usize, e: Entity) {
@@ -1746,7 +2019,7 @@ fn finish(d: &Derived, unstripped_sha256: &str, audit_in: Option<AuditInput<'_>>
                 .first()
                 .is_some_and(|s| d.measured_cus.contains(&s.cu_offset));
             let mut incomplete_tracks = Vec::new();
-            if incomplete.contains_key(&i) {
+            if incomplete.contains_key(&i) || d.cg_incomplete.contains_key(&i) {
                 incomplete_tracks.push("callgraph".to_string());
             }
             if xref_incomplete.contains(&i) {
@@ -1787,6 +2060,7 @@ fn finish(d: &Derived, unstripped_sha256: &str, audit_in: Option<AuditInput<'_>>
                 "unknown"
             }
             .to_string(),
+            also_call: e.tail && e.call,
             evidence: e.evidence.iter().map(|s| s.to_string()).collect(),
         })
         .collect();
@@ -1831,6 +2105,14 @@ fn finish(d: &Derived, unstripped_sha256: &str, audit_in: Option<AuditInput<'_>>
             address_taken: d.address_taken.iter().map(|&a| hx(a)).collect(),
             dwarf_call_sites: d.dwarf_sites,
             unresolved: d.unresolved.clone(),
+            incomplete: d
+                .cg_incomplete
+                .iter()
+                .map(|(f, r)| MetadataIncomplete {
+                    function: hx(d.funcs.list[*f].start),
+                    reasons: r.iter().cloned().collect(),
+                })
+                .collect(),
         },
         jumptables,
         xrefs: XrefsOut {
@@ -1899,17 +2181,93 @@ pub fn read_pack(path: &Path) -> Result<Pack> {
 
 // ---- the corpus: identity checks and packs --------------------------------
 
-/// Options of [`build`].
-pub struct BuildOptions<'a> {
-    pub manifest: &'a Path,
-    pub project: &'a str,
-    pub arch: &'a str,
-    /// `<builds>/<compiler>-<config>/bin/<binary>`: the rebuild (qualify-arch layout)
-    pub builds: &'a Path,
-    pub out: &'a Path,
-    /// the M1 tree (`binaries/`, `stripped/`) for the DWARF check and diagnoses
-    pub m1: Option<&'a Path>,
-    pub tools: &'a Tools<'a>,
+/// One binary the manifest lists: its file name and M1's two sha256s.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlannedBinary {
+    pub binary: String,
+    pub unstripped_sha256: String,
+    pub stripped_sha256: String,
+}
+
+/// One (build, project) of the manifest: one pack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlannedPack {
+    pub arch: String,
+    pub project: String,
+    pub build: String,
+    pub compiler: String,
+    pub config: String,
+    pub binaries: Vec<PlannedBinary>,
+}
+
+/// Every pack the manifest implies, sorted by (arch, project, build); only
+/// `binaries/` and `stripped/` lines are read (sources, truth and licence
+/// lines are not binaries). A binary with one of its two entries missing, or
+/// a build without compiler and config, is an error of the manifest.
+pub fn plan(entries: &[crate::manifest::Entry]) -> Result<Vec<PlannedPack>> {
+    type Slot = (Option<String>, Option<String>);
+    let mut slots: BTreeMap<(String, String, String), BTreeMap<String, Slot>> = BTreeMap::new();
+    let mut configs: BTreeMap<(String, String, String), (String, String)> = BTreeMap::new();
+    for e in entries {
+        let parts: Vec<&str> = e.path.split('/').collect();
+        let [top, build, project, bin] = parts.as_slice() else {
+            continue;
+        };
+        let unstripped = match (*top, e.kind.as_str()) {
+            ("binaries", "binary") => true,
+            ("stripped", "stripped") => false,
+            _ => continue,
+        };
+        let arch = e
+            .arch
+            .clone()
+            .with_context(|| format!("{}: no arch", e.path))?;
+        let key = (arch, project.to_string(), build.to_string());
+        let slot = slots
+            .entry(key.clone())
+            .or_default()
+            .entry(bin.to_string())
+            .or_default();
+        if unstripped {
+            slot.0 = Some(e.sha256.clone());
+        } else {
+            slot.1 = Some(e.sha256.clone());
+        }
+        if let (Some(c), Some(k)) = (&e.compiler, &e.config) {
+            configs.insert(key, (c.clone(), k.clone()));
+        }
+    }
+    let mut out = Vec::new();
+    for (key, bins) in slots {
+        let (compiler, config) = configs
+            .get(&key)
+            .cloned()
+            .with_context(|| format!("{}/{}: no compiler/config in the manifest", key.2, key.1))?;
+        let mut binaries = Vec::new();
+        for (bin, (u, s)) in bins {
+            let (Some(u), Some(s)) = (u, s) else {
+                bail!(
+                    "{}/{}/{bin}: the manifest lacks the unstripped or stripped entry",
+                    key.2,
+                    key.1
+                );
+            };
+            binaries.push(PlannedBinary {
+                binary: bin,
+                unstripped_sha256: u,
+                stripped_sha256: s,
+            });
+        }
+        out.push(PlannedPack {
+            arch: key.0,
+            project: key.1,
+            build: key.2,
+            compiler,
+            config,
+            binaries,
+        });
+    }
+    Ok(out)
 }
 
 /// The two programs a build runs: the strip of `freshbench prepare` and the
@@ -1919,9 +2277,26 @@ pub struct Tools<'a> {
     pub strip: &'a dyn Fn(&[u8]) -> Result<Vec<u8>>,
     /// `llvm-objdump -d --no-show-raw-insn` of a file
     pub objdump: &'a dyn Fn(&Path) -> Result<String>,
-    /// recorded in the pack
+    /// recorded in the pack: the tools' version lines
     pub strip_tool: String,
     pub audit_tool: String,
+}
+
+/// Options of [`build`].
+pub struct BuildOptions<'a> {
+    pub manifest: &'a Path,
+    pub project: &'a str,
+    pub arch: &'a str,
+    /// the rebuild, per configuration `<builds>/<compiler>-<config>/`:
+    /// `bin/<binary>` (the plain link, as build_project collects it),
+    /// `build.json` (`work_dir`, `binaries[].rel/file`) and
+    /// `relocs/<relocs_key>` (the `--emit-relocs` copy, ci/re_truth_fbcc.py)
+    pub builds: &'a Path,
+    pub out: &'a Path,
+    /// the M1 tree (`binaries/`, `stripped/`): `.symtab` and DWARF of the
+    /// copy are compared with M1's unstripped file; refusals say what differs
+    pub m1: &'a Path,
+    pub tools: &'a Tools<'a>,
 }
 
 /// Strip as `freshbench prepare` did (copy, then strip in place).
@@ -1959,12 +2334,16 @@ pub fn tool_version(tool: &Path) -> Result<String> {
         .output()
         .with_context(|| format!("run {}", tool.display()))?;
     let text = String::from_utf8_lossy(&o.stdout);
-    Ok(text
+    let line = text
         .lines()
         .map(str::trim)
         .find(|l| l.to_ascii_lowercase().contains("version"))
         .unwrap_or_default()
-        .to_string())
+        .to_string();
+    if line.is_empty() {
+        bail!("{} names no version", tool.display());
+    }
+    Ok(line)
 }
 
 /// The DWARF sections a `FunctionIdentity` reads (DIE offsets, addresses,
@@ -2020,10 +2399,40 @@ pub fn section_differences(a: &[u8], b: &[u8], only: Option<&[&str]>) -> Result<
     Ok(out)
 }
 
+/// The file name of a link output's relocation copy: its absolute path with
+/// `/` as `__` (ci/re_truth_fbcc.py's `relocs_key`).
+pub fn relocs_key(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for p in path.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            p => parts.push(p),
+        }
+    }
+    parts.join("__")
+}
+
+/// `bin/<file>` -> the relocation copy's path, from build.json.
+fn relocs_copies(cfg_dir: &Path) -> Result<BTreeMap<String, PathBuf>> {
+    let raw = std::fs::read(cfg_dir.join("build.json"))?;
+    let v: serde_json::Value = serde_json::from_slice(&raw)?;
+    let work = v["work_dir"].as_str().context("build.json: no work_dir")?;
+    let mut out = BTreeMap::new();
+    for b in v["binaries"].as_array().into_iter().flatten() {
+        if let (Some(rel), Some(file)) = (b["rel"].as_str(), b["file"].as_str()) {
+            let key = relocs_key(&format!("{work}/{rel}"));
+            out.insert(file.to_string(), cfg_dir.join("relocs").join(key));
+        }
+    }
+    Ok(out)
+}
+
 /// Write the pack of every build of `project` on `arch` that the manifest
-/// lists; return them. A binary is refused, never re-keyed, when the
-/// rebuild is missing, strips to other bytes than M1's stripped file, or
-/// (with `m1`) has other identity DWARF than M1's unstripped file.
+/// lists; return them. One binary's failure refuses that binary
+/// (`unreadable`), never the pack.
 pub fn build(o: &BuildOptions<'_>) -> Result<Vec<Pack>> {
     let raw = {
         use std::io::Read;
@@ -2037,34 +2446,11 @@ pub fn build(o: &BuildOptions<'_>) -> Result<Vec<Pack>> {
         s
     };
     let manifest_sha256 = sha256_bytes(&raw);
-    let entries = crate::manifest::read(o.manifest)?;
-    // build -> binary -> (unstripped sha, stripped sha)
-    type Shas = (Option<String>, Option<String>);
-    let mut builds: BTreeMap<String, BTreeMap<String, Shas>> = BTreeMap::new();
-    let mut configs: BTreeMap<String, (String, String)> = BTreeMap::new();
-    for e in &entries {
-        if e.project.as_deref() != Some(o.project) || e.arch.as_deref() != Some(o.arch) {
-            continue;
-        }
-        let parts: Vec<&str> = e.path.split('/').collect();
-        let [top, build, _, bin] = parts.as_slice() else {
-            continue;
-        };
-        let slot = builds
-            .entry(build.to_string())
-            .or_default()
-            .entry(bin.to_string())
-            .or_default();
-        match (*top, e.kind.as_str()) {
-            ("binaries", "binary") => slot.0 = Some(e.sha256.clone()),
-            ("stripped", "stripped") => slot.1 = Some(e.sha256.clone()),
-            _ => continue,
-        }
-        if let (Some(c), Some(k)) = (&e.compiler, &e.config) {
-            configs.insert(build.to_string(), (c.clone(), k.clone()));
-        }
-    }
-    if builds.is_empty() {
+    let planned: Vec<PlannedPack> = plan(&crate::manifest::read(o.manifest)?)?
+        .into_iter()
+        .filter(|p| p.project == o.project && p.arch == o.arch)
+        .collect();
+    if planned.is_empty() {
         bail!(
             "the manifest lists no binary of {} on {}",
             o.project,
@@ -2072,43 +2458,44 @@ pub fn build(o: &BuildOptions<'_>) -> Result<Vec<Pack>> {
         );
     }
     let mut packs = Vec::new();
-    for (build, bins) in &builds {
-        let (compiler, config) = configs
-            .get(build)
-            .with_context(|| format!("{build}: no compiler/config in the manifest"))?;
+    for pp in &planned {
+        let cfg_dir = o.builds.join(format!("{}-{}", pp.compiler, pp.config));
+        let copies = relocs_copies(&cfg_dir).unwrap_or_default();
         let mut out_bins = Vec::new();
-        for (bin, (unstripped, stripped)) in bins {
-            let (Some(unstripped), Some(stripped)) = (unstripped, stripped) else {
-                bail!("{build}/{bin}: the manifest lacks the unstripped or stripped entry");
-            };
-            let rebuilt_path = o
-                .builds
-                .join(format!("{compiler}-{config}"))
-                .join("bin")
-                .join(bin);
+        for b in &pp.binaries {
             let id = BinaryId {
-                binary: bin.clone(),
-                binary_sha256: stripped.clone(),
-                unstripped_sha256: unstripped.clone(),
+                binary: b.binary.clone(),
+                binary_sha256: b.stripped_sha256.clone(),
+                unstripped_sha256: b.unstripped_sha256.clone(),
             };
-            out_bins.push(one_binary(o, build, &id, &rebuilt_path)?);
+            let copy = copies.get(&b.binary).map(PathBuf::as_path);
+            let one = one_binary(
+                o,
+                &pp.build,
+                &id,
+                &cfg_dir.join("bin").join(&b.binary),
+                copy,
+            )
+            .unwrap_or_else(|e| refused(&id, "unreadable", vec![format!("{e:#}")]));
+            out_bins.push(one);
         }
         let pack = Pack {
             format: FORMAT.into(),
             track_truth_id: track_truth_id(),
+            scorer_c: crate::score::SCORER.into(),
             lang: "c".into(),
-            build: build.clone(),
+            build: pp.build.clone(),
             project: o.project.into(),
             arch: o.arch.into(),
             inputs: PackInputs {
                 manifest_sha256: manifest_sha256.clone(),
                 strip_tool: o.tools.strip_tool.clone(),
                 audit_tool: o.tools.audit_tool.clone(),
-                m1_compared: o.m1.is_some(),
+                identity_rule: IDENTITY_RULE.into(),
             },
             binaries: out_bins,
         };
-        let dir = o.out.join(build);
+        let dir = o.out.join(&pp.build);
         std::fs::create_dir_all(&dir)?;
         let path = dir.join(format!("{}.json.gz", o.project));
         if path.exists() {
@@ -2120,6 +2507,11 @@ pub fn build(o: &BuildOptions<'_>) -> Result<Vec<Pack>> {
     Ok(packs)
 }
 
+/// The identity rule a pack was built under (owner decision (b), 2026-12-04).
+pub const IDENTITY_RULE: &str = "link-twice/1: strip(plain link) == M1 stripped; \
+     relocation copy == plain link under retruth_image::load_image_differences; \
+     copy .symtab and identity DWARF == M1 unstripped";
+
 fn refused(id: &BinaryId, reason: &str, detail: Vec<String>) -> BinaryTruth {
     BinaryTruth {
         binary: id.binary.clone(),
@@ -2130,60 +2522,78 @@ fn refused(id: &BinaryId, reason: &str, detail: Vec<String>) -> BinaryTruth {
         }),
         binary_sha256: id.binary_sha256.clone(),
         unstripped_sha256: id.unstripped_sha256.clone(),
-        rebuilt_sha256: None,
-        rebuilt_stripped_sha256: None,
+        plain_sha256: None,
+        plain_stripped_sha256: None,
+        relocs_sha256: None,
+        compared: Vec::new(),
         truth: None,
     }
 }
 
+/// One binary: the plain link must strip to M1's stripped file; the
+/// relocation copy must be the plain link's load image, with M1's `.symtab`
+/// and identity DWARF; then the truth is read from the copy.
 fn one_binary(
     o: &BuildOptions<'_>,
     build: &str,
     id: &BinaryId,
-    path: &Path,
+    plain_path: &Path,
+    copy_path: Option<&Path>,
 ) -> Result<BinaryTruth> {
-    let Ok(data) = std::fs::read(path) else {
+    let Ok(plain) = std::fs::read(plain_path) else {
         return Ok(refused(id, "not_rebuilt", Vec::new()));
     };
-    let rebuilt_sha256 = sha256_bytes(&data);
-    let stripped = (o.tools.strip)(&data)?;
-    let rebuilt_stripped_sha256 = sha256_bytes(&stripped);
-    let with_hashes = |mut b: BinaryTruth| {
-        b.rebuilt_sha256 = Some(rebuilt_sha256.clone());
-        b.rebuilt_stripped_sha256 = Some(rebuilt_stripped_sha256.clone());
+    let mut hashes = refused(id, "", Vec::new());
+    hashes.plain_sha256 = Some(sha256_bytes(&plain));
+    let stripped = (o.tools.strip)(&plain)?;
+    hashes.plain_stripped_sha256 = Some(sha256_bytes(&stripped));
+    let refuse = |reason: &str, detail: Vec<String>, h: &BinaryTruth| {
+        let mut b = h.clone();
+        b.refused = Some(Refusal {
+            reason: reason.into(),
+            detail,
+        });
         b
     };
-    let m1_file = |top: &str| -> Option<PathBuf> {
-        o.m1.map(|m| m.join(top).join(build).join(o.project).join(&id.binary))
-    };
-    if rebuilt_stripped_sha256 != id.binary_sha256 {
-        let mut detail = Vec::new();
-        if let Some(p) = m1_file("stripped") {
-            match std::fs::read(&p) {
-                Ok(m1) if sha256_bytes(&m1) == id.binary_sha256 => {
-                    detail = section_differences(&m1, &stripped, None)?;
-                    if detail.is_empty() {
-                        detail.push("sections equal; headers or symbol bytes differ".into());
-                    }
+    let m1_file = |top: &str| o.m1.join(top).join(build).join(o.project).join(&id.binary);
+    if hashes.plain_stripped_sha256.as_deref() != Some(id.binary_sha256.as_str()) {
+        let detail = match std::fs::read(m1_file("stripped")) {
+            Ok(m1) if sha256_bytes(&m1) == id.binary_sha256 => {
+                let mut d = section_differences(&m1, &stripped, None)?;
+                if d.is_empty() {
+                    d.push("sections equal; headers or symbol bytes differ".into());
                 }
-                Ok(_) => detail.push("the M1 stripped file is not the manifest's".into()),
-                Err(_) => detail.push("the M1 stripped file is not available".into()),
+                d
             }
-        }
-        return Ok(with_hashes(refused(id, "stripped_sha256_mismatch", detail)));
+            Ok(_) => vec!["the M1 stripped file is not the manifest's".into()],
+            Err(_) => vec!["the M1 stripped file is not available".into()],
+        };
+        return Ok(refuse("stripped_sha256_mismatch", detail, &hashes));
     }
-    if let Some(p) = m1_file("binaries") {
-        let m1 = std::fs::read(&p).with_context(|| format!("read {}", p.display()))?;
-        if sha256_bytes(&m1) != id.unstripped_sha256 {
-            bail!("{}: not the manifest's unstripped file", p.display());
-        }
-        let diff = section_differences(&m1, &data, Some(&IDENTITY_DWARF))?;
-        if !diff.is_empty() {
-            return Ok(with_hashes(refused(id, "dwarf_mismatch", diff)));
-        }
+    let copy = match copy_path.map(std::fs::read) {
+        Some(Ok(c)) => c,
+        _ => return Ok(refuse("relocs_copy_missing", Vec::new(), &hashes)),
+    };
+    hashes.relocs_sha256 = Some(sha256_bytes(&copy));
+    let (compared, mut diffs) = crate::retruth_image::load_image_differences(&plain, &copy)?;
+    hashes.compared = compared;
+    let m1_path = m1_file("binaries");
+    let m1 = std::fs::read(&m1_path).with_context(|| format!("read {}", m1_path.display()))?;
+    if sha256_bytes(&m1) != id.unstripped_sha256 {
+        bail!("{}: not the manifest's unstripped file", m1_path.display());
     }
-    let text = (o.tools.objdump)(path)?;
-    let truth = match binary_truth(&data, id, Some(AuditInput { text: &text })) {
+    diffs.extend(crate::retruth_image::symtab_differences(&m1, &copy)?);
+    hashes.compared.push(".symtab (M1 unstripped)".into());
+    if !diffs.is_empty() {
+        return Ok(refuse("relocs_copy_differs", diffs, &hashes));
+    }
+    let dwarf = section_differences(&m1, &copy, Some(&IDENTITY_DWARF))?;
+    if !dwarf.is_empty() {
+        return Ok(refuse("dwarf_mismatch", dwarf, &hashes));
+    }
+    let copy_path = copy_path.expect("read above");
+    let text = (o.tools.objdump)(copy_path)?;
+    let truth = match binary_truth(&copy, id, Some(AuditInput { text: &text })) {
         Ok(t) => t,
         Err(e) => {
             let reason = if e.to_string().contains("--emit-relocs") {
@@ -2191,19 +2601,14 @@ fn one_binary(
             } else {
                 "unreadable"
             };
-            return Ok(with_hashes(refused(id, reason, vec![format!("{e:#}")])));
+            return Ok(refuse(reason, vec![format!("{e:#}")], &hashes));
         }
     };
-    Ok(BinaryTruth {
-        binary: id.binary.clone(),
-        status: BinaryStatus::Measured,
-        refused: None,
-        binary_sha256: id.binary_sha256.clone(),
-        unstripped_sha256: id.unstripped_sha256.clone(),
-        rebuilt_sha256: Some(rebuilt_sha256),
-        rebuilt_stripped_sha256: Some(rebuilt_stripped_sha256),
-        truth: Some(truth),
-    })
+    let mut b = hashes;
+    b.status = BinaryStatus::Measured;
+    b.refused = None;
+    b.truth = Some(truth);
+    Ok(b)
 }
 
 // ---- the audit report -----------------------------------------------------
@@ -2213,6 +2618,9 @@ fn one_binary(
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReportRow {
     pub packs: u32,
+    /// packs the manifest implies for the jobs that were run, with none read
+    /// (a failed job): their binaries are in `binaries` and in `refused`
+    pub missing_packs: u32,
     pub binaries: u32,
     pub measured: u32,
     pub refused: BTreeMap<String, u32>,
@@ -2226,7 +2634,7 @@ pub struct ReportRow {
     pub address_taken: u32,
     pub tables: u32,
     pub xrefs: u32,
-    pub xrefs_ambiguous: u32,
+    pub xrefs_ambiguous: BTreeMap<String, u32>,
     pub jt_sizes_mismatches: u32,
 }
 
@@ -2268,12 +2676,24 @@ fn add_row(r: &mut ReportRow, b: &BinaryTruth) {
     r.address_taken += t.callgraph.address_taken.len() as u32;
     r.tables += t.jumptables.tables.len() as u32;
     r.xrefs += t.xrefs.refs.len() as u32;
-    r.xrefs_ambiguous += t.xrefs.ambiguous.len() as u32;
+    for a in &t.xrefs.ambiguous {
+        *r.xrefs_ambiguous.entry(a.reason.clone()).or_default() += 1;
+    }
     r.jt_sizes_mismatches += t.audit.jt_sizes_mismatches.len() as u32;
 }
 
-/// Every `*.json.gz` pack under `dirs`, summed per build.
-pub fn report(dirs: &[PathBuf]) -> Result<Report> {
+/// What a report's denominator is: the packs the manifest implies for the
+/// (project, arch) jobs that were planned.
+pub struct Expected<'a> {
+    pub plan: &'a [PlannedPack],
+    /// (project, arch) of every job; None: every job of the plan
+    pub jobs: Option<&'a BTreeSet<(String, String)>>,
+}
+
+/// Every `*.json.gz` pack under `dirs`, summed per build. With `expect`, a
+/// pack that should exist and does not (its job failed) counts its binaries
+/// as `job_failed_or_no_pack`.
+pub fn report(dirs: &[PathBuf], expect: Option<&Expected<'_>>) -> Result<Report> {
     let mut files = Vec::new();
     for d in dirs {
         collect_packs(d, &mut files)?;
@@ -2284,10 +2704,19 @@ pub fn report(dirs: &[PathBuf]) -> Result<Report> {
         ..Default::default()
     };
     let mut ids = BTreeSet::new();
+    let mut seen = BTreeSet::new();
     for f in &files {
         let p = read_pack(f)?;
         if p.format != FORMAT {
             bail!("{}: format {}", f.display(), p.format);
+        }
+        if !seen.insert((p.arch.clone(), p.project.clone(), p.build.clone())) {
+            bail!(
+                "{}: a second pack of {}/{}",
+                f.display(),
+                p.build,
+                p.project
+            );
         }
         ids.insert(p.track_truth_id.clone());
         let row = rep.by_build.entry(p.build.clone()).or_default();
@@ -2296,6 +2725,27 @@ pub fn report(dirs: &[PathBuf]) -> Result<Report> {
         for b in &p.binaries {
             add_row(row, b);
             add_row(&mut rep.total, b);
+        }
+    }
+    if let Some(x) = expect {
+        for pp in x.plan {
+            let job = (pp.project.clone(), pp.arch.clone());
+            if x.jobs.is_some_and(|j| !j.contains(&job))
+                || seen.contains(&(pp.arch.clone(), pp.project.clone(), pp.build.clone()))
+            {
+                continue;
+            }
+            let n = pp.binaries.len() as u32;
+            for row in [
+                rep.by_build.entry(pp.build.clone()).or_default(),
+                &mut rep.total,
+            ] {
+                row.missing_packs += 1;
+                row.binaries += n;
+                *row.refused
+                    .entry("job_failed_or_no_pack".into())
+                    .or_default() += n;
+            }
         }
     }
     rep.track_truth_ids = ids.into_iter().collect();
@@ -2321,22 +2771,23 @@ fn collect_packs(d: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
 /// The report as a Markdown table.
 pub fn report_markdown(r: &Report) -> String {
     let mut s = String::from(
-        "| build | binaries | measured | refused | functions | audited callers | callgraph truth_incomplete | edges | x86 tables | xrefs | ambiguous xrefs |\n|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|\n",
+        "| build | binaries | measured | refused | missing packs | functions | audited callers | callgraph truth_incomplete | xrefs truth_incomplete | edges | x86 tables | xrefs |\n|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|\n",
     );
     let line = |name: &str, x: &ReportRow| {
         let refused: Vec<String> = x.refused.iter().map(|(k, v)| format!("{k} {v}")).collect();
         format!(
-            "| {name} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {name} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             x.binaries,
             x.measured,
             refused.join(", "),
+            x.missing_packs,
             x.functions,
             x.audited_callers,
             x.callgraph_truth_incomplete,
+            x.xrefs_truth_incomplete,
             x.edges,
             x.tables,
             x.xrefs,
-            x.xrefs_ambiguous
         )
     };
     for (b, x) in &r.by_build {
@@ -2351,8 +2802,9 @@ pub fn report_markdown(r: &Report) -> String {
 #[derive(clap::Subcommand)]
 pub enum Cmd {
     /// Write one truth pack per build of a (project, architecture) from its
-    /// rebuild with `-Wl,--emit-relocs` (`<builds>/<compiler>-<config>/bin/`),
-    /// refusing every binary whose stripped bytes are not M1's.
+    /// rebuild (every binary linked twice: plain, and with `--emit-relocs`),
+    /// refusing every binary whose plain link does not strip to M1's file or
+    /// whose relocation copy is not the plain link's load image.
     Build {
         /// the corpus manifest (corpus/m1/manifest.jsonl.gz)
         #[arg(long)]
@@ -2368,14 +2820,19 @@ pub enum Cmd {
         /// `<out>/<build>/<project>.json.gz`; an existing pack is an error
         #[arg(long)]
         out: PathBuf,
-        /// the M1 tree holding `binaries/` and `stripped/` of these builds:
-        /// identity DWARF is compared and a refusal says what differs
+        /// the M1 tree holding `binaries/` and `stripped/` of these builds
         #[arg(long)]
-        m1: Option<PathBuf>,
+        m1: PathBuf,
         #[arg(long, default_value = "/opt/llvm/bin/llvm-strip")]
         strip_tool: PathBuf,
         #[arg(long, default_value = "/opt/llvm/bin/llvm-objdump")]
         objdump: PathBuf,
+    },
+    /// The packs and binaries a manifest implies (JSON): what `build` writes
+    /// over all jobs.
+    Plan {
+        #[arg(long)]
+        manifest: PathBuf,
     },
     /// The truth of one ELF (JSON, sorted keys), for a fixture or a check by
     /// hand; its identity fields are the file's own sha256.
@@ -2386,11 +2843,21 @@ pub enum Cmd {
         objdump_text: Option<PathBuf>,
     },
     /// Completeness of packs, per build (JSON; `--markdown` for a table).
+    /// With `--manifest`, a pack the manifest implies and nobody wrote counts
+    /// its binaries as `job_failed_or_no_pack`; `--matrix` (the workflow's
+    /// `{"include": [{"project", "arch"}...]}`) limits that to the jobs run.
     Report {
         dirs: Vec<PathBuf>,
         #[arg(long)]
         markdown: bool,
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+        #[arg(long, requires = "manifest")]
+        matrix: Option<String>,
     },
+    /// Compare a relocation copy with the plain link it must equal (the load
+    /// image rule of `retruth_image`); exit 1 when they differ.
+    Compare { reference: PathBuf, copy: PathBuf },
     /// This build's ids: the truth builder's, the C and C++ scorers', the harness's.
     Ids,
 }
@@ -2414,7 +2881,7 @@ pub fn run(cmd: Cmd) -> Result<std::process::ExitCode> {
             let tools = Tools {
                 strip: &strip,
                 objdump: &disasm,
-                strip_tool: strip_tool.display().to_string(),
+                strip_tool: tool_version(&strip_tool)?,
                 audit_tool: tool_version(&objdump)?,
             };
             let packs = build(&BuildOptions {
@@ -2423,7 +2890,7 @@ pub fn run(cmd: Cmd) -> Result<std::process::ExitCode> {
                 arch: &arch,
                 builds: &builds,
                 out: &out,
-                m1: m1.as_deref(),
+                m1: &m1,
                 tools: &tools,
             })?;
             let mut summary = Report {
@@ -2441,6 +2908,26 @@ pub fn run(cmd: Cmd) -> Result<std::process::ExitCode> {
                 }
             }
             stdout.write_all(&canonical_json(&summary, true)?)?;
+        }
+        Cmd::Plan { manifest } => {
+            let plan = plan(&crate::manifest::read(&manifest)?)?;
+            let mut by_arch: BTreeMap<String, (u32, u32)> = BTreeMap::new();
+            for p in &plan {
+                let e = by_arch.entry(p.arch.clone()).or_default();
+                e.0 += 1;
+                e.1 += p.binaries.len() as u32;
+            }
+            let jobs: BTreeSet<(&str, &str)> = plan
+                .iter()
+                .map(|p| (p.project.as_str(), p.arch.as_str()))
+                .collect();
+            let v = serde_json::json!({
+                "jobs": jobs.len(),
+                "packs": plan.len(),
+                "binaries": plan.iter().map(|p| p.binaries.len()).sum::<usize>(),
+                "by_arch": by_arch.iter().map(|(a, (p, b))| (a.clone(), serde_json::json!({"packs": p, "binaries": b}))).collect::<serde_json::Map<_, _>>(),
+            });
+            stdout.write_all(&canonical_json(&v, true)?)?;
         }
         Cmd::Binary { elf, objdump_text } => {
             let data = std::fs::read(&elf).with_context(|| format!("read {}", elf.display()))?;
@@ -2461,12 +2948,50 @@ pub fn run(cmd: Cmd) -> Result<std::process::ExitCode> {
             let t = binary_truth(&data, &id, text.as_deref().map(|text| AuditInput { text }))?;
             stdout.write_all(&canonical_json(&t, true)?)?;
         }
-        Cmd::Report { dirs, markdown } => {
-            let r = report(&dirs)?;
+        Cmd::Report {
+            dirs,
+            markdown,
+            manifest,
+            matrix,
+        } => {
+            let plan = manifest
+                .map(|m| -> Result<_> { plan(&crate::manifest::read(&m)?) })
+                .transpose()?;
+            let jobs: Option<BTreeSet<(String, String)>> = matrix
+                .map(|m| -> Result<_> {
+                    let v: serde_json::Value = serde_json::from_str(&m).context("--matrix")?;
+                    Ok(v["include"]
+                        .as_array()
+                        .context("--matrix: no include list")?
+                        .iter()
+                        .filter_map(|j| {
+                            Some((
+                                j["project"].as_str()?.to_string(),
+                                j["arch"].as_str()?.to_string(),
+                            ))
+                        })
+                        .collect())
+                })
+                .transpose()?;
+            let expect = plan.as_deref().map(|p| Expected {
+                plan: p,
+                jobs: jobs.as_ref(),
+            });
+            let r = report(&dirs, expect.as_ref())?;
             if markdown {
                 stdout.write_all(report_markdown(&r).as_bytes())?;
             } else {
                 stdout.write_all(&canonical_json(&r, true)?)?;
+            }
+        }
+        Cmd::Compare { reference, copy } => {
+            let (r, c) = (std::fs::read(&reference)?, std::fs::read(&copy)?);
+            let (compared, differences) = crate::retruth_image::load_image_differences(&r, &c)?;
+            let same = differences.is_empty();
+            let v = serde_json::json!({"compared": compared, "differences": differences});
+            stdout.write_all(&canonical_json(&v, true)?)?;
+            if !same {
+                return Ok(std::process::ExitCode::from(1));
             }
         }
         Cmd::Ids => {
@@ -2655,9 +3180,16 @@ mod tests {
             sym,
             addend,
             bytes: word,
+            before: None,
             code,
             write: false,
         }
+    }
+
+    /// `rel` with the two bytes before its field (an x86 opcode, a ModRM).
+    fn rel_after(mut r: Rel, before: [u8; 2]) -> Rel {
+        r.before = Some(before);
+        r
     }
 
     /// Two functions f1 [0x1000, 0x1010) and f2 [0x1010, 0x1020) in .text
@@ -2672,6 +3204,17 @@ mod tests {
     }
 
     fn derived_for(arch: Arch, relocs: Vec<Rel>, data_write: bool, extra: Vec<Sym>) -> Derived {
+        derived_by(arch, relocs, data_write, extra, "clang version 22")
+    }
+
+    /// The same, the functions' compilation unit made by `producer`.
+    fn derived_by(
+        arch: Arch,
+        relocs: Vec<Rel>,
+        data_write: bool,
+        extra: Vec<Sym>,
+        producer: &str,
+    ) -> Derived {
         let mut syms = vec![
             sym("", 0, 0, 0, 0),
             sym("", 0x1000, 0, STT_SECTION, STB_LOCAL),
@@ -2712,13 +3255,28 @@ mod tests {
             tables: None,
             jt_sizes_mismatches: Vec::new(),
             names: Default::default(),
-            subprograms: Vec::new(),
+            subprograms: [0x1000u64, 0x1010]
+                .iter()
+                .map(|&a| crate::dwarf::Subprogram {
+                    die_offset: a,
+                    cu_offset: 0,
+                    cu_name: "t.c".into(),
+                    name: None,
+                    linkage_name: None,
+                    origin: None,
+                    low_pc: Some(a),
+                    entry: a,
+                    ranges: vec![(a, a + 0x10)],
+                })
+                .collect(),
             plt: Vec::new(),
+            cg_incomplete: BTreeMap::new(),
         };
         let dw = Dwarf {
             sites: Vec::new(),
             names: BTreeMap::new(),
             cus_with_sites: BTreeSet::new(),
+            producers: [(0u64, producer.to_string())].into_iter().collect(),
         };
         apply_rules(&m, &dw, d)
     }
@@ -2948,6 +3506,332 @@ mod tests {
         let m = read_model(&data).unwrap();
         assert!(!m.relocs.is_empty());
         assert!(m.relocs.iter().all(|r| r.place < lo || r.place >= hi));
+    }
+
+    #[test]
+    fn x86_roles_come_from_the_bytes_before_the_field() {
+        assert_eq!(x86_site_role([0x00, 0xe8]), X86Role::Call);
+        assert_eq!(x86_site_role([0x00, 0xe9]), X86Role::Jump);
+        assert_eq!(x86_site_role([0x0f, 0x85]), X86Role::Jump);
+        // lea 0x0(%rip), %rax: 48 8d 05
+        assert_eq!(x86_site_role([0x8d, 0x05]), X86Role::Memory);
+        // call *x(%rip): ff 15; jmp *x(%rip): ff 25; i386 call *x@GOT(%ebx): ff 93
+        assert_eq!(x86_site_role([0xff, 0x15]), X86Role::IndirectCall);
+        assert_eq!(x86_site_role([0xff, 0x25]), X86Role::IndirectJump);
+        assert_eq!(x86_site_role([0xff, 0x93]), X86Role::IndirectCall);
+        assert_eq!(x86_site_role([0x48, 0xc7]), X86Role::Unknown);
+    }
+
+    /// HIGH 3: a PC32 through a section symbol is a call when the opcode is
+    /// e8, a tail call when it is e9, an address when it is a memory operand,
+    /// and ambiguous otherwise; a jump into the caller itself (its cold part)
+    /// is no edge.
+    #[test]
+    fn an_x86_64_pc32_call_through_a_section_symbol_is_an_edge() {
+        use object::elf::*;
+        let pc32 = |before: [u8; 2], target: i64| {
+            rel_after(
+                rel(
+                    0x1005,
+                    R_X86_64_PC32,
+                    1,
+                    Some(target - 0x1000 - 4),
+                    None,
+                    true,
+                ),
+                before,
+            )
+        };
+        let t = run(Arch::X86_64, vec![pc32([0x00, 0xe8], 0x1010)], false);
+        assert_eq!(
+            edges(&t),
+            vec![("0x1000".into(), Some("0x1010".into()), "call".into())]
+        );
+        assert!(t.callgraph.address_taken.is_empty());
+        let t = run(Arch::X86_64, vec![pc32([0x00, 0xe9], 0x1010)], false);
+        assert_eq!(edges(&t)[0].2, "tail");
+        // lea f2(%rip): a memory operand, no edge; where in f2 it points
+        // depends on the immediate size, so it is ambiguous, not address-taken
+        let t = run(Arch::X86_64, vec![pc32([0x8d, 0x05], 0x1010)], false);
+        assert!(edges(&t).is_empty());
+        assert!(t.callgraph.address_taken.is_empty());
+        assert_eq!(t.xrefs.ambiguous[0].reason, "pc_bias");
+        // an opcode that says neither: not guessed
+        let t = run(Arch::X86_64, vec![pc32([0x48, 0xc7], 0x1010)], false);
+        assert!(edges(&t).is_empty() && t.callgraph.address_taken.is_empty());
+        assert_eq!(t.xrefs.ambiguous[0].reason, "opcode_unknown");
+        assert_eq!(t.functions[0].truth_incomplete, vec!["callgraph", "xrefs"]);
+        // jne into the caller's own body (a cold part): a branch
+        let t = run(Arch::X86_64, vec![pc32([0x0f, 0x85], 0x100c)], false);
+        assert!(edges(&t).is_empty());
+        assert!(t.callgraph.unresolved.is_empty());
+        assert!(t.xrefs.refs.is_empty() && t.xrefs.ambiguous.is_empty());
+    }
+
+    /// -fno-plt: a call through the GOT to an import is an edge on x86 (the
+    /// ModRM says call or jmp); a GOT load of an import on AArch64/ARM may be a
+    /// call, so the caller is flagged.
+    #[test]
+    fn got_calls_to_imports_are_edges_or_flagged() {
+        use object::elf::*;
+        let puts = vec![Sym {
+            name: "puts".into(),
+            value: 0,
+            size: 0,
+            typ: STT_FUNC,
+            bind: 1,
+            defined: false,
+        }];
+        let got = |before: [u8; 2]| {
+            vec![rel_after(
+                rel(0x1006, R_X86_64_GOTPCRELX, 4, Some(-4), None, true),
+                before,
+            )]
+        };
+        for (before, kind) in [([0xff, 0x15], "call"), ([0xff, 0x25], "tail")] {
+            let t = finish(
+                &derived_for(Arch::X86_64, got(before), false, puts.clone()),
+                "sha",
+                None,
+            );
+            let e = &t.callgraph.edges[0];
+            assert_eq!((e.import.as_deref(), e.kind.as_str()), (Some("puts"), kind));
+        }
+        // mov puts@GOTPCREL(%rip), %rax: the address, no edge, no flag
+        let t = finish(
+            &derived_for(Arch::X86_64, got([0x8b, 0x05]), false, puts.clone()),
+            "sha",
+            None,
+        );
+        assert!(t.callgraph.edges.is_empty() && t.callgraph.incomplete.is_empty());
+        let a64 = vec![rel(0x1004, R_AARCH64_ADR_GOT_PAGE, 4, Some(0), None, true)];
+        let t = finish(&derived_for(Arch::Aarch64, a64, false, puts), "sha", None);
+        assert!(t.callgraph.edges.is_empty());
+        assert_eq!(
+            t.callgraph.incomplete[0].reasons,
+            vec!["got_reference_to_import"]
+        );
+        assert_eq!(t.functions[0].truth_incomplete, vec!["callgraph"]);
+    }
+
+    /// An IFUNC symbol's value is its resolver: no edge to it, the caller
+    /// flagged.
+    #[test]
+    fn a_call_to_an_ifunc_is_flagged_not_an_edge_to_the_resolver() {
+        use object::elf::*;
+        let ifunc = vec![sym("memcpy", 0x1010, 0x10, STT_GNU_IFUNC, 1)];
+        let r = vec![rel(0x1004, R_AARCH64_CALL26, 4, Some(0), None, true)];
+        let t = finish(&derived_for(Arch::Aarch64, r, false, ifunc), "sha", None);
+        assert!(t.callgraph.edges.is_empty());
+        assert_eq!(t.callgraph.incomplete[0].reasons, vec!["ifunc"]);
+    }
+
+    /// HIGH 4: GCC's section anchors on AArch64/ARM: a reference through a
+    /// section symbol from a GCC unit is ambiguous; the same from clang is placed.
+    #[test]
+    fn gcc_anchor_references_are_ambiguous_clang_ones_are_not() {
+        use object::elf::*;
+        let r = || {
+            vec![rel(
+                0x1004,
+                R_AARCH64_ADD_ABS_LO12_NC,
+                2,
+                Some(6),
+                None,
+                true,
+            )]
+        };
+        let t = finish(
+            &derived_by(Arch::Aarch64, r(), true, Vec::new(), "GNU C17 14.2.0 -O2"),
+            "sha",
+            None,
+        );
+        assert!(refs(&t).is_empty());
+        assert_eq!(t.xrefs.ambiguous[0].reason, "section_anchor");
+        let t = run(Arch::Aarch64, r(), true);
+        assert_eq!(
+            refs(&t),
+            vec![("0x1000".into(), "object".into(), Some("obj".into()))]
+        );
+    }
+
+    /// MEDIUM 5: every candidate must be in the one object: `lea x+3(%rip)`
+    /// one past `x` (a gap, then `y`) is not a reference to `y`.
+    #[test]
+    fn one_past_the_end_is_not_the_next_object() {
+        use object::elf::*;
+        // char x[3] at 0x2010, a gap byte, y at 0x2014
+        let xy = vec![
+            sym("x", 0x2010, 3, STT_OBJECT, STB_LOCAL),
+            sym("y", 0x2014, 4, STT_OBJECT, STB_LOCAL),
+        ];
+        let lea = vec![rel_after(
+            rel(
+                0x1005,
+                R_X86_64_PC32,
+                2,
+                Some(0x2013 - 0x2000 - 4),
+                None,
+                true,
+            ),
+            [0x8d, 0x05],
+        )];
+        let t = finish(&derived_for(Arch::X86_64, lea, true, xy), "sha", None);
+        assert!(refs(&t).is_empty(), "{:?}", refs(&t));
+        assert_eq!(t.xrefs.ambiguous[0].reason, "pc_bias");
+        // all four inside one object: placed
+        let t = run(
+            Arch::X86_64,
+            vec![rel_after(
+                rel(
+                    0x1005,
+                    R_X86_64_PC32,
+                    2,
+                    Some(0x2004 - 0x2000 - 4),
+                    None,
+                    true,
+                ),
+                [0x8b, 0x05],
+            )],
+            true,
+        );
+        assert_eq!(
+            refs(&t),
+            vec![("0x1000".into(), "object".into(), Some("obj".into()))]
+        );
+        // one candidate in obj, the others in no object: not placed
+        let t = run(
+            Arch::X86_64,
+            vec![rel_after(
+                rel(
+                    0x1005,
+                    R_X86_64_PC32,
+                    2,
+                    Some(0x200a - 0x2000 - 4),
+                    None,
+                    true,
+                ),
+                [0x8b, 0x05],
+            )],
+            true,
+        );
+        assert!(refs(&t).is_empty(), "{:?}", refs(&t));
+    }
+
+    /// A global symbol without a size (`__bss_start`) is no label.
+    #[test]
+    fn linker_symbols_are_not_labels() {
+        use object::elf::*;
+        let bss = vec![sym("__bss_start", 0x2018, 0, 0, 1)];
+        let r = vec![rel(0x1002, R_386_32, 2, None, word(0x2018), true)];
+        let t = finish(&derived_for(Arch::I686, r, true, bss), "sha", None);
+        assert_eq!(refs(&t), vec![("0x1000".into(), "address".into(), None)]);
+    }
+
+    /// LOW: MOVW/MOVT pairs are matched by the register they write, so two
+    /// interleaved pairs are not crossed.
+    #[test]
+    fn interleaved_movw_movt_pairs_are_matched_by_register() {
+        use object::elf::*;
+        let mov = |imm: u32, top: bool, rd: u32| -> Option<[u8; 4]> {
+            let h1 = if top { 0xf2c0u32 } else { 0xf240 }
+                | ((imm >> 12) & 0xf)
+                | (((imm >> 11) & 1) << 10);
+            let h2 = (((imm >> 8) & 7) << 12) | (rd << 8) | (imm & 0xff);
+            let mut b = [0u8; 4];
+            b[..2].copy_from_slice(&(h1 as u16).to_le_bytes());
+            b[2..].copy_from_slice(&(h2 as u16).to_le_bytes());
+            Some(b)
+        };
+        // r0 = far (0x1_0004), r1 = obj (0x2006)
+        let rs = vec![
+            rel(
+                0x1000,
+                R_ARM_THM_MOVW_ABS_NC,
+                2,
+                None,
+                mov(0x0004, false, 0),
+                true,
+            ),
+            rel(
+                0x1004,
+                R_ARM_THM_MOVW_ABS_NC,
+                2,
+                None,
+                mov(0x2006, false, 1),
+                true,
+            ),
+            rel(0x1008, R_ARM_THM_MOVT_ABS, 2, None, mov(1, true, 0), true),
+            rel(0x100c, R_ARM_THM_MOVT_ABS, 2, None, mov(0, true, 1), true),
+        ];
+        let far = vec![sym("far", 0x1_0004, 8, STT_OBJECT, STB_LOCAL)];
+        let t = finish(&derived_for(Arch::Armv7, rs, true, far), "sha", None);
+        let mut got = refs(&t);
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                ("0x1000".into(), "object".into(), Some("far".into())),
+                ("0x1000".into(), "object".into(), Some("obj".into())),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tail_flag_of_zero_is_not_a_tail_call() {
+        use gimli::{AttributeValue, EndianSlice, LittleEndian};
+        type V<'a> = AttributeValue<EndianSlice<'a, LittleEndian>>;
+        assert!(!flag_value::<EndianSlice<LittleEndian>>(None));
+        assert!(flag_value(Some(V::Flag(true))));
+        assert!(!flag_value(Some(V::Flag(false))));
+    }
+
+    /// A caller that both calls and tail-calls one callee: `tail`, `also_call`.
+    #[test]
+    fn tail_takes_precedence_and_also_call_is_kept() {
+        use object::elf::*;
+        let rs = vec![
+            rel(0x1004, R_AARCH64_CALL26, 1, Some(0x10), None, true),
+            rel(0x1008, R_AARCH64_JUMP26, 1, Some(0x10), None, true),
+        ];
+        let t = run(Arch::Aarch64, rs, false);
+        let e = &t.callgraph.edges[0];
+        assert_eq!((e.kind.as_str(), e.also_call), ("tail", true));
+    }
+
+    #[test]
+    fn the_truth_id_covers_every_source_a_pack_depends_on() {
+        let names: Vec<&str> = truth_id_inputs().iter().map(|(n, _)| *n).collect();
+        for want in [
+            "retruth.rs",
+            "retruth_image.rs",
+            "boundaries.rs",
+            "dwarf.rs",
+            "identity.rs",
+            "manifest.rs",
+            "readers",
+        ] {
+            assert!(names.contains(&want), "{want}");
+        }
+        assert!(truth_id_inputs().iter().all(|(_, t)| !t.is_empty()));
+    }
+
+    #[test]
+    fn the_truth_id_covers_the_readers_versions() {
+        let l = locked_readers();
+        assert!(
+            l.contains("name = \"object\"") && l.contains("name = \"gimli\""),
+            "{l}"
+        );
+    }
+
+    #[test]
+    fn the_relocs_key_is_the_wrappers() {
+        // ci/re_truth_fbcc.py: normpath(join(cwd, out)).lstrip("/").replace("/", "__")
+        assert_eq!(
+            relocs_key("/tmp/fbwork/gcc-O2/src/./x/../prog"),
+            "tmp__fbwork__gcc-O2__src__prog"
+        );
     }
 
     #[test]

@@ -69,9 +69,11 @@ fn edge<'a>(t: &'a Truth, from: &str, to: &str) -> Option<&'a retruth::EdgeOut> 
         .find(|e| e.from == f && e.to.as_deref() == Some(g.as_str()))
 }
 
+const GCC: [&str; 3] = ["gcc-x86_64", "gcc-aarch64", "gcc-armv7"];
+
 #[test]
 fn golden_truth_per_architecture() {
-    for arch in ARCHES {
+    for arch in ARCHES.into_iter().chain(GCC) {
         let got = retruth::canonical_json(&audited(arch), true).unwrap();
         let path = dir().join(format!("{arch}.truth.json"));
         if std::env::var_os("FRESHBENCH_WRITE_RE_TRUTH_GOLDEN").is_some() {
@@ -196,50 +198,86 @@ fn dwarf_call_sites_restore_static_calls_except_on_thumb() {
         .any(|i| i.function == classify && i.missing == vec![entry(&t, "twice")]));
 }
 
-/// Kinds: x86 relocations cannot tell a call from a jump (`unknown`); the
-/// AArch64 and ARM types can (JUMP26, THM_JUMP24: `tail`); DWARF's
-/// DW_AT_call_tail_call marks tail calls everywhere it exists.
+/// Kinds: on x86 the opcode before the relocated field (`e8` call, `e9`/`0f 8x`
+/// jump) tells a call from a tail call; the AArch64 and ARM relocation types
+/// do (JUMP26, THM_JUMP24: `tail`); DWARF's DW_AT_call_tail_call marks tail
+/// calls everywhere it exists.
 #[test]
-fn edge_kinds_come_from_relocation_types_and_dwarf() {
-    for (arch, kind) in [
-        ("x86_64", "unknown"),
-        ("i686", "unknown"),
-        ("aarch64", "tail"),
-        ("armv7", "tail"),
-    ] {
+fn edge_kinds_come_from_relocations_and_dwarf() {
+    for arch in ARCHES {
         let data = elf(arch);
         let only = retruth::relocation_edges(&data).unwrap();
         let t = audited(arch);
-        let (f, g) = (entry(&t, "tail_add"), entry(&t, "add"));
-        let e = only
-            .iter()
-            .find(|e| e.from == f && e.to.as_deref() == Some(g.as_str()))
-            .unwrap_or_else(|| panic!("{arch}"));
+        let find = |from: &str, to: &str| {
+            let (f, g) = (entry(&t, from), entry(&t, to));
+            only.iter()
+                .find(|e| e.from == f && e.to.as_deref() == Some(g.as_str()))
+                .cloned()
+                .unwrap_or_else(|| panic!("{arch}: {from} -> {to}"))
+        };
+        let tail = find("tail_add", "add");
+        // i686 clang called add here instead of jumping to it
+        let want = if arch == "i686" { "call" } else { "tail" };
         assert_eq!(
-            e.kind, kind,
+            tail.kind, want,
             "{arch}: tail_add -> add from relocations alone"
         );
-        assert_eq!(e.evidence, vec!["reloc"]);
-        let (s, c) = (entry(&t, "_start"), entry(&t, "classify"));
-        let call = only
-            .iter()
-            .find(|e| e.from == s && e.to.as_deref() == Some(c.as_str()))
-            .unwrap();
-        let want = if arch.starts_with('x') || arch == "i686" {
-            "unknown"
-        } else {
-            "call"
-        };
-        assert_eq!(
-            call.kind, want,
-            "{arch}: _start -> classify from relocations alone"
-        );
+        assert_eq!(tail.evidence, vec!["reloc"]);
+        assert_eq!(find("_start", "classify").kind, "call", "{arch}");
     }
-    // with DWARF: the x86-64 and AArch64 tail call is marked by the call site
+    // with DWARF: the call site marks the tail call too
     for arch in ["x86_64", "aarch64", "armv7"] {
         let t = audited(arch);
         assert_eq!(edge(&t, "tail_add", "add").unwrap().kind, "tail", "{arch}");
     }
+}
+
+/// GCC and GNU as: main (.text.startup) calls the static helper (.text)
+/// through a PC32 against the .text section symbol on x86-64; the call
+/// opcode makes it an edge, not an address-taken function.
+#[test]
+fn a_gcc_call_through_a_section_symbol_is_an_edge() {
+    let t = audited("gcc-x86_64");
+    let e = edge(&t, "main", "helper").expect("main -> helper");
+    assert_eq!(e.kind, "call");
+    let helper = entry(&t, "helper");
+    assert!(!t.callgraph.address_taken.contains(&helper));
+    assert!(!t.xrefs.refs.iter().any(|r| r.to == helper));
+}
+
+/// GCC's section anchors (AArch64 `.bss+0`, ARM `.LANCHOR0`): touch_far reaches
+/// a_far at the anchor plus a displacement in a later instruction; the
+/// reference is ambiguous, never the block's first object.
+#[test]
+fn gcc_section_anchor_references_are_ambiguous() {
+    for arch in ["gcc-aarch64", "gcc-armv7"] {
+        let t = audited(arch);
+        let f = entry(&t, "touch_far");
+        assert!(
+            t.xrefs
+                .ambiguous
+                .iter()
+                .any(|a| a.from == f && a.reason == "section_anchor"),
+            "{arch}: {:?}",
+            t.xrefs.ambiguous
+        );
+        assert!(
+            !t.xrefs
+                .refs
+                .iter()
+                .any(|r| r.from == f && r.kind == "object"),
+            "{arch}: touch_far given an object"
+        );
+        let fo = t.functions.iter().find(|x| x.entry == f).unwrap();
+        assert!(fo.truth_incomplete.contains(&"xrefs".to_string()));
+    }
+    // clang does not anchor: its ARM references stay placed
+    let t = audited("armv7");
+    assert!(t
+        .xrefs
+        .ambiguous
+        .iter()
+        .all(|a| a.reason != "section_anchor"));
 }
 
 /// Imports: a relocation against an undefined symbol is an edge to its name,
@@ -328,7 +366,19 @@ fn cross_references_and_the_pc_bias() {
         };
         assert!(has(&classify, "g_total"), "{arch}");
         assert!(has(&entry(&t, "apply"), "ops"), "{arch}");
-        assert!(has(&entry(&t, "o0_caller"), "s_count"), "{arch}");
+        // s_count is the last object of .bss: on x86-64 its four candidates
+        // run past its end, so the reference is ambiguous (the documented rule)
+        let o0 = entry(&t, "o0_caller");
+        if arch == "x86_64" {
+            assert!(!has(&o0, "s_count"));
+            assert!(t
+                .xrefs
+                .ambiguous
+                .iter()
+                .any(|a| a.from == o0 && a.reason == "pc_bias"));
+        } else {
+            assert!(has(&o0, "s_count"), "{arch}");
+        }
         // the function-pointer table makes add, sub, mul address-taken
         let mut taken: Vec<String> = ["add", "sub", "mul"].iter().map(|n| entry(&t, n)).collect();
         taken.sort_by_key(|a| u64::from_str_radix(a.trim_start_matches("0x"), 16).unwrap());
@@ -375,146 +425,376 @@ fn thumb_bit_is_cleared() {
         .all(|f| f.identity.is_some()));
 }
 
-// ---- the corpus path: identity by the stripped sha256 ---------------------
+// ---- the corpus path: identity by two links --------------------------------
+
+/// A real strip (llvm-strip, as `freshbench prepare` runs it), or None when
+/// none is installed and FRESHBENCH_REQUIRE_TOOLCHAIN is not set.
+fn strip_tool() -> Option<PathBuf> {
+    let mut cands: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| {
+            std::env::split_paths(&p)
+                .map(|d| d.join("llvm-strip"))
+                .collect()
+        })
+        .unwrap_or_default();
+    for v in (14..=30).rev() {
+        cands.push(PathBuf::from(format!("/usr/bin/llvm-strip-{v}")));
+        cands.push(PathBuf::from(format!("/usr/lib/llvm-{v}/bin/llvm-strip")));
+    }
+    cands.push(PathBuf::from("/opt/homebrew/opt/llvm/bin/llvm-strip"));
+    let found = cands.into_iter().find(|p| p.is_file());
+    if found.is_none() {
+        assert!(
+            std::env::var_os("FRESHBENCH_REQUIRE_TOOLCHAIN").is_none(),
+            "llvm-strip not found and FRESHBENCH_REQUIRE_TOOLCHAIN is set"
+        );
+        eprintln!(
+            "SKIPPED: llvm-strip not found (set FRESHBENCH_REQUIRE_TOOLCHAIN to fail instead)"
+        );
+    }
+    found
+}
+
+/// One binary of the made-up corpus: the plain link and its relocation copy.
+struct Bin {
+    name: &'static str,
+    plain: Vec<u8>,
+    copy: Option<Vec<u8>>,
+    /// the manifest's stripped sha256 (None: the real strip's of `plain`)
+    stripped: Option<String>,
+}
 
 struct Corpus {
     _dir: tempfile::TempDir,
     root: PathBuf,
+    strip: PathBuf,
 }
 
-/// A manifest with three x86-64 binaries of build gcc-O2: `good` (its
-/// stripped sha256 is the strip stand-in's), `wrong` (another stripped
-/// sha256), `gone` (not rebuilt).
-fn corpus() -> Corpus {
+const WORK: &str = "/tmp/fbwork/gcc-O2";
+
+/// A corpus of `bins` in build gcc-O2 of project `proj` on `arch`: the
+/// manifest (with a source, a truth file and a licence line, which are not
+/// binaries), the M1 tree (unstripped = the plain link, stripped = the real
+/// strip of it), and the rebuild laid out as build_project and
+/// ci/re_truth_fbcc.py leave it.
+fn corpus(arch: &str, bins: Vec<Bin>) -> Option<Corpus> {
+    let strip = strip_tool()?;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
-    let data = elf("x86_64");
-    let sha = sha256_bytes(&data);
-    let line = |top: &str, kind: &str, bin: &str, sha: &str| {
+    let build = if arch == "x86_64" {
+        "gcc-O2".to_string()
+    } else {
+        format!("{arch}-gcc-O2")
+    };
+    let line = |path: &str, kind: &str, sha: &str| {
         format!(
-            "{{\"path\":\"{top}/gcc-O2/proj/{bin}\",\"sha256\":\"{sha}\",\"size\":1,\"kind\":\"{kind}\",\
-             \"project\":\"proj\",\"arch\":\"x86_64\",\"compiler\":\"gcc\",\"config\":\"O2\"}}\n"
+            "{{\"path\":\"{path}\",\"sha256\":\"{sha}\",\"size\":1,\"kind\":\"{kind}\",\
+             \"project\":\"proj\",\"arch\":\"{arch}\",\"compiler\":\"gcc\",\"config\":\"O2\"}}\n"
         )
     };
     let mut m = String::new();
-    for bin in ["good", "wrong", "gone"] {
-        m.push_str(&line("binaries", "binary", bin, &sha));
-        let s = if bin == "wrong" {
-            "0".repeat(64)
-        } else {
-            sha.clone()
-        };
-        m.push_str(&line("stripped", "stripped", bin, &s));
+    m.push_str(&format!(
+        "{{\"path\":\"sources/{arch}/proj/a.c\",\"sha256\":\"{}\",\"size\":1,\"kind\":\"source\",\"project\":\"proj\",\"arch\":\"{arch}\"}}\n",
+        "1".repeat(64)
+    ));
+    m.push_str(&line(
+        &format!("truth/{build}/proj/targets.json"),
+        "ground_truth",
+        &"2".repeat(64),
+    ));
+    m.push_str(&format!(
+        "{{\"path\":\"projects/proj/LICENSE\",\"sha256\":\"{}\",\"size\":1,\"kind\":\"license\",\"project\":\"proj\"}}\n",
+        "3".repeat(64)
+    ));
+    let cfg = root.join("builds/gcc-O2");
+    std::fs::create_dir_all(cfg.join("bin")).unwrap();
+    std::fs::create_dir_all(cfg.join("relocs")).unwrap();
+    std::fs::create_dir_all(root.join(format!("m1/binaries/{build}/proj"))).unwrap();
+    std::fs::create_dir_all(root.join(format!("m1/stripped/{build}/proj"))).unwrap();
+    let mut listed = Vec::new();
+    for b in &bins {
+        let stripped = retruth::strip_like_m1(&strip, &b.plain).unwrap();
+        let ssha = b
+            .stripped
+            .clone()
+            .unwrap_or_else(|| sha256_bytes(&stripped));
+        m.push_str(&line(
+            &format!("binaries/{build}/proj/{}", b.name),
+            "binary",
+            &sha256_bytes(&b.plain),
+        ));
+        m.push_str(&line(
+            &format!("stripped/{build}/proj/{}", b.name),
+            "stripped",
+            &ssha,
+        ));
+        std::fs::write(
+            root.join(format!("m1/binaries/{build}/proj/{}", b.name)),
+            &b.plain,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join(format!("m1/stripped/{build}/proj/{}", b.name)),
+            &stripped,
+        )
+        .unwrap();
+        std::fs::write(cfg.join("bin").join(b.name), &b.plain).unwrap();
+        let rel = format!("src/{}", b.name);
+        if let Some(c) = &b.copy {
+            std::fs::write(
+                cfg.join("relocs")
+                    .join(retruth::relocs_key(&format!("{WORK}/{rel}"))),
+                c,
+            )
+            .unwrap();
+        }
+        listed.push(serde_json::json!({"rel": rel, "file": b.name}));
     }
+    std::fs::write(
+        cfg.join("build.json"),
+        serde_json::to_vec(&serde_json::json!({"work_dir": WORK, "binaries": listed})).unwrap(),
+    )
+    .unwrap();
     std::fs::write(root.join("manifest.jsonl"), m).unwrap();
-    let bin = root.join("builds/gcc-O2/bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("good"), &data).unwrap();
-    std::fs::write(bin.join("wrong"), &data).unwrap();
-    Corpus { _dir: dir, root }
+    Some(Corpus {
+        _dir: dir,
+        root,
+        strip,
+    })
 }
 
-fn build_into(c: &Corpus, out: &str, m1: Option<&Path>) -> Vec<retruth::Pack> {
-    // stand-ins: "stripping" leaves the bytes, the audit reads the fixture's text
-    let strip = |d: &[u8]| -> anyhow::Result<Vec<u8>> { Ok(d.to_vec()) };
-    let disasm = |_: &Path| -> anyhow::Result<String> { Ok(objdump("x86_64")) };
+fn build_into(c: &Corpus, arch: &str, out: &str, objdump_of: &'static str) -> Vec<retruth::Pack> {
+    let strip_path = c.strip.clone();
+    let strip = move |d: &[u8]| retruth::strip_like_m1(&strip_path, d);
+    // the audit reads the fixture's checked-in disassembly of the copy
+    let disasm = move |_: &Path| -> anyhow::Result<String> { Ok(objdump(objdump_of)) };
     let tools = retruth::Tools {
         strip: &strip,
         objdump: &disasm,
-        strip_tool: "identity".into(),
+        strip_tool: "llvm-strip (test)".into(),
         audit_tool: "fixture".into(),
     };
     retruth::build(&retruth::BuildOptions {
         manifest: &c.root.join("manifest.jsonl"),
         project: "proj",
-        arch: "x86_64",
+        arch,
         builds: &c.root.join("builds"),
         out: &c.root.join(out),
-        m1,
+        m1: &c.root.join("m1"),
         tools: &tools,
     })
     .unwrap()
 }
 
+fn fixture(name: &str) -> Vec<u8> {
+    std::fs::read(dir().join(name)).unwrap()
+}
+
+fn by_name(p: &retruth::Pack) -> std::collections::BTreeMap<&str, &retruth::BinaryTruth> {
+    p.binaries.iter().map(|b| (b.binary.as_str(), b)).collect()
+}
+
+fn reason(b: &retruth::BinaryTruth) -> &str {
+    b.refused.as_ref().map_or("", |r| r.reason.as_str())
+}
+
+/// The plain link is M1's link: one that does not strip to the manifest's
+/// stripped sha256 is refused, whatever its relocation copy.
 #[test]
-fn a_binary_whose_stripped_sha256_differs_is_refused_never_rekeyed() {
-    let c = corpus();
-    let packs = build_into(&c, "out", None);
-    assert_eq!(packs.len(), 1);
-    let p = &packs[0];
-    assert_eq!((p.build.as_str(), p.project.as_str()), ("gcc-O2", "proj"));
-    assert_eq!(p.track_truth_id, retruth::track_truth_id());
-    let by: std::collections::BTreeMap<&str, &retruth::BinaryTruth> =
-        p.binaries.iter().map(|b| (b.binary.as_str(), b)).collect();
-    assert_eq!(by["good"].status, BinaryStatus::Measured);
-    assert!(by["good"].truth.is_some());
-    let wrong = by["wrong"];
-    assert_eq!(wrong.status, BinaryStatus::Refused);
-    assert!(wrong.truth.is_none());
+fn a_plain_link_that_is_not_m1s_is_refused() {
+    let bins = vec![
+        Bin {
+            name: "good",
+            plain: fixture("x86_64.plain.elf"),
+            copy: Some(fixture("x86_64.elf")),
+            stripped: None,
+        },
+        Bin {
+            name: "wrong",
+            plain: fixture("x86_64.plain.elf"),
+            copy: Some(fixture("x86_64.elf")),
+            stripped: Some("0".repeat(64)),
+        },
+    ];
+    let Some(c) = corpus("x86_64", bins) else {
+        return;
+    };
+    let packs = build_into(&c, "x86_64", "out", "x86_64");
     assert_eq!(
-        wrong.refused.as_ref().unwrap().reason,
-        "stripped_sha256_mismatch"
+        packs.len(),
+        1,
+        "sources, truth and licence lines are not packs"
     );
-    // keyed by M1's stripped sha256, the rebuild's own beside it
-    assert_eq!(wrong.binary_sha256, "0".repeat(64));
-    assert_ne!(
-        wrong.rebuilt_stripped_sha256.as_deref(),
-        Some(wrong.binary_sha256.as_str())
+    let by = by_name(&packs[0]);
+    assert_eq!(by["good"].status, BinaryStatus::Measured);
+    assert_eq!(by["wrong"].status, BinaryStatus::Refused);
+    assert_eq!(reason(by["wrong"]), "stripped_sha256_mismatch");
+    assert!(by["wrong"].truth.is_none());
+    // keyed by M1's stripped sha256; the plain link's own beside it
+    assert_eq!(by["wrong"].binary_sha256, "0".repeat(64));
+    assert_ne!(by["wrong"].plain_stripped_sha256, Some("0".repeat(64)));
+}
+
+/// The truth is read from the relocation copy: the plain link has no static
+/// relocations, the measured truth has relocation edges and the copy's hash.
+#[test]
+fn the_truth_comes_from_the_relocation_copy() {
+    let copy = fixture("x86_64.elf");
+    let bins = vec![Bin {
+        name: "b",
+        plain: fixture("x86_64.plain.elf"),
+        copy: Some(copy.clone()),
+        stripped: None,
+    }];
+    let Some(c) = corpus("x86_64", bins) else {
+        return;
+    };
+    let p = &build_into(&c, "x86_64", "out", "x86_64")[0];
+    let b = by_name(p)["b"];
+    assert_eq!(b.status, BinaryStatus::Measured, "{:?}", b.refused);
+    assert_eq!(
+        b.relocs_sha256.as_deref(),
+        Some(sha256_bytes(&copy).as_str())
     );
-    assert_eq!(by["gone"].refused.as_ref().unwrap().reason, "not_rebuilt");
-    // the measured binary's identities use the M1 unstripped sha256
-    let t = by["good"].truth.as_ref().unwrap();
+    let t = b.truth.as_ref().unwrap();
+    assert!(t
+        .callgraph
+        .edges
+        .iter()
+        .any(|e| e.evidence.contains(&"reloc".to_string())));
+    assert!(
+        b.compared.iter().any(|x| x.starts_with("PT_LOAD")),
+        "{:?}",
+        b.compared
+    );
+    assert!(b.compared.iter().any(|x| x == ".symtab (M1 unstripped)"));
+    // identities name the M1 unstripped file
     assert!(t
         .functions
         .iter()
         .filter_map(|f| f.identity.as_deref())
-        .all(|k| k.starts_with(&format!("{}:", by["good"].unstripped_sha256))));
+        .all(|k| k.starts_with(&format!("{}:", b.unstripped_sha256))));
+    assert!(retruth::relocation_edges(&fixture("x86_64.plain.elf")).is_err());
 }
 
+/// The AArch64 PIE fixture: the copy strips to other bytes than the plain
+/// link (a `.dynsym` st_shndx moved), and is accepted under rule (b).
 #[test]
-fn identity_dwarf_must_be_m1s() {
-    let c = corpus();
-    // an "M1 tree" whose unstripped good is another file with other DWARF
-    let m1 = c.root.join("m1");
-    let other = elf("i686");
-    std::fs::create_dir_all(m1.join("binaries/gcc-O2/proj")).unwrap();
-    std::fs::write(m1.join("binaries/gcc-O2/proj/good"), &other).unwrap();
-    std::fs::write(m1.join("binaries/gcc-O2/proj/wrong"), &other).unwrap();
-    let manifest = std::fs::read_to_string(c.root.join("manifest.jsonl"))
-        .unwrap()
-        .replace(
-            &format!(
-                "\"binaries/gcc-O2/proj/good\",\"sha256\":\"{}\"",
-                sha256_bytes(&elf("x86_64"))
-            ),
-            &format!(
-                "\"binaries/gcc-O2/proj/good\",\"sha256\":\"{}\"",
-                sha256_bytes(&other)
-            ),
-        );
-    std::fs::write(c.root.join("manifest.jsonl"), manifest).unwrap();
-    let packs = build_into(&c, "out", Some(&m1));
-    let good = packs[0]
-        .binaries
-        .iter()
-        .find(|b| b.binary == "good")
-        .unwrap();
-    assert_eq!(good.status, BinaryStatus::Refused);
-    let r = good.refused.as_ref().unwrap();
-    assert_eq!(r.reason, "dwarf_mismatch");
-    assert!(
-        r.detail.iter().any(|d| d.starts_with(".debug_info")),
-        "{:?}",
-        r.detail
+fn a_dynsym_index_shift_is_accepted_end_to_end() {
+    let (plain, copy) = (fixture("aarch64.plain.elf"), fixture("aarch64.elf"));
+    let bins = vec![Bin {
+        name: "b",
+        plain: plain.clone(),
+        copy: Some(copy.clone()),
+        stripped: None,
+    }];
+    let Some(c) = corpus("aarch64", bins) else {
+        return;
+    };
+    let (sp, sc) = (
+        retruth::strip_like_m1(&c.strip, &plain).unwrap(),
+        retruth::strip_like_m1(&c.strip, &copy).unwrap(),
     );
-    assert!(packs[0].inputs.m1_compared);
+    assert_ne!(sp, sc, "the copy strips to other bytes");
+    let p = &build_into(&c, "aarch64", "out", "aarch64")[0];
+    let b = by_name(p)["b"];
+    assert_eq!(b.status, BinaryStatus::Measured, "{:?}", b.refused);
+}
+
+/// A relocation copy whose load image differs from the plain link is
+/// refused with what differs; a missing one is refused too.
+#[test]
+fn a_relocation_copy_that_differs_or_is_missing_is_refused() {
+    let plain = fixture("x86_64.plain.elf");
+    let mut copy = fixture("x86_64.elf");
+    // one byte of .text
+    let text = {
+        let f = object::File::parse(&*copy).unwrap();
+        use object::{Object, ObjectSection};
+        f.section_by_name(".text").unwrap().file_range().unwrap().0 as usize
+    };
+    copy[text + 1] ^= 0xff;
+    let bins = vec![
+        Bin {
+            name: "differs",
+            plain: plain.clone(),
+            copy: Some(copy),
+            stripped: None,
+        },
+        Bin {
+            name: "missing",
+            plain,
+            copy: None,
+            stripped: None,
+        },
+    ];
+    let Some(c) = corpus("x86_64", bins) else {
+        return;
+    };
+    let p = &build_into(&c, "x86_64", "out", "x86_64")[0];
+    let by = by_name(p);
+    assert_eq!(reason(by["differs"]), "relocs_copy_differs");
+    let detail = &by["differs"].refused.as_ref().unwrap().detail;
+    assert!(
+        detail
+            .iter()
+            .any(|d| d.contains("PT_LOAD") || d.contains(".text")),
+        "{detail:?}"
+    );
+    assert_eq!(reason(by["missing"]), "relocs_copy_missing");
+}
+
+/// One bad binary refuses that binary (`unreadable`), never the pack.
+#[test]
+fn one_unreadable_binary_does_not_stop_the_pack() {
+    let bins = vec![
+        Bin {
+            name: "good",
+            plain: fixture("x86_64.plain.elf"),
+            copy: Some(fixture("x86_64.elf")),
+            stripped: None,
+        },
+        Bin {
+            name: "bad",
+            plain: fixture("x86_64.plain.elf"),
+            copy: Some(fixture("x86_64.elf")),
+            stripped: None,
+        },
+    ];
+    let Some(c) = corpus("x86_64", bins) else {
+        return;
+    };
+    // M1's unstripped `bad` is gone: reading it fails for that binary alone
+    std::fs::remove_file(c.root.join("m1/binaries/gcc-O2/proj/bad")).unwrap();
+    let p = &build_into(&c, "x86_64", "out", "x86_64")[0];
+    let by = by_name(p);
+    assert_eq!(by["good"].status, BinaryStatus::Measured);
+    assert_eq!(reason(by["bad"]), "unreadable");
 }
 
 #[test]
 fn packs_are_deterministic_gzip_with_sorted_keys() {
-    let c = corpus();
-    build_into(&c, "a", None);
-    build_into(&c, "b", None);
+    let mk = || {
+        vec![
+            Bin {
+                name: "good",
+                plain: fixture("x86_64.plain.elf"),
+                copy: Some(fixture("x86_64.elf")),
+                stripped: None,
+            },
+            Bin {
+                name: "gone",
+                plain: fixture("x86_64.plain.elf"),
+                copy: None,
+                stripped: None,
+            },
+        ]
+    };
+    let Some(c) = corpus("x86_64", mk()) else {
+        return;
+    };
+    build_into(&c, "x86_64", "a", "x86_64");
+    build_into(&c, "x86_64", "b", "x86_64");
     let a = std::fs::read(c.root.join("a/gcc-O2/proj.json.gz")).unwrap();
     let b = std::fs::read(c.root.join("b/gcc-O2/proj.json.gz")).unwrap();
     assert_eq!(a, b);
@@ -523,7 +803,7 @@ fn packs_are_deterministic_gzip_with_sorted_keys() {
     assert_eq!(a[3] & 0x08, 0);
     let p = retruth::read_pack(&c.root.join("a/gcc-O2/proj.json.gz")).unwrap();
     assert_eq!(p.format, retruth::FORMAT);
-    // the bytes are the canonical (sorted-key) JSON of what they decode to
+    assert_eq!(p.scorer_c, freshbench::score::SCORER);
     let mut raw = String::new();
     std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&a[..]), &mut raw).unwrap();
     assert_eq!(
@@ -538,16 +818,44 @@ fn packs_are_deterministic_gzip_with_sorted_keys() {
         &raw[..80]
     );
     // never overwritten
-    let again =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build_into(&c, "a", None)));
+    let again = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        build_into(&c, "x86_64", "a", "x86_64")
+    }));
     assert!(again.is_err());
-    // and the report reads them
-    let rep = retruth::report(&[c.root.join("a")]).unwrap();
+    // the report reads them, and counts a job that left no pack
+    let entries = freshbench::manifest::read(&c.root.join("manifest.jsonl")).unwrap();
+    let mut plan = retruth::plan(&entries).unwrap();
+    let mut other = plan[0].clone();
+    other.project = "other".into();
+    plan.push(other);
+    let rep = retruth::report(
+        &[c.root.join("a")],
+        Some(&retruth::Expected {
+            plan: &plan,
+            jobs: None,
+        }),
+    )
+    .unwrap();
     let row = &rep.by_build["gcc-O2"];
-    assert_eq!((row.binaries, row.measured), (3, 1));
-    assert_eq!(row.refused["stripped_sha256_mismatch"], 1);
-    assert_eq!(row.refused["not_rebuilt"], 1);
-    assert_eq!(row.callgraph_truth_incomplete, 1);
+    assert_eq!((row.packs, row.missing_packs), (1, 1));
+    assert_eq!((row.binaries, row.measured), (4, 1));
+    assert_eq!(row.refused["relocs_copy_missing"], 1);
+    assert_eq!(row.refused["job_failed_or_no_pack"], 2);
+}
+
+/// The plan of the real M1 manifest: sources, truth and licence lines are not
+/// binaries, and every (build, project) is one pack.
+#[test]
+fn the_m1_manifest_plans_960_packs() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/m1/manifest.jsonl.gz");
+    let plan = retruth::plan(&freshbench::manifest::read(&path).unwrap()).unwrap();
+    assert_eq!(plan.len(), 960);
+    assert_eq!(plan.iter().map(|p| p.binaries.len()).sum::<usize>(), 8594);
+    let jobs: std::collections::BTreeSet<(&str, &str)> = plan
+        .iter()
+        .map(|p| (p.project.as_str(), p.arch.as_str()))
+        .collect();
+    assert_eq!(jobs.len(), 80);
 }
 
 /// D14: the truth builder is NON_SCORING and not a harness file, so neither
@@ -559,6 +867,7 @@ fn the_truth_builder_is_outside_the_scorer_and_the_harness() {
     let non_scoring = &lists[lists.find("pub const NON_SCORING").unwrap()..];
     let non_scoring = &non_scoring[..non_scoring.find("];").unwrap()];
     assert!(non_scoring.contains("\"retruth.rs\""));
+    assert!(non_scoring.contains("\"retruth_image.rs\""));
     let scoring = &lists[lists.find("pub const SCORING").unwrap()..];
     let scoring = &scoring[..scoring.find("];").unwrap()];
     assert!(!scoring.contains("retruth"));

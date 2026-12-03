@@ -1,11 +1,12 @@
 name: re-truth
-# RE-track truth of M1 (docs/re-truth.md; docs/rfc-re-tool-tracks.md 7.2, Option A, D2(a)).
-# Manual only. One job per (project, architecture), 80 for M1: the project is rebuilt in the
-# pinned cross image exactly as qualify-arch built it, with -Wl,--emit-relocs added at link
-# time only (ci/re_truth_rebuild.sh), and `freshbench re-truth build` writes one truth pack
-# per build. A binary whose stripped sha256 is not the M1 manifest's is refused, never
-# substituted. The M1 binaries of the job are read from the dataset (read only) for the DWARF
-# check and to say what differs. Packs and the completeness report are uploaded as workflow
+# RE-track truth of M1 (docs/re-truth.md; docs/rfc-re-tool-tracks.md 7.2, D2(a), with the
+# owner's identity rule (b) of 2026-12-04). Manual only. One job per (project, architecture),
+# 80 for M1: the project is rebuilt in the pinned cross image as qualify-arch built it, every
+# binary linked twice (as M1 did, and again with -Wl,--emit-relocs; ci/re_truth_rebuild.sh),
+# and `freshbench re-truth build` writes one truth pack per build. A binary whose plain link does
+# not strip to the M1 manifest's stripped sha256, or whose relocation copy has another load
+# image, is refused, never substituted. The job's M1 binaries are fetched read only and checked
+# against the manifest (ci/re_truth_fetch.py). Packs and the completeness report are workflow
 # artifacts; nothing is published to Hugging Face. Nothing built is ever run.
 on:
   workflow_dispatch:
@@ -49,7 +50,11 @@ jobs:
               sys.exit("arches: x86_64, i686, aarch64, armv7")
           repos = json.load(open("selection/m1/m1.json"))
           by_slug = {r.split("@")[0].replace("/", "__"): r for r in repos}
+          if len(by_slug) != len(repos):
+              sys.exit("selection/m1/m1.json names one project twice")
           want = json.loads(os.environ["RT_PROJECTS"] or "null") or sorted(by_slug)
+          if len(set(want)) != len(want) or len(set(arches)) != len(arches):
+              sys.exit("projects and arches must not repeat (one artifact per job)")
           unknown = [p for p in want if p not in by_slug]
           if unknown:
               sys.exit(f"not M1 projects: {unknown}")
@@ -84,26 +89,12 @@ jobs:
         run: |
           source ci/pins.env
           docker pull -q "$BUILD_IMAGE_CROSS"
-      - name: fetch this job's M1 binaries (read only)
+      - name: fetch this job's M1 binaries (read only, checked against the manifest)
         env:
           RT_REVISION: ${{ inputs.revision }}
           RT_PROJECT: ${{ matrix.project }}
           RT_ARCH: ${{ matrix.arch }}
-        run: |
-          python3 -m pip install -q --user 'huggingface_hub==0.36.0'
-          python3 - <<'PY'
-          import os
-          from huggingface_hub import snapshot_download
-          p, a = os.environ["RT_PROJECT"], os.environ["RT_ARCH"]
-          prefix = "" if a == "x86_64" else a + "-"
-          builds = [f"{prefix}{c}-{o}" for c in ("gcc", "clang")
-                    for o in ("O0", "O1", "O2", "O3", "Os", "O2-noinline")]
-          snapshot_download(
-              repo_id="sjkim1127/freshbench-v2", repo_type="dataset",
-              revision=os.environ["RT_REVISION"], local_dir=os.path.join(os.environ["RUNNER_TEMP"], "data"),
-              allow_patterns=[f"m1/{top}/{b}/{p}/*" for top in ("binaries", "stripped") for b in builds],
-          )
-          PY
+        run: python3 ci/re_truth_fetch.py corpus/m1/manifest.jsonl.gz "$RT_REVISION" "$RT_PROJECT" "$RT_ARCH" "$RUNNER_TEMP/data/m1"
       - name: rebuild and build the truth packs
         env:
           RT_REPO: ${{ matrix.repo }}
@@ -112,30 +103,39 @@ jobs:
       - name: logs
         if: always()
         run: |
-          mkdir -p "$RUNNER_TEMP/rt/packs"
-          sudo chown -R "$(id -u)" "$RUNNER_TEMP/rt" || true
-          (cd "$RUNNER_TEMP/rt" && tar -czf packs/buildlogs.tgz builds/*.log builds/*/build.json 2>/dev/null || true)
+          # -h: change a link itself, never what a link planted by a build points to
+          sudo chown -hR "$(id -u)" "$RUNNER_TEMP/rt" || true
+          mkdir -p "$RUNNER_TEMP/rt/upload"
+          # logs/ is the script's own; build.json only as tar stores it (a link as a link)
+          (cd "$RUNNER_TEMP/rt" && tar -czf upload/buildlogs.tgz logs/*.log builds/*/build.json 2>/dev/null || true)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: "re-truth-${{ matrix.project }}-${{ matrix.arch }}"
-          path: "${{ runner.temp }}/rt/packs"
+          path: "${{ runner.temp }}/rt/upload"
           retention-days: 90
   report:
-    needs: [rebuild]
-    if: always()
+    needs: [plan, freshbench, rebuild]
+    # also after failed rebuild jobs (they count as missing), never without a plan or a binary
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.freshbench.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: re-truth-freshbench-bin, path: "${{ runner.temp }}/fb" }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { pattern: "re-truth-*__*", path: "${{ runner.temp }}/all" }
       - name: completeness report
+        env:
+          RT_MATRIX: ${{ needs.plan.outputs.matrix }}
         run: |
           chmod +x "$RUNNER_TEMP/fb/freshbench"
           mkdir -p "$RUNNER_TEMP/report"
           "$RUNNER_TEMP/fb/freshbench" re-truth ids > "$RUNNER_TEMP/report/ids.json"
-          "$RUNNER_TEMP/fb/freshbench" re-truth report "$RUNNER_TEMP/all" > "$RUNNER_TEMP/report/report.json"
-          "$RUNNER_TEMP/fb/freshbench" re-truth report "$RUNNER_TEMP/all" --markdown | tee "$RUNNER_TEMP/report/report.md" >> "$GITHUB_STEP_SUMMARY"
+          # the denominator is the manifest's jobs: a job that failed or left no pack is counted
+          expect=(--manifest corpus/m1/manifest.jsonl.gz --matrix "$RT_MATRIX")
+          "$RUNNER_TEMP/fb/freshbench" re-truth report "$RUNNER_TEMP/all" "${expect[@]}" > "$RUNNER_TEMP/report/report.json"
+          "$RUNNER_TEMP/fb/freshbench" re-truth report "$RUNNER_TEMP/all" "${expect[@]}" --markdown | tee "$RUNNER_TEMP/report/report.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: re-truth-report, path: "${{ runner.temp }}/report", retention-days: 90 }

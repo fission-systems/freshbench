@@ -5,7 +5,8 @@
 # binutils 2.44 of the musl cross toolchains: x86_64-linux-musl-ld, aarch64-linux-musl-ld,
 # arm-linux-musleabihf-ld; no musl file is linked in), and llvm-objdump/llvm-strip.
 #
-#   sh build.sh            # writes <arch>.elf and <arch>.objdump.txt here
+#   sh build.sh            # writes <arch>.elf, <arch>.plain.elf, <arch>.objdump.txt here,
+#                          # and gcc-<arch>.* from gcc.c (GCC + GNU as: x86_64, aarch64, armv7)
 #   FRESHBENCH_WRITE_RE_TRUTH_GOLDEN=1 cargo test -p freshbench --test re_truth
 #                          # then rewrites <arch>.truth.json from them (review the diff)
 #
@@ -48,7 +49,7 @@ for arch in x86_64 i686 aarch64 armv7; do
   for v in plain reloc; do
     extra=""; [ $v = reloc ] && extra="--emit-relocs"
     # shellcheck disable=SC2086
-    $LD $PIE $extra --build-id=none -nostdlib -e _start -dynamic-linker /lib/ld-fixture.so.1 \
+    $LD $PIE $extra --build-id=sha1 -nostdlib -e _start -dynamic-linker /lib/ld-fixture.so.1 \
       "$W/o2.o" "$W/o0.o" "$W/libstub.so" -o "$W/$v.elf"
     "$LLVM/llvm-strip" --strip-all -R .comment -R .note.gnu.build-id -o "$W/$v.stripped" "$W/$v.elf"
   done
@@ -58,6 +59,32 @@ for arch in x86_64 i686 aarch64 armv7; do
     echo "$arch: stripped with and without --emit-relocs: DIFFERENT"
   fi
   cp "$W/reloc.elf" "$HERE/$arch.elf"
+  cp "$W/plain.elf" "$HERE/$arch.plain.elf"
   # the paths in the header line are made relative so the text does not name this machine
   "$LLVM/llvm-objdump" -d --no-show-raw-insn "$HERE/$arch.elf" | sed "s|$HERE/||" > "$HERE/$arch.objdump.txt"
+done
+# GCC and GNU as (the musl cross toolchains' GCC 14 and binutils 2.44; no musl file is linked)
+for arch in x86_64 aarch64 armv7; do
+  case $arch in
+    x86_64) CC=x86_64-linux-musl-gcc; LD="x86_64-linux-musl-ld"; GF="-fno-pie"; PIE="";;
+    aarch64) CC=aarch64-linux-musl-gcc; LD="aarch64-linux-musl-ld -z max-page-size=0x1000"; GF="-fno-pie"; PIE="";;
+    armv7) CC=arm-linux-musleabihf-gcc; LD="arm-linux-musleabihf-ld"
+           GF="-fno-pie -march=armv7-a -mthumb -mfpu=vfpv3-d16 -mfloat-abi=hard";;
+  esac
+  CF="-g -fno-builtin -std=gnu17 -ffreestanding -fno-stack-protector -ffile-prefix-map=$HERE=."
+  # shellcheck disable=SC2086
+  $CC $CF -O2 $GF -c gcc.c -o "$W/gcc.o"
+  # shellcheck disable=SC2086
+  $CC $CF -O2 -fPIC -c stub.c -o "$W/gstub.o"
+  # shellcheck disable=SC2086
+  $LD -shared -soname libstub.so --build-id=none "$W/gstub.o" -o "$W/libgstub.so"
+  for v in plain reloc; do
+    extra=""; [ $v = reloc ] && extra="--emit-relocs"
+    # shellcheck disable=SC2086
+    $LD $extra --build-id=sha1 -nostdlib -e _start -dynamic-linker /lib/ld-fixture.so.1 \
+      "$W/gcc.o" "$W/libgstub.so" -o "$W/g$v.elf"
+  done
+  cp "$W/greloc.elf" "$HERE/gcc-$arch.elf"
+  cp "$W/gplain.elf" "$HERE/gcc-$arch.plain.elf"
+  "$LLVM/llvm-objdump" -d --no-show-raw-insn "$HERE/gcc-$arch.elf" | sed "s|$HERE/||" > "$HERE/gcc-$arch.objdump.txt"
 done

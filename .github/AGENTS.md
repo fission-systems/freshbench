@@ -33,9 +33,11 @@ say so and fix the cause.
   the gate refuses (`refuse_sample`); keep both marks.
 - `truth.yml` builds and verifies the ground-truth artifact of the pinned corpus (`docs/truth-artifact.md`);
   manual, read-only on the dataset, and it publishes nothing.
-- `re-truth.yml` rebuilds M1 with link-time `--emit-relocs` and writes the RE-track truth packs
-  (`docs/re-truth.md`); manual, read-only on the dataset, at most 40 jobs, publishes nothing.
-  A binary whose stripped sha256 is not M1's is refused, never substituted.
+- `re-truth.yml` rebuilds M1 linking every binary twice (plain, and with `--emit-relocs`) and writes
+  the RE-track truth packs (`docs/re-truth.md`); manual, read-only on the dataset, at most 40 jobs,
+  publishes nothing, confines its build containers as `qualify-arch` does. A binary whose plain
+  link does not strip to M1's sha256, or whose relocation copy is not its load image, is refused,
+  never substituted.
 - `probe.yml` is a diagnostic. It is not a benchmark result.
 - `free-model-draft.yml` runs when an issue is labelled `agent:free`. An OpenCode Zen free model drafts
   a documentation-only fix as a draft PR (`agent:free-draft`). `ci/free_model_draft.py` refuses any

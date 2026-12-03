@@ -50,6 +50,7 @@ pub mod recompile;
 pub mod recovery;
 pub mod report;
 pub mod retruth;
+pub mod retruth_image;
 pub mod reuse;
 pub mod rows;
 pub mod sample;

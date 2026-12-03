@@ -1,0 +1,102 @@
+
+gcc-armv7.elf:	file format elf32-littlearm
+
+Disassembly of section .plt:
+
+0001020c <.plt>:
+   1020c:      	str	lr, [sp, #-0x4]!
+   10210:      	ldr	lr, [pc, #0x4]          @ 0x1021c <.plt+0x10>
+   10214:      	add	lr, pc, lr
+   10218:      	ldr	pc, [lr, #0x8]!
+   1021c: e4 1d 00 00  	.word	0x00001de4
+
+00010220 <ext_exit@plt>:
+   10220:      	add	r12, pc, #0, #12
+   10224:      	add	r12, r12, #4096
+   10228:      	ldr	pc, [r12, #0xde4]!
+   1022c:      	add	r12, pc, #0, #12
+   10230:      	add	r12, r12, #4096
+   10234:      	ldr	pc, [r12, #0xddc]!
+
+Disassembly of section .text:
+
+00010238 <main>:
+   10238:      	push	{r3, r4, r5, lr}
+   1023a:      	mov	r5, r0
+   1023c:      	bl	0x1028c <set_all>       @ imm = #0x4c
+   10240:      	bl	0x1025c <helper>        @ imm = #0x18
+   10244:      	mov	r4, r0
+   10246:      	mov	r0, r5
+   10248:      	bl	0x102a8 <checked>       @ imm = #0x5c
+   1024c:      	mov	r3, r0
+   1024e:      	add	r4, r3
+   10250:      	mov	r0, r5
+   10252:      	bl	0x10274 <touch_far>     @ imm = #0x1e
+   10256:      	add	r0, r4
+   10258:      	adds	r0, #0x1
+   1025a:      	pop	{r3, r4, r5, pc}
+
+0001025c <helper>:
+   1025c:      	movw	r3, #0x2014
+   10260:      	movt	r3, #0x1
+   10264:      	add.w	r0, r0, r0, lsl #1
+   10268:      	ldrb	r2, [r3]
+   1026a:      	ldr	r3, [r3, #0x4]
+   1026c:      	add	r0, r2
+   1026e:      	add	r0, r3
+   10270:      	bx	lr
+   10272:      	nop
+
+00010274 <touch_far>:
+   10274:      	movw	r3, #0x2014
+   10278:      	movt	r3, #0x1
+   1027c:      	ldr	r2, [r3, #0x8]
+   1027e:      	add	r0, r2
+   10280:      	str	r0, [r3, #0x8]
+   10282:      	bx	lr
+
+00010284 <past_x>:
+   10284:      	ldr	r0, [pc, #0x0]          @ 0x10288 <past_x+0x4>
+   10286:      	bx	lr
+   10288: 17 20 01 00  	.word	0x00012017
+
+0001028c <set_all>:
+   1028c:      	and	r2, r0, #0x3f
+   10290:      	movw	r3, #0x2014
+   10294:      	movt	r3, #0x1
+   10298:      	uxtb	r1, r0
+   1029a:      	add.w	r2, r3, r2, lsl #2
+   1029e:      	strb	r1, [r3, #0x1]
+   102a0:      	strb	r1, [r3, #0xe]
+   102a2:      	str	r0, [r3, #0x4]
+   102a4:      	str	r0, [r2, #0x10]
+   102a6:      	bx	lr
+
+000102a8 <checked>:
+   102a8:      	subs	r1, r0, #0x0
+   102aa:      	push	{r3, lr}
+   102ac:      	blt	0x102cc <checked+0x24>  @ imm = #0x1c
+   102ae:      	and	r1, r1, #0x3f
+   102b2:      	bl	0x1025c <helper>        @ imm = #-0x5a
+   102b6:      	movw	r3, #0x2014
+   102ba:      	movt	r3, #0x1
+   102be:      	add.w	r1, r3, r1, lsl #2
+   102c2:      	ldrb	r3, [r3, #0xd]
+   102c4:      	ldr	r2, [r1, #0x10]
+   102c6:      	add	r0, r3
+   102c8:      	add	r0, r2
+   102ca:      	pop	{r3, pc}
+   102cc:      	movw	r0, #0x2f0
+   102d0:      	movt	r0, #0x1
+   102d4:      	blx	0x1022c <ext_exit@plt+0xc> @ imm = #-0xac
+   102d8:      	movs	r0, #0x2
+   102da:      	blx	0x10220 <ext_exit@plt>  @ imm = #-0xbc
+   102de:      	nop
+
+000102e0 <_start>:
+   102e0:      	movs	r1, #0x0
+   102e2:      	push	{r3, lr}
+   102e4:      	movs	r0, #0x1
+   102e6:      	bl	0x10238 <main>          @ imm = #-0xb2
+   102ea:      	blx	0x10220 <ext_exit@plt>  @ imm = #-0xcc
+   102ee:      	nop

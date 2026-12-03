@@ -17,7 +17,7 @@ Root `AGENTS.md` applies. This crate is the v2 scorer and CLI; its output is the
 | `truth.rs` | The pinned ground-truth artifact (`truth build/verify`, `rescore --truth`, `report --truth`); built by the scorer's own `dataset::tu_truth`, never a second implementation |
 | `adapters.rs`, `boundaries.rs`, `callsites.rs`, `speed.rs`, `sweep.rs` | Tool execution and secondary tracks |
 | `export.rs` | The typed analysis export a tool prints beside its function list (RE tracks: call graph, jump tables, xrefs, disasm), its reader and `standing`; not a scorer, not a harness file |
-| `retruth.rs` | RE-track truth packs (`re-truth build`, `docs/re-truth.md`): R1-R3 truth from relocations and DWARF of an `--emit-relocs` rebuild, the objdump audit (never adds an edge); NON_SCORING, not a harness file, own `track_truth_id` |
+| `retruth.rs`, `retruth_image.rs` | RE-track truth packs (`re-truth build`, `docs/re-truth.md`): R1-R3 truth from relocations and DWARF of an `--emit-relocs` relocation copy, the objdump audit (never adds an edge), the identity rule (the copy is the plain link's load image); NON_SCORING, not harness files, own `track_truth_id` |
 | `report.rs`, `bands.rs`, `headroom.rs`, `taxonomy.rs`, `policy.rs` | Aggregation and publication policy |
 | `language.rs`, `lang/` | The source language of a corpus (`Language`: `c`, `cpp`, `go`, `rust`) and each language's own source reference. C is the built-in path (`csyntax.rs`, `cfg.rs`); `lang/<language>.rs` is that language's builder and is outside the C scorer id |
 | `profile.rs` | `FRESHBENCH_PROFILE` span log (own file, never rows); see `docs/performance-baseline.md` |

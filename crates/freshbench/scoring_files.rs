@@ -129,6 +129,7 @@ pub const NON_SCORING: &[&str] = &[
     "report.rs",
     // RE-track truth packs (re-truth build): own id, track_truth_id; not a harness file
     "retruth.rs",
+    "retruth_image.rs",
     "reuse.rs",
     "sample.rs",
     // per-row comparison of two sample runs (the tool-CI action); reads rows only

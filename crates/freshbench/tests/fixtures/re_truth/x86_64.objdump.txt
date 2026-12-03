@@ -3,187 +3,187 @@ x86_64.elf:	file format elf64-x86-64
 
 Disassembly of section .plt:
 
-0000000000000330 <.plt>:
-     330:      	pushq	0x1cba(%rip)            # 0x1ff0 <_GLOBAL_OFFSET_TABLE_+0x8>
-     336:      	jmpq	*0x1cbc(%rip)           # 0x1ff8 <_GLOBAL_OFFSET_TABLE_+0x10>
-     33c:      	nopl	(%rax)
+0000000000000390 <.plt>:
+     390:      	pushq	0x1c5a(%rip)            # 0x1ff0 <_GLOBAL_OFFSET_TABLE_+0x8>
+     396:      	jmpq	*0x1c5c(%rip)           # 0x1ff8 <_GLOBAL_OFFSET_TABLE_+0x10>
+     39c:      	nopl	(%rax)
 
-0000000000000340 <ext_exit@plt>:
-     340:      	jmpq	*0x1cba(%rip)           # 0x2000 <_GLOBAL_OFFSET_TABLE_+0x18>
-     346:      	pushq	$0x0
-     34b:      	jmp	0x330 <.plt>
+00000000000003a0 <ext_exit@plt>:
+     3a0:      	jmpq	*0x1c5a(%rip)           # 0x2000 <_GLOBAL_OFFSET_TABLE_+0x18>
+     3a6:      	pushq	$0x0
+     3ab:      	jmp	0x390 <.plt>
 
-0000000000000350 <ext_put@plt>:
-     350:      	jmpq	*0x1cb2(%rip)           # 0x2008 <_GLOBAL_OFFSET_TABLE_+0x20>
-     356:      	pushq	$0x1
-     35b:      	jmp	0x330 <.plt>
+00000000000003b0 <ext_put@plt>:
+     3b0:      	jmpq	*0x1c52(%rip)           # 0x2008 <_GLOBAL_OFFSET_TABLE_+0x20>
+     3b6:      	pushq	$0x1
+     3bb:      	jmp	0x390 <.plt>
 
 Disassembly of section .text:
 
-0000000000000360 <add>:
-     360:      	leal	(%rdi,%rsi), %eax
-     363:      	retq
-     364:      	nopw	%cs:(%rax,%rax)
-
-0000000000000370 <sub>:
-     370:      	movl	%edi, %eax
-     372:      	subl	%esi, %eax
-     374:      	retq
-     375:      	nopw	%cs:(%rax,%rax)
-
-0000000000000380 <mul>:
-     380:      	movl	%edi, %eax
-     382:      	imull	%esi, %eax
-     385:      	retq
-     386:      	nopw	%cs:(%rax,%rax)
-
-0000000000000390 <classify>:
-     390:      	pushq	%rax
-     391:      	cmpl	$0x7, %edi
-     394:      	ja	0x425 <classify+0x95>
-     39a:      	movl	%edi, %eax
-     39c:      	leaq	0x1c1(%rip), %rcx       # 0x564 <ext_put+0x564>
-     3a3:      	movslq	(%rcx,%rax,4), %rax
-     3a7:      	addq	%rcx, %rax
-     3aa:      	jmpq	*%rax
-     3ac:      	xorl	%edi, %edi
-     3ae:      	movl	$0x3, %esi
-     3b3:      	popq	%rax
-     3b4:      	jmp	0x360 <add>
-     3b9:      	movl	0x1c55(%rip), %eax      # 0x2014 <g_total>
-     3bf:      	addl	$-0x9, %eax
-     3c2:      	popq	%rcx
+00000000000003c0 <add>:
+     3c0:      	leal	(%rdi,%rsi), %eax
      3c3:      	retq
-     3c4:      	movl	$0x2, %edi
-     3c9:      	movl	$0x7, %esi
-     3ce:      	callq	0x380 <mul>
-     3d3:      	incl	%eax
-     3d5:      	popq	%rcx
-     3d6:      	retq
-     3d7:      	movl	0x1c33(%rip), %eax      # 0x2010 <s_hits>
-     3dd:      	addl	$0x5, %eax
-     3e0:      	movl	%eax, 0x1c2a(%rip)      # 0x2010 <s_hits>
-     3e6:      	popq	%rcx
-     3e7:      	retq
-     3e8:      	leaq	0x19a(%rip), %rdi       # 0x589 <.L.str.1>
-     3ef:      	popq	%rax
-     3f0:      	jmp	0x350 <ext_put@plt>
-     3f5:      	leaq	0x191(%rip), %rdi       # 0x58d <.L.str.2>
-     3fc:      	popq	%rax
-     3fd:      	jmp	0x350 <ext_put@plt>
-     402:      	movl	$0x5, %edi
-     407:      	movl	$0xb, %esi
-     40c:      	callq	0x370 <sub>
-     411:      	leal	(%rax,%rax,2), %eax
-     414:      	popq	%rcx
-     415:      	retq
-     416:      	movl	$0x6, %edi
-     41b:      	callq	0x430 <twice>
-     420:      	addl	$0x2, %eax
-     423:      	popq	%rcx
-     424:      	retq
-     425:      	movl	$0xffffffff, %eax       # imm = 0xFFFFFFFF
-     42a:      	popq	%rcx
-     42b:      	retq
-     42c:      	nopl	(%rax)
+     3c4:      	nopw	%cs:(%rax,%rax)
 
-0000000000000430 <twice>:
-     430:      	leal	(%rdi,%rdi), %eax
-     433:      	addl	0x1bd7(%rip), %eax      # 0x2010 <s_hits>
-     439:      	retq
-     43a:      	nopw	(%rax,%rax)
+00000000000003d0 <sub>:
+     3d0:      	movl	%edi, %eax
+     3d2:      	subl	%esi, %eax
+     3d4:      	retq
+     3d5:      	nopw	%cs:(%rax,%rax)
 
-0000000000000440 <tail_add>:
-     440:      	movl	$0x1, %esi
-     445:      	jmp	0x360 <add>
-     44a:      	nopw	(%rax,%rax)
+00000000000003e0 <mul>:
+     3e0:      	movl	%edi, %eax
+     3e2:      	imull	%esi, %eax
+     3e5:      	retq
+     3e6:      	nopw	%cs:(%rax,%rax)
 
-0000000000000450 <apply>:
-     450:      	pushq	%rax
-     451:      	movslq	%edi, %rax
-     454:      	leaq	0x1a15(%rip), %rcx      # 0x1e70 <ops>
-     45b:      	movl	%esi, %edi
-     45d:      	movl	%edx, %esi
-     45f:      	callq	*(%rcx,%rax,8)
-     462:      	incl	%eax
-     464:      	popq	%rcx
-     465:      	retq
-     466:      	nopw	%cs:(%rax,%rax)
+00000000000003f0 <classify>:
+     3f0:      	pushq	%rax
+     3f1:      	cmpl	$0x7, %edi
+     3f4:      	ja	0x485 <classify+0x95>
+     3fa:      	movl	%edi, %eax
+     3fc:      	leaq	0x1c1(%rip), %rcx       # 0x5c4 <ext_put+0x5c4>
+     403:      	movslq	(%rcx,%rax,4), %rax
+     407:      	addq	%rcx, %rax
+     40a:      	jmpq	*%rax
+     40c:      	xorl	%edi, %edi
+     40e:      	movl	$0x3, %esi
+     413:      	popq	%rax
+     414:      	jmp	0x3c0 <add>
+     419:      	movl	0x1bf5(%rip), %eax      # 0x2014 <g_total>
+     41f:      	addl	$-0x9, %eax
+     422:      	popq	%rcx
+     423:      	retq
+     424:      	movl	$0x2, %edi
+     429:      	movl	$0x7, %esi
+     42e:      	callq	0x3e0 <mul>
+     433:      	incl	%eax
+     435:      	popq	%rcx
+     436:      	retq
+     437:      	movl	0x1bd3(%rip), %eax      # 0x2010 <s_hits>
+     43d:      	addl	$0x5, %eax
+     440:      	movl	%eax, 0x1bca(%rip)      # 0x2010 <s_hits>
+     446:      	popq	%rcx
+     447:      	retq
+     448:      	leaq	0x19a(%rip), %rdi       # 0x5e9 <.L.str.1>
+     44f:      	popq	%rax
+     450:      	jmp	0x3b0 <ext_put@plt>
+     455:      	leaq	0x191(%rip), %rdi       # 0x5ed <.L.str.2>
+     45c:      	popq	%rax
+     45d:      	jmp	0x3b0 <ext_put@plt>
+     462:      	movl	$0x5, %edi
+     467:      	movl	$0xb, %esi
+     46c:      	callq	0x3d0 <sub>
+     471:      	leal	(%rax,%rax,2), %eax
+     474:      	popq	%rcx
+     475:      	retq
+     476:      	movl	$0x6, %edi
+     47b:      	callq	0x490 <twice>
+     480:      	addl	$0x2, %eax
+     483:      	popq	%rcx
+     484:      	retq
+     485:      	movl	$0xffffffff, %eax       # imm = 0xFFFFFFFF
+     48a:      	popq	%rcx
+     48b:      	retq
+     48c:      	nopl	(%rax)
 
-0000000000000470 <die>:
-     470:      	pushq	%rbx
-     471:      	movl	%edi, %ebx
-     473:      	leaq	0x117(%rip), %rdi       # 0x591 <.L.str.3>
-     47a:      	callq	0x350 <ext_put@plt>
-     47f:      	movl	%ebx, %edi
-     481:      	callq	0x340 <ext_exit@plt>
-     486:      	nopw	%cs:(%rax,%rax)
+0000000000000490 <twice>:
+     490:      	leal	(%rdi,%rdi), %eax
+     493:      	addl	0x1b77(%rip), %eax      # 0x2010 <s_hits>
+     499:      	retq
+     49a:      	nopw	(%rax,%rax)
 
-0000000000000490 <_start>:
-     490:      	pushq	%rbp
-     491:      	pushq	%rbx
-     492:      	pushq	%rax
-     493:      	movl	0x1b7b(%rip), %edi      # 0x2014 <g_total>
-     499:      	callq	0x390 <classify>
-     49e:      	movl	%eax, %ebx
-     4a0:      	movl	$0x2, %edi
-     4a5:      	callq	0x440 <tail_add>
-     4aa:      	movl	%eax, %ebp
-     4ac:      	addl	%ebx, %ebp
-     4ae:      	movl	0x1b60(%rip), %edi      # 0x2014 <g_total>
-     4b4:      	andl	$0x1, %edi
-     4b7:      	movl	$0x4, %esi
-     4bc:      	movl	$0x5, %edx
-     4c1:      	callq	0x450 <apply>
-     4c6:      	movl	%eax, %ebx
-     4c8:      	addl	%ebp, %ebx
-     4ca:      	movl	$0x3, %edi
-     4cf:      	callq	0x500 <o0_caller>
-     4d4:      	movl	%eax, %ebp
-     4d6:      	addl	%ebx, %ebp
-     4d8:      	movl	%ebp, %edi
-     4da:      	callq	0x430 <twice>
-     4df:      	addl	%ebp, %eax
-     4e1:      	movl	%eax, 0x1b2d(%rip)      # 0x2014 <g_total>
-     4e7:      	cmpl	$0x2a, %ebp
-     4ea:      	jne	0x4f6 <_start+0x66>
-     4ec:      	movl	$0x2a, %edi
-     4f1:      	callq	0x470 <die>
-     4f6:      	xorl	%edi, %edi
-     4f8:      	callq	0x340 <ext_exit@plt>
-     4fd:      	nopl	(%rax)
+00000000000004a0 <tail_add>:
+     4a0:      	movl	$0x1, %esi
+     4a5:      	jmp	0x3c0 <add>
+     4aa:      	nopw	(%rax,%rax)
 
-0000000000000500 <o0_caller>:
-     500:      	pushq	%rbp
-     501:      	movq	%rsp, %rbp
-     504:      	subq	$0x10, %rsp
-     508:      	movl	%edi, -0x4(%rbp)
-     50b:      	movl	-0x4(%rbp), %eax
-     50e:      	addl	0x1b04(%rip), %eax      # 0x2018 <s_count>
-     514:      	movl	%eax, 0x1afe(%rip)      # 0x2018 <s_count>
-     51a:      	cmpl	$0x2, -0x4(%rbp)
-     51e:      	jle	0x52c <o0_caller+0x2c>
-     520:      	leaq	0x70(%rip), %rdi        # 0x597 <.L.str>
-     527:      	callq	0x350 <ext_put@plt>
-     52c:      	movl	-0x4(%rbp), %edi
-     52f:      	callq	0x550 <s_helper>
-     534:      	movl	%eax, -0x8(%rbp)
-     537:      	movl	-0x4(%rbp), %edi
-     53a:      	addl	$0x1, %edi
-     53d:      	callq	0x550 <s_helper>
-     542:      	movl	%eax, %ecx
-     544:      	movl	-0x8(%rbp), %eax
-     547:      	addl	%ecx, %eax
-     549:      	addq	$0x10, %rsp
-     54d:      	popq	%rbp
-     54e:      	retq
-     54f:      	nop
+00000000000004b0 <apply>:
+     4b0:      	pushq	%rax
+     4b1:      	movslq	%edi, %rax
+     4b4:      	leaq	0x19b5(%rip), %rcx      # 0x1e70 <ops>
+     4bb:      	movl	%esi, %edi
+     4bd:      	movl	%edx, %esi
+     4bf:      	callq	*(%rcx,%rax,8)
+     4c2:      	incl	%eax
+     4c4:      	popq	%rcx
+     4c5:      	retq
+     4c6:      	nopw	%cs:(%rax,%rax)
 
-0000000000000550 <s_helper>:
-     550:      	pushq	%rbp
-     551:      	movq	%rsp, %rbp
-     554:      	movl	%edi, -0x4(%rbp)
-     557:      	movl	-0x4(%rbp), %eax
-     55a:      	addl	0x1ab8(%rip), %eax      # 0x2018 <s_count>
-     560:      	popq	%rbp
-     561:      	retq
+00000000000004d0 <die>:
+     4d0:      	pushq	%rbx
+     4d1:      	movl	%edi, %ebx
+     4d3:      	leaq	0x117(%rip), %rdi       # 0x5f1 <.L.str.3>
+     4da:      	callq	0x3b0 <ext_put@plt>
+     4df:      	movl	%ebx, %edi
+     4e1:      	callq	0x3a0 <ext_exit@plt>
+     4e6:      	nopw	%cs:(%rax,%rax)
+
+00000000000004f0 <_start>:
+     4f0:      	pushq	%rbp
+     4f1:      	pushq	%rbx
+     4f2:      	pushq	%rax
+     4f3:      	movl	0x1b1b(%rip), %edi      # 0x2014 <g_total>
+     4f9:      	callq	0x3f0 <classify>
+     4fe:      	movl	%eax, %ebx
+     500:      	movl	$0x2, %edi
+     505:      	callq	0x4a0 <tail_add>
+     50a:      	movl	%eax, %ebp
+     50c:      	addl	%ebx, %ebp
+     50e:      	movl	0x1b00(%rip), %edi      # 0x2014 <g_total>
+     514:      	andl	$0x1, %edi
+     517:      	movl	$0x4, %esi
+     51c:      	movl	$0x5, %edx
+     521:      	callq	0x4b0 <apply>
+     526:      	movl	%eax, %ebx
+     528:      	addl	%ebp, %ebx
+     52a:      	movl	$0x3, %edi
+     52f:      	callq	0x560 <o0_caller>
+     534:      	movl	%eax, %ebp
+     536:      	addl	%ebx, %ebp
+     538:      	movl	%ebp, %edi
+     53a:      	callq	0x490 <twice>
+     53f:      	addl	%ebp, %eax
+     541:      	movl	%eax, 0x1acd(%rip)      # 0x2014 <g_total>
+     547:      	cmpl	$0x2a, %ebp
+     54a:      	jne	0x556 <_start+0x66>
+     54c:      	movl	$0x2a, %edi
+     551:      	callq	0x4d0 <die>
+     556:      	xorl	%edi, %edi
+     558:      	callq	0x3a0 <ext_exit@plt>
+     55d:      	nopl	(%rax)
+
+0000000000000560 <o0_caller>:
+     560:      	pushq	%rbp
+     561:      	movq	%rsp, %rbp
+     564:      	subq	$0x10, %rsp
+     568:      	movl	%edi, -0x4(%rbp)
+     56b:      	movl	-0x4(%rbp), %eax
+     56e:      	addl	0x1aa4(%rip), %eax      # 0x2018 <s_count>
+     574:      	movl	%eax, 0x1a9e(%rip)      # 0x2018 <s_count>
+     57a:      	cmpl	$0x2, -0x4(%rbp)
+     57e:      	jle	0x58c <o0_caller+0x2c>
+     580:      	leaq	0x70(%rip), %rdi        # 0x5f7 <.L.str>
+     587:      	callq	0x3b0 <ext_put@plt>
+     58c:      	movl	-0x4(%rbp), %edi
+     58f:      	callq	0x5b0 <s_helper>
+     594:      	movl	%eax, -0x8(%rbp)
+     597:      	movl	-0x4(%rbp), %edi
+     59a:      	addl	$0x1, %edi
+     59d:      	callq	0x5b0 <s_helper>
+     5a2:      	movl	%eax, %ecx
+     5a4:      	movl	-0x8(%rbp), %eax
+     5a7:      	addl	%ecx, %eax
+     5a9:      	addq	$0x10, %rsp
+     5ad:      	popq	%rbp
+     5ae:      	retq
+     5af:      	nop
+
+00000000000005b0 <s_helper>:
+     5b0:      	pushq	%rbp
+     5b1:      	movq	%rsp, %rbp
+     5b4:      	movl	%edi, -0x4(%rbp)
+     5b7:      	movl	-0x4(%rbp), %eax
+     5ba:      	addl	0x1a58(%rip), %eax      # 0x2018 <s_count>
+     5c0:      	popq	%rbp
+     5c1:      	retq

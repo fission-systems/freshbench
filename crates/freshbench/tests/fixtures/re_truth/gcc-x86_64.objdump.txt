@@ -1,0 +1,100 @@
+
+gcc-x86_64.elf:	file format elf64-x86-64
+
+Disassembly of section .plt:
+
+00000000004003b0 <.plt>:
+  4003b0:      	pushq	0x1c3a(%rip)            # 0x401ff0 <_GLOBAL_OFFSET_TABLE_+0x8>
+  4003b6:      	jmpq	*0x1c3c(%rip)           # 0x401ff8 <_GLOBAL_OFFSET_TABLE_+0x10>
+  4003bc:      	nopl	(%rax)
+
+00000000004003c0 <ext_exit@plt>:
+  4003c0:      	jmpq	*0x1c3a(%rip)           # 0x402000 <_GLOBAL_OFFSET_TABLE_+0x18>
+  4003c6:      	pushq	$0x0
+  4003cb:      	jmp	0x4003b0 <.plt>
+
+00000000004003d0 <ext_put@plt>:
+  4003d0:      	jmpq	*0x1c32(%rip)           # 0x402008 <_GLOBAL_OFFSET_TABLE_+0x20>
+  4003d6:      	pushq	$0x1
+  4003db:      	jmp	0x4003b0 <.plt>
+
+Disassembly of section .text:
+
+00000000004003e0 <main>:
+  4003e0:      	pushq	%rbp
+  4003e1:      	pushq	%rbx
+  4003e2:      	movl	%edi, %ebx
+  4003e4:      	subq	$0x8, %rsp
+  4003e8:      	callq	0x400450 <set_all>
+  4003ed:      	callq	0x400410 <helper>
+  4003f2:      	movl	%eax, %ebp
+  4003f4:      	callq	0x400480 <checked>
+  4003f9:      	movl	%ebx, %edi
+  4003fb:      	addl	%eax, %ebp
+  4003fd:      	callq	0x400430 <touch_far>
+  400402:      	addq	$0x8, %rsp
+  400406:      	leal	0x1(%rbp,%rax), %eax
+  40040a:      	popq	%rbx
+  40040b:      	popq	%rbp
+  40040c:      	retq
+  40040d:      	nopl	(%rax)
+
+0000000000400410 <helper>:
+  400410:      	movsbl	0x1d31(%rip), %edx      # 0x402148 <x>
+  400417:      	leal	(%rdi,%rdi,2), %eax
+  40041a:      	addl	%edx, %eax
+  40041c:      	addl	0x1d1e(%rip), %eax      # 0x402140 <a_first>
+  400422:      	retq
+  400423:      	nopw	%cs:(%rax,%rax)
+  40042e:      	nop
+
+0000000000400430 <touch_far>:
+  400430:      	movl	0x1bea(%rip), %eax      # 0x402020 <a_far>
+  400436:      	addl	%edi, %eax
+  400438:      	movl	%eax, 0x1be2(%rip)      # 0x402020 <a_far>
+  40043e:      	retq
+  40043f:      	nop
+
+0000000000400440 <past_x>:
+  400440:      	movl	$0x40214b, %eax         # imm = 0x40214B
+  400445:      	retq
+  400446:      	nopw	%cs:(%rax,%rax)
+
+0000000000400450 <set_all>:
+  400450:      	movl	%edi, %eax
+  400452:      	movb	%dil, 0x1cf0(%rip)      # 0x402149 <x+0x1>
+  400459:      	andl	$0x3f, %eax
+  40045c:      	movb	%dil, 0x1ce3(%rip)      # 0x402146 <y+0x2>
+  400463:      	movl	%edi, 0x1cd7(%rip)      # 0x402140 <a_first>
+  400469:      	movl	%edi, 0x402040(,%rax,4)
+  400470:      	retq
+  400471:      	nopw	%cs:(%rax,%rax)
+  40047c:      	nopl	(%rax)
+
+0000000000400480 <checked>:
+  400480:      	subq	$0x8, %rsp
+  400484:      	testl	%edi, %edi
+  400486:      	js	0x4004b0 <checked+0x30>
+  400488:      	callq	0x400410 <helper>
+  40048d:      	andl	$0x3f, %edi
+  400490:      	movl	%eax, %edx
+  400492:      	movsbl	0x1cac(%rip), %eax      # 0x402145 <y+0x1>
+  400499:      	addl	%edx, %eax
+  40049b:      	addl	0x402040(,%rdi,4), %eax
+  4004a2:      	addq	$0x8, %rsp
+  4004a6:      	retq
+  4004a7:      	nopw	(%rax,%rax)
+  4004b0:      	movl	$0x4004e7, %edi         # imm = 0x4004E7
+  4004b5:      	callq	0x4003d0 <ext_put@plt>
+  4004ba:      	movl	$0x2, %edi
+  4004bf:      	callq	0x4003c0 <ext_exit@plt>
+  4004c4:      	nopw	%cs:(%rax,%rax)
+  4004cf:      	nop
+
+00000000004004d0 <_start>:
+  4004d0:      	movl	$0x1, %edi
+  4004d5:      	subq	$0x8, %rsp
+  4004d9:      	xorl	%esi, %esi
+  4004db:      	callq	0x4003e0 <main>
+  4004e0:      	movl	%eax, %edi
+  4004e2:      	callq	0x4003c0 <ext_exit@plt>
