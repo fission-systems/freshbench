@@ -47,8 +47,10 @@ A candidate qualifies when, in this order (the first failure is its verdict):
    permissive one outside the ten such as CC0-1.0, and an unnamed one all fail). `m2_qualify.classify`
    is the pilot's classifier extended to name Zlib, 0BSD and MIT-0 (which the pilot's cannot), to tell
    MIT-0 from MIT and 0BSD from ISC, to name BSD-4-Clause and BSD-3-Clause-Clear rather than read them
-   as BSD-3-Clause, and to read BSL-1.0 before MIT's grant, which it opens with. The pilot's own
-   classifier is unchanged. There must be at least one licence file besides a NOTICE
+   as BSD-3-Clause, and to read BSL-1.0 before MIT's grant, which it opens with. The whole of every
+   licence file is also searched for the operative phrases of the GPL, LGPL, AGPL, MPL, EPL, CDDL, EUPL
+   and OSL families (their text or standard notice, never a bare "GPL"); any one fails the file whatever
+   its first match named it. The pilot's own classifier is unchanged. There must be at least one licence file besides a NOTICE
    (`no_license_text`). A licence file is `LICENSE`, `LICENCE`, `COPYING`,
    `UNLICENSE` or `NOTICE` in any case, alone or with a `-`/`.` suffix (`LICENSE-MIT`, `LICENSE.APACHE`,
    `LICENSE.txt`), or any file under a REUSE `LICENSES/` directory; a file with a source extension never

@@ -220,16 +220,54 @@ def classify(t):
     return "UNCLASSIFIED"
 
 
+# Copyleft markers searched in the whole of every licence file, whatever names it first: the
+# licences' own operative phrases (their text or their standard notice), never a bare "GPL", so a
+# permissive text that mentions GPL compatibility or links the GPL FAQ does not trip them.
+# Phrases are matched on the lower-cased text with whitespace collapsed.
+COPYLEFT_MARKERS = {
+    "GPL": ["gnu general public license as published by the free software foundation",
+            "the gnu general public license is a free, copyleft license",
+            "gnu general public license terms and conditions for copying, distribution and modification"],
+    "LGPL": ["gnu lesser general public license as published by the free software foundation",
+             "gnu library general public license as published by the free software foundation",
+             "this version of the gnu lesser general public license incorporates",
+             "gnu lesser general public license terms and conditions for copying, distribution and modification",
+             "gnu library general public license terms and conditions for copying, distribution and modification"],
+    "AGPL": ["gnu affero general public license as published by the free software foundation",
+             "the gnu affero general public license is a free, copyleft license"],
+    "MPL": ["subject to the terms of the mozilla public license",
+            "are subject to the mozilla public license"],
+    "EPL": ["under the terms of this eclipse public license",
+            "under the terms of the eclipse public license"],
+    "CDDL": ["common development and distribution license (cddl)",
+             "subject to the terms of the common development and distribution license"],
+    "EUPL": ["this european union public licence", "licensed under the eupl"],
+    "OSL": ["this open software license", "licensed under the open software license"],
+}
+
+
+def copyleft_markers(text):
+    """The copyleft families whose operative phrase appears anywhere in `text`, sorted."""
+    tl = " ".join(text.lower().split())
+    return sorted(f for f, phrases in COPYLEFT_MARKERS.items() if any(p in tl for p in phrases))
+
+
 def scan_licenses(src, texts, allowed):
     """The problems as "path:class", fail closed (CPP-7): every licence text must be named by
     [`classify`] as one of `allowed`, the rule's ten SPDX ids; a copyleft text, a permissive one
-    outside the ten and an unclassified one fail. A NOTICE file is an attribution, not a licence
-    text: it fails only when it names a copyleft licence."""
+    outside the ten and an unclassified one fail. A file in which any copyleft marker appears fails
+    as `path:copyleft-<families>` whatever its first match named it: a permissive text followed by a
+    copyleft one is not a pass. A NOTICE file is an attribution, not a licence text: it fails only
+    when it names a copyleft licence."""
     bad = []
     for rel in texts:
         with open(os.path.join(src, rel), errors="replace") as fh:
-            c = classify(fh.read())
-        if c in COPYLEFT or (not is_notice(rel) and c not in allowed):
+            text = fh.read()
+        fams = copyleft_markers(text)
+        c = classify(text)
+        if fams:
+            bad.append(f"{rel}:copyleft-{','.join(fams)}")
+        elif c in COPYLEFT or (not is_notice(rel) and c not in allowed):
             bad.append(f"{rel}:{c}")
     return bad
 

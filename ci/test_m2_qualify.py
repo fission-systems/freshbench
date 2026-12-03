@@ -326,6 +326,66 @@ class ClassifyTest(unittest.TestCase):
                                    "c/COPYING:GPL-family"])
 
 
+# Operative excerpts of each copyleft family: the licence's own text or its standard notice.
+COPYLEFT = {
+    "GPL": "                    GNU GENERAL PUBLIC LICENSE\n                       Version 3, 29 June 2007\n\n"
+           "                            Preamble\n\n"
+           "  The GNU General Public License is a free, copyleft license for\nsoftware and other kinds of works.\n",
+    "LGPL": "                  GNU LESSER GENERAL PUBLIC LICENSE\n"
+            "   TERMS AND CONDITIONS FOR COPYING, DISTRIBUTION AND MODIFICATION\n",
+    "AGPL": "  The GNU Affero General Public License is a free, copyleft license for\nsoftware and other kinds of works,\n",
+    "MPL": "This Source Code Form is subject to the terms of the Mozilla Public\n"
+           "License, v. 2.0. If a copy of the MPL was not distributed with this\n",
+    "EPL": "THE ACCOMPANYING PROGRAM IS PROVIDED UNDER THE TERMS OF THIS ECLIPSE\n"
+           "PUBLIC LICENSE (\"AGREEMENT\"). ANY USE, REPRODUCTION OR DISTRIBUTION\n",
+    "CDDL": "COMMON DEVELOPMENT AND DISTRIBUTION LICENSE (CDDL)\nVersion 1.0\n",
+    "EUPL": "This European Union Public Licence (the 'EUPL') applies to the Work (as defined below)\n",
+    "OSL": "This Open Software License (the \"License\") applies to any original work of\nauthorship\n",
+}
+GPL_NOTICE = ("This program is free software: you can redistribute it and/or modify\n"
+              "it under the terms of the GNU General Public License as published by\n"
+              "the Free Software Foundation, either version 3 of the License, or\n"
+              "(at your option) any later version.\n")
+
+
+class CopyleftMarkerTest(unittest.TestCase):
+    TEN = set(RULE["candidates"]["licenses"].values())
+
+    def scan(self, files):
+        with tempfile.TemporaryDirectory() as d:
+            for rel, text in files.items():
+                (Path(d) / rel).parent.mkdir(parents=True, exist_ok=True)
+                (Path(d) / rel).write_text(text)
+            return mq.scan_licenses(d, sorted(files), self.TEN)
+
+    def test_a_permissive_text_followed_by_a_copyleft_one_fails(self):
+        # the first match names this file MIT; the GPL text after it fails it anyway
+        self.assertEqual(mq.classify(TEXTS["MIT"] + "\n" + COPYLEFT["GPL"]), "MIT")
+        self.assertEqual(self.scan({"LICENSE": TEXTS["MIT"] + "\n" + COPYLEFT["GPL"]}), ["LICENSE:copyleft-GPL"])
+        self.assertEqual(self.scan({"LICENSE": TEXTS["MIT"]}), [])
+        self.assertEqual(self.scan({"vendor/x/LICENSE": TEXTS["BSD-3-Clause"] + GPL_NOTICE}),
+                         ["vendor/x/LICENSE:copyleft-GPL"])
+
+    def test_every_family_is_found_after_any_permitted_text(self):
+        for fam, text in COPYLEFT.items():
+            self.assertEqual(mq.copyleft_markers(text), [fam], fam)
+            for spdx in ("MIT", "Apache-2.0", "Zlib"):
+                with self.subTest(fam=fam, first=spdx):
+                    self.assertEqual(self.scan({"LICENSE": TEXTS[spdx] + "\n" + text}),
+                                     [f"LICENSE:copyleft-{fam}"])
+        self.assertEqual(mq.copyleft_markers(COPYLEFT["MPL"] + GPL_NOTICE), ["GPL", "MPL"])
+
+    def test_a_mention_of_the_gpl_is_not_a_marker(self):
+        for spdx, text in TEXTS.items():
+            self.assertEqual(mq.copyleft_markers(text), [], spdx)
+        mention = (TEXTS["MIT"] + "\nThis license is GPL-compatible; it is compatible with the GNU General\n"
+                   "Public License. See https://www.gnu.org/licenses/gpl-faq.html and the\n"
+                   "Mozilla Public License FAQ. Unlike the GPL, LGPL, AGPL, MPL, EPL, CDDL, EUPL\n"
+                   "and OSL, it has no copyleft.\n")
+        self.assertEqual(mq.copyleft_markers(mention), [])
+        self.assertEqual(self.scan({"LICENSE": mention}), [])
+
+
 class ElfTest(unittest.TestCase):
     def test_section_names_are_read(self):
         with tempfile.TemporaryDirectory() as d:
