@@ -31,7 +31,9 @@ change is a benchmark change.
   `sweep-collect.yml`, `collect_runs.sh` and `pages.yml` read a corpus from there and never from
   constants, so a corpus is added by committing its files, never by a code edit; never branch on a
   corpus id. A record written before corpora (a bare run list, a provenance or sweep manifest
-  without `corpus`) is M1's.
+  without `corpus`) is M1's. No corpus may have the id of a top-level entry of the site
+  (`corpora.reserved_ids`, derived from `ci/site_i18n.py`: the language mirrors, `dedup`, `sample`,
+  the landing and speed files): a corpus publishes at `/<id>/`.
 - `ci/leaderboard_runs.json` lists, per corpus id, the `evaluate` run IDs its public ranking is
   built from (`{"m1": [...], "m2-cpp": [...]}`): each list is one table, so a table cannot mix
   corpora, and a run is in one list. A push to `main` that changes it publishes the rankings, so

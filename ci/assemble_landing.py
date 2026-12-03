@@ -21,7 +21,7 @@ except ImportError:  # run as a script: ci/ is the script's directory
     import site_i18n as i18n
 
 SAMPLE_ANCHOR = "<!-- sample-link -->"
-TEMPLATE = Path("site-bootstrap") / "index.template.html"
+TEMPLATE = Path(i18n.LANDING_FILES["index.html"])
 
 
 def render(template, table, lang, sample_link=None):
@@ -52,13 +52,13 @@ def assemble(root, out):
     template = (root / TEMPLATE).read_text()
     table = i18n.load(root / "site-bootstrap" / "i18n.json")
     for lang in i18n.CODES:
-        link = i18n.link_to_section(table, out, lang, "", "sample", "sample_link")
+        link = i18n.link_to_section(table, out, lang, "", i18n.SAMPLE, "sample_link")
         path = out / i18n.page_path(lang, "", "index.html")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(render(template, table, lang, link))
-    shutil.copy(root / "crates/freshbench/src/report.css", out / "theme.css")
-    shutil.copy(root / "crates/freshbench/src/report-theme.js", out / "theme.js")
-    shutil.copy(root / "assets" / "logo.svg", out / "logo.svg")
+    for name, source in i18n.LANDING_FILES.items():
+        if name != "index.html":  # rendered above, in every language
+            shutil.copy(root / source, out / name)
 
 
 if __name__ == "__main__":

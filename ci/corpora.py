@@ -9,7 +9,8 @@ from these two files, so a new corpus is added by committing them (and its
 README), never by editing a script. M1 is the corpus `m1`.
 
 `corpus.json`:
-- `id`: the directory's name; `label`: what pages and issues call it;
+- `id`: the directory's name, never a top-level name of the site (`reserved_ids`);
+  `label`: what pages and issues call it;
 - `language`: the language of every row (`c`, `cpp`, `go`, `rust`);
 - `dataset`, `subtree`, `revision`: where its files are on Hugging Face;
 - `qualify_run`: the qualify-arch run whose `qual-<project>-<arch>` artifacts
@@ -34,6 +35,7 @@ corpora. A bare list is the format before corpora and means `{"m1": list}`.
     corpora.py runs FILE          print the run list as {"<id>": [runs]}, checked
     corpora.py check-run ID RUN   refuse a qualify-arch run that is not the corpus's
     corpora.py list               print the ids of every corpus
+    corpora.py reserved           print the ids no corpus may have, and why
 """
 import gzip
 import hashlib
@@ -41,6 +43,11 @@ import json
 import re
 import sys
 from pathlib import Path
+
+try:
+    from ci import site_i18n
+except ImportError:  # run as a script: ci/ is the script's directory
+    import site_i18n
 
 ROOT = Path(__file__).resolve().parent.parent
 CORPORA = ROOT / "corpus"
@@ -75,9 +82,21 @@ def manifest_sha256(path):
     return h.hexdigest()
 
 
+def reserved_ids():
+    """{name: why} of the ids no corpus may have: every top-level entry the site
+    has of its own (ci/site_i18n.py `site_root_names`: the language mirrors, the
+    dedup view, the sample section, the landing and speed files). A corpus other
+    than M1 publishes at `/<id>/`, so one with such an id would write into it."""
+    return site_i18n.site_root_names()
+
+
 def directory(corpus_id, corpora=CORPORA):
-    require(isinstance(corpus_id, str) and ID.match(corpus_id) is not None,
-            f"not a corpus id: {corpus_id!r}")
+    require(isinstance(corpus_id, str), f"not a corpus id: {corpus_id!r}")
+    reserved = reserved_ids()
+    require(corpus_id not in reserved,
+            f"corpus id {corpus_id!r} is refused: /{corpus_id} is the site's {reserved.get(corpus_id)}, "
+            "and a corpus publishes at /<id>/")
+    require(ID.match(corpus_id) is not None, f"not a corpus id: {corpus_id!r}")
     return Path(corpora) / corpus_id
 
 
@@ -220,6 +239,8 @@ def main(argv):
         print(f"corpus {argv[1]}, qualify-arch run {argv[2]}")
     elif argv == ["list"]:
         print("\n".join(available()))
+    elif argv == ["reserved"]:
+        print("\n".join(f"{name}\t{why}" for name, why in sorted(reserved_ids().items())))
     else:
         print(__doc__, file=sys.stderr)
         return 2

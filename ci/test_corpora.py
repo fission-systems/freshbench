@@ -265,6 +265,41 @@ class MetadataAndRunListTest(unittest.TestCase):
             corpora.site_paths(["m1", "m2-test"], self.pins)
 
 
+class ReservedIdsTest(unittest.TestCase):
+    """No corpus may have the id of a top-level entry the site has of its own: a
+    corpus publishes at /<id>/ and would write into the language mirror, the
+    dedup view or the sample section. One test per reserved name below, made
+    from the same derived set the code refuses (corpora.reserved_ids)."""
+
+    def test_the_set_is_derived_and_holds_the_sections(self):
+        reserved = corpora.reserved_ids()
+        self.assertTrue({"ko", "zh", "dedup", "sample"} <= set(reserved), reserved)
+        from ci import site_i18n
+        self.assertEqual({d for _, d, _, _ in site_i18n.LANGS if d} | {site_i18n.DEDUP, site_i18n.SAMPLE}
+                         | set(site_i18n.LANDING_FILES) | set(site_i18n.SPEED_FILES), set(reserved))
+        # the committed corpora and an ordinary id are not among them
+        for cid in corpora.available() + ["m2-cpp", "foo-dedup"]:
+            corpora.directory(cid)
+
+    def refused(self, name):
+        with tempfile.TemporaryDirectory() as tmp:
+            # even a fully committed corpus under that name
+            c = Corpus(tmp, "m1", site_path="")
+            bad = c.pins / name
+            bad.mkdir()
+            (bad / "corpus.json").write_text(json.dumps(dict(c.meta, id=name, site_path=f"{name}/")))
+            why = corpora.reserved_ids()[name]
+            for call in (lambda: corpora.directory(name), lambda: corpora.load(name, c.pins),
+                         lambda: corpora.check_distinct(c.pins), lambda: corpora.load_run_list("[]", c.pins)):
+                with self.assertRaisesRegex(ValueError, f"corpus id {name!r} is refused: /{name} is the site's {why}"):
+                    call()
+
+
+for _name in sorted(corpora.reserved_ids()):
+    setattr(ReservedIdsTest, f"test_reserved_{_name.replace('.', '_').replace('-', '_')}",
+            lambda self, n=_name: self.refused(n))
+
+
 class GateTest(unittest.TestCase):
     """The gate reads the population of the table's corpus from its pinned
     files and refuses a table of another or of two corpora."""
@@ -574,6 +609,28 @@ for lang in ("", "ko", "zh"):
         with self.assertRaisesRegex(ValueError, "rows, corpus m2-test has"):
             corpus_pages.report(self.base / "site", tables, str(self.fake_freshbench()), work, [],
                                 corpora_dir=self.pins)
+
+    def test_a_corpus_id_ending_in_dedup_gets_the_view_of_its_page_not_of_its_name(self):
+        foo = Corpus(self.base, "foo-dedup", salt="f")
+        foo.write_meta(qualify_run="4321")
+        tables = self.plan('{"m1": [5], "foo-dedup": [6]}')
+        site = self.base / "site-foo"
+        for lang in ("", "ko/", "zh/"):
+            for path in ("", "dedup/", "foo-dedup/", "foo-dedup/dedup/"):
+                page = site / f"{lang}{path}index.html"
+                page.parent.mkdir(parents=True, exist_ok=True)
+                page.write_text("<!-- publication-nav -->")
+        publication_nav.inject(site, tables=tables, corpora_dir=self.pins)
+        table = __import__("ci.site_i18n", fromlist=["load"]).load()
+        for code, lang in (("en", ""), ("ko", "ko/"), ("zh", "zh/")):
+            all_rows = table[code]["all_rows"].replace("{0}", "foo-dedup")
+            dedup = table[code]["deduplicated"]
+            main = (site / f"{lang}foo-dedup/index.html").read_text()
+            view = (site / f"{lang}foo-dedup/dedup/index.html").read_text()
+            # the all-rows page: its own view in bold, a link to its dedup view
+            self.assertIn(f"<b>{all_rows}</b> · <a href=\"dedup/index.html\">{dedup}</a>", main, code)
+            # the dedup page: a link back to all rows, its own view in bold
+            self.assertIn(f"<a href=\"../index.html\">{all_rows}</a> · <b>{dedup}</b>", view, code)
 
     def test_an_m1_only_site_gets_exactly_the_nav_it_had_in_every_language(self):
         tables = self.plan('{"m1": [5]}')

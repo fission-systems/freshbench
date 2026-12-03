@@ -44,9 +44,10 @@ import sys
 from pathlib import Path
 
 try:
-    from ci import corpora
+    from ci import corpora, site_i18n as i18n
 except ImportError:  # run as a script: ci/ is the script's directory
     import corpora
+    import site_i18n as i18n
 
 def require(condition, message):
     if not condition:
@@ -122,20 +123,21 @@ def report(site, tables, freshbench, work, policy, corpora_dir=corpora.CORPORA, 
         run([*base[:3], "--out", str(out), "--site-root", str(site), *base[3:], *extra], check=True)
         # DecBench's maintainer asked us to be honest about duplication: every
         # published score also appears with clones removed
-        run([*base[:3], "--out", str(out / "dedup"), "--site-root", str(site), *base[3:], *extra,
+        run([*base[:3], "--out", str(out / i18n.DEDUP), "--site-root", str(site), *base[3:], *extra,
              "--dedup-level", "renamed",
              "--dedup", *(str(pins / d) for d in meta["dedup"])], check=True)
         # policy filtering must not leave an empty or single-tool ranking, and
         # the all-row view is the whole corpus
-        for view, rows in ((out, meta["targets"]), (out / "dedup", None)):
+        for view, rows in ((out, meta["targets"]), (out / i18n.DEDUP, None)):
             s = json.loads((view / "summary.json").read_text())["summary"]
             require(rows is None or s["rows"] == rows,
                     f"{view}: {s['rows']} rows, corpus {t['corpus']} has {rows}")
             require(len(s["tools"]) >= 2 and len(s["distance"]) >= 2, f"{view}: fewer than two tools")
         # what each tool cost: CPU and wall time and memory per binary and per function
-        with open(out / "speed.md", "w") as f:
+        md, js = i18n.SPEED_FILES
+        with open(out / md, "w") as f:
             run([freshbench, "speed", str(w / "dl")], check=True, stdout=f)
-        with open(out / "speed.json", "w") as f:
+        with open(out / js, "w") as f:
             run([freshbench, "speed", str(w / "dl"), "--json"], check=True, stdout=f)
 
 
