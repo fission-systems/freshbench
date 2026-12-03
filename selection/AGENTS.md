@@ -21,6 +21,19 @@ invalidates the benchmark.
 - Changing the snapshot, rule, exclusions or project list creates a new milestone. It does not
   silently revise M1.
 
+## New-language pilots
+
+`enumerate_lang.py <C++|Go|Rust>` is `enumerate.py` with the language as a parameter and only permissive
+licences (MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, Unlicense, 0BSD, BSL-1.0, MIT-0; RFC D12), snapshot
+2026-12-03. The ordering hash is unchanged. `exclude.py` is applied as is. The pilot corpora
+(`corpus/pilot-*`) take candidates strictly in that order through `build/qualify_loop.py`; the gates
+(clone, a `main`, no copyleft or non-permissive dependency licence, an offline O0 build, at least N and at most
+M distinct project-owned functions, a 50 MB size cap) are pilot gates, not the rule of a published milestone, and
+every verdict is kept in `selection/qualification.jsonl` of the pilot. The maximum M was added during the Go run
+(the third candidate, 1,963 functions, alone was twice the pilot) and the Go run was restarted from the first
+candidate; the C++ run had no maximum. Tooling bugs that crashed a verdict (not a project) were fixed and the
+affected candidates re-tried in order.
+
 ## Commands
 
 Regenerating candidates requires the GitHub API (`gh`) and network access; do it only when

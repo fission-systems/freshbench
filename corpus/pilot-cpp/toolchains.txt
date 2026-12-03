@@ -1,0 +1,31 @@
+# toolchain record (docker run fb-lang)
+base_image=ghcr.io/fission-systems/freshbench-build-cross@sha256:83f041f7a522f4012b7fe756a22c26000a424791a29ebac9dcf0af3df3ec3407
+derived_image_id=sha256:c00db372fcf3823d37d87b11d5bac94a46f0b06fa571e4b837d82e0048e96f67
+dockerfile=build/Dockerfile.lang sha256=a9c65eda0c41655a727ece6a2973e34e46f78e2283af136f96e69c7c23804a4a
+--- g++ / gcc
+g++ (GCC) 16.2.0
+gcc (GCC) 16.2.0
+--- clang++
+clang version 23.1.6 (https://github.com/llvm/llvm-project 5b10d2d74929eae78912771222c9855af97496f4)
+--- llvm-strip
+llvm-strip, compatible with GNU strip
+LLVM (http://llvm.org/):
+--- ld
+GNU ld (GNU Binutils for Debian) 2.44
+--- go
+go version go1.27.4 linux/amd64
+28ff77ac2178f2faca8a4f535e60b1738e397c9086b3ecfc18c9955abe75634a  /usr/local/go/VERSION
+--- rustc
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+--- libc
+ldd (Debian GLIBC 2.41-12+deb13u5) 2.41
+--- /etc/freshbench/toolchains.txt (M1 image, x86_64 lines)
+x86_64 gcc elfclass_machine=[2 62] gcc (GCC) 16.2.0 target=x86_64-linux-gnu
+x86_64 clang elfclass_machine=[2 62] clang version 23.1.6 (https://github.com/llvm/llvm-project 5b10d2d74929eae78912771222c9855af97496f4) target=x86_64-linux-gnu
