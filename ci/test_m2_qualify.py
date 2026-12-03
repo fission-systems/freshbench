@@ -227,6 +227,105 @@ def elf64(sections):
     return eh + names + b"".join(hdrs)
 
 
+# Canonical excerpts of each licence (SPDX license-list texts), hard-wrapped as LICENSE files are.
+NO_WARRANTY = 'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED.\n'
+TEXTS = {
+    "MIT": "Permission is hereby granted, free of charge, to any person obtaining a copy\n"
+           "of this software and associated documentation files (the \"Software\"), to deal\n"
+           "in the Software without restriction, subject to the following conditions:\n\n"
+           "The above copyright notice and this permission notice shall be included in all\n"
+           "copies or substantial portions of the Software.\n\n" + NO_WARRANTY,
+    "MIT-0": "Permission is hereby granted, free of charge, to any person obtaining a copy of this\n"
+             "software and associated documentation files (the \"Software\"), to deal in the Software\n"
+             "without restriction, including without limitation the rights to use, copy, modify,\n"
+             "merge, publish, distribute, sublicense, and/or sell copies of the Software, and to\n"
+             "permit persons to whom the Software is furnished to do so.\n\n" + NO_WARRANTY,
+    "Apache-2.0": "                                 Apache License\n"
+                  "                           Version 2.0, January 2004\n"
+                  "                        http://www.apache.org/licenses/\n",
+    "BSD-2-Clause": "Redistribution and use in source and binary forms, with or without\n"
+                    "modification, are permitted provided that the following conditions are met:\n\n"
+                    "1. Redistributions of source code must retain the above copyright notice.\n",
+    "BSD-3-Clause": "Redistribution and use in source and binary forms, with or without\n"
+                    "modification, are permitted provided that the following conditions are met:\n"
+                    "3. Neither the name of the copyright holder nor the names of its\n"
+                    "   contributors may be used to endorse or promote products derived from\n"
+                    "   this software without specific prior written permission.\n",
+    "ISC": "Permission to use, copy, modify, and/or distribute this software for any\n"
+           "purpose with or without fee is hereby granted, provided that the above\n"
+           "copyright notice and this permission notice appear in all copies.\n\n"
+           "THE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\n",
+    "0BSD": "Permission to use, copy, modify, and/or distribute this software for any\n"
+            "purpose with or without fee is hereby granted.\n\n"
+            "THE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\n",
+    "Zlib": "This software is provided 'as-is', without any express or implied\n"
+            "warranty.  In no event will the authors be held liable for any damages\n"
+            "arising from the use of this software.\n\n"
+            "Permission is granted to anyone to use this software for any purpose,\n"
+            "including commercial applications, and to alter it and redistribute it\n"
+            "freely, subject to the following restrictions:\n\n"
+            "1. The origin of this software must not be misrepresented; you must not\n"
+            "   claim that you wrote the original software.\n"
+            "2. Altered source versions must be plainly marked as such, and must not be\n"
+            "   misrepresented as being the original software.\n"
+            "3. This notice may not be removed or altered from any source distribution.\n",
+    "BSL-1.0": "Boost Software License - Version 1.0 - August 17th, 2003\n\n"
+               "Permission is hereby granted, free of charge, to any person or organization\n"
+               "obtaining a copy of the software and accompanying documentation covered by\n"
+               "this license (the \"Software\") to use, reproduce, display, distribute,\n",
+    "Unlicense": "This is free and unencumbered software released into the public domain.\n\n"
+                 "Anyone is free to copy, modify, publish, use, compile, sell, or\n"
+                 "distribute this software, either in source code form or as a compiled\n",
+}
+
+
+class ClassifyTest(unittest.TestCase):
+    TEN = set(RULE["candidates"]["licenses"].values())
+
+    def test_every_permitted_id_is_named_from_its_text(self):
+        self.assertEqual(set(TEXTS), self.TEN)
+        for spdx, text in TEXTS.items():
+            self.assertEqual(mq.classify(text), spdx, spdx)
+
+    def test_near_twins_are_told_apart(self):
+        # MIT-0 is MIT without the notice condition, 0BSD is ISC without it
+        self.assertEqual((mq.classify(TEXTS["MIT"]), mq.classify(TEXTS["MIT-0"])), ("MIT", "MIT-0"))
+        self.assertEqual((mq.classify(TEXTS["ISC"]), mq.classify(TEXTS["0BSD"])), ("ISC", "0BSD"))
+        # the advertising clause and the patent sentence are not BSD-3-Clause
+        bsd4 = TEXTS["BSD-3-Clause"] + ("3. All advertising materials mentioning features or use of this\n"
+                                        "   software must display the following acknowledgement:\n")
+        self.assertEqual(mq.classify(bsd4), "BSD-4-Clause")
+        clear = TEXTS["BSD-3-Clause"] + ("NO EXPRESS OR IMPLIED LICENSES TO ANY PARTY'S PATENT RIGHTS ARE\n"
+                                         "GRANTED BY THIS LICENSE.\n")
+        self.assertEqual(mq.classify(clear), "BSD-3-Clause-Clear")
+
+    def test_what_the_pilot_named_inside_the_ten_is_named_the_same(self):
+        # the pilot's classifier is unchanged; on texts it names, this one agrees
+        for spdx in ("MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unlicense"):
+            self.assertEqual(mq.lang_pilot.classify(TEXTS[spdx]), spdx)
+            self.assertEqual(mq.classify(TEXTS[spdx]), spdx)
+        # except BSL-1.0, which opens with MIT's grant: the pilot names it MIT (a pass either way)
+        self.assertEqual((mq.lang_pilot.classify(TEXTS["BSL-1.0"]), mq.classify(TEXTS["BSL-1.0"])),
+                         ("MIT", "BSL-1.0"))
+        for text in (GPL, "Mozilla Public License Version 2.0\n"):
+            self.assertEqual(mq.classify(text), mq.lang_pilot.classify(text))
+
+    def test_outside_the_ten_fails_closed(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            files = {"LICENSE": TEXTS["Zlib"], "a/LICENSE": TEXTS["0BSD"], "LICENSES/MIT-0.txt": TEXTS["MIT-0"],
+                     "LICENSES/CC0-1.0.txt": "Creative Commons Legal Code\n\nCC0 1.0 Universal\n",
+                     "b/LICENSE": TEXTS["BSD-3-Clause"] + "All advertising materials mentioning features or "
+                                                          "use of this software must display\n",
+                     "c/COPYING": GPL}
+            for rel, text in files.items():
+                (d / rel).parent.mkdir(parents=True, exist_ok=True)
+                (d / rel).write_text(text)
+            bad = mq.scan_licenses(str(d), sorted(files), self.TEN)
+            self.assertEqual(bad, ["LICENSES/CC0-1.0.txt:UNCLASSIFIED", "b/LICENSE:BSD-4-Clause",
+                                   "c/COPYING:GPL-family"])
+
+
 class ElfTest(unittest.TestCase):
     def test_section_names_are_read(self):
         with tempfile.TemporaryDirectory() as d:

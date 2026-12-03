@@ -34,7 +34,7 @@ import datetime, json, os, re, shutil, struct, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import lang_pilot  # noqa: E402  (has_main, classify: the C++ pilot's gates)
+import lang_pilot  # noqa: E402  (has_main: the C++ pilot's gate)
 
 DIGEST_IMAGE = re.compile(r"^[a-z0-9.-]+(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}$")
 BUILD_TIMEOUT = 1800  # seconds per build, as ci/qualify_arch.sh
@@ -172,16 +172,64 @@ def license_texts(src):
     return sorted(out)
 
 
-def scan_licenses(src, texts):
-    """The problems as "path:class", fail closed (CPP-7): every licence text must be one the pilot's
-    classifier names as permissive (lang_pilot.classify, lang_pilot.PERMISSIVE); a copyleft or
-    unclassified text fails. A NOTICE file is an attribution, not a licence text: it fails only when
-    it names a copyleft licence."""
+COPYLEFT = ("GPL-family", "MPL-2.0")
+
+
+def classify(t):
+    """Name a licence text by distinctive phrases, first match wins (the order of the pilot's
+    `lang_pilot.classify`, which this extends and leaves unchanged so the pilots' verdicts stay
+    reproducible, except that BSL-1.0 is read before MIT's grant). It names each of CPP-7's ten ids from the text, including the three the pilot's
+    classifier cannot (Zlib, 0BSD, MIT-0), and tells the near twins apart:
+      MIT-0 is MIT's grant without the condition that the notice be included in all copies;
+      0BSD is ISC's grant without the condition that the notice appear in all copies;
+      BSD-4-Clause (the advertising clause) and BSD-3-Clause-Clear (the patent sentence) are named,
+      not read as BSD-3-Clause.
+    Anything else, a permissive licence outside the ten included (CC0-1.0, ...), is UNCLASSIFIED."""
+    tl = " ".join(t.lower().split())
+    if "apache license" in tl and "version 2.0" in tl:
+        return "Apache-2.0"
+    # BSL-1.0 opens with MIT's grant ("Permission is hereby granted, free of charge, to any person
+    # or organization"); the pilot's order names it MIT, so it is read first here
+    if "boost software license" in tl:
+        return "BSL-1.0"
+    if "permission is hereby granted, free of charge" in tl:
+        if "shall be included in all copies or substantial portions of the software" in tl:
+            return "MIT"
+        return "MIT-0"
+    if "redistribution and use in source and binary forms" in tl:
+        if "all advertising materials mentioning features or use of this software" in tl:
+            return "BSD-4-Clause"
+        if "no express or implied licenses to any party's patent rights" in tl:
+            return "BSD-3-Clause-Clear"
+        if "neither the name" in tl or "may be used to endorse" in tl:
+            return "BSD-3-Clause"
+        return "BSD-2-Clause"
+    if "permission to use, copy, modify, and/or distribute" in tl or "permission to use, copy, modify, and distribute this software for any purpose with or without fee" in tl:
+        if "permission notice appear in all copies" in tl:
+            return "ISC"
+        return "0BSD"
+    if "the origin of this software must not be misrepresented" in tl and \
+            "altered source versions must be plainly marked as such" in tl:
+        return "Zlib"
+    if "this is free and unencumbered software" in tl:
+        return "Unlicense"
+    if "mozilla public license" in tl:
+        return "MPL-2.0"
+    if "gnu general public license" in tl or "gnu lesser general public license" in tl or "affero" in tl:
+        return "GPL-family"
+    return "UNCLASSIFIED"
+
+
+def scan_licenses(src, texts, allowed):
+    """The problems as "path:class", fail closed (CPP-7): every licence text must be named by
+    [`classify`] as one of `allowed`, the rule's ten SPDX ids; a copyleft text, a permissive one
+    outside the ten and an unclassified one fail. A NOTICE file is an attribution, not a licence
+    text: it fails only when it names a copyleft licence."""
     bad = []
     for rel in texts:
         with open(os.path.join(src, rel), errors="replace") as fh:
-            c = lang_pilot.classify(fh.read())
-        if c in ("GPL-family", "MPL-2.0") or (not is_notice(rel) and c not in lang_pilot.PERMISSIVE):
+            c = classify(fh.read())
+        if c in COPYLEFT or (not is_notice(rel) and c not in allowed):
             bad.append(f"{rel}:{c}")
     return bad
 
@@ -232,7 +280,7 @@ def screen(rule, c, out, work):
         dst = os.path.join(out, "license", rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copyfile(os.path.join(src, rel), dst)
-    bad = scan_licenses(src, texts)
+    bad = scan_licenses(src, texts, set(rule["candidates"]["licenses"].values()))
     if bad:
         return {**v, "result": "license_scan_failed", "why": bad[:20]}
     if not [t for t in texts if not is_notice(t)]:

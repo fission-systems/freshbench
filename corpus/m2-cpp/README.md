@@ -42,9 +42,14 @@ A candidate qualifies when, in this order (the first failure is its verdict):
    `root_commit_at`;
 3. it clones at the pin with submodules (`clone_failed`);
 4. a C++ source outside vendored and test directories defines `main` (`no_main`);
-5. every licence file of the tree, submodules and vendored directories included, is classified as
-   permissive by the C++ pilot's classifier, fail closed (`license_scan_failed`), and there is at least
-   one besides a NOTICE (`no_license_text`). A licence file is `LICENSE`, `LICENCE`, `COPYING`,
+5. every licence file of the tree, submodules and vendored directories included, is named as one of
+   the ten permitted SPDX ids from its text, fail closed (`license_scan_failed`; a copyleft text, a
+   permissive one outside the ten such as CC0-1.0, and an unnamed one all fail). `m2_qualify.classify`
+   is the pilot's classifier extended to name Zlib, 0BSD and MIT-0 (which the pilot's cannot), to tell
+   MIT-0 from MIT and 0BSD from ISC, to name BSD-4-Clause and BSD-3-Clause-Clear rather than read them
+   as BSD-3-Clause, and to read BSL-1.0 before MIT's grant, which it opens with. The pilot's own
+   classifier is unchanged. There must be at least one licence file besides a NOTICE
+   (`no_license_text`). A licence file is `LICENSE`, `LICENCE`, `COPYING`,
    `UNLICENSE` or `NOTICE` in any case, alone or with a `-`/`.` suffix (`LICENSE-MIT`, `LICENSE.APACHE`,
    `LICENSE.txt`), or any file under a REUSE `LICENSES/` directory; a file with a source extension never
    is. A NOTICE is an attribution and fails only when it names a copyleft licence. The pilot's scan read
