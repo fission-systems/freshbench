@@ -21,14 +21,33 @@ fn src_modules() -> BTreeSet<String> {
 fn every_module_is_classified_exactly_once() {
     let scoring: BTreeSet<String> = SCORING.iter().map(|s| s.to_string()).collect();
     let non: BTreeSet<String> = NON_SCORING.iter().map(|s| s.to_string()).collect();
+    let recompile: BTreeSet<String> = RECOMPILE.iter().map(|s| s.to_string()).collect();
     assert_eq!(scoring.len(), SCORING.len(), "SCORING lists a file twice");
     assert_eq!(
         non.len(),
         NON_SCORING.len(),
         "NON_SCORING lists a file twice"
     );
-    assert!(scoring.is_disjoint(&non), "a file is in both lists");
-    let listed: BTreeSet<String> = scoring.union(&non).cloned().collect();
+    assert_eq!(
+        recompile.len(),
+        RECOMPILE.len(),
+        "RECOMPILE lists a file twice"
+    );
+    assert!(
+        scoring.is_disjoint(&non),
+        "a file is in SCORING and NON_SCORING"
+    );
+    assert!(
+        recompile.is_disjoint(&scoring) && recompile.is_disjoint(&non),
+        "a RECOMPILE file is in another list"
+    );
+    let listed: BTreeSet<String> = scoring
+        .union(&non)
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .union(&recompile)
+        .cloned()
+        .collect();
     assert_eq!(listed, src_modules(), "scoring_files.rs and src/ disagree");
 }
 
@@ -225,6 +244,7 @@ fn no_language_module_or_crate_is_in_the_c_hash_domain() {
         for f in files.iter() {
             assert!(!SCORING.contains(f), "{lang}: {f} is in SCORING");
             assert!(!NON_SCORING.contains(f), "{lang}: {f} is in NON_SCORING");
+            assert!(!RECOMPILE.contains(f), "{lang}: {f} is in RECOMPILE");
             assert!(
                 !core.contains(&format!("src/{f}")),
                 "{lang}: {f} is in the core labels"
@@ -318,4 +338,32 @@ fn a_file_under_lang_does_not_move_the_c_id() {
     cs.push_str("\n// an edit of a shared file\n");
     std::fs::write(src.join("csyntax.rs"), cs).unwrap();
     assert_ne!(core(&src), base);
+}
+
+/// DecBench #69/#127 (a metric definition changed and old results stayed in
+/// the table): the recompile metric's files have their own hash. An edit of
+/// recompile.rs moves it and not the C id, so the rows keep theirs; an edit of
+/// a SCORING file moves the C id, which the recompile id contains
+/// (`recompile::recompile_id`), so its side files move with the rows.
+#[test]
+fn recompile_rs_moves_the_recompile_hash_and_not_the_c_id() {
+    assert_eq!(RECOMPILE, ["recompile.rs"]);
+    assert!(!SCORING.contains(&"recompile.rs") && !NON_SCORING.contains(&"recompile.rs"));
+    let d = tempfile::tempdir().unwrap();
+    let (src, joern) = (d.path().join("src"), d.path().join("joern"));
+    copy_tree(&manifest_dir().join("src"), &src);
+    copy_tree(&manifest_dir().join("../rust-joern/src"), &joern);
+    let m = std::fs::read_to_string(manifest_dir().join("Cargo.toml")).unwrap();
+    let l = std::fs::read_to_string(manifest_dir().join("../../Cargo.lock")).unwrap();
+    let core = |s: &std::path::Path| hashing::core_hash(s, &joern, &m, &l);
+    let (c, r) = (core(&src), hashing::recompile_hash(&src));
+    assert_eq!(r, env!("FRESHBENCH_RECOMPILE_SRC"));
+    let id = freshbench::recompile::recompile_id();
+    assert!(id.starts_with(freshbench::score::SCORER), "{id}");
+    assert!(id.ends_with(&format!(".recompile+{r}")), "{id}");
+    let mut rc = std::fs::read_to_string(src.join("recompile.rs")).unwrap();
+    rc.push_str("\n// an edit of the recompile metric\n");
+    std::fs::write(src.join("recompile.rs"), rc).unwrap();
+    assert_eq!(core(&src), c, "recompile.rs moved the C id");
+    assert_ne!(hashing::recompile_hash(&src), r);
 }

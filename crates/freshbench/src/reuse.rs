@@ -531,6 +531,11 @@ pub fn listed(roots: &[PathBuf]) -> BTreeMap<String, Listed> {
 /// boundary track's `found/*.jsonl`. Binaries without such a failure keep their
 /// outputs, so a job's kill never costs the others. Returns how many entries
 /// were marked; nothing at all when `jobs <= 1` or nothing was killed.
+///
+/// A decompiled binary whose `timing.jsonl` line says it ran alone (`jobs`
+/// 1: the job ran it again alone after a timeout or kill beside others,
+/// `adapters::solo_rerun`) is not a suspect: its kill or crash is the tool's,
+/// as in a J=1 job (D1), and stays reusable.
 pub fn mark_after_kills(dir: &Path, jobs: usize, kills: u64) -> Result<usize> {
     if jobs <= 1 || kills == 0 {
         return Ok(0);
@@ -552,10 +557,21 @@ pub fn mark_after_kills(dir: &Path, jobs: usize, kills: u64) -> Result<usize> {
     })?;
     for f in reuse_files {
         let records = read_records(&f.with_file_name("records.jsonl.gz"))?;
+        let timing = f.with_file_name("timing.jsonl");
+        let alone: std::collections::BTreeSet<String> = if timing.is_file() {
+            lines::<Timing>(&timing)?
+                .into_iter()
+                .filter(|t| t.jobs <= 1)
+                .map(|t| t.binary)
+                .collect()
+        } else {
+            Default::default()
+        };
         let suspects: std::collections::BTreeSet<&str> = records
             .iter()
             .filter(|r| r.error.as_deref().is_some_and(suspect_kind))
             .map(|r| r.binary.as_str())
+            .filter(|b| !alone.contains(*b))
             .collect();
         let mut entries = lines::<Entry>(&f)?;
         for e in &mut entries {

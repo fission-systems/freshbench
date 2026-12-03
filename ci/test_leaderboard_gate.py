@@ -8,7 +8,8 @@ from ci.leaderboard_gate import (BINARY_FIELDS, IDENTITY_MAP_FORMAT, KEY_FIELDS,
                                  TOOL_FAILURES, TRUTH_GAPS, Identities, identity_key,
                                  load_identity_map, refuse_internal, refuse_sample, require_one_sweep, verify_sweep_runs, reuse_key, truth_digest,
                                  truth_facts, validate_boundaries,
-                                 validate_provenance_present, validate_reuse, validate_rows)
+                                 validate_provenance_present, validate_recompile, validate_reuse,
+                                 validate_rows)
 
 
 class LeaderboardGateTest(unittest.TestCase):
@@ -102,6 +103,110 @@ class LeaderboardGateTest(unittest.TestCase):
 
 
 SHA = "ab" * 32
+
+
+class RecompileGateTest(unittest.TestCase):
+    """DecBench #69/#127: the gate skipped `*.recompile.jsonl`, so a side file
+    of another metric definition or another compiler could be published."""
+    GCC = "fbcc-gcc: gcc (GCC) 16.2.0 target=x86_64-linux-gnu; objdump: LLVM version 23.1.6"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.rows = Path(self.tmp.name)
+        self.keys = {("p", "x86_64", "gcc", "O0", "b", f) for f in ("f", "g")}
+        self.registry = {"a": {}, "b": {}, "llm": {"llm": True}}
+        for tool in ("a", "b"):
+            (self.rows / f"{tool}.jsonl").write_text("".join(
+                json.dumps(dict(zip(KEY_FIELDS, k), tool=tool, scorer="core+1 ged-budget=9",
+                                outcome="scored")) + "\n" for k in sorted(self.keys)))
+
+    def side(self, name="a", **change):
+        lines = []
+        for k in sorted(self.keys):
+            line = dict(zip(KEY_FIELDS, k), tool="a", code_sha256="c",
+                        recompile_id="core+1.recompile+abcd", toolchain=self.GCC,
+                        recompile={"compiles": True, "similarity": 1.0, "exact": True,
+                                   "original_insns": 3, "recompiled_insns": 3})
+            line.update(change)
+            lines.append({k2: v for k2, v in line.items() if v is not None})
+        (self.rows / f"{name}.recompile.jsonl").write_text(
+            "".join(json.dumps(x) + "\n" for x in lines))
+
+    def check(self):
+        return validate_recompile(self.rows, self.keys, self.registry)
+
+    def test_no_side_file_and_a_good_one_pass(self):
+        self.assertEqual(self.check(), 0)
+        self.side()
+        self.assertEqual(self.check(), 2)
+
+    def test_a_line_without_an_id_or_of_another_definition_or_scorer_is_refused(self):
+        self.side(recompile_id=None)
+        with self.assertRaisesRegex(ValueError, "without a recompile id"):
+            self.check()
+        self.side()
+        self.side(name="b", recompile_id="core+1.recompile+ffff")
+        with self.assertRaisesRegex(ValueError, "different recompile definitions"):
+            self.check()
+        (self.rows / "b.recompile.jsonl").unlink()
+        self.side(recompile_id="core+0.recompile+abcd")
+        with self.assertRaisesRegex(ValueError, "beside rows of the scorer core\\+1"):
+            self.check()
+
+    def test_a_local_toolchain_two_toolchains_or_an_unmeasured_line_is_refused(self):
+        self.side(toolchain="clang --target=x86_64-linux-gnu: clang version 22.1.8; objdump: LLVM version 22.1.8")
+        with self.assertRaisesRegex(ValueError, "build image"):
+            self.check()
+        self.side()
+        self.side(name="b", toolchain=self.GCC.replace("16.2.0", "16.1.0"))
+        with self.assertRaisesRegex(ValueError, "two toolchains for the x86_64 gcc build"):
+            self.check()
+        (self.rows / "b.recompile.jsonl").unlink()
+        # a valid image toolchain, so only the not-measured check can refuse it
+        self.side(recompile=None, not_measured="no toolchain", not_measured_class="coverage")
+        with self.assertRaisesRegex(ValueError, r"line that was not measured \(coverage\): no toolchain"):
+            self.check()
+        # the class decides, never the text: a truth-gap reason marked coverage is refused
+        self.side(recompile=None, not_measured="no high_pc in DWARF", not_measured_class="coverage")
+        with self.assertRaisesRegex(ValueError, r"not measured \(coverage\)"):
+            self.check()
+        # a reason without a class is refused too
+        self.side(recompile=None, not_measured="no high_pc in DWARF")
+        with self.assertRaisesRegex(ValueError, r"not measured \(None\)"):
+            self.check()
+
+    def test_a_truth_gap_line_is_published_and_no_tool_is_scored_on_its_target(self):
+        # owner decision 2026-12-03: a target property, the same for every tool
+        gap = dict(recompile=None, not_measured="no high_pc in DWARF: the original function's range is unknown",
+                   not_measured_class="truth_gap")
+        self.side(**gap)
+        self.side(name="b", tool="b", **gap)
+        self.assertEqual(self.check(), 4)
+        # then no tool has a score for that target
+        self.side(name="b", tool="b")
+        with self.assertRaisesRegex(ValueError, "truth gap of one tool's recompile line is scored"):
+            self.check()
+        # and a truth-gap line still names the build image's toolchain
+        self.side(name="b", tool="b", **gap)
+        self.side(toolchain="clang --target=x86_64-linux-gnu: clang version 22.1.8", **gap)
+        with self.assertRaisesRegex(ValueError, "build image"):
+            self.check()
+
+    def test_a_line_of_another_target_or_tool_is_refused(self):
+        self.side(function="stray")
+        with self.assertRaisesRegex(ValueError, "unexpected target"):
+            self.check()
+        self.side(tool="llm")
+        with self.assertRaisesRegex(ValueError, "LLM tool"):
+            self.check()
+        self.side(code_sha256=None)
+        with self.assertRaisesRegex(ValueError, "output's hash"):
+            self.check()
+
+    def test_the_gate_calls_it(self):
+        main = (Path(__file__).parent / "leaderboard_gate.py").read_text().split("def main():")[1]
+        self.assertIn("validate_recompile(args.rows", main)
 
 
 class IdentityGateTest(unittest.TestCase):
