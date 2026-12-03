@@ -1049,7 +1049,7 @@ mod tests {
         std::fs::write(rows.join("all.recompile.jsonl"), &sides).unwrap();
         let (t, clones) = load_table_and_clones(d.path()).unwrap();
         let g = clone("t").key;
-        assert_eq!(clones.into_iter().collect::<Vec<_>>(), [g.clone()]);
+        assert_eq!(clones, std::collections::BTreeSet::from([g.clone()]));
         assert_eq!(
             t.keys().map(|k| k.function.as_str()).collect::<Vec<_>>(),
             ["f"]
