@@ -92,6 +92,20 @@ class SweepPlanTest(unittest.TestCase):
         for s in slices:
             self.assertLessEqual(len(s["tools"]) * len(s["projects"]) * len(s["builds"]), 256)
 
+    def test_manifests_are_read_only_through_the_checked_fetch(self):
+        """sweep.yml (reuse and weights) and sweep-collect take a `sweep-<id>` manifest
+        through ci/fetch_artifacts.py, which checks that its run is sweep.yml on main;
+        a plain `gh run download` of it would trust a forged artifact."""
+        root = Path(__file__).resolve().parent.parent
+        for name in ("sweep.yml", "sweep-collect.yml"):
+            text = (root / ".github/workflows" / name).read_text()
+            self.assertNotIn('-n "sweep-', text, name)
+            self.assertIn("ci/fetch_artifacts.py", text, name)
+        self.assertIn('"prev/sweep-$old/sweep.json"', (root / ".github/workflows/sweep.yml").read_text())
+        self.assertNotIn("prev/sweep.json", (root / ".github/workflows/sweep.yml").read_text())
+        collect = (root / ".github/workflows/sweep-collect.yml").read_text()
+        self.assertNotIn("manifest/sweep.json", collect)
+
 
 class ShardedToolTest(unittest.TestCase):
     ARCHES = ("x86_64", "i686", "aarch64", "armv7")

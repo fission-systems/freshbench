@@ -13,6 +13,15 @@ and licenses live on Hugging Face at the revision pinned in `corpus/m1/README.md
 - Every manifest entry carries path, size, sha256, kind and provenance (repo, commit and license
   where applicable). Binary entries also record compiler version, target and flags.
 
+## Pilot corpora
+
+`corpus/pilot-cpp/`, `pilot-go/`, `pilot-rust/` pin raw build-only pilots (docs/rfc-multilang-corpus.md, D9 c):
+sources, binaries, stripped binaries, build records, licences and a manifest, under `pilot-<lang>/` of the same
+Hugging Face dataset at the revision each README names. They are not milestones: no function selection, truth or
+score exists for them, nothing is published from them, and they are rebuilt rather than edited. The same
+rules apply: never hand-edit a manifest or digest, never add a project by hand, and a rebuild is a new directory
+revision with its own README.
+
 ## Immutability
 
 - A milestone is immutable once published. Changing the revision, build image, selection rule,

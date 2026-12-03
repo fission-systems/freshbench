@@ -7,8 +7,8 @@ strip options are removed and replaced by FB_FLAGS (e.g. "-O2 -fno-inline"),
 always with "-g -fno-builtin" (DecBench's base flags). A Makefile that hardcodes
 CFLAGS=-O2 therefore cannot turn an O0 build into an O2 one.
 
-For every C source compiled, the same command is re-run with -E to write the
-preprocessed translation unit (the GED ground-truth input), and one JSON line
+For every C (or, as fbcxx, C++) source compiled, the same command is re-run with -E to write
+the preprocessed translation unit (the GED ground-truth input; .i or .ii), and one JSON line
 {cwd, src, i, args} is appended to FB_LOG.
 """
 import hashlib, json, os, re, subprocess, sys
@@ -68,19 +68,27 @@ args = filt(sys.argv[1:])
 # GCC 15+ defaults to C23 (bool/true/false keywords), which breaks code that
 # typedefs bool; a project that names no -std gets gnu17, the default of every
 # GCC 8-14 and of Clang. Dialect only, no codegen effect.
-STD = [] if cxx or any(a.startswith(("-std=", "--std")) for a in args) else ["-std=gnu17"]
-final = TGT + args + STD + BASE + FB_FLAGS
+STD = [] if any(a.startswith(("-std=", "--std")) for a in args) else \
+    (["-std=gnu++17"] if cxx else ["-std=gnu17"])
+# C++ (docs/rfc-multilang-corpus.md 6.2): a project that names no -std gets gnu++17 (the
+# default of Clang, one dialect for both compilers; GCC 16 would otherwise pick gnu++20).
+# C++ corpora are built once with the relocation-truth flags of docs/rfc-re-tool-tracks.md 7.3
+# (-ffunction-sections, linker --emit-relocs). They change code bytes, never the C path:
+# the C branch above and below is byte-for-byte what the M1 image runs.
+CXX_TRUTH = ["-ffunction-sections", "-Wl,--emit-relocs"] if cxx else []
+final = TGT + args + STD + BASE + FB_FLAGS + CXX_TRUTH
 if fam == "clang":
     final += ["-Wno-error", "-Wno-unused-command-line-argument"]
 rc = subprocess.call([REAL] + final)
-if rc != 0 or cxx:
+if rc != 0:
     sys.exit(rc)
 
 # Preprocessed TUs for every C source on the command line.
 log = os.environ.get("FB_LOG")
 outdir = os.environ.get("FB_IDIR")
 if log and outdir:
-    srcs = [a for a in args if a.endswith(".c") and os.path.isfile(a)]
+    exts = (".cc", ".cpp", ".cxx", ".c++", ".C") if cxx else (".c",)
+    srcs = [a for a in args if a.endswith(exts) and os.path.isfile(a)]
     if srcs and "-E" not in args and "-M" not in args and "-MM" not in args:
         # Strip output/dep/compile-only flags; keep everything else.
         base, skip = [], False
@@ -98,7 +106,8 @@ if log and outdir:
         for s in srcs:
             src = os.path.realpath(s)
             tag = hashlib.sha256((src + "\0" + " ".join(base)).encode()).hexdigest()[:16]
-            ipath = os.path.join(outdir, f"{os.path.splitext(os.path.basename(src))[0]}.{tag}.i")
+            ipath = os.path.join(outdir, f"{os.path.splitext(os.path.basename(src))[0]}.{tag}"
+                                 + (".ii" if cxx else ".i"))
             r = subprocess.call([REAL] + TGT + base + STD + BASE + FB_FLAGS + ["-E", s, "-o", ipath],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if r == 0:

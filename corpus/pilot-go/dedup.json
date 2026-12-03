@@ -1,0 +1,88 @@
+{
+ "gc-Nl": {
+  "binaries": 6,
+  "project_owned_dies": 913,
+  "distinct_per_binary_sum": 748,
+  "sites_with_several_instances": 5,
+  "instances_in_those_sites": 26,
+  "tombstoned": 0,
+  "no_declaration_site": 20142,
+  "distinct_source_functions_across_binaries": 655,
+  "source_to_binary_duplicates": 93,
+  "per_project": {
+   "jacobbednarz__go-csp-collector": {
+    "binaries": 1,
+    "distinct_per_binary_sum": 43,
+    "distinct": 43,
+    "source_to_binary_duplicates": 0
+   },
+   "xiegeo__modbusone": {
+    "binaries": 1,
+    "distinct_per_binary_sum": 91,
+    "distinct": 91,
+    "source_to_binary_duplicates": 0
+   },
+   "imrenagicom__adsctl": {
+    "binaries": 1,
+    "distinct_per_binary_sum": 212,
+    "distinct": 212,
+    "source_to_binary_duplicates": 0
+   },
+   "johnmanjiro13__gh-bump": {
+    "binaries": 1,
+    "distinct_per_binary_sum": 40,
+    "distinct": 40,
+    "source_to_binary_duplicates": 0
+   },
+   "polyaxon__mloperator": {
+    "binaries": 2,
+    "distinct_per_binary_sum": 362,
+    "distinct": 269,
+    "source_to_binary_duplicates": 93
+   }
+  }
+ },
+ "gc-default": {
+  "binaries": 6,
+  "project_owned_dies": 713,
+  "distinct_per_binary_sum": 556,
+  "sites_with_several_instances": 5,
+  "instances_in_those_sites": 26,
+  "tombstoned": 0,
+  "no_declaration_site": 55250,
+  "distinct_source_functions_across_binaries": 489,
+  "source_to_binary_duplicates": 67,
+  "per_project": {
+   "jacobbednarz__go-csp-collector": {
+    "binaries": 1,
+    "distinct_per_binary_sum": 30,
+    "distinct": 30,
+    "source_to_binary_duplicates": 0
+   },
+   "xiegeo__modbusone": {
+    "binaries": 1,
+    "distinct_per_binary_sum": 52,
+    "distinct": 52,
+    "source_to_binary_duplicates": 0
+   },
+   "imrenagicom__adsctl": {
+    "binaries": 1,
+    "distinct_per_binary_sum": 181,
+    "distinct": 181,
+    "source_to_binary_duplicates": 0
+   },
+   "johnmanjiro13__gh-bump": {
+    "binaries": 1,
+    "distinct_per_binary_sum": 34,
+    "distinct": 34,
+    "source_to_binary_duplicates": 0
+   },
+   "polyaxon__mloperator": {
+    "binaries": 2,
+    "distinct_per_binary_sum": 259,
+    "distinct": 192,
+    "source_to_binary_duplicates": 67
+   }
+  }
+ }
+}

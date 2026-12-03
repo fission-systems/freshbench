@@ -60,9 +60,12 @@ jobs:
           reuse_runs='[]'; used=0; weight_sets=()
           for old in $earlier; do
             rm -rf prev
-            gh run download "${old#*-}" -R "$GITHUB_REPOSITORY" -n "sweep-$old" -D prev || continue
-            reuse_runs=$(jq -c --argjson a "$reuse_runs" '$a + .runs' prev/sweep.json)
-            weight_sets+=("$(jq -c .runs prev/sweep.json)")
+            # the manifest steers which earlier runs' outputs are reused, so it is taken
+            # only from the sweep.yml run on main (ci/fetch_artifacts.py checks the run)
+            python ci/fetch_artifacts.py --repo "$GITHUB_REPOSITORY" --run "${old#*-}" --out prev \
+              --pattern "sweep-$old" || continue
+            reuse_runs=$(jq -c --argjson a "$reuse_runs" '$a + .runs' "prev/sweep-$old/sweep.json")
+            weight_sets+=("$(jq -c .runs "prev/sweep-$old/sweep.json")")
             used=$((used + 1)); echo "reusing outputs of sweep $old"
             [ "$used" -ge 2 ] && break
           done

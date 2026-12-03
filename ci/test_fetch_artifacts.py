@@ -2,6 +2,7 @@ import gzip
 import io
 import json
 import os
+import re
 import tempfile
 import threading
 import unittest
@@ -27,6 +28,9 @@ class Storage(BaseHTTPRequestHandler):
 
     zips = {}
     listing = []
+    runs = {}   # run id -> the run's metadata, or None: the API answers 500
+    branch = {"commit": {"sha": "aaaa"}}      # branches/main
+    compare = {}                              # (base, head) -> {"status": ...}, or absent: 500
     served = {}  # blob id -> bytes sent
     ranges = True
 
@@ -39,6 +43,21 @@ class Storage(BaseHTTPRequestHandler):
             return self.blob(int(self.path.split("/")[2]))
         if h.get("Authorization") != f"Bearer {TOKEN}":
             return self.send_error(401)
+        if self.path == "/repos/o/r/branches/main":
+            return self.json(self.branch)
+        m = re.fullmatch(r"/repos/o/r/compare/([0-9a-f]+)\.\.\.([0-9a-f]+)", self.path)
+        if m:
+            return self.json(self.compare.get((m.group(1), m.group(2))))
+        m = re.fullmatch(r"/repos/o/r/actions/runs/(\d+)", self.path)
+        if m:
+            doc = self.runs.get(m.group(1))
+            if doc is None:
+                return self.send_error(500)
+            body = json.dumps(doc).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
         if "/artifacts?" in self.path:
             body = json.dumps({"total_count": len(self.listing), "artifacts": self.listing}).encode()
             self.send_response(200)
@@ -52,6 +71,15 @@ class Storage(BaseHTTPRequestHandler):
             self.end_headers()
             return
         self.send_error(404)
+
+    def json(self, doc):
+        if doc is None:
+            return self.send_error(500)
+        body = json.dumps(doc).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def blob(self, aid):
         aid = str(aid)
@@ -170,6 +198,136 @@ class FetchArtifactsTest(unittest.TestCase):
         with self.assertRaises(fa.FetchError):
             fa.fetch_run("o/r", 1, str(self.out), ["eval-*"], [], "wrong", api=self.api, sleep=waits.append)
         self.assertEqual(waits, [])
+
+
+
+REAL_RUN = {"path": ".github/workflows/sweep.yml", "head_branch": "main", "event": "workflow_dispatch",
+            "head_sha": "bbbb", "repository": {"full_name": "o/r"}, "head_repository": {"full_name": "o/r"}}
+
+
+class ManifestProvenanceTest(unittest.TestCase):
+    """`sweep-<id>` is accepted only from the sweep.yml run on main of this repository."""
+
+    def setUp(self):
+        manifest = artifact_zip({"sweep.json": b'{"id": "abc123def-1", "runs": [5]}'})
+        Storage.zips = {"9": manifest}
+        self.wr = {"id": 1, "repository_id": 7, "head_repository_id": 7, "head_branch": "main", "head_sha": "bbbb"}
+        Storage.branch = {"commit": {"sha": "aaaa"}}
+        Storage.compare = {("aaaa", "bbbb"): {"status": "behind"}}   # main is ahead of the run's commit
+        Storage.listing = [{"id": 9, "name": "sweep-abc123def-1", "size_in_bytes": len(manifest),
+                            "expired": False, "workflow_run": dict(self.wr)}]
+        Storage.runs = {"1": dict(REAL_RUN)}
+        Storage.served, Storage.ranges = {}, True
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Storage)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.api = f"http://127.0.0.1:{self.server.server_port}"
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.out = Path(self.tmp.name)
+
+    def fetch(self):
+        return fa.fetch_run("o/r", 1, str(self.out), ["sweep-*"], [], TOKEN, api=self.api, workers=1,
+                            sleep=lambda s: None)
+
+    def refused(self, pattern):
+        with self.assertRaisesRegex(fa.FetchError, pattern):
+            self.fetch()
+        self.assertFalse(list(self.out.rglob("sweep.json")), "a refused manifest was written")
+
+    def test_the_real_sweep_run_is_accepted(self):
+        self.assertEqual(self.fetch()[0], 1)
+        self.assertTrue((self.out / "sweep-abc123def-1" / "sweep.json").is_file())
+
+    def test_a_tag_named_main_whose_commit_is_not_on_main_is_refused(self):
+        # the run says head_branch == "main" because a TAG of that name was dispatched;
+        # its commit carries a modified sweep.yml that main never had
+        for status in ("ahead", "diverged"):
+            Storage.compare = {("aaaa", "bbbb"): {"status": status}}
+            self.refused(f"not on main \\(compare says '{status}'\\)")
+        Storage.compare = {("aaaa", "bbbb"): {}}
+        self.refused("compare says None")
+
+    def test_a_commit_on_main_is_accepted_even_when_main_has_moved_on(self):
+        for status in ("behind", "identical"):
+            Storage.compare = {("aaaa", "bbbb"): {"status": status}}
+            self.assertEqual(self.fetch()[0], 1)
+
+    def test_an_api_error_in_the_branch_check_fails_closed(self):
+        Storage.compare = {}                      # compare answers 500
+        self.refused("500|compare")
+        Storage.compare = {("aaaa", "bbbb"): {"status": "behind"}}
+        Storage.branch = None                     # branches/main answers 500
+        self.refused("500|branches")
+        Storage.branch = {"commit": {}}
+        self.refused("no readable commit")
+
+    def test_the_artifact_must_name_the_runs_commit(self):
+        Storage.listing[0]["workflow_run"]["head_sha"] = "cccc"
+        self.refused("names another commit")
+        Storage.listing[0]["workflow_run"].pop("head_sha")
+        self.refused("names another commit")
+        Storage.listing[0]["workflow_run"]["head_sha"] = "bbbb"
+        Storage.runs["1"] = {k: v for k, v in REAL_RUN.items() if k != "head_sha"}
+        self.refused("names no commit")
+
+    def test_a_run_of_another_repository_than_this_is_refused_whatever_its_head_says(self):
+        # the run's own repository differs while its head repository is this one
+        Storage.runs["1"] = {**REAL_RUN, "repository": {"full_name": "someone/r"}}
+        self.refused("repository is 'someone/r'")
+
+    def test_an_artifact_with_no_repository_ids_is_refused_even_when_both_are_missing(self):
+        # None == None must not pass for "the same repository"
+        for wr in ({"repository_id": None, "head_repository_id": None},
+                   {"repository_id": None, "head_repository_id": 7},
+                   {"head_repository_id": 7}, {}):
+            Storage.listing[0]["workflow_run"] = {**self.wr, **wr}
+            for k in [k for k in ("repository_id", "head_repository_id") if k not in wr]:
+                Storage.listing[0]["workflow_run"].pop(k)
+            self.refused("another repository")
+
+    def test_a_manifest_from_a_branch_workflow_is_refused(self):
+        Storage.runs["1"] = {**REAL_RUN, "head_branch": "attacker/sweep"}
+        self.refused("head branch is 'attacker/sweep'")
+        Storage.listing[0]["workflow_run"]["head_branch"] = "attacker/sweep"
+        Storage.runs["1"] = dict(REAL_RUN)
+        self.refused("does not say it came from run 1 on main")
+
+    def test_a_manifest_from_another_workflow_file_is_refused(self):
+        Storage.runs["1"] = {**REAL_RUN, "path": ".github/workflows/evil.yml"}
+        self.refused("path is '.github/workflows/evil.yml'")
+
+    def test_a_manifest_from_a_fork_is_refused(self):
+        Storage.runs["1"] = {**REAL_RUN, "head_repository": {"full_name": "someone/r"}}
+        self.refused("head repository is 'someone/r'")
+        Storage.runs["1"] = dict(REAL_RUN)
+        Storage.listing[0]["workflow_run"]["head_repository_id"] = 8
+        self.refused("another repository")
+
+    def test_a_manifest_of_a_run_that_was_not_dispatched_is_refused(self):
+        Storage.runs["1"] = {**REAL_RUN, "event": "push"}
+        self.refused("event is 'push'")
+
+    def test_a_run_whose_metadata_cannot_be_read_fails_closed(self):
+        Storage.runs["1"] = None   # the API answers 500 for it
+        self.refused("500|actions/runs/1")
+        Storage.runs["1"] = {"path": ".github/workflows/sweep.yml"}   # fields missing
+        self.refused("head branch is None")
+        # an artifact that names another run than the one it was listed under
+        Storage.runs["1"] = dict(REAL_RUN)
+        Storage.listing[0]["workflow_run"]["id"] = 2
+        self.refused("does not say it came from run 1")
+        Storage.listing[0].pop("workflow_run")
+        self.refused("does not say it came from run 1")
+
+    def test_other_artifacts_are_not_subject_to_it(self):
+        # eval-/bound- artifacts of any run are fetched as before: the check is for manifests
+        Storage.zips["5"] = artifact_zip({"provenance.json": b"{}"})
+        Storage.listing = [{"id": 5, "name": "eval-p-x86_64-revng", "size_in_bytes": 1, "expired": False}]
+        Storage.runs = {}
+        n = fa.fetch_run("o/r", 1, str(self.out), ["eval-*"], [], TOKEN, api=self.api, workers=1, sleep=lambda s: None)
+        self.assertEqual(n[0], 1)
 
 
 if __name__ == "__main__":
