@@ -34,6 +34,10 @@ change is a benchmark change.
   job's outputs unreusable; in a J=1 job (rev.ng on armv7) the kill is the tool's result for that binary and
   stays reusable, including a binary killed on every function. A boundary listing's failure (crash, stall, kill,
   its own timeout) or empty list is reused with its text; the job deadline's cut and an unreadable output never are.
+- **Collection volume**: `ci/collect_runs.sh` (gate and pages) fetches artifacts with `ci/fetch_artifacts.py`,
+  which leaves out `records.jsonl.gz` (83% of an evaluate artifact; only the sample section reads it).
+  Do not go back to `gh run download` there: a sweep's whole collection then runs into the account's
+  egress limit (HTTP 503).
 - **Concurrency**: one setting, sweep.yml's `total_parallel` (default `TOTAL_PARALLEL` = 40 in
   `ci/sweep_plan.py`), caps the evaluate jobs of a whole sweep, so other repositories of the
   organization keep ~20 of its 60 job slots.
