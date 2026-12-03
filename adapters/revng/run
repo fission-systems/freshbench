@@ -63,6 +63,8 @@ import shutil
 import struct
 import subprocess
 import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
+from exitnote import ended  # noqa: E402
 import tarfile
 import tempfile
 import xml.etree.ElementTree as ET
@@ -112,7 +114,9 @@ class Revng:
         p = subprocess.run([self.bin, "project", "--storage-provider", STORAGE, *args],
                            cwd=self.cwd, capture_output=True, text=True)
         said = (p.stderr or p.stdout or "").strip()
-        return p.returncode == 0, (said or f"exit status {p.returncode}")[-600:]
+        # how it ended goes last, whatever it said: a kill at the memory cap
+        # (`exit status -9`) must show even when stderr was not empty
+        return p.returncode == 0, ((said or f"exit status {p.returncode}") + f" {ended(p.returncode)} ")[-600:].strip()
 
     def model(self):
         with open(os.path.join(self.cwd, "revng.yml")) as f:
