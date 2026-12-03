@@ -3,10 +3,10 @@
 //! A function is eligible in a build when all of these hold:
 //! * it is a DWARF subprogram with a `low_pc` (name and decl_file read through
 //!   `DW_AT_abstract_origin` / `DW_AT_specification`, so out-of-line bodies of
-//!   partly inlined functions count) in a binary of the build; a subprogram
-//!   with only `DW_AT_ranges` (a function split into a hot and a cold part)
-//!   passes through every rule below and is then counted as `x_ranges_only`,
-//!   not selected;
+//!   partly inlined functions count) in a binary of the build, or one with
+//!   only `DW_AT_ranges` (a function split into a hot and a cold part, entered
+//!   at its first listed range: owner decision 2026-12-03; before, it was
+//!   dropped before any counter); "`low_pc`" below is that entry;
 //! * its compile unit is C and its `DW_AT_producer` shows the pinned compiler
 //!   and optimization (the wrapper really ran);
 //! * `low_pc` lies in an executable section that has bytes in the file (a
@@ -373,8 +373,8 @@ fn dwarf_functions(data: &[u8]) -> Result<Vec<(PathBuf, String, Vec<DwarfFn>)>> 
                     };
                     (low, high, false)
                 }
-                // no low_pc: a range list only (a hot and a cold part), counted
-                // as `x_ranges_only` by `analyse_binary`, never a row
+                // no low_pc: a range list only (a hot and a cold part), entered
+                // at its first listed range, as `dwarf::subprograms` reads it
                 None if die.attr_value(gimli::DW_AT_ranges).is_some() => {
                     let mut listed = Vec::new();
                     if let Ok(mut it) = dwarf.die_ranges(&unit, die) {
@@ -581,13 +581,10 @@ pub fn analyse_binary(data: &[u8], cx: &BuildContext, cache: &mut TuCache) -> Re
                 bump("x_compiler_clone");
                 continue;
             }
-            // a function split into a hot and a cold part: eligible otherwise
-            // but not admitted (admitting it changes which functions a build
-            // selects: a corpus decision); counted, so that the corpus's bias
-            // against functions with cold paths is visible
+            // a function split into a hot and a cold part is a row like any
+            // other (owner decision 2026-12-03), counted so that it shows
             if f.ranges_only {
-                bump("x_ranges_only");
-                continue;
+                bump("ranges_only");
             }
             found.entry(f.name.clone()).or_default().push(Candidate {
                 name: f.name,
@@ -1070,10 +1067,11 @@ mod tests {
     /// A clone is not the function the source defines, so it is never a row
     /// (`x_compiler_clone`), and `both`, which before had two addresses
     /// (`x_name_not_unique_in_binary`), is selected at the function's own. A
-    /// split function is counted (`x_ranges_only`) instead of vanishing
-    /// before every counter.
+    /// split function is a row at its entry (the hot part), with its full
+    /// range list, and is counted (`ranges_only`); it used to vanish before
+    /// every counter.
     #[test]
-    fn compiler_clones_and_split_functions_are_counted_and_never_rows() {
+    fn compiler_clones_are_never_rows_and_split_functions_are() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clones");
         let data = std::fs::read(dir.join("clones-x86_64.elf")).unwrap();
         let tus = BTreeMap::from([(
@@ -1102,13 +1100,18 @@ mod tests {
                 ("c2", 0x401140),
                 ("main", 0x401040),
                 ("rare", 0x401000),
+                ("split", 0x401150),
             ]),
             "stats: {:?}",
             r.stats
         );
         // scale.constprop.0 and both.constprop.0
         assert_eq!(r.stats.get("x_compiler_clone"), Some(&2));
-        assert_eq!(r.stats.get("x_ranges_only"), Some(&1));
+        assert_eq!(r.stats.get("ranges_only"), Some(&1));
+        let split = &r.rows["split"];
+        assert_eq!(split.high_pc, None);
+        assert_eq!(split.ranges.len(), 2);
+        assert!(split.ranges.iter().any(|r| r.0 == 0x401150));
         assert_eq!(r.stats.get("x_name_not_unique_in_binary"), None);
     }
 
