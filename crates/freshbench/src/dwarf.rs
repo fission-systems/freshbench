@@ -1,5 +1,6 @@
 //! Type ground truth from DWARF: every function's return class, parameter
-//! classes (in order) and local variable classes, keyed by `low_pc`.
+//! classes (in order) and local variable classes, keyed by the function's
+//! entry (`low_pc`, or the entry of a function with only `DW_AT_ranges`).
 //!
 //! Locals are `DW_TAG_variable` entries in the function (lexical blocks
 //! included, inlined subroutines excluded) that have a location that is not a
