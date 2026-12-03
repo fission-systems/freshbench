@@ -41,6 +41,88 @@ pub struct Input<'a> {
     pub strip_tool: &'a str,
 }
 
+/// Which of the selection's rows have a Joern graph, and why the others do
+/// not. Every row is counted once: `rows = joern_joined + the sum of the
+/// joern_* reasons` (`cpp::JoernMiss`). The reasons and rust-joern's error
+/// text are for the run's summary; a row with no source Joern graph is
+/// `not_measured` on the Joern metric for every tool and is nobody's failure.
+pub fn joern_report(sel: &mut Selection) {
+    joern_report_with(sel, &crate::lang::cpp::joern_options());
+}
+
+/// [`joern_report`] with other rust-joern options (tests only need them to
+/// make rust-joern fail on real input).
+pub fn joern_report_with(sel: &mut Selection, options: &rust_joern::graph::Options) {
+    use crate::lang::cpp::{function, joern_cfgs_with, joern_join, JoernMiss, JoernMissRow, Tu};
+    let mut by_tu: BTreeMap<PathBuf, Vec<usize>> = BTreeMap::new();
+    for (i, r) in sel.rows.iter().enumerate() {
+        by_tu.entry(r.tu.clone()).or_default().push(i);
+    }
+    let mut joined = 0u64;
+    let mut counts: BTreeMap<&'static str, u64> = BTreeMap::new();
+    for (path, idxs) in by_tu {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let tu = Tu::read(&path);
+        if tu.is_none() {
+            sel.diagnostics.push(format!(
+                "{name}: the TU the selection read could not be read again"
+            ));
+        }
+        let joern = match &tu {
+            Some(t) => joern_cfgs_with(&t.text, options),
+            None => Err(String::new()),
+        };
+        if let (Some(_), Err(e)) = (&tu, &joern) {
+            sel.diagnostics
+                .push(format!("rust-joern could not read {name}: {e}"));
+        }
+        for i in idxs {
+            let r = &sel.rows[i];
+            let miss = match tu
+                .as_ref()
+                .map(|t| function(t, &r.inst.source, r.inst.line, &r.inst.name))
+            {
+                Some(Ok(f)) => joern_join(&joern, &f).err(),
+                // The selection read this function in this TU, so this pass
+                // reading it again cannot fail unless the file changed under
+                // us: a FreshBench-side reason of its own, never rust-joern's
+                // (`joern_parse_error`) and never "no function at the site".
+                _ => Some(JoernMiss::JoernSourceNotRead),
+            };
+            match miss {
+                None => joined += 1,
+                Some(m) => {
+                    *counts.entry(m.reason()).or_default() += 1;
+                    sel.joern_misses.push(JoernMissRow {
+                        source: r.inst.source.clone(),
+                        line: r.inst.line,
+                        qualified: r.inst.qualified.clone(),
+                        miss: m,
+                    });
+                }
+            }
+        }
+    }
+    sel.stats.insert("joern_joined".into(), joined);
+    for reason in JOERN_REASONS {
+        sel.stats
+            .insert(reason.into(), counts.get(reason).copied().unwrap_or(0));
+    }
+}
+
+/// Every reason a row can have no Joern graph (`cpp::JoernMiss::reason`):
+/// `rows = joern_joined + the sum of these`.
+pub const JOERN_REASONS: [&str; 5] = [
+    "joern_parse_error",
+    "joern_source_not_read",
+    "joern_no_function_at_site",
+    "joern_name_mismatch",
+    "joern_ambiguous_site",
+];
+
 /// Select the rows of the build and write `<out>/<build>/` and the TUs the
 /// rows were read in under `<out>/sources/<project>/`.
 pub fn prepare_build(inp: &Input, out: &Path) -> Result<Selection> {
@@ -52,7 +134,8 @@ pub fn prepare_build(inp: &Input, out: &Path) -> Result<Selection> {
         ));
     }
     let tus = cpp_select::read_tus(inp.tu_log, inp.ii_dir);
-    let sel = cpp_select::select(&unstripped, &tus, inp.work_dir, inp.compiler, inp.config)?;
+    let mut sel = cpp_select::select(&unstripped, &tus, inp.work_dir, inp.compiler, inp.config)?;
+    joern_report(&mut sel);
     let build = build_name(inp.arch, inp.compiler, inp.config);
     let odir = out.join(&build);
     let srcdir = out.join("sources").join(inp.project);
@@ -135,4 +218,64 @@ pub fn prepare_build(inp: &Input, out: &Path) -> Result<Selection> {
     }
     std::fs::write(odir.join("manifest.json"), serde_json::to_vec_pretty(&pb)?)?;
     Ok(sel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang::cpp_select::{Instance, Selected};
+
+    /// A row whose TU cannot be read again is `joern_source_not_read` (a
+    /// FreshBench-side reason, with a diagnostic naming the TU), not "no
+    /// function at the site" and not a rust-joern error.
+    #[test]
+    fn a_tu_that_cannot_be_read_again_is_its_own_reason() {
+        let row = |name: &str| Selected {
+            inst: Instance {
+                binary: "b".into(),
+                die: 1,
+                cu: 0,
+                entry: 0x1000,
+                high_pc: None,
+                ranges: vec![],
+                name: name.into(),
+                qualified: name.into(),
+                linkage: None,
+                source: "src/a.cpp".into(),
+                line: 1,
+                column: 1,
+                holder: 0,
+                templated: false,
+                unit_source: PathBuf::from("/w/src/a.cpp"),
+            },
+            function: name.into(),
+            tu: PathBuf::from("/nonexistent/gone.ii"),
+            tu_sha256: String::new(),
+            fingerprint: String::new(),
+            nodes: 2,
+            edges: 1,
+            how: crate::lang::cpp_syntax::Joined::NameLine,
+        };
+        let mut sel = Selection {
+            rows: vec![row("f"), row("g")],
+            ..Default::default()
+        };
+        joern_report(&mut sel);
+        assert_eq!(sel.stats["joern_source_not_read"], 2, "{:?}", sel.stats);
+        assert_eq!(sel.stats["joern_joined"], 0);
+        for r in ["joern_parse_error", "joern_no_function_at_site"] {
+            assert_eq!(sel.stats[r], 0, "{r}");
+        }
+        assert_eq!(sel.joern_misses.len(), 2);
+        assert!(sel
+            .joern_misses
+            .iter()
+            .all(|m| m.miss.reason() == "joern_source_not_read"));
+        assert_eq!(sel.diagnostics.len(), 1, "{:?}", sel.diagnostics);
+        assert!(
+            sel.diagnostics[0].contains("gone.ii"),
+            "{:?}",
+            sel.diagnostics
+        );
+    }
 }
