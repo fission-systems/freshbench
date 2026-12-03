@@ -392,6 +392,31 @@ enum Cmd {
         #[arg(long, default_value_t = 50)]
         limit: usize,
     },
+    /// A multi-language pilot corpus (`pilot-cpp/` of the dataset): verify it
+    /// against its pinned manifest and prepare it as a corpus.
+    Pilot {
+        #[command(subcommand)]
+        action: PilotCmd,
+    },
+    /// Qualification of a tool for a language (RFC D8): the share of the
+    /// language's corpus the tool returns code with valid line mappings for.
+    /// Measures and reports; the owner's threshold is not set, so the tool is
+    /// never declared by this command.
+    QualifyLanguage {
+        /// the corpus the rows are for (its `truth/`): the denominator
+        corpus: PathBuf,
+        /// the rows (`rescore --out`, files or a run tree)
+        #[arg(long)]
+        rows: PathBuf,
+        #[arg(long)]
+        tool: String,
+        /// c, cpp, go or rust: must be the corpus's and the rows'
+        #[arg(long)]
+        language: String,
+        /// the minimum share, when the owner has set one
+        #[arg(long)]
+        min_share: Option<f64>,
+    },
     /// Build, verify or summarize a corpus manifest.
     Manifest {
         #[command(subcommand)]
@@ -650,6 +675,31 @@ enum SweepCmd {
         /// rows listed in each direction
         #[arg(long, default_value_t = 15)]
         keep: usize,
+    },
+}
+
+#[derive(Subcommand)]
+enum PilotCmd {
+    /// Select the rows of a C++ pilot, read the source truth of each and write
+    /// the corpus at `<out>` (which must not hold another corpus). The pilot is
+    /// refused unless its manifest has the pinned sha256 and every file
+    /// matches it. Nothing is executed. Needs `zstd` and `tar`.
+    Prepare {
+        /// the pilot's directory (`pilot-cpp/` of the dataset)
+        pilot: PathBuf,
+        /// sha256 of the uncompressed manifest, as recorded outside the pilot
+        #[arg(long, value_parser = parse_sha256)]
+        pin: String,
+        #[arg(long)]
+        out: PathBuf,
+        /// only these builds (`gcc-O0`; comma list)
+        #[arg(long, value_delimiter = ',')]
+        builds: Vec<String>,
+        #[arg(long, default_value = "zstd")]
+        zstd: String,
+        /// write the per-build counts and every refused function here (JSON)
+        #[arg(long)]
+        summary: Option<PathBuf>,
     },
 }
 
@@ -1772,13 +1822,21 @@ fn run() -> Result<ExitCode> {
                     .chain(brows.iter().map(|r| r.tool.clone()))
                     .chain(trows.iter().map(|r| r.tool.clone()))
                     .collect();
-                let (keep_tools, notes) = freshbench::policy::publishable(
+                let (mut keep_tools, mut notes) = freshbench::policy::publishable(
                     &present,
                     &registry,
                     &last,
                     &now,
                     max_idle_days,
                 )?;
+                // a language's table has the tools that declared the language
+                // (RFC D8): the others are not applicable there, never 0 %
+                if !meta.language.is_c() {
+                    let (declared, more) =
+                        freshbench::policy::declared_in(&keep_tools, &registry, meta.language);
+                    keep_tools = declared;
+                    notes.extend(more);
+                }
                 for m in table.values_mut() {
                     m.retain(|t, _| keep_tools.contains(t));
                 }
@@ -2021,6 +2079,64 @@ fn run() -> Result<ExitCode> {
                 print_json(&manifest::summarize(&manifest::read(&m)?))?
             }
         },
+        Cmd::Pilot { action } => match action {
+            PilotCmd::Prepare {
+                pilot,
+                pin,
+                out,
+                builds,
+                zstd,
+                summary,
+            } => {
+                let opened = freshbench::pilot::open(&pilot, &pin)?;
+                eprintln!(
+                    "pilot {}: manifest {} verified, {} files",
+                    pilot.display(),
+                    opened.manifest_sha256,
+                    opened.files
+                );
+                let s = freshbench::pilot::prepare(&opened, &out, &builds, &zstd)?;
+                for u in &s.units {
+                    println!(
+                        "{}/{}: rows {} of {} source functions ({} refused)",
+                        u.build,
+                        u.project,
+                        u.stats.get("rows").copied().unwrap_or(0),
+                        u.stats.get("source_functions").copied().unwrap_or(0),
+                        u.refused.len()
+                    );
+                }
+                println!("total {:?}", s.total);
+                if let Some(p) = summary {
+                    std::fs::write(p, serde_json::to_vec_pretty(&s)?)?;
+                }
+            }
+        },
+        Cmd::QualifyLanguage {
+            corpus,
+            rows: rows_dir,
+            tool,
+            language,
+            min_share,
+        } => {
+            let lang = freshbench::language::Language::parse(&language)
+                .with_context(|| format!("{language}: not a language (c, cpp, go, rust)"))?;
+            let targets = freshbench::dataset::targets(&corpus)?;
+            anyhow::ensure!(
+                targets[0].language == lang,
+                "the corpus at {} is {} but the qualification is for {lang}",
+                corpus.display(),
+                targets[0].language
+            );
+            let keys: std::collections::BTreeSet<_> =
+                targets.iter().map(|t| t.key.clone()).collect();
+            let table = rows::load_table(&rows_dir)?;
+            let q = freshbench::qualify::qualify(&table, &keys, &tool, lang, min_share)?;
+            print_json(&q)?;
+            if q.verdict == "below_threshold" {
+                return Ok(ExitCode::from(1));
+            }
+        }
         Cmd::Truth { action } => match action {
             TruthCmd::Build {
                 root,

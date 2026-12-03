@@ -624,7 +624,7 @@ fn read_function(
 }
 
 /// A source function that is not a row, and why.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Refused {
     pub source: String,
     pub line: u32,

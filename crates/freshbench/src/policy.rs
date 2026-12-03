@@ -50,6 +50,11 @@ fn yes() -> bool {
 }
 
 impl ToolInfo {
+    /// Whether the tool declared `language` (absent in the registry: C only).
+    pub fn takes_part_in(&self, language: crate::language::Language) -> bool {
+        self.languages.contains(&language)
+    }
+
     /// Whether the tool declared `track`.
     pub fn declares(&self, track: crate::export::Track) -> bool {
         self.tracks.contains(&track)
@@ -81,6 +86,33 @@ pub fn boundary_tools(
                 ));
             }
             !out
+        })
+        .cloned()
+        .collect();
+    (keep, notes)
+}
+
+/// The tools of `tools` that take part in `language`'s table, and one note per
+/// tool left out. A tool that never declared the language is `not_applicable`
+/// there (RFC D8): it is not run, is not in the denominator and is never
+/// scored 0 %. Declaring a language is a reviewed change to `ci/tools.json`
+/// after a qualification run (`freshbench qualify-language`).
+pub fn declared_in(
+    tools: &BTreeSet<String>,
+    registry: &BTreeMap<String, ToolInfo>,
+    language: crate::language::Language,
+) -> (BTreeSet<String>, Vec<String>) {
+    let mut notes = Vec::new();
+    let keep = tools
+        .iter()
+        .filter(|t| {
+            let ok = registry.get(*t).is_some_and(|i| i.takes_part_in(language));
+            if !ok {
+                notes.push(format!(
+                    "{t}: not declared for {language} in the tool registry: not applicable here, not scored"
+                ));
+            }
+            ok
         })
         .cloned()
         .collect();
@@ -223,5 +255,44 @@ mod tests {
         assert!(notes
             .iter()
             .any(|n| n.starts_with("stranger:") && n.contains("registry")));
+    }
+
+    #[test]
+    fn a_language_table_has_the_tools_that_declared_the_language() {
+        use crate::language::Language;
+        let reg: BTreeMap<String, ToolInfo> = serde_json::from_str(
+            r#"{"a":{"repo":"o/a","languages":["c","cpp"]},"b":{"repo":"o/b"},"c":{"repo":"o/c","languages":["cpp"]}}"#,
+        )
+        .unwrap();
+        // absent means C only (every entry that exists today)
+        assert_eq!(reg["b"].languages, vec![Language::C]);
+        let tools: BTreeSet<String> = ["a", "b", "c", "d"].map(String::from).into();
+        let (keep, notes) = declared_in(&tools, &reg, Language::Cpp);
+        assert_eq!(keep, ["a", "c"].map(String::from).into());
+        // b did not declare it, d is not registered: not applicable, with a note each
+        assert_eq!(notes.len(), 2);
+        assert!(
+            notes.iter().all(|n| n.contains("not applicable")),
+            "{notes:?}"
+        );
+        // for C the declaration is the default
+        let (keep, _) = declared_in(&tools, &reg, Language::C);
+        assert_eq!(keep, ["a", "b"].map(String::from).into());
+    }
+
+    /// RFC D8: a tool joins a language only after a qualification run. The
+    /// registry of this build declares no tool for C++; the PR that declares
+    /// one edits this test with the qualification run it cites.
+    #[test]
+    fn no_registered_tool_is_declared_for_a_language_before_it_is_qualified() {
+        use crate::language::Language;
+        for (name, info) in embedded_registry() {
+            for l in Language::ALL.into_iter().filter(|l| !l.is_c()) {
+                assert!(
+                    !info.takes_part_in(l),
+                    "{name} is declared for {l}: add the qualification run (freshbench qualify-language) to the PR and update this test"
+                );
+            }
+        }
     }
 }

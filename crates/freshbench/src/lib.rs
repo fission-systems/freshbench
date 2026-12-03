@@ -30,6 +30,7 @@ pub mod joern;
 pub mod lang {
     pub mod cpp;
     pub mod cpp_cfg;
+    pub mod cpp_prepare;
     pub mod cpp_select;
     pub mod cpp_syntax;
     pub mod go;
@@ -37,10 +38,12 @@ pub mod lang {
 }
 pub mod language;
 pub mod manifest;
+pub mod pilot;
 pub mod policy;
 pub mod prepare;
 pub mod profile;
 pub mod provenance;
+pub mod qualify;
 pub mod recompile;
 pub mod recovery;
 pub mod report;
