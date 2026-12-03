@@ -1,3 +1,9 @@
+<p align="center">
+  <img src="assets/logo.svg" width="112" height="112" alt="FreshBench logo: a sprout between curly braces, growing from a ruler whose ticks read as binary digits">
+</p>
+
+<p align="center"><b>English</b> | <a href="README.ko.md">한국어</a> | <a href="README.zh-CN.md">简体中文</a></p>
+
 # FreshBench
 
 [![test](https://github.com/fission-systems/freshbench/actions/workflows/test.yml/badge.svg)](https://github.com/fission-systems/freshbench/actions/workflows/test.yml)
@@ -16,12 +22,13 @@ prove it. FreshBench has its own ground truth and metrics, written in Rust in
 > metrics, `gaps` and manifests are implemented and tested. The M1 corpus is
 > published ([`corpus/m1`](corpus/m1/README.md)). Tool results on M1 are in progress.
 
-![FreshBench pipeline](assets/pipeline.svg)
-
 ## Contents
 
+- [How it works](#how-it-works)
+- [FreshBench and DecBench](#freshbench-and-decbench)
 - [Quick start](#quick-start)
 - [What is measured, and what is not](#what-is-measured-and-what-is-not)
+- [Policies](#policies)
 - [How GED is computed](#how-ged-is-computed)
 - [Corpus M1](#corpus-m1)
 - [Publication](#publication)
@@ -32,6 +39,51 @@ prove it. FreshBench has its own ground truth and metrics, written in Rust in
 - [Layout](#layout)
 - [Prior work and license](#prior-work-and-license)
 
+## How it works
+
+```mermaid
+flowchart LR
+  corpus["Corpus<br/>stripped and unstripped binaries,<br/>sources · manifest verify"]
+  truth["Truth<br/>truth build / verify:<br/>source graphs, DWARF"]
+  decompile["decompile<br/>one adapter per tool,<br/>output as printed"]
+  score["Score<br/>rescore: GED · Joern GED · types<br/>recompile: byte match"]
+  rows["Rows<br/>one per function,<br/>tool and build"]
+  boundaries["boundaries<br/>its own track: functions<br/>found without addresses"]
+  report["report · gaps · speed"]
+  corpus --> truth --> score
+  corpus --> decompile --> score --> rows --> report
+  corpus --> boundaries --> report
+```
+
+* Each decompiler sees only stripped binaries. Its adapter returns the output exactly
+  as the tool printed it, with the tool's own line mappings.
+* Ground truth comes from the source and the unstripped binary, for grading only.
+  `truth build` writes it once as an artifact that `rescore --truth` reads; without one,
+  `rescore` builds it itself. No corpus binary is executed.
+* `rescore` scores the outputs and `recompile` adds the byte-match metric. Function
+  boundaries are a separate track: `boundaries` gives the tool no addresses, and its
+  results are kept apart from the per-function rows and shown next to them in the report.
+* The corpus manifest and truth define the denominator. Every row is kept: a missing,
+  crashed or unparsable output is a row that is not perfect, not a row that disappears.
+* Publication requires at least two registered, non-LLM tools, each with a row for
+  every target ([Publication](#publication)).
+
+## FreshBench and DecBench
+
+FreshBench's metric families follow [DecBench](https://github.com/Noelo-Lab/decbench):
+control-flow graph edit distance against the source, type recovery against DWARF,
+recompilation byte match, and a Union of perfect scores. The rest is its own:
+
+| | FreshBench |
+|---|---|
+| code | an independent implementation in Rust; no DecBench code. Its Joern-style CFG comes from vendored [rust-joern](https://github.com/Noelo-Lab/rust-joern), scored with FreshBench's GED, so its scores are not DecBench scores |
+| corpus | recent, license-clean C projects; DecBench's functions mostly excluded by token fingerprint (per architecture, 7-8 exact copies under another name and 282-312 renamed copies remain, all under 50 tokens: [how many functions M1 really is](corpus/m1/README.md#how-many-functions-this-really-is)); 4 architectures, 2 compilers, 6 optimization levels ([Corpus M1](#corpus-m1)) |
+| ranking | GED distance, coverage and function boundaries are ranked; perfect rates and the other metrics are shown but not ranked |
+| evidence | every function needs the tool's own line mappings; types are matched through that evidence, never by reading the C text |
+| known defects | DecBench's scoring defects are tracked against this implementation, each with its status and a regression test, in [`docs/decbench-compatibility-audit.md`](docs/decbench-compatibility-audit.md) |
+
+The details of the attribution are in [Prior work and license](#prior-work-and-license).
+
 ## Quick start
 
 ```bash
@@ -40,6 +92,16 @@ target/release/freshbench --help
 
 # Check the corpus you downloaded against the pinned manifest
 target/release/freshbench manifest verify data/m1 corpus/m1/manifest.jsonl.gz
+```
+
+To try one decompiler in minutes, start with the [Sample set](#sample-set). A full
+evaluation of one tool on a downloaded corpus decompiles, scores and reports; each
+adapter's environment is described in [`adapters/README.md`](adapters/README.md):
+
+```bash
+target/release/freshbench decompile data/m1 --tool ghidra --adapter "$PWD/adapters/ghidra/run"
+target/release/freshbench rescore data/m1 --tool ghidra --out rows/ghidra.jsonl
+target/release/freshbench report rows --out site --corpus data/m1
 ```
 
 Tests and lints (run from the repository root; see [`AGENTS.md`](AGENTS.md)):
@@ -52,59 +114,26 @@ cargo test --locked -p freshbench
 
 The minimum supported Rust version is 1.90 (`rust-version` in `Cargo.toml`).
 
-### Optional error reporting (Sentry)
-
-Build with `--features sentry` to report panics to Sentry. Nothing is sent unless
-both variables are set at run time:
-
-```bash
-FRESHBENCH_SENTRY=1 SENTRY_DSN=<project DSN> target/release/freshbench <command>
-```
-
-Without the feature, no Sentry code is compiled. With it, reporting stays off
-until both variables are set, and only panics are reported (errors a command
-returns are not).
-
-What a report contains is an allowlist in `crates/freshbench/src/telemetry.rs`:
-the exception type (`panic`), the panic location as `file:line` when the file is
-FreshBench's own source, the Rust standard library or a crates.io dependency,
-stack frames reduced to function names in FreshBench, the standard library or
-Rayon (others read `<other>`) with the same file rule, and release, environment,
-level, timestamp and SDK version. The panic message is never sent, because it can
-hold whatever the code was looking at; it is replaced by `panic at <location>`.
-Paths outside those three forms, other tags, extra data, contexts, breadcrumbs,
-loaded modules, host and user details are dropped. Binaries, corpus source,
-decompiled output and memory are never read into a report, and no environment
-variable is besides the opt-in pair, `SENTRY_RELEASE`/`FRESHBENCH_RELEASE` (kept only
-as `freshbench@<version>`) and `SENTRY_ENVIRONMENT` (kept only from a fixed list).
-The scrub is tested, not proven: a value shaped exactly like a FreshBench source
-path or function name in a stack frame is kept, since those come from the
-binary's own debug information.
-
-Measurements run with telemetry off. `decompile`, `boundaries` and `sweep run`
-refuse to start while `FRESHBENCH_SENTRY`, `FISSION_SENTRY` or `SENTRY_DSN` is
-set, because the measured tool inherits the environment and its timings and
-output must not depend on error reporting. Debug a crash in a separate,
-instrumented run of another command (for example `score` or `rescore`), and never
-publish numbers from it.
-
-The repository secrets `SENTRY_ORG`, `SENTRY_PROJECT` and `SENTRY_AUTH_TOKEN` are
-reserved for uploading releases and debug files; no workflow uses them yet.
-`SENTRY_ORG` is the Sentry organization slug (`fission-systems`). It is a Sentry
-setting, not the GitHub organization; the two names happen to be the same here.
+**Optional error reporting.** A build with `--features sentry` can report panics to
+Sentry, and only when both `FRESHBENCH_SENTRY=1` and `SENTRY_DSN` are set at run time.
+Measurements run with it off: `decompile`, `boundaries` and `sweep run` refuse to start
+while `FRESHBENCH_SENTRY`, `FISSION_SENTRY` or `SENTRY_DSN` is set. What a report may
+contain, and what it never contains: [`docs/telemetry.md`](docs/telemetry.md).
 
 ## What is measured, and what is not
 
 **Measured:** how close the output is to the source, and a static agreement
 signal against the binary.
 
-![What each metric compares](assets/metrics.svg)
+### Ranked and auxiliary
 
-**Ranked.** The main metrics are GED distance from the source (mean, median and
-rows at 0, over the rows the tool scored), coverage (the share of rows it
-scored, ranked on its own) and function boundaries (start F1 and exact ends of
-the functions a tool finds by itself, with and without unwind tables). Speed is
-reported next to them.
+| | metric | what is reported |
+|---|---|---|
+| ranked | GED distance from the source | mean, median and rows at 0, over the rows the tool scored |
+| ranked | coverage | the share of rows the tool scored, ranked on its own |
+| ranked | function boundaries | start F1 and exact ends of the functions a tool finds by itself, with and without unwind tables |
+| reported | speed | CPU time, wall time and peak memory, next to the ranked metrics |
+| auxiliary | perfect rates, Joern GED, types, recompilation (byte match), recovery (constants, strings, imported calls, member accesses) | shown, not ranked |
 
 A row without a score is not charged into the distance. Charging it the source
 graph (nodes plus edges, its distance to an empty output) made failing score
@@ -114,9 +143,7 @@ is always shown next to coverage, and also over the rows every tool scored, the
 same functions for every tool: a tool that emits only easy functions ranks well
 on distance, but shows it in coverage and on common rows.
 
-**Auxiliary.** Perfect rates, Joern GED, types, recompilation (byte match) and
-recovery (constants, strings, imported calls, member accesses) are shown but not
-ranked.
+### Metric definitions
 
 | metric | compares | perfect |
 |---|---|---|
@@ -135,23 +162,27 @@ ranked.
 | shape tags | over/under-noded, extra goto/return/ternary/calls, lost `&&`/`||`, lost switch (`taxonomy.rs`) | |
 | function boundaries | the tool gets no addresses and lists the functions it finds in the stripped binary; starts and ends are compared with the unstripped binary's `STT_FUNC` symbols and DWARF ranges (`boundaries.rs`). Variants: `as-built` and `no-unwind` (`.eh_frame`, `.eh_frame_hdr`, `.ARM.exidx`, `.ARM.extab` zeroed, since they reveal exact function ranges) | start precision/recall/F1; exact and padded ends |
 
-**Line mappings are required.** Every decompiled function must come with the
-tool's own line mappings (which instructions each output line came from) and,
-for types, its variables with ABI argument positions and stack slots. Addresses
-are checked against the function's instructions. An output with no valid line
-mapping is not scored. Types are matched to DWARF through this evidence only,
-never by reading the C text. GED still reads the output's C, since structure is
-what it measures.
+### Statuses
 
-**No fixups.** Every metric reads the output exactly as printed. FreshBench does
-not rewrite keywords, define pseudo-types, inject declarations or repair code
-before compiling or parsing it. Output that needs a declaration it did not print
-fails to compile, and that counts against the decompiler that printed it. The
-only uniform inputs are the compiler flags (`-w -fpermissive -std=gnu17
--fno-builtin` plus the build's own) and the rule for choosing the scored function:
-the function with the source's name, else the only function defined in the output.
+Every row records, for each of the metrics `ged`, `joern_ged`, `types`, `recompile` and
+`strict`, what happened to it (`MetricStatus` in `crates/freshbench/src/rows.rs`).
+Aggregates are defined over these and nothing else:
 
-**Not measured: correctness.** GED sees only graph shape. A function that prints
+| status | meaning |
+|---|---|
+| `pass` | measured and perfect. The only status that counts as perfect |
+| `fail` | measured, not perfect. Includes the tool's own failure to produce something scorable, and a GED whose lower bound proves it above 0 |
+| `not_applicable` | the ground truth gives nothing to measure here, for every tool alike |
+| `not_measured` | the ground truth or the evaluation has no value for it (a truth gap, or a step that was not run), for every tool alike |
+| `unknown` | a GED that is not exact and whose lower bound is 0: perfect or not is undecided, and never counted as perfect |
+| `infrastructure_error` | FreshBench failed, not the tool. Refused by the publication gate |
+
+A metric with `not_measured` or `infrastructure_error` rows is never counted as passing
+on them, and the report marks it as partial.
+
+### Not measured: correctness
+
+GED sees only graph shape. A function that prints
 the wrong constant, the wrong argument or an invented call can score perfect, and
 recovering missing code can make the score worse. Call-site agreement checks that
 each call is printed once, not that its arguments are right. A better score is
@@ -162,6 +193,39 @@ is wrong.
 beneath the decompiler (call graph, jump tables, cross-references, robustness), with truth from
 compiler and linker metadata and no composite score, are described in
 [`docs/rfc-re-tool-tracks.md`](docs/rfc-re-tool-tracks.md). Nothing in it changes today's metrics.
+
+## Policies
+
+* **No fixups.** Every metric reads the output exactly as printed. FreshBench does
+  not rewrite keywords, define pseudo-types, inject declarations or repair code
+  before compiling or parsing it. Output that needs a declaration it did not print
+  fails to compile, and that counts against the decompiler that printed it. The
+  only uniform inputs are the compiler flags (`-w -fpermissive -std=gnu17
+  -fno-builtin` plus the build's own) and the rule for choosing the scored function:
+  the function with the source's name, else the only function defined in the output.
+* **Line mappings are required.** Every decompiled function must come with the
+  tool's own line mappings (which instructions each output line came from) and,
+  for types, its variables with ABI argument positions and stack slots. Addresses
+  are checked against the function's instructions. An output with no valid line
+  mapping is not scored. Types are matched to DWARF through this evidence only,
+  never by reading the C text. GED still reads the output's C, since structure is
+  what it measures.
+* **No favouritism.** No tool gets its own scoring, parsing, compilation or repair
+  path. FreshBench belongs to the fission-systems organisation, which also develops
+  the Fission decompiler; that gives Fission no special treatment.
+* **Static only.** No corpus binary is executed.
+* **Every row counts.** The pinned manifest and truth define the rows. A missing
+  result, crash, timeout or parse failure stays visible as its own outcome and is never
+  a perfect score; all tools are compared on the same rows.
+* **One scorer id per table.** Every row carries the id of the scorer that produced it:
+  the package version, a hash of the scoring sources (for a language other than C, also
+  the language and a hash of its own files) and the GED budget, so any change to how a score is computed gives a new id (`score.rs`). A table, a
+  sweep diff or a publication that mixes ids is refused.
+* **Honest dedup.** Projects copy code between files, so rows overstate distinct
+  functions. Clone groups are measured (`freshbench duplicates`), and a deduplicated
+  view (one function per renamed-clone group) is published next to the all-row view.
+* **LLM-based tools are not ranked**, and only registered, maintained tools are
+  published: see the rules under [Publication](#publication).
 
 ## How GED is computed
 
@@ -198,7 +262,9 @@ compiler and linker metadata and no composite score, are described in
 
 How C++, Rust and Go corpora could be added, with feasibility probes and the decisions the
 owner has to take, is proposed in [`docs/rfc-multilang-corpus.md`](docs/rfc-multilang-corpus.md);
-the M2 and M3 rows above remain the plan until it is decided.
+the M2 and M3 rows above remain the plan until it is decided. The raw pilot builds for it
+([`corpus/pilot-cpp`](corpus/pilot-cpp/README.md), [`corpus/pilot-rust`](corpus/pilot-rust/README.md),
+[`corpus/pilot-go`](corpus/pilot-go/README.md)) are unpublished and are not milestones.
 
 M1 has 20 projects, 285,875 rows (functions per build), and 7,885 distinct source
 functions. Rows overstate distinct functions because projects copy code between
@@ -271,7 +337,8 @@ for checking one tool (typically a local build of a decompiler) in minutes first
 **It is never a ranking**: a sample result is labelled "sample set, N rows, M
 distinct functions — not the leaderboard", the publication gate refuses it
 (`ci/leaderboard_gate.py`), and a tool's number on it says little about its
-number on M1.
+number on M1. Its cost, the rescoring of other tools, its section of the site and an
+optional regression gate are described in [`docs/sample-set.md`](docs/sample-set.md).
 
 * **What it is.** [`corpus/m1/sample.jsonl`](corpus/m1/sample.jsonl): 910 rows
   (786 distinct functions, 784 after dropping renamed-clone copies) in 48 binaries,
@@ -348,66 +415,9 @@ number on M1.
   ```
 
   Results go to `sample-run/`: `rows/<tool>.jsonl` and `report/index.html`
-  (with `SAMPLE.json` marking the directory as a sample).
-  Measured once, Fission (quick-release build, `--jobs 2`) on the whole sample: 910
-  rows, 48 binaries, 26.5 minutes of wall time on a Mac that was running other
-  builds at a load average of ~150, 9.5 minutes of CPU (decompile 24 min, scoring 2.4
-  min). On an idle machine expect about the CPU time divided by `--jobs`.
-* **Next to other tools.** Download the `eval-*` artifacts of the last sweep
-  (`gh run download <run> -p 'eval-*' -D sweep/`) and add `--others sweep/`: their
-  outputs for the sample's binaries are rescored by the same scorer (so every tool is
-  scored by one scorer id; rows are not copied) and shown beside yours with the
-  95% interval and sample size. The report names each imported tool's version,
-  evaluate run and artifact date (from the artifacts' `provenance.json`; the date is
-  the file's, so the download time) and says that their outputs came from full
-  address lists and yours from the sample's. Two versions of one tool in the
-  artifacts are refused. Outputs left in `sample-run/root/results` by an earlier
-  run are deleted when `run` starts. If the artifacts lack some binaries, the report is
-  restricted to the rows every tool has and says PARTIAL.
-* **On the site.** The sample has a section of its own, `/sample/` (linked from the leaderboard's
-  navigation as "Sample set (not a ranking)"), headed "Sample set (m1-sample-v1: 910 rows, 786
-  distinct functions, 48 builds) — not a ranking". It is never part of the leaderboard: no row of it is in the
-  official table, its ranking, its Pareto chart or the dedup view, tools are listed alphabetically, and
-  `freshbench report` refuses sample data (a `SAMPLE.json` marker or `"sample": true` provenance), as
-  does the publication gate (`refuse_sample`, unchanged). The page shows, for each tool, its version, the
-  run and date its output is from, the scorer id, scored/rows and the perfect rate and mean GED with
-  their 95% intervals over unique functions (#84), and it separates two kinds of tool:
-  1. *run on the sample*: Fission, started by the workflow on the sample's addresses (about 20 per binary);
-  2. *rescored from sweep outputs*: the other tools, taken from the newest fully successful sweep's `eval-*`
-     artifacts with `--others` and rescored by the same scorer. Their sweep jobs asked for every selected
-     function of the binary (up to 300), so the two kinds are not like for like (see above).
-
-  It is produced by the manually dispatched [sample](../../actions/workflows/sample.yml) workflow
-  (`sample run` and `sample site`; no schedule, no pull-request trigger), which uploads the
-  `sample-preview` artifact and, with `publish`, `sample-site`; it never dispatches `pages.yml`. The section
-  reaches the site in one of two ways:
-  1. *With any official deploy.* Every `pages.yml` build (and its landing-page bootstrap), after the gate,
-     copies the `sample-site` of the newest successful `sample.yml` run on main into `site/sample/`
-     (`ci/fetch_sample_section.py`; workflow file, branch, event and head repository are checked and the
-     artifact must be exactly `index.html`, `results.json` and `SAMPLE.json`), because a Pages deploy replaces the whole site.
-  2. *Before any official deploy.* While no official leaderboard has ever been deployed, a publishing run
-     also deploys the landing page plus `/sample/` itself (`sample-deploy.yml`, called by `sample.yml`).
-     It refuses, and does nothing, when the live `summary.json` exists, when any `pages.yml` run has ever
-     had a successful `deploy` job, or when any `pages.yml` or `sweep-collect.yml` run is queued, in
-     progress, waiting, requested or pending (`ci/sample_only_guard.py`, checked in `build` and again immediately
-     before the deploy step; fails closed). It uses its own concurrency group, so it cannot cancel a queued
-     official run, and it deploys exactly its own run's section, never an older one. After the first sweep is
-     published it refuses permanently and the section rides with official deploys. The residual window is the
-     few seconds between its last check and the Pages call.
-
-  The other tools' outputs (`ci/sample_sweep.py`): `sweep=latest` takes the newest sweep whose evaluate runs
-  all succeeded. If there is none, or the artifacts cannot be downloaded (e.g. HTTP 503 egress limit), Fission
-  runs alone and the page says plainly why. `sweep=<id>` uses only that sweep's successful runs and is
-  labelled PARTIAL with the missing arch/track runs; there is never a silent fallback to another sweep.
-  A section older than its artifact's 90 days drops out of the next official deploy.
-  Locally: `freshbench sample site sample-run --info info.json --out DIR`.
-* **A regression gate for your tool** (optional, no baseline is checked in, since one
-  would pin a tool version): `sample baseline sample-run/rows/<tool>.jsonl --out base.json`
-  on a good build, then `sample check <rows> --baseline base.json` fails when
-  the perfect count or the number of scored rows drops, and prints the total
-  distance on the rows both scored next to the perfect count.
-* `freshbench sweep run sample-run/root ...` also works on the sample root for the
-  Fission loop (resume, `sweep diff`).
+  (with `SAMPLE.json` marking the directory as a sample). Add `--others sweep/` with
+  the `eval-*` artifacts of the last sweep to see other tools beside yours, rescored
+  by the same scorer ([details](docs/sample-set.md#next-to-other-tools)).
 
 ## Truth artifact
 
@@ -477,7 +487,11 @@ comparison rescore only the rows whose output changed.
 | [`ci/`](ci/) | tool pins, tool registry, qualification and gate scripts |
 | [`docs/`](docs/) | DecBench compatibility audit; [proposed RE tool-completeness tracks](docs/rfc-re-tool-tracks.md) (RFC, not implemented); [AI decompiler track](docs/rfc-ai-track.md) (RFC, deferred) |
 | [`.github/workflows/`](.github/workflows/) | tests, qualification, evaluation, Pages |
-| [`assets/`](assets/) | diagrams used in this README |
+| [`assets/`](assets/) | the logo (`logo.svg`) |
+
+This README is also in [Korean](README.ko.md) and [Simplified Chinese](README.zh-CN.md).
+English is authoritative: a change to this file is made in all three in the same pull
+request, and `ci/test_readme_i18n.py` checks that their structure, commands and links match.
 
 ## Prior work and license
 
