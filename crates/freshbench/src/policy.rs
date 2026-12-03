@@ -56,6 +56,13 @@ impl ToolInfo {
     }
 }
 
+/// The registry this build was made with (`ci/tools.json`), for what a command
+/// must know whether or not it was given a registry file.
+pub fn embedded_registry() -> BTreeMap<String, ToolInfo> {
+    serde_json::from_str(include_str!("../../../ci/tools.json"))
+        .expect("ci/tools.json is a registry of typed tools (tests/track_contract.rs)")
+}
+
 /// The boundary rows of `tools` that the table publishes: those of tools that
 /// do not opt out in the registry (`ToolInfo::boundaries`), and, with the
 /// tools that did, one note each.

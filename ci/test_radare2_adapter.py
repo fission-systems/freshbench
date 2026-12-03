@@ -178,6 +178,13 @@ class FakeRadare2Test(unittest.TestCase):
         self.assertEqual([json.loads(l) for l in out.splitlines()], expected())
         self.assertIsNone(adapter().json_of("\n\n"))
 
+    def test_a_command_that_printed_no_json_is_unreadable_output(self):
+        empty = self.FULL.replace("FBR2_FJ_FBR2\n", "FBR2_FJ_FBR2\nsome text\n", 1).replace(json.dumps(fixture("fj")) + "\n", "", 1)
+        p, out = self.run_adapter(empty)
+        self.assertEqual(p.returncode, 1)
+        self.assertIsNone(out)
+        self.assertIn("output is not JSON", p.stderr)
+
     def test_json_the_adapter_cannot_read_is_unreadable_output_not_a_crash(self):
         bad = self.FULL.replace('"addr"', '"adr"', 1)
         p, out = self.run_adapter(bad)

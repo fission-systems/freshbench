@@ -1269,26 +1269,11 @@ fn run() -> Result<ExitCode> {
                         };
                         // a stored listing is read again by today's reader; one it cannot
                         // read is no hit
-                        let hit = parts
+                        // a stored listing is read again by today's reader; one it cannot
+                        // read is no hit
+                        let reused = parts
                             .as_ref()
-                            .and_then(|p| source.get(&reuse::key(p)))
-                            .and_then(|h| h.read().map(|(found, export)| (h, found, export)));
-                        let reused =
-                            parts
-                                .as_ref()
-                                .zip(hit)
-                                .map(|(p, (h, found, export))| reuse::Listed {
-                                    entry: reuse::Entry::reused(
-                                        p.clone(),
-                                        h.entry.key.clone(),
-                                        h.entry.reused_from.clone().unwrap_or_default(),
-                                    ),
-                                    found,
-                                    usage: h.usage,
-                                    error: h.error.clone(),
-                                    export,
-                                    listing: h.listing.clone(),
-                                });
+                            .and_then(|p| reuse::replay(p, source.get(&reuse::key(p))?));
                         let asked = std::time::Duration::from_secs(binary_timeout_s);
                         let listed = match &reused {
                             // an earlier job's failure to list this binary is reused as it was
@@ -1689,15 +1674,24 @@ fn run() -> Result<ExitCode> {
                 }
                 table.retain(|_, m| !m.is_empty() || corpus.is_some());
                 brows.retain(|r| keep_tools.contains(&r.tool));
-                let (in_table, boundary_notes) = freshbench::policy::boundary_tools(
-                    &brows.iter().map(|r| r.tool.clone()).collect(),
-                    &registry,
-                );
-                brows.retain(|r| in_table.contains(&r.tool));
-                meta.notes.extend(boundary_notes);
                 trows.retain(|r| keep_tools.contains(&r.tool));
                 meta.notes.extend(notes);
             }
+            // Who is in the boundary table does not depend on --tools: the registry
+            // is read from there when it is given, else the one this build was made
+            // with (`ci/tools.json`). Speed rows (`trows`) are not filtered: the
+            // timing of radare2's analysis is its R5 cost, not a second boundary entry.
+            let registry: std::collections::BTreeMap<String, freshbench::policy::ToolInfo> =
+                match &tools {
+                    Some(reg) => serde_json::from_str(&read(reg)?)?,
+                    None => freshbench::policy::embedded_registry(),
+                };
+            let (in_table, boundary_notes) = freshbench::policy::boundary_tools(
+                &brows.iter().map(|r| r.tool.clone()).collect(),
+                &registry,
+            );
+            brows.retain(|r| in_table.contains(&r.tool));
+            meta.notes.extend(boundary_notes);
             let extras = freshbench::report::Extras {
                 boundaries: (!brows.is_empty()).then(|| freshbench::boundaries::summarize(&brows)),
                 speed: (!trows.is_empty()).then(|| freshbench::speed::summarize(&trows)),

@@ -173,8 +173,6 @@ def list_functions(a):
         return 1
     try:
         docs = {n: json_of(segs[n]) for n, _ in COMMANDS}
-        if any(d is None for d in docs.values()):
-            raise ValueError("a command printed no JSON: " + ", ".join(n for n, d in docs.items() if d is None))
         lines = translate(docs["AFLJ"], docs["AXLJ"], docs["FJ"])
     except (ValueError, KeyError, TypeError, AttributeError) as e:
         # our reading of radare2's JSON failed: the adapter's, not the tool's

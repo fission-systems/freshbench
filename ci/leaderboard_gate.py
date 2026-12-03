@@ -336,6 +336,11 @@ def validate_boundaries(dirs, binaries, registry):
                     tool, variant = row["tool"], row["variant"]
                     require(tool in registry, f"unknown tool in boundary rows: {tool}")
                     require(not registry[tool].get("llm", False), f"LLM tool in M1 boundaries: {tool}")
+                    # an engine another entry counts (`"boundaries": false`, D12) runs
+                    # the job to export its tracks; its rows are never published, so
+                    # their completeness gates nothing
+                    if registry[tool].get("boundaries", True) is False:
+                        continue
                     require(variant in VARIANTS, f"{file}:{n}: unknown variant {variant}")
                     key = tuple(row[field] for field in BINARY_FIELDS)
                     require(key in binaries, f"{file}:{n}: unexpected binary {key}")

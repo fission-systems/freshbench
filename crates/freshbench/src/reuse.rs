@@ -338,6 +338,25 @@ pub fn recorded(
     (export, raw)
 }
 
+/// The record of a job that takes the earlier job's listing `h` for `parts`:
+/// the list and export as the reader of today reads `h`, and its provenance;
+/// `None` when `h` cannot be read now (the tool runs).
+pub fn replay(parts: &Parts, h: &Listed) -> Option<Listed> {
+    let (found, export) = h.read()?;
+    Some(Listed {
+        entry: Entry::reused(
+            parts.clone(),
+            h.entry.key.clone(),
+            h.entry.reused_from.clone().unwrap_or_default(),
+        ),
+        found,
+        usage: h.usage,
+        error: h.error.clone(),
+        export,
+        listing: h.listing.clone(),
+    })
+}
+
 /// A stored listing as read: the functions and the export, if any.
 pub type ReadListing = (Vec<(u64, Option<u64>)>, Option<crate::export::Export>);
 
@@ -350,7 +369,10 @@ impl Listed {
             None => Some((self.found.clone(), self.export.clone())),
             Some(raw) => {
                 let (found, export) = crate::export::parse_listing(raw).ok()?;
-                Some((found, (!export.is_empty()).then_some(export)))
+                // the rule of `recorded`: only the as-built input keeps an export
+                let as_built =
+                    self.entry.parts.get("variant").map(String::as_str) == Some("as-built");
+                Some((found, (as_built && !export.is_empty()).then_some(export)))
             }
         }
     }
@@ -1117,6 +1139,54 @@ mod tests {
         assert_eq!(recorded("as-built", &f), (None, None));
     }
 
+    /// A reused listing is the listing a fresh run records, for both variants:
+    /// same functions, same export (none for the input without unwind tables),
+    /// same raw text.
+    #[test]
+    fn a_reused_listing_equals_a_fresh_one_for_both_variants() {
+        use crate::adapters::Listing;
+        let raw = concat!(
+            "{\"start\":\"0x10\",\"end\":\"0x20\",\"kind\":\"function\",\"noreturn\":false}\n",
+            "{\"track\":\"xrefs\",\"refs\":[{\"from\":\"0x1\",\"to\":\"0x2\",\"kind\":\"data\"}]}\n"
+        );
+        for variant in ["as-built", "no-unwind"] {
+            let (found, export) = crate::export::parse_listing(raw).unwrap();
+            let fresh_listing = Listing {
+                found: found.clone(),
+                export,
+                usage: Usage {
+                    wall_s: 1.0,
+                    cpu_s: 1.0,
+                    max_rss_mb: 1.0,
+                },
+                raw: Some(raw.into()),
+            };
+            let (export, listing) = recorded(variant, &fresh_listing);
+            let parts = boundary_parts(&ctx(), variant, binary(), "s", 1800, 3);
+            let fresh = Listed {
+                entry: Entry::fresh(parts.clone(), true),
+                found,
+                usage: Some(fresh_listing.usage),
+                error: None,
+                export,
+                listing,
+            };
+            // what a later job does with the hit (main.rs `boundaries`)
+            let reused = replay(&parts, &fresh).unwrap();
+            assert_eq!(reused.found, fresh.found, "{variant}");
+            assert_eq!(reused.export, fresh.export, "{variant}");
+            assert_eq!(reused.listing, fresh.listing, "{variant}");
+            assert_eq!(reused.export.is_some(), variant == "as-built");
+            // and the same bytes on disk, apart from the entry's provenance
+            let strip = |l: &Listed| {
+                let mut v = serde_json::to_value(l).unwrap();
+                v.as_object_mut().unwrap().remove("entry");
+                v
+            };
+            assert_eq!(strip(&reused), strip(&fresh), "{variant}");
+        }
+    }
+
     /// `export.rs` is not in the harness hash, so a reused listing is read
     /// again from the adapter's raw output: a fix of the reader reaches an
     /// output the tool is not run for again, and a rejection the old reader
@@ -1132,17 +1202,18 @@ mod tests {
         frozen
             .errors
             .insert("xrefs".into(), "malformed (old reader)".into());
+        let as_built = boundary_parts(&ctx(), "as-built", binary(), "s", 1800, 3);
         let l = Listed {
-            entry: Entry::fresh(Parts::new(), true),
+            entry: Entry::fresh(as_built, true),
             found: vec![],
             usage: None,
             error: None,
             export: Some(frozen.clone()),
             listing: Some(raw.into()),
         };
-        let (found, export) = l.read().unwrap();
-        assert_eq!(found, vec![(0x10, Some(0x20))]);
-        let export = export.unwrap();
+        let r = replay(&l.entry.parts, &l).unwrap();
+        assert_eq!(r.found, vec![(0x10, Some(0x20))]);
+        let export = r.export.unwrap();
         assert!(export.errors.is_empty() && export.xrefs.is_some());
         // without the raw text the recorded result stands (records from before)
         let old = Listed {
