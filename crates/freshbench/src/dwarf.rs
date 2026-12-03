@@ -236,9 +236,7 @@ fn fbreg(die: &gimli::DebuggingInformationEntry<R<'_>>) -> Option<i64> {
 /// too: a split function is a project function there, from its entry to the
 /// end of the part that holds it (before, only its symbol made it a
 /// non-project function). The cold part stays a symbol-only, non-project
-/// function where it has a sized symbol. `boundaries.rs` still says
-/// "`[low_pc, high_pc)`": it is part of the harness hash (`reuse::HARNESS`),
-/// so editing it would make every reuse key new.
+/// function where it has a sized symbol.
 pub fn ranges(data: &[u8]) -> Result<HashMap<u64, u64>> {
     let file = object::File::parse(data)?;
     let endian = if file.is_little_endian() {
