@@ -33,6 +33,10 @@ change is a benchmark change.
 - **r2sleigh's environment** is the inputs of its build (`ci/r2sleigh_build_info.sh`: pinned commit, Cargo.lock,
   rustc, cargo, C++ compiler), not the bytes of `r2s`: that build is not bit-reproducible and its output does not
   depend on the bits (identical on 3 builds). A toolchain or lock change is a new environment.
+- **Collection volume**: `ci/collect_runs.sh` (gate and pages) fetches artifacts with `ci/fetch_artifacts.py`,
+  which leaves out `records.jsonl.gz` (83% of an evaluate artifact; only the sample section reads it).
+  Do not go back to `gh run download` there: a sweep's whole collection then runs into the account's
+  egress limit (HTTP 503).
 - **Concurrency**: one setting, sweep.yml's `total_parallel` (default `TOTAL_PARALLEL` = 40 in
   `ci/sweep_plan.py`), caps the evaluate jobs of a whole sweep, so other repositories of the
   organization keep ~20 of its 60 job slots.

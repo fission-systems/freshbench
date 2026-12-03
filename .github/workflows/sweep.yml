@@ -17,7 +17,7 @@ jobs:
   start:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions: { contents: write, actions: write }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -49,23 +49,35 @@ jobs:
             *) [[ "$REUSE" =~ ^[0-9a-f]{9}-[0-9]+$ ]] || { echo "reuse: latest, none or a sweep id" >&2; exit 1; }
               earlier="$REUSE" ;;
           esac
-          reuse_runs='[]'; used=0; weight_runs=""
+          reuse_runs='[]'; used=0; weight_sets=()
           for old in $earlier; do
             rm -rf prev
             gh run download "${old#*-}" -R "$GITHUB_REPOSITORY" -n "sweep-$old" -D prev || continue
             reuse_runs=$(jq -c --argjson a "$reuse_runs" '$a + .runs' prev/sweep.json)
-            [ -n "$weight_runs" ] || weight_runs=$(jq -c .runs prev/sweep.json)
+            weight_sets+=("$(jq -c .runs prev/sweep.json)")
             used=$((used + 1)); echo "reusing outputs of sweep $old"
             [ "$used" -ge 2 ] && break
           done
           if [ "$REUSE" != none ] && [ "$REUSE" != latest ] && [ "$used" = 0 ]; then echo "sweep $REUSE has no manifest" >&2; exit 1; fi
-          # shares of the concurrent-job cap by the newest earlier sweep's job
-          # times, longest projects and tools first (ci/sweep_plan.py); the
-          # equal split above stays when there is no earlier sweep to read
-          if [ -n "$weight_runs" ] && python ci/sweep_weights.py --repo "$GITHUB_REPOSITORY" --runs "$weight_runs" > weights.json; then
+          # shares of the concurrent-job cap by an earlier sweep's job times,
+          # longest projects and tools first (ci/sweep_plan.py). The newest
+          # sweep whose job times can be read is used; the jobs API answers
+          # 502 on big runs, so ci/sweep_weights.py pages and retries, and a
+          # failure here is a warning, never silent: without weights every run
+          # gets an equal share (sweep 6c8f06a2f ran 65 h that way).
+          weight_runs=""
+          for runs in "${weight_sets[@]}"; do
+            if python ci/sweep_weights.py --repo "$GITHUB_REPOSITORY" --runs "$runs" > weights.json; then
+              weight_runs="$runs"; break
+            fi
+            echo "::warning::job times of runs $runs could not be read; trying the next earlier sweep"
+          done
+          if [ -n "$weight_runs" ]; then
             python ci/sweep_plan.py --split "$SPLIT" --total-parallel "$TOTAL" --weights weights.json > plan.json
             echo "shares weighted by the job times of runs $weight_runs:"
             jq -r '.[] | "\(.arch) \(.track): \(.projects | length) projects x \(.builds | length) builds, \(.max_parallel) at once"' plan.json
+          else
+            echo "::warning::no earlier sweep's job times could be read: every run gets an equal share"
           fi
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
           n=$(jq length plan.json)
@@ -89,8 +101,8 @@ jobs:
           done
           [ "$(jq length <<< "$runs")" -eq "$n" ] || { echo "found $(jq length <<< "$runs") of $n runs: $runs" >&2; exit 1; }
           jq -n --arg id "$id" --arg sha "$GITHUB_SHA" --arg tag "$tag" --arg qual "$qual" \
-            --argjson runs "$runs" --argjson reuse "$reuse_runs" --slurpfile plan plan.json \
-            '{id: $id, sha: $sha, tag: $tag, qualify_run: $qual, runs: $runs, reuse_runs: $reuse, slices: $plan[0]}' > sweep.json
+            --argjson runs "$runs" --argjson reuse "$reuse_runs" --argjson weights "${weight_runs:-null}" --slurpfile plan plan.json \
+            '{id: $id, sha: $sha, tag: $tag, qualify_run: $qual, runs: $runs, reuse_runs: $reuse, weights_runs: $weights, slices: $plan[0]}' > sweep.json
           echo "SWEEP_ID=$id" >> "$GITHUB_ENV"
           {
             echo "## M1 sweep \`$id\`"
