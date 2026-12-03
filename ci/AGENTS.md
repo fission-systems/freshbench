@@ -30,6 +30,24 @@ change is a benchmark change.
   registry entry has `"decompile": false` (no evidence to score) runs in the boundary track only; one with `"sweep": false` is left out of sweeps. Manifold has
   it: rustc needs ~14 GB for its crate, and on a 16 GB runner the build is killed (with 16 GB of
   swap, the runner was lost after 50 minutes).
+- **Internal runs** (`sweep.yml` input `tools`, e.g. `["fission"]`): a run of those tools alone, tagged
+  `internal/<id>`, never collected or published. `ci/internal_carry.py` sets its results beside another sweep's
+  other tools (marker `INTERNAL.json`, `"internal": true` in every provenance) and `freshbench internal compare`
+  prints the comparison for maintainers. That mixes sweeps, so the publication gate, the official `report`,
+  `provenance meta` and `speed` refuse any such run (`freshbench::internal`). Never put it on the site. Every evaluate job records its `sweep` and `internal` in its provenance, and the gate
+  requires all runs of a table to be one non-internal sweep (`require_one_sweep`), so an internal run listed
+  beside an older sweep's runs is refused without any marker; a manual evaluate run (no sweep) cannot be published. `sweep` and `internal` are free inputs of evaluate.yml, so the gate
+  also checks (`verify_sweep_runs`) that each job's evaluate run is listed in the `runs` of its sweep's `sweep-<id>` manifest
+  (fetched by `ci/collect_runs.sh`); a missing or unreadable manifest refuses.
+- **Memory-cap kills and reuse**: decided per binary in `reuse.rs` (`reusable`, `listing_reusable`), not per job.
+  A failed call's text ends with how the process ended (`[signal: 9 (SIGKILL)]`, `[exit status: 137]`); a kill
+  is the tool's result only for a binary that ran alone (J=1, rev.ng on armv7); beside other binaries it is never
+  reused. A wrapper that hides its child's death shows nothing in the text, so a job that ran several binaries at
+  once and was killed at the cap also marks every binary that ended in a crash or a kill as not reusable
+  (`freshbench reuse-mark-kills`, from `oom-kills`). A binary on which every function hit the tool's own time
+  limit is a finished result and is reused (also at J>1: timeouts of partly decompiled binaries already were);
+  the job deadline's cut and unreadable output never are. A boundary listing's failure or empty list is reused
+  with its text.
 - **Shards**: a tool entry with `"shards": {"<arch>": N}` (revng on armv7: 4) runs that arch in N jobs per
   (project, build) job, each holding the binaries whose hash of build/project/binary falls in its shard
   (`freshbench decompile|boundaries|rescore --shard KofN`). It is for a tool whose work does not fit the

@@ -21,6 +21,7 @@ pub mod evidence;
 pub mod ged;
 pub mod headroom;
 pub mod identity;
+pub mod internal;
 pub mod intervals;
 pub mod joern;
 /// The per-language source references (`language.rs`). Their code is outside
