@@ -364,7 +364,9 @@ enum Cmd {
         tool: String,
         #[arg(long)]
         out: PathBuf,
-        /// "image" = the build image's fbcc wrappers (default); or an LLVM bin directory (x86-64 only, for local checks)
+        /// "image" = the build image's fbcc wrappers (default); or an LLVM bin directory, for
+        /// local checks: it rebuilds x86_64 clang builds only, and every other row's line says
+        /// it was not measured. Each line records the toolchain that measured it.
         #[arg(long, default_value = "image")]
         toolchain: String,
         #[arg(long)]
@@ -914,6 +916,7 @@ fn run() -> Result<ExitCode> {
                 )?),
                 None => None,
             };
+            freshbench::shard::balance(&root, &builds, &tool, shard.as_ref())?;
             let rows = match (&store, shard) {
                 (_, Some(shard)) => freshbench::dataset::rescore_shard(
                     &root,
@@ -1098,6 +1101,8 @@ fn run() -> Result<ExitCode> {
             adapters::refuse_instrumented_run("decompile")?;
             check_adapter_command(&adapter)?;
             let job = adapters::job_deadline(deadline);
+            // which binaries this shard holds: balanced by pinned cost
+            freshbench::shard::balance(&root, &builds, &tool, shard.as_ref())?;
             let ctx = reuse_context_of(reuse_context.as_deref(), &tool)?;
             let source = match ctx {
                 Some(_) => reuse::decompiled(&reuse_from),
@@ -1148,9 +1153,19 @@ fn run() -> Result<ExitCode> {
             };
             let mut order: Vec<usize> = (0..work.len()).collect();
             order.sort_by_key(|&k| std::cmp::Reverse(size(&work[k])));
+            // Thumb functions are requested as address | 1 (the ELF for ARM convention)
+            let requested = |i: usize, bin: &String| -> BTreeMap<u64, String> {
+                units[i].targets.binaries[bin]
+                    .functions
+                    .iter()
+                    .map(|f| (f.address | u64::from(f.thumb), f.name.clone()))
+                    .collect()
+            };
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(jobs.max(1))
                 .build()?;
+            // kills at the memory cap while the binaries ran side by side
+            let kills_before = adapters::cgroup_oom_kills();
             type Done = (
                 Vec<adapters::Record>,
                 adapters::CallStats,
@@ -1162,13 +1177,7 @@ fn run() -> Result<ExitCode> {
                     .par_iter()
                     .map(|&k| {
                         let (i, bin) = work[k];
-                        let b = &units[i].targets.binaries[bin];
-                        // Thumb functions are requested as address | 1 (the ELF for ARM convention)
-                        let funcs: BTreeMap<u64, String> = b
-                            .functions
-                            .iter()
-                            .map(|f| (f.address | u64::from(f.thumb), f.name.clone()))
-                            .collect();
+                        let funcs = requested(i, bin);
                         let path = root.join(&units[i].stripped).join(bin);
                         let r = (|| -> Result<Done> {
                             let parts = match &ctx {
@@ -1234,6 +1243,41 @@ fn run() -> Result<ExitCode> {
             for (k, r) in done {
                 by_k[k] = Some(r?);
             }
+            // A binary that timed out or was killed while others ran beside it
+            // is decompiled again alone, one at a time once all others have
+            // ended, under the same limits and the job's deadline, before the
+            // tool is charged (adapters::solo_rerun). Its result replaces the
+            // first, which is never stored for reuse.
+            let mut solo: Vec<Option<adapters::SoloRerun>> = vec![None; work.len()];
+            let kills = adapters::cgroup_oom_kills().saturating_sub(kills_before);
+            for (k, slot) in by_k.iter_mut().enumerate() {
+                let Some((records, stats, entry, None)) = slot else {
+                    continue;
+                };
+                if !adapters::needs_solo_rerun(records, stats, jobs, kills) {
+                    continue;
+                }
+                let (i, bin) = work[k];
+                eprintln!("{} {bin}: decompiled again alone", units[i].build);
+                let (r, s, first) = adapters::solo_rerun(
+                    &t,
+                    &root.join(&units[i].stripped).join(bin),
+                    bin,
+                    &requested(i, bin),
+                    (
+                        Duration::from_secs(binary_timeout_s),
+                        Duration::from_secs(function_timeout_s),
+                    ),
+                    job,
+                    (records, stats),
+                    (jobs, kills),
+                )?;
+                // the solo result is the tool's own, as at J=1 (D1)
+                *entry = entry
+                    .take()
+                    .map(|e| reuse::Entry::fresh(e.parts, reuse::reusable(&r, 1)));
+                (*records, *stats, solo[k]) = (r, s, Some(first));
+            }
             let (mut ok, mut failed) = (0u64, 0u64);
             for (i, u) in units.iter().enumerate() {
                 let mut recs = Vec::new();
@@ -1247,6 +1291,7 @@ fn run() -> Result<ExitCode> {
                             reuse_lines.push_str(&serde_json::to_string(&e)?);
                             reuse_lines.push('\n');
                         }
+                        let solo_rerun = solo[k].take();
                         // a reused binary keeps the cost measured when it ran
                         let line = reused_timing.unwrap_or_else(|| freshbench::speed::Timing {
                             tool: t.name().to_string(),
@@ -1259,9 +1304,15 @@ fn run() -> Result<ExitCode> {
                             functions: r.len() as u64,
                             calls: stats.calls,
                             failed_calls: stats.failed_calls,
-                            jobs: jobs.max(1) as u32,
+                            // a binary run again alone was measured alone
+                            jobs: if solo_rerun.is_some() {
+                                1
+                            } else {
+                                jobs.max(1) as u32
+                            },
                             usage: stats.usage,
                             reused_from: None,
+                            solo_rerun,
                         });
                         timing.push_str(&serde_json::to_string(&line)?);
                         timing.push('\n');
@@ -1310,6 +1361,8 @@ fn run() -> Result<ExitCode> {
             adapters::refuse_instrumented_run("boundaries")?;
             check_adapter_command(&adapter)?;
             let job = adapters::job_deadline(deadline);
+            // which binaries this shard holds: balanced by pinned cost
+            freshbench::shard::balance(&root, &builds, &tool, shard.as_ref())?;
             let ctx = reuse_context_of(reuse_context.as_deref(), &tool)?;
             let source = match ctx {
                 Some(_) => freshbench::reuse::listed(&reuse_from),
@@ -1721,7 +1774,8 @@ fn run() -> Result<ExitCode> {
                 // is an internal comparison, never a leaderboard
                 freshbench::internal::refuse_internal_input(d)?;
             }
-            let mut table = rows::load_table(&root)?;
+            // compiler clones are in no metric (owner decision 2026-12-03)
+            let (mut table, mut clones) = rows::load_table_and_clones(&root)?;
             meta.language = table
                 .values()
                 .flat_map(|per| per.values())
@@ -1750,6 +1804,7 @@ fn run() -> Result<ExitCode> {
                 if let Some(dir) = &truth {
                     let store = freshbench::truth::Store::open(dir, &[], truth_digest.as_deref())?;
                     store.check(&targets)?;
+                    clones.extend(store.compiler_clones(&targets).into_keys());
                     anyhow::ensure!(
                         store.len() == targets.len(),
                         "the truth artifact has {} records for the corpus's {} functions",
@@ -1772,9 +1827,7 @@ fn run() -> Result<ExitCode> {
                     }
                     freshbench::rows::install_corpus_truth(truth_rows);
                 }
-                for t in targets {
-                    table.entry(t.key).or_default();
-                }
+                freshbench::report::add_corpus_targets(&mut table, &targets, &clones);
                 meta.notes.push(format!(
                     "denominator: the corpus's {} selected functions ({} had no result from any tool{})",
                     table.len(),
@@ -1784,6 +1837,12 @@ fn run() -> Result<ExitCode> {
                     } else {
                         ""
                     }
+                ));
+            }
+            if !clones.is_empty() {
+                meta.notes.push(format!(
+                    "{} functions are compiler clones (`compiler_clone`): the code at their entry is not the source function, so they are in no metric and no denominator, for every tool",
+                    clones.len()
                 ));
             }
             let all = table.len();
@@ -1891,37 +1950,31 @@ fn run() -> Result<ExitCode> {
             toolchain,
             limit,
         } => {
-            use freshbench::recompile::{image_toolchain, Toolchain};
-            let llvm = (toolchain != "image").then(|| PathBuf::from(&toolchain));
-            let tc = move |arch: &str, compiler: &str, flags: &str| -> Toolchain {
-                match &llvm {
-                    None => image_toolchain(arch, compiler, flags),
-                    Some(dir) => Toolchain {
-                        cc: vec![
-                            dir.join("clang").display().to_string(),
-                            "--target=x86_64-linux-gnu".into(),
-                        ],
-                        env: vec![],
-                        flags: flags.split_whitespace().map(str::to_string).collect(),
-                        objdump: dir.join("llvm-objdump"),
-                        arch: "x86_64".into(),
-                    },
-                }
+            use freshbench::recompile::ToolchainSource;
+            let source = match toolchain.as_str() {
+                "image" => ToolchainSource::Image,
+                dir => ToolchainSource::Llvm(PathBuf::from(dir)),
             };
-            let lines = freshbench::dataset::recompile_all(&root, &tool, &tc, limit)?;
+            let lines = freshbench::dataset::recompile_all(&root, &tool, &source, limit)?;
             if let Some(d) = out.parent() {
                 std::fs::create_dir_all(d)?;
             }
             let mut w = std::io::BufWriter::new(std::fs::File::create(&out)?);
-            let (mut compiled, mut exact) = (0, 0);
+            let (mut compiled, mut exact, mut not_measured) = (0, 0, 0);
             for l in &lines {
-                compiled += u64::from(l.recompile.compiles);
-                exact += u64::from(l.recompile.exact);
+                match &l.recompile {
+                    Some(r) => {
+                        compiled += u64::from(r.compiles);
+                        exact += u64::from(r.exact);
+                    }
+                    None => not_measured += 1,
+                }
                 serde_json::to_writer(&mut w, l)?;
                 w.write_all(b"\n")?;
             }
             eprintln!(
-                "{tool}: {} functions, {compiled} compile, {exact} exact",
+                "{tool}: {} functions, {compiled} compile, {exact} exact, \
+                 {not_measured} not measured (no toolchain for their build)",
                 lines.len()
             );
         }

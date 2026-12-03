@@ -48,20 +48,64 @@ change is a benchmark change.
   beside an older sweep's runs is refused without any marker; a manual evaluate run (no sweep) cannot be published. `sweep` and `internal` are free inputs of evaluate.yml, so the gate
   also checks (`verify_sweep_runs`) that each job's evaluate run is listed in the `runs` of its sweep's `sweep-<id>` manifest
   (fetched by `ci/collect_runs.sh`); a missing or unreadable manifest refuses.
+- **Recompile side files** (`validate_recompile`): every `*.recompile.jsonl` line beside the rows must carry the
+  table's one recompile id (made by the rows' scorer) and the build image's toolchain, one per build. A line without
+  a score is read by its typed `not_measured_class`, never by its text (owner decisions 2026-12-03): a `coverage`
+  line (the run had no toolchain for the build: an unsupported compiler or architecture, a local `--toolchain`
+  run) is refused, fail-closed, so a partial recompile column is never published; a `truth_gap` line (the target
+  has no `high_pc`, a property of the target and the same for every tool) is published as not measured, and no
+  tool may have a score for that target. Do not relax the coverage refusal, and do not classify by reason text.
 - **Memory-cap kills and reuse**: decided per binary in `reuse.rs` (`reusable`, `listing_reusable`), not per job.
   A failed call's text ends with how the process ended (`[signal: 9 (SIGKILL)]`, `[exit status: 137]`); a kill
   is the tool's result only for a binary that ran alone (J=1, rev.ng on armv7); beside other binaries it is never
   reused. A wrapper that hides its child's death shows nothing in the text, so a job that ran several binaries at
   once and was killed at the cap also marks every binary that ended in a crash or a kill as not reusable
   (`freshbench reuse-mark-kills`, from `oom-kills`). A binary on which every function hit the tool's own time
-  limit is a finished result and is reused (also at J>1: timeouts of partly decompiled binaries already were);
-  the job deadline's cut and unreadable output never are. A boundary listing's failure or empty list is reused
-  with its text.
-- **Shards**: a tool entry with `"shards": {"<arch>": N}` (revng on armv7: 4) runs that arch in N jobs per
-  (project, build) job, each holding the binaries whose hash of build/project/binary falls in its shard
+  limit is a finished result and is reused; the job deadline's cut and unreadable output never are. A boundary
+  listing's failure or empty list is reused with its text.
+- **Solo rerun** (decompile track; owner decision 2026-12-03): a binary that ran beside others (J>1) is
+  decompiled again **alone** under the same limits, after all others ended, when it ran into one of FreshBench's
+  own time limits, was killed at the cap, or crashed once the cap killed anything (`adapters::needs_solo_rerun`,
+  `adapters::solo_rerun`, called by `freshbench decompile`). The rule is the same for every tool and reads no
+  tool's wording:
+  - **Timeouts are FreshBench's limits, read structurally**: a call the harness stopped at its per-call limit, or
+    the binary's budget spent (counted from the harness's clock, `CallStats::timeouts`), **and** a function an
+    adapter marks `"timed_out": true` because it stopped at the per-function limit that adapter sets for
+    FreshBench, taken from the tool's own state (adapters/README.md). Never the error's wording. Each tool:
+    | tool | limit inside the tool | set by | structured signal | marked |
+    |---|---|---|---|---|
+    | ghidra | `GHIDRA_FUNCTION_TIMEOUT` (300 s) | the adapter | `DecompileResults.isTimedOut()` | yes |
+    | ghidra-rs | `GHIDRA_RS_FUNCTION_TIMEOUT` (300 s) | the adapter | its own `recv_timeout` | yes |
+    | fission | `--timeout-ms` = `--function-timeout-s` | the harness | none: fission_cli's per-function JSON has only text (`nir_timeout: … timed out after`, an assembly fallback) | no: charged to the tool until fission_cli reports it structurally. Note for whoever adds that marker: a Fission timeout row arrives today with `code` set to its **assembly fallback** (`fell_back`, `fallback: assembly`), and `adapters.rs` (the `Tool::Fission` branch of `call`) takes `code` and never reads `error`, so the row is scored as an assembly blob, not recorded as a timeout; the marker must turn such a function into a timeout record too |
+    | ghidra (analysis) | `-analysisTimeoutPerFile` 1800 s | the adapter | none per function (analysis stops, the script still runs) | no |
+    | manifold | `MANIFOLD_TIMEOUT` | unset by FreshBench; list mode only | — | no |
+    | angr, kuna, unlace, borer, revng, r2dec, r2sleigh, radare2, reko, b2r2 | none | — | — | the harness's limits apply |
+    A tool-side timeout FreshBench did not configure stays the tool's failure.
+  - **Kills** are read in the one documented form: SIGKILL as `run_measured` saw it, or as an adapter reports
+    its child's death (`adapters/common/exitnote.py`; `is_oom_kill`).
+  - Only the solo result is the tool's: it replaces the first, is recorded and reused like a J=1 result (D1),
+    and its `timing.jsonl` line has `jobs: 1` and `solo_rerun` (the first run's outcome by failure kind, its
+    cost, the job's kill count); `speed` counts both runs' cost. A solo rerun the job's deadline leaves no time
+    for or cuts makes every function of the binary the deadline's (`job_deadline`, infrastructure_error), and
+    any such row makes the gate refuse the whole leaderboard (`ci/leaderboard_gate.py`): it is never the tool's
+    failure. `reuse-mark-kills` leaves a binary that ran alone (`jobs` 1 in its timing) reusable. Never raise
+    the limits or change J for this. The boundary track does not rerun alone yet.
+- **Shards**: a tool entry with `"shards": {"<arch>": N}` (revng: 4 on every arch; armv7 since a3615ac00, x86_64/i686/aarch64 by the owner
+  on 2026-12-03 with the solo rerun) runs that arch in N jobs per (project, build) job
   (`freshbench decompile|boundaries|rescore --shard KofN`). It is for a tool whose work does not fit the
   290-minute job deadline; reuse keys are per binary and do not mention the shard. Artifacts are named
-  `...-sKofN`.
+  `...-sKofN`. **Which shard holds a binary is balanced by pinned cost** (owner decision 2026-12-03): the
+  job's binaries, most expensive first by `ci/shard_costs.json` (ties by project/binary/build, so one binary's
+  copies in several builds take turns over the shards), each go to the
+  shard with the least cost so far (`shard::balance`, `shard::assign`); a binary with no recorded cost counts as
+  the median of its tool on its arch, else the median of all its tool's costs (an arch with none yet), else 1.
+  A binary or shard count the job's plan does not hold stops the command (`Plan::holds`); only a process that
+  never called `balance` (no command) falls back to a hash. The table is embedded in `freshbench` at build time and written by
+  `ci/shard_costs.py` from a sweep's `timing.jsonl` (wall time, a solo rerun's first run included), with its
+  source; never live timing. Regenerate it from a finished sweep's collected artifacts in a reviewed PR: a
+  binary that moves to another shard is not found by the next job's reuse (its artifact name is per shard),
+  so the change costs one cold run of the moved binaries. The boundary track is balanced by the same
+  (decompile) costs.
 - **Collection volume**: `ci/collect_runs.sh` (gate and pages) fetches artifacts with `ci/fetch_artifacts.py`,
   which leaves out `records.jsonl.gz` (83% of an evaluate artifact; only the sample section reads it).
   Do not go back to `gh run download` there: a sweep's whole collection then runs into the account's

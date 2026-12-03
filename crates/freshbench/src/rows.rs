@@ -321,7 +321,8 @@ enum Class {
     Scored,
     /// FreshBench's own failure: `no_instruction_index`, `scorer_panic`
     Ours,
-    /// the truth has no source graph (`source_missing`): the same for every tool
+    /// the truth has no source graph (`source_missing`), or the target's entry
+    /// holds a compiler clone (`compiler_clone`): the same for every tool
     TruthGap,
     /// the tool's: no output, abstained, output that cannot be scored
     Tool,
@@ -339,7 +340,7 @@ fn class(r: &Row) -> Class {
         {
             Class::Ours
         }
-        _ if has("source_missing") => Class::TruthGap,
+        _ if has("source_missing") || has(crate::dataset::COMPILER_CLONE) => Class::TruthGap,
         Outcome::NoOutput | Outcome::Abstain => Class::Tool,
         Outcome::Unscored
             if has(crate::dataset::NO_LINE_MAPPINGS)
@@ -383,6 +384,9 @@ impl Statuses {
     pub fn derive(r: &Row) -> Statuses {
         let c = class(r);
         let recompile = match &r.recompile {
+            // a compiler clone is out of recompilation too, whatever a side
+            // file says (owner decision 2026-12-03)
+            _ if is_compiler_clone(r) => c.unscored(),
             Some(rc) if rc.exact => MetricStatus::Pass,
             Some(_) => MetricStatus::Fail,
             None if c == Class::Scored => MetricStatus::NotMeasured,
@@ -620,7 +624,8 @@ pub fn for_each_row(root: &Path, mut f: impl FnMut(Row)) -> Result<()> {
 /// All rows grouped by key, then tool.
 pub type Table = BTreeMap<RowKey, BTreeMap<String, Row>>;
 
-/// A line of `<tool>.recompile.jsonl`: which row, and its recompilation score.
+/// A line of `<tool>.recompile.jsonl`: which row, what measured it, and its
+/// recompilation score or why there is none.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RecompileLine {
     #[serde(flatten)]
@@ -629,7 +634,48 @@ pub struct RecompileLine {
     /// sha256 of the output text that was recompiled (the row's `code_sha256`)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_sha256: Option<String>,
-    pub recompile: crate::recompile::RecompileScore,
+    /// The metric's definition (`recompile::recompile_id`): the scorer id and
+    /// the recompile files' hash. Required: `load_table` refuses a line
+    /// without one, lines of two ids, and an id of another scorer than the rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recompile_id: Option<String>,
+    /// The compiler and disassembler of the row's build (`recompile::identify`);
+    /// one per build (arch, compiler) in a table. Required on a measured line;
+    /// None when no toolchain could rebuild the build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toolchain: Option<String>,
+    /// Why the row was not measured: no toolchain can rebuild its build, or the
+    /// truth has nothing to compare with (`dataset::NO_HIGH_PC`). The row's
+    /// recompile status stays `not_measured`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_measured: Option<String>,
+    /// Whose gap a not-measured line is ([`NotMeasuredClass`]); present
+    /// exactly when `not_measured` is. Publication reads this, never the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_measured_class: Option<NotMeasuredClass>,
+    /// The score, on a measured line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recompile: Option<crate::recompile::RecompileScore>,
+}
+
+/// Why a recompile line has no score, by whose gap it is (owner decision
+/// 2026-12-03). Both leave the row's recompile status `not_measured`; they
+/// differ in what may be published (`ci/leaderboard_gate.py`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotMeasuredClass {
+    /// The run did not cover the row: no toolchain it had rebuilds the row's
+    /// build (an unsupported compiler or architecture, a local `--toolchain`
+    /// run). Another run would measure it; never published.
+    Coverage,
+    /// The target itself has nothing to compare with (no `high_pc` in its
+    /// DWARF): the same for every tool and every run, published as such.
+    TruthGap,
+}
+
+/// The scorer a recompile id was made with: `<scorer>.recompile+<hash>`.
+fn recompile_scorer(id: &str) -> Option<&str> {
+    id.rsplit_once(".recompile+").map(|(s, _)| s)
 }
 
 /// Rows grouped by key and tool, with `*.recompile.jsonl` scores attached.
@@ -638,6 +684,21 @@ pub struct RecompileLine {
 /// occurs twice with different content (two runs of one tool collected
 /// together); an identical duplicate is kept once.
 pub fn load_table(root: &Path) -> Result<Table> {
+    Ok(load_table_and_clones(root)?.0)
+}
+
+/// Whether a row is a compiler clone's (`dataset::COMPILER_CLONE`): the code
+/// at its entry is not the source function, for every tool.
+pub fn is_compiler_clone(r: &Row) -> bool {
+    r.tags.iter().any(|t| t == crate::dataset::COMPILER_CLONE)
+}
+
+/// [`load_table`], and the functions it leaves out: those whose rows are
+/// compiler clones (owner decision 2026-12-03). A clone is in no metric for
+/// any tool: not in the table, so in no denominator (`report`), and no
+/// recompile side file attaches to it. The rows still exist, are counted
+/// here and are what the publication gate checks for completeness.
+pub fn load_table_and_clones(root: &Path) -> Result<(Table, std::collections::BTreeSet<RowKey>)> {
     let mut t = Table::new();
     let mut scorers = std::collections::BTreeSet::new();
     let mut conflicts = Vec::new();
@@ -705,17 +766,74 @@ pub fn load_table(root: &Path) -> Result<Table> {
             conflicts[0]
         );
     }
+    // a compiler clone is one for every tool's row of the function (the same
+    // truth); it leaves the table before recompile scores are attached
+    let mut clones = std::collections::BTreeSet::new();
+    for (k, per) in &t {
+        let n = per.values().filter(|r| is_compiler_clone(r)).count();
+        if n == per.len() {
+            clones.insert(k.clone());
+        } else if n > 0 {
+            conflicts.push(format!("{k:?}"));
+        }
+    }
+    if !conflicts.is_empty() {
+        anyhow::bail!(
+            "{} functions are a compiler clone in some tools' rows only, e.g. {}",
+            conflicts.len(),
+            conflicts[0]
+        );
+    }
+    t.retain(|k, _| !clones.contains(k));
     let mut stale = Vec::new();
+    // one recompile definition per table, and one toolchain per build: a
+    // number from another definition or compiler is a number of another metric
+    let mut ids = std::collections::BTreeSet::new();
+    let mut toolchains: BTreeMap<(String, String), Option<String>> = BTreeMap::new();
     for path in row_files(root)?
         .into_iter()
         .filter(|p| is_recompile_file(p))
     {
-        for line in open_lines(&path)?.lines() {
+        for (i, line) in open_lines(&path)?.lines().enumerate() {
             let line = line?;
             if line.trim().is_empty() {
                 continue;
             }
-            let l: RecompileLine = serde_json::from_str(&line)?;
+            let at = || format!("{}:{}", path.display(), i + 1);
+            let l: RecompileLine = serde_json::from_str(&line).with_context(at)?;
+            let Some(id) = &l.recompile_id else {
+                bail!(
+                    "{}: a recompile line without a recompile id, from before results were \
+                     bound to the metric's definition; run `freshbench recompile` again",
+                    at()
+                );
+            };
+            ids.insert(id.clone());
+            anyhow::ensure!(
+                l.recompile.is_some() != l.not_measured.is_some()
+                    && l.not_measured.is_some() == l.not_measured_class.is_some()
+                    && (l.recompile.is_none() || l.toolchain.is_some()),
+                "{}: a recompile line has a score and a toolchain, or a reason it was not measured",
+                at()
+            );
+            let build = (l.key.arch.clone(), l.key.compiler.clone());
+            match toolchains.get(&build) {
+                Some(old) if *old != l.toolchain => bail!(
+                    "recompile lines of two toolchains for the {} {} build: {:?} and {:?}",
+                    build.0,
+                    build.1,
+                    old,
+                    l.toolchain
+                ),
+                Some(_) => {}
+                None => {
+                    toolchains.insert(build, l.toolchain.clone());
+                }
+            }
+            let Some(score) = l.recompile else {
+                // not measured: the row keeps no recompile score
+                continue;
+            };
             let Some(r) = t.get_mut(&l.key).and_then(|m| m.get_mut(&l.tool)) else {
                 continue;
             };
@@ -726,7 +844,7 @@ pub fn load_table(root: &Path) -> Result<Table> {
                 continue;
             }
             match &r.recompile {
-                Some(old) if *old != l.recompile => {
+                Some(old) if *old != score => {
                     anyhow::bail!(
                         "two recompile scores for {} {} ({})",
                         l.tool,
@@ -734,12 +852,23 @@ pub fn load_table(root: &Path) -> Result<Table> {
                         path.display()
                     )
                 }
-                _ => r.recompile = Some(l.recompile),
+                _ => r.recompile = Some(score),
             }
             // the scorer wrote `not_measured`: the side file measured it
             if r.status.is_some() {
                 r.status = Some(Statuses::derive(r));
             }
+        }
+    }
+    if ids.len() > 1 {
+        bail!("recompile lines of different recompile definitions: {ids:?}");
+    }
+    // the recompile definition holds the scorer that found the function in
+    // the output; the rows must be that scorer's
+    if let (Some(id), Some(scorer)) = (ids.first(), scorers.first()) {
+        let rows_core = scorer.split(' ').next().unwrap_or_default();
+        if recompile_scorer(id) != Some(rows_core) {
+            bail!("recompile lines of {id} beside rows of the scorer {scorer}");
         }
     }
     if !stale.is_empty() {
@@ -749,7 +878,7 @@ pub fn load_table(root: &Path) -> Result<Table> {
             stale[0]
         );
     }
-    Ok(t)
+    Ok((t, clones))
 }
 
 #[cfg(test)]
@@ -961,6 +1090,131 @@ mod tests {
         assert_eq!(load_table(d.path()).unwrap().len(), 2);
     }
 
+    /// Owner decision 2026-12-03: a compiler clone is in no metric for any
+    /// tool. Its rows leave the table (so every denominator of the report),
+    /// are counted as clones, and take no recompile score from a side file;
+    /// a function that is a clone for some tools only is refused.
+    #[test]
+    fn compiler_clone_rows_leave_the_table_and_every_metric() {
+        let scored = |tool: &str| {
+            let mut r = native_row();
+            r.tool = tool.into();
+            r
+        };
+        let clone = |tool: &str| {
+            let mut r = native_row();
+            r.tool = tool.into();
+            r.key.function = "g".into();
+            r.outcome = Outcome::Unscored;
+            r.ged = None;
+            r.tags = vec![crate::dataset::COMPILER_CLONE.into()];
+            r.code_sha256 = Some("c".into());
+            r
+        };
+        let side = |r: &Row| {
+            serde_json::to_string(&RecompileLine {
+                key: r.key.clone(),
+                tool: r.tool.clone(),
+                code_sha256: r.code_sha256.clone(),
+                recompile_id: Some(RID.into()),
+                toolchain: Some(TC.into()),
+                not_measured: None,
+                not_measured_class: None,
+                recompile: Some(rscore(true)),
+            })
+            .unwrap()
+                + "\n"
+        };
+        let d = tempfile::tempdir().unwrap();
+        let rows = d.path().join("rows");
+        std::fs::create_dir_all(&rows).unwrap();
+        let mut text = String::new();
+        let mut sides = String::new();
+        for tool in ["t", "u"] {
+            for r in [scored(tool), clone(tool)] {
+                text += &(serde_json::to_string(&r).unwrap() + "\n");
+                sides += &side(&r);
+            }
+        }
+        std::fs::write(rows.join("all.jsonl"), &text).unwrap();
+        std::fs::write(rows.join("all.recompile.jsonl"), &sides).unwrap();
+        let (t, clones) = load_table_and_clones(d.path()).unwrap();
+        let g = clone("t").key;
+        assert_eq!(clones, std::collections::BTreeSet::from([g.clone()]));
+        assert_eq!(
+            t.keys().map(|k| k.function.as_str()).collect::<Vec<_>>(),
+            ["f"]
+        );
+        assert_eq!(load_table(d.path()).unwrap(), t);
+        // the report's denominators: one row per tool, not two
+        let s = crate::report::summarize(&t, 10);
+        assert_eq!(
+            (s.rows, s.overall["t"].rows, s.overall["u"].rows),
+            (1, 1, 1)
+        );
+        // the corpus's targets complete the table, clones aside
+        let target = |k: &RowKey| crate::dataset::Target {
+            key: k.clone(),
+            address: Some(0x10),
+            source_path: String::new(),
+            source: String::new(),
+            binary_path: None,
+            flags: String::new(),
+            binary_sha256: String::new(),
+            truth_die: None,
+            language: Default::default(),
+            line: None,
+            qualified_name: None,
+            linkage_name: None,
+        };
+        let mut h = RowKey {
+            function: "h".into(),
+            ..g.clone()
+        };
+        let mut t2 = t.clone();
+        let added = crate::report::add_corpus_targets(
+            &mut t2,
+            &[target(&g), target(&h)],
+            &[g.clone()].into(),
+        );
+        assert_eq!(added, 1);
+        assert!(t2.contains_key(&h) && !t2.contains_key(&g));
+        // a clone for one tool only is a contradiction in the truth
+        h.function = "f".into();
+        let mut odd = scored("u");
+        odd.tags = vec![crate::dataset::COMPILER_CLONE.into()];
+        std::fs::write(
+            rows.join("all.jsonl"),
+            serde_json::to_string(&scored("t")).unwrap()
+                + "\n"
+                + &serde_json::to_string(&odd).unwrap()
+                + "\n",
+        )
+        .unwrap();
+        std::fs::remove_file(rows.join("all.recompile.jsonl")).unwrap();
+        let e = format!("{:#}", load_table(d.path()).unwrap_err());
+        assert!(e.contains("compiler clone in some tools' rows only"), "{e}");
+    }
+
+    /// A clone row's recompile status is not measured even with a score on
+    /// it, so it can make no row union-perfect.
+    #[test]
+    fn a_compiler_clone_has_no_recompile_status() {
+        let mut r = native_row();
+        r.outcome = Outcome::Unscored;
+        r.ged = None;
+        r.tags = vec![crate::dataset::COMPILER_CLONE.into()];
+        r.recompile = Some(crate::recompile::RecompileScore {
+            compiles: true,
+            exact: true,
+            ..Default::default()
+        });
+        let st = r.status();
+        assert_eq!(st.recompile, MetricStatus::NotMeasured);
+        assert_eq!(st.ged, MetricStatus::NotMeasured);
+        assert!(!r.union_perfect());
+    }
+
     /// A recompile side file from an older decompilation of the same row is refused.
     #[test]
     fn stale_recompile_scores_are_refused() {
@@ -979,11 +1233,15 @@ mod tests {
                 key: r.key.clone(),
                 tool: "t".into(),
                 code_sha256: Some(sha.into()),
-                recompile: crate::recompile::RecompileScore {
+                recompile_id: Some(RID.into()),
+                toolchain: Some(TC.into()),
+                not_measured: None,
+                not_measured_class: None,
+                recompile: Some(crate::recompile::RecompileScore {
                     compiles: true,
                     exact,
                     ..Default::default()
-                },
+                }),
             })
             .unwrap()
                 + "\n"
@@ -1385,7 +1643,11 @@ mod tests {
             key: r.key.clone(),
             tool: "t".into(),
             code_sha256: Some("x".into()),
-            recompile: rscore(true),
+            recompile_id: Some(RID.into()),
+            toolchain: Some(TC.into()),
+            not_measured: None,
+            not_measured_class: None,
+            recompile: Some(rscore(true)),
         })
         .unwrap();
         std::fs::write(rows.join("t.recompile.jsonl"), line + "\n").unwrap();
@@ -1395,5 +1657,141 @@ mod tests {
             t[&r.key]["t"].status,
             Some(Statuses::derive(&t[&r.key]["t"]))
         );
+    }
+
+    /// A recompile id of `native_row`'s scorer ("s") and a toolchain.
+    const RID: &str = "s.recompile+0123456789abcdef";
+    const TC: &str =
+        "fbcc-gcc: gcc (GCC) 16.2.0 target=x86_64-linux-gnu; objdump: LLVM version 23.1.6";
+
+    /// A table of `native_row` (tool t, gcc) and one of its own recompile
+    /// lines per side file.
+    fn table_with(sides: &[(&str, serde_json::Value)]) -> Result<Table> {
+        let mut r = native_row();
+        r.code_sha256 = Some("x".into());
+        let d = tempfile::tempdir().unwrap();
+        let rows = d.path().join("rows");
+        std::fs::create_dir_all(&rows).unwrap();
+        std::fs::write(
+            rows.join("t.jsonl"),
+            serde_json::to_string(&r).unwrap() + "\n",
+        )
+        .unwrap();
+        for (name, v) in sides {
+            std::fs::write(rows.join(name), v.to_string() + "\n").unwrap();
+        }
+        load_table(d.path())
+    }
+
+    fn side(f: impl FnOnce(&mut RecompileLine)) -> serde_json::Value {
+        let mut l = RecompileLine {
+            key: native_row().key,
+            tool: "t".into(),
+            code_sha256: Some("x".into()),
+            recompile_id: Some(RID.into()),
+            toolchain: Some(TC.into()),
+            not_measured: None,
+            not_measured_class: None,
+            recompile: Some(rscore(true)),
+        };
+        f(&mut l);
+        serde_json::to_value(&l).unwrap()
+    }
+
+    /// DecBench #69/#127 (results of an older metric definition, or of another
+    /// compiler, stayed in the table): a recompile result is a result of one
+    /// definition and one compiler. A line without the id, lines of two definitions, a
+    /// definition of another scorer than the rows' and two compilers for one
+    /// build are refused; before, any line whose hash matched was attached.
+    #[test]
+    fn recompile_lines_of_two_definitions_or_toolchains_are_refused() {
+        let ok = table_with(&[("t.recompile.jsonl", side(|_| {}))]).unwrap();
+        assert_eq!(ok.values().next().unwrap()["t"].status().recompile, Pass);
+        let err =
+            |sides: &[(&str, serde_json::Value)]| format!("{:#}", table_with(sides).unwrap_err());
+        let mut old = side(|_| {});
+        old.as_object_mut().unwrap().remove("recompile_id");
+        old.as_object_mut().unwrap().remove("toolchain");
+        assert!(err(&[("t.recompile.jsonl", old)]).contains("without a recompile id"));
+        // two definitions, in two side files of one table
+        let other = side(|l| l.recompile_id = Some("s.recompile+fedcba9876543210".into()));
+        assert!(err(&[
+            ("t.recompile.jsonl", side(|_| {})),
+            ("u.recompile.jsonl", other)
+        ])
+        .contains("different recompile definitions"));
+        // the definition of another scorer
+        let foreign = side(|l| l.recompile_id = Some("s2.recompile+0123456789abcdef".into()));
+        assert!(err(&[("t.recompile.jsonl", foreign)]).contains("beside rows of the scorer"));
+        // two compilers for the gcc build
+        let clang = side(|l| {
+            l.toolchain = Some("clang --target=x86_64-linux-gnu: clang version 22".into())
+        });
+        assert!(err(&[
+            ("t.recompile.jsonl", side(|_| {})),
+            ("u.recompile.jsonl", clang)
+        ])
+        .contains("two toolchains"));
+        // a line is a score or a reason it was not measured, never both
+        let both = side(|l| {
+            l.not_measured = Some("no toolchain".into());
+            l.not_measured_class = Some(NotMeasuredClass::Coverage);
+        });
+        assert!(err(&[("t.recompile.jsonl", both)]).contains("has a score and a toolchain"));
+        // a reason without its class (or a class without a reason) is refused:
+        // publication reads the class
+        let unclassed = side(|l| {
+            l.recompile = None;
+            l.not_measured = Some(crate::dataset::NO_HIGH_PC.into());
+        });
+        assert!(err(&[("t.recompile.jsonl", unclassed)]).contains("has a score and a toolchain"));
+        // a measured line must say what measured it
+        let anonymous = side(|l| l.toolchain = None);
+        assert!(err(&[("t.recompile.jsonl", anonymous)]).contains("has a score and a toolchain"));
+    }
+
+    /// Owner decision 2026-12-03: a truth gap (no `high_pc`) is a line that
+    /// names its build's toolchain and says why it was not measured; it is
+    /// accepted, and the row's recompile status is `not_measured`.
+    #[test]
+    fn a_truth_gap_line_keeps_its_toolchain_and_is_not_measured() {
+        let gap = side(|l| {
+            l.recompile = None;
+            l.not_measured = Some(crate::dataset::NO_HIGH_PC.into());
+            l.not_measured_class = Some(NotMeasuredClass::TruthGap);
+        });
+        let t = table_with(&[("t.recompile.jsonl", gap)]).unwrap();
+        let r = &t.values().next().unwrap()["t"];
+        assert_eq!(
+            (r.recompile.as_ref(), r.status().recompile),
+            (None, NotMeasured)
+        );
+    }
+
+    /// DecBench #70: a row the toolchain cannot rebuild is not measured, with
+    /// the reason in the side file, and is never a pass or a fail; such a
+    /// line and a measured one for the same build are two toolchains.
+    #[test]
+    fn a_row_the_toolchain_cannot_rebuild_is_not_measured() {
+        let abstain = side(|l| {
+            l.toolchain = None;
+            l.recompile = None;
+            l.not_measured =
+                Some("a local LLVM toolchain rebuilds x86_64 clang builds only".into());
+            l.not_measured_class = Some(NotMeasuredClass::Coverage);
+        });
+        let t = table_with(&[("t.recompile.jsonl", abstain.clone())]).unwrap();
+        let r = &t.values().next().unwrap()["t"];
+        assert_eq!(r.recompile, None);
+        assert_eq!(r.status().recompile, NotMeasured);
+        let err = format!(
+            "{:#}",
+            table_with(&[
+                ("t.recompile.jsonl", abstain),
+                ("u.recompile.jsonl", side(|_| {}))
+            ])
+            .unwrap_err()
+        );
+        assert!(err.contains("two toolchains"), "{err}");
     }
 }

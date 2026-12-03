@@ -149,6 +149,13 @@ same-name statics, aliases, ICF/COMDAT folds, `.isra`/`.constprop`/`.part`
 clones and `.cold` fragments (fixture tests in `identity.rs`), but a corpus
 revision has to choose to select them.
 
+Owner decision 2026-12-03, option (ii): M1 stays frozen. Its selection left out
+functions split into a hot and a cold part (only `DW_AT_ranges`, no `low_pc`);
+`freshbench prepare` admits them from now on (counted as `ranges_only`), so they
+enter with M2, not with an M1 revision. Compiler clones that M1 did select stay in
+its truth and are excluded from every metric when scored (`compiler_clone`, see the
+top-level README).
+
 ## Projects
 
 Every project ships its license file(s) under `projects/<project>/`. GPL

@@ -37,6 +37,11 @@ pub struct Timing {
     /// the evaluate run that measured this, when the job reused its output
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reused_from: Option<String>,
+    /// the binary ran beside others first, timed out or was killed, and was
+    /// decompiled again alone (`adapters::solo_rerun`): that first run. The
+    /// figures above (and `jobs`, 1) are the solo run's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solo_rerun: Option<crate::adapters::SoloRerun>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -61,14 +66,24 @@ pub struct Speed {
 }
 
 impl Speed {
+    /// One binary: what getting its result cost the tool, the first run of
+    /// a binary run again alone included (`Timing::solo_rerun`): that run's
+    /// time was spent by the tool too, and leaving it out would make a tool
+    /// that timed out beside others look cheaper than it was.
     fn add(&mut self, t: &Timing) {
+        let mut u = t.usage;
+        let mut failed = u64::from(t.failed_calls);
+        if let Some(first) = &t.solo_rerun {
+            u.add(&first.first_usage);
+            failed += u64::from(first.first_failed_calls);
+        }
         self.binaries += 1;
         self.functions += t.functions;
-        self.wall_s += t.usage.wall_s;
-        self.cpu_s += t.usage.cpu_s;
-        self.failed_calls += u64::from(t.failed_calls);
-        self.cpu.push(t.usage.cpu_s);
-        self.rss.push(t.usage.max_rss_mb);
+        self.wall_s += u.wall_s;
+        self.cpu_s += u.cpu_s;
+        self.failed_calls += failed;
+        self.cpu.push(u.cpu_s);
+        self.rss.push(u.max_rss_mb);
     }
 
     fn finish(&mut self) {
@@ -191,6 +206,7 @@ pub fn load(paths: &[impl AsRef<Path>]) -> Result<Vec<Timing>> {
                         jobs: b.jobs,
                         usage,
                         reused_from: None,
+                        solo_rerun: None,
                     });
                 }
             }
@@ -273,6 +289,7 @@ mod tests {
                 max_rss_mb: rss,
             },
             reused_from: None,
+            solo_rerun: None,
         }
     }
 
@@ -332,6 +349,7 @@ mod tests {
                     max_rss_mb: 1.0,
                 },
                 reused_from: None,
+                solo_rerun: None,
             })
             .unwrap()
         };
@@ -372,5 +390,32 @@ mod tests {
         );
         assert!(load(&[d.path()]).is_err());
         assert!(crate::boundaries::load(&[d.path()]).is_err());
+    }
+
+    /// A binary run again alone costs both runs: the first one's time, CPU
+    /// and failed calls are the tool's too.
+    #[test]
+    fn a_solo_rerun_costs_both_runs() {
+        let mut solo = t("revng", "x86_64", 3, 10.0, 100.0);
+        let alone = summarize(std::slice::from_ref(&solo)).overall["decompile"]["revng"].clone();
+        solo.solo_rerun = Some(crate::adapters::SoloRerun {
+            first_jobs: 3,
+            first: [("timeout".to_string(), 3)].into(),
+            first_calls: 2,
+            first_failed_calls: 2,
+            first_usage: Usage {
+                wall_s: 30.0,
+                cpu_s: 25.0,
+                max_rss_mb: 300.0,
+            },
+            kills: 0,
+            outcome: "ran".into(),
+        });
+        let both = summarize(&[solo]).overall["decompile"]["revng"].clone();
+        assert_eq!(both.cpu_s, alone.cpu_s + 25.0);
+        assert_eq!(both.wall_s, alone.wall_s + 30.0);
+        assert_eq!(both.failed_calls, alone.failed_calls + 2);
+        assert_eq!(both.max_rss_mb, 300.0);
+        assert_eq!(both.binaries, 1);
     }
 }

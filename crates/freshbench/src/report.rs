@@ -101,6 +101,11 @@ pub struct ToolSummary {
     /// of the perfect ones did
     pub parse_recovered: u64,
     pub perfect_parse_recovered: u64,
+    /// scored rows whose Joern CFG rust-joern built after an error inside the
+    /// function (`joern_parse_recovered`), and how many of the Joern-perfect
+    /// ones did
+    pub joern_parse_recovered: u64,
+    pub joern_perfect_parse_recovered: u64,
     /// perfect / scored: the rate on functions the tool printed
     pub perfect_rate_of_scored: f64,
     pub scored: u64,
@@ -122,6 +127,12 @@ pub struct ToolSummary {
     pub locals_coverage: Option<f64>,
     /// perfect on at least one metric family
     pub union_perfect: u64,
+    /// Union over the `branching_rows` only (owner decision 2026-12-03, option
+    /// B): a source without control flow matches any output without control
+    /// flow, so this is Union without those rows. The headline Union is
+    /// unchanged.
+    pub branching_union_perfect: u64,
+    pub branching_union_rate: f64,
     /// rows whose source function has control flow (not `straight-line`),
     /// and the perfect ones among them
     pub branching_rows: u64,
@@ -335,6 +346,23 @@ fn distances(table: &Table, tools: &[String], out: &mut BTreeMap<String, Distanc
     unmeasured
 }
 
+/// Complete a table with the corpus's targets no tool has a row for (each
+/// tool's `missing`), except compiler clones (`rows::load_table_and_clones`),
+/// which are in no denominator. Returns how many were added.
+pub fn add_corpus_targets(
+    table: &mut Table,
+    targets: &[crate::dataset::Target],
+    clones: &std::collections::BTreeSet<crate::rows::RowKey>,
+) -> usize {
+    let before = table.len();
+    for t in targets {
+        if !clones.contains(&t.key) {
+            table.entry(t.key.clone()).or_default();
+        }
+    }
+    table.len() - before
+}
+
 pub fn summarize(table: &Table, resamples: usize) -> Summary {
     let mut s = Summary::default();
     let mut tools: Vec<String> = table.values().flat_map(|p| p.keys().cloned()).collect();
@@ -425,7 +453,14 @@ pub fn summarize(table: &Table, resamples: usize) -> Summary {
                     .or_default() += 1;
             }
             o.joern_perfect += u64::from(st.joern_ged.is_pass());
+            let joern_recovered = r.outcome == Outcome::Scored
+                && r.tags
+                    .iter()
+                    .any(|t| t == crate::dataset::JOERN_PARSE_RECOVERED);
+            o.joern_parse_recovered += u64::from(joern_recovered);
+            o.joern_perfect_parse_recovered += u64::from(joern_recovered && st.joern_ged.is_pass());
             o.union_perfect += u64::from(r.union_perfect());
+            o.branching_union_perfect += u64::from(branching && r.union_perfect());
             o.strict_perfect += u64::from(r.strict_perfect());
             o.cfg_agreement += u64::from(r.cfg_agreement());
             o.no_line_mappings +=
@@ -518,6 +553,11 @@ pub fn summarize(table: &Table, resamples: usize) -> Summary {
         };
         o.branching_perfect_rate = if o.branching_rows > 0 {
             o.branching_perfect as f64 / o.branching_rows as f64
+        } else {
+            0.0
+        };
+        o.branching_union_rate = if o.branching_rows > 0 {
+            o.branching_union_perfect as f64 / o.branching_rows as f64
         } else {
             0.0
         };
@@ -1313,8 +1353,10 @@ with one function per clone group, under <code>dedup/</code>). A tool's rate is 
         num(s.rows),
         num(s.common_rows)
     );
-    b += "<table><tr><th>tool</th><th>perfect (FreshBench CFG)</th><th>with control flow</th><th>95% interval</th><th>perfect (Joern CFG)</th><th>types perfect</th><th>locals coverage</th><th>Union</th><th>Intersection</th><th>both CFGs</th><th>strict</th>\
-<th>recompiles</th><th>byte match</th><th>median normalized GED</th><th>GED on common rows</th><th>no output</th><th>missing</th><th>unscored</th><th>upper bound only</th><th>parse recovered</th></tr>";
+    b += "<table><tr><th>tool</th><th>perfect (FreshBench CFG)</th><th>with control flow</th><th>95% interval</th><th>perfect (Joern CFG)</th><th>types perfect</th><th>locals coverage</th><th>Union</th><th>";
+    b += UNION_WITH_CONTROL_FLOW;
+    b += "</th><th>Intersection</th><th>both CFGs</th><th>strict</th>\
+<th>recompiles</th><th>byte match</th><th>median normalized GED</th><th>GED on common rows</th><th>no output</th><th>missing</th><th>unscored</th><th>upper bound only</th><th>parse recovered</th><th>Joern parse recovered</th></tr>";
     let mut order: Vec<&String> = s.tools.iter().collect();
     order.sort_by(|a, b| {
         s.overall[*b]
@@ -1326,7 +1368,7 @@ with one function per clone group, under <code>dedup/</code>). A tool's rate is 
         let o = &s.overall[t];
         let _ = write!(
             b,
-            "<tr><td><a href=\"gaps-{f}.html\">{n}</a></td><td>{} <span class=mute>({}/{})</span></td><td>{} <span class=mute>({}/{})</span></td><td>{}-{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            "<tr><td><a href=\"gaps-{f}.html\">{n}</a></td><td>{} <span class=mute>({}/{})</span></td><td>{} <span class=mute>({}/{})</span></td><td>{}-{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{} <span class=mute>({}/{})</span></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
             pct(o.perfect_rate),
             num(o.perfect),
             num(o.rows),
@@ -1339,6 +1381,9 @@ with one function per clone group, under <code>dedup/</code>). A tool's rate is 
             pct(o.types_perfect as f64 / o.rows.max(1) as f64),
             o.locals_coverage.map(pct).unwrap_or_default(),
             pct(o.union_perfect as f64 / o.rows.max(1) as f64),
+            pct(o.branching_union_rate),
+            num(o.branching_union_perfect),
+            num(o.branching_rows),
             pct(o.intersection_perfect as f64 / o.rows.max(1) as f64),
             pct(o.cfg_agreement as f64 / o.rows.max(1) as f64),
             pct(o.strict_perfect as f64 / o.rows.max(1) as f64),
@@ -1364,6 +1409,7 @@ with one function per clone group, under <code>dedup/</code>). A tool's rate is 
             num(o.unscored),
             num(o.upper_bound_only),
             num(o.parse_recovered),
+            num(o.joern_parse_recovered),
             f = esc(&file_safe(t)),
             n = esc(t),
         );
@@ -1388,6 +1434,11 @@ with one function per clone group, under <code>dedup/</code>). A tool's rate is 
     };
     page(title, meta, &b)
 }
+
+/// The header of the index's Union column over rows with control flow (owner
+/// decision 2026-12-03, option B), one string so a translated page can
+/// replace it.
+pub const UNION_WITH_CONTROL_FLOW: &str = "Union with control flow";
 
 pub fn file_safe(tool: &str) -> String {
     tool.chars()
@@ -2235,6 +2286,55 @@ mod tests {
         assert_eq!((a.branching_rows, a.branching_perfect), (1, 0));
         assert_eq!(a.branching_perfect_rate, 0.0);
         assert_eq!(s.by["band"][bands::STRAIGHT_LINE]["a"].perfect, 1);
+    }
+
+    /// DecBench #99: a Joern graph rust-joern built after an error inside the
+    /// function is counted, beside tree-sitter's `parse_recovered`, and among
+    /// the Joern-perfect rows; the Joern perfect count itself does not move.
+    #[test]
+    fn joern_parse_recovery_is_counted_like_tree_sitter_recovery() {
+        let mut t = Table::new();
+        for (f, joern, recovered) in [("a", 0.0, true), ("b", 2.0, true), ("c", 0.0, false)] {
+            let mut r = row("p", "x86_64", f, "a", Some(0.0), 4);
+            r.joern_ged = Some(GedScore {
+                value: joern,
+                exact: true,
+                ..Default::default()
+            });
+            if recovered {
+                r.tags.push(crate::dataset::JOERN_PARSE_RECOVERED.into());
+            }
+            t.entry(r.key.clone()).or_default().insert("a".into(), r);
+        }
+        let a = &summarize(&t, 20).overall["a"];
+        assert_eq!(
+            (a.joern_parse_recovered, a.joern_perfect_parse_recovered),
+            (2, 1)
+        );
+        assert_eq!((a.joern_perfect, a.parse_recovered), (2, 0));
+    }
+
+    /// Owner decision 2026-12-03 (DecBench #6, option B): Union over the rows
+    /// whose source has control flow is reported beside the headline Union,
+    /// which still counts every row.
+    #[test]
+    fn union_with_control_flow_leaves_straight_line_rows_out_and_the_headline_alone() {
+        let mut t = Table::new();
+        for r in [
+            row("p", "x86_64", "leaf", "a", Some(0.0), 2), // entry -> exit only
+            row("p", "x86_64", "loop", "a", Some(0.0), 9),
+            row("p", "x86_64", "branch", "a", Some(3.0), 6),
+        ] {
+            t.entry(r.key.clone()).or_default().insert("a".into(), r);
+        }
+        let s = summarize(&t, 20);
+        let a = &s.overall["a"];
+        assert_eq!((a.rows, a.union_perfect), (3, 2));
+        assert_eq!((a.branching_rows, a.branching_union_perfect), (2, 1));
+        assert_eq!(a.branching_union_rate, 0.5);
+        let html = render_index(&s, &Meta::default());
+        assert!(html.contains(&format!("<th>{UNION_WITH_CONTROL_FLOW}</th>")));
+        assert!(html.contains("<span class=mute>(1/2)</span>"), "{html}");
     }
 
     #[test]
