@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="t">
+  <title id="t">FreshBench</title>
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1f9d55"/>
+      <stop offset="1" stop-color="#0f766e"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#g)"/>
+  <g fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M40 26c-9 0-8 7-8 15v6c0 6-3 9-8 9c5 0 8 3 8 9v6c0 8-1 15 8 15"/>
+    <path d="M88 26c9 0 8 7 8 15v6c0 6 3 9 8 9c-5 0-8 3-8 9v6c0 8 1 15-8 15"/>
+    <path d="M64 100V62"/>
+  </g>
+  <g fill="#ffffff">
+    <path d="M64 74C50 74 44 64 44 52C56 52 64 60 64 74Z"/>
+    <path d="M64 64C64 48 72 38 86 38C86 54 78 64 64 64Z"/>
+  </g>
+  <g stroke="#d7f5e6" stroke-width="4" stroke-linecap="round">
+    <path d="M24 102H104"/>
+    <path d="M30 102v-9M39 102v-4M48 102v-9M57 102v-9M71 102v-4M80 102v-9M89 102v-4M98 102v-9"/>
+  </g>
+</svg>
