@@ -8,8 +8,12 @@ arch:   x86_64 (default, the native build) | i686 | aarch64 | armv7
 A non-native arch is a cross build: configure gets --host=<triplet>, CMake
 gets CMAKE_SYSTEM_NAME/PROCESSOR, meson a cross file, and every build system
 gets the target's binutils (AR, RANLIB, ...) and its multiarch pkg-config
-directory. Build steps that must run a target program fail, and the build
-fails with them; nothing built is ever run.
+directory. In a cross build, steps that must run a target program fail, and
+the build fails with them. Inside the container (offline in the qualification
+and corpus builds), the project's build system does run what it runs:
+configure tests, CMake try_run checks, code generators, and in a native
+x86-64 build the test programs a configure script compiles and executes.
+Nothing built is run outside the container.
 
 The source tree is copied to a scratch dir (in-tree builds must not leak
 between configs). The build system is detected in a fixed order:

@@ -15,7 +15,10 @@
 # `build_project` (no extension) is what lang_pilot.py runs. Hashes: build/image-scripts.sha256.
 # M1 is protected by the base image's pinned digest, not by this file: rebuilding the M1 image from
 # this repository's fbcc.py would give an M1 project built with CXX=fbcxx-* the C++ flags.
-# Nothing here is run against a built binary.
+# Nothing this file adds runs a built binary. A project's own build in this image does run what its
+# build system runs (configure tests, CMake try_run checks, code generators, and in a native x86-64
+# build the test programs configure compiles), inside the container and offline; nothing built is
+# run outside the container.
 ARG BASE=ghcr.io/fission-systems/freshbench-build-cross@sha256:83f041f7a522f4012b7fe756a22c26000a424791a29ebac9dcf0af3df3ec3407
 FROM ${BASE}
 ARG GO_VER=1.27.4

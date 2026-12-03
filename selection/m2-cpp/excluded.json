@@ -31,13 +31,13 @@
  },
  "counts": {
   "search_unique": 1162,
-  "after_rule": 1160,
-  "after_exclude_py": 1153,
-  "after_m1": 1153,
-  "pinned": 1153,
+  "after_rule": 1159,
+  "after_exclude_py": 1152,
+  "after_m1": 1152,
+  "pinned": 1152,
   "no_default_branch": 0
  },
- "count": 9,
+ "count": 10,
  "repos": [
   {
    "full_name": "General-Arcade/sdl2-gamepad-tool",
@@ -80,9 +80,22 @@
    "reason": "size:209069KB"
   },
   {
+   "full_name": "BluetufieBugado/SuperMarioWonderRecomp",
+   "stage": "rule",
+   "reason": "language:None"
+  },
+  {
    "full_name": "jtenniswood/espdesktop",
    "stage": "rule",
    "reason": "size:204834KB"
+  }
+ ],
+ "rechecks": [
+  {
+   "at": "2026-12-03T16:34:42Z",
+   "dropped": [
+    "BluetufieBugado/SuperMarioWonderRecomp"
+   ]
   }
  ]
 }

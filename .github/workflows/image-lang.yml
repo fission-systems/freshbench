@@ -4,7 +4,8 @@ name: build-image-lang
 # repository's fbcc.py, so fbcxx-* add -ffunction-sections and -Wl,--emit-relocs (CPP-6). Pushes to
 # the org's GHCR and records the digest, the toolchain versions and the sha256 of the scripts baked
 # in. The digest is then committed as BUILD_IMAGE_LANG in ci/pins.env; qualify-m2-cpp.yml refuses
-# an image that is not pinned by digest. Manual only.
+# an image that is not pinned by digest. Before the push, the image builds build/m2_smoke/ with the
+# qualification's own confined `docker run` (build/m2_qualify.py smoke). Manual only.
 on:
   workflow_dispatch:
     inputs:
@@ -34,6 +35,10 @@ jobs:
           img="ghcr.io/fission-systems/freshbench-build-lang:$IMAGE_TAG"
           docker build --progress=plain --build-arg "BASE=$BUILD_IMAGE_CROSS" -f build/Dockerfile.lang -t "$img" build/ > build.log 2>&1 \
             || { tail -150 build.log; exit 1; }
+          # the image must build m2-cpp's way before it is pushed: every compiler at O0 on every
+          # architecture with qualify-m2-cpp's own confined docker run (non-root, no capabilities,
+          # no network), .rela.text and the strip verification
+          FB_IMAGE="$img" python3 build/m2_qualify.py smoke selection/m2-cpp/rule.json build/m2_smoke | tee smoke.txt
           docker push "$img"
           docker inspect --format '{{index .RepoDigests 0}}' "$img" | tee digest.txt
           {

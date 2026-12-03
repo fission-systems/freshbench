@@ -2,6 +2,7 @@
 """Enumerate the candidates of an M2 corpus by creation date (docs/rfc-m2-corpus.md, CPP-2).
 
 usage: enumerate_created.py <selection/<corpus>/rule.json> <out-dir>
+       enumerate_created.py recheck <rule.json> <dir>   (re-apply the rule to a snapshot, no API)
 
 `enumerate_lang.py` with one change the RFC decides: the window is `created:>=<cutoff>`, not
 `pushed:`. Everything else is the same rule: the primary language, one query per permissive
@@ -114,7 +115,38 @@ def rule_reason(rule, it):
     lo, hi = c["stars"]
     if not lo <= it.get("stargazers_count", -1) <= hi:
         return f"stars:{it.get('stargazers_count')}"
+    # GitHub's language: qualifier can return a repository whose primary language is now null
+    if it.get("language") != c["github_language"]:
+        return f"language:{it.get('language')}"
     return None
+
+
+def recheck(rule, cands, excluded, when):
+    """Apply `rule_reason` to the rows a snapshot already holds (no API call: the same rows, the
+    same order), drop what it refuses at the `rule` stage, renumber and adjust the counts. Used
+    when a rule check is added after the snapshot was taken; the snapshot itself is unchanged."""
+    keep, dropped = [], []
+    for r in cands["repos"]:
+        it = {"license": {"spdx_id": r["license"]}, "size": r["size_kb"], "created_at": r["created_at"],
+              "stargazers_count": r["stars"], "language": r.get("language")}
+        why = rule_reason(rule, it)
+        if why:
+            dropped.append({"full_name": r["full_name"], "stage": "rule", "reason": why})
+        else:
+            keep.append(r)
+    for i, r in enumerate(keep):
+        r["index"] = i
+    n = len(dropped)
+    counts = dict(cands["counts"])
+    for k in ("after_rule", "after_exclude_py", "after_m1", "pinned"):
+        counts[k] -= n
+    note = {"at": when, "dropped": [d["full_name"] for d in dropped]}
+    cands = {**cands, "counts": counts, "count": len(keep), "repos": keep,
+             "rechecks": cands.get("rechecks", []) + [note]}
+    rows = sorted(excluded["repos"] + dropped, key=lambda e: (e["stage"], e["full_name"]))
+    excluded = {**excluded, "counts": counts, "count": len(rows), "repos": rows,
+                "rechecks": excluded.get("rechecks", []) + [note]}
+    return cands, excluded
 
 
 def row(it):
@@ -238,4 +270,13 @@ def main(rule_path, out_dir):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    if sys.argv[1] == "recheck":  # recheck <rule.json> <dir>: re-apply the rule to a snapshot
+        rule, d = read(sys.argv[2]), sys.argv[3]
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        c, e = recheck(rule, read(os.path.join(d, "candidates.json")), read(os.path.join(d, "excluded.json")), now)
+        for name, obj in (("candidates.json", c), ("excluded.json", e)):
+            with open(os.path.join(d, name), "w") as f:
+                json.dump(obj, f, indent=1)
+        print(json.dumps(c["counts"]), c["rechecks"][-1]["dropped"], file=sys.stderr)
+    else:
+        main(sys.argv[1], sys.argv[2])

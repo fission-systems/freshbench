@@ -45,9 +45,15 @@ CPP-8, decided 2026-12-04):
   default branch's head commit through the GraphQL API; nothing is cloned), `excluded.json` (every
   drop with its stage: `rule`, `exclude.py`, `m1`) and `queries.json` (each exact query and its
   `total_count`). It is `enumerate_lang.py` with `created:>=<cutoff>` instead of `pushed:`, the RFC
-  appendix's qualifiers verbatim, and the rule re-checked on every result, fail closed.
-- `qualification.jsonl` is the verdict of every candidate tried, written by the `decide` job of
-  `qualify-m2-cpp.yml` and committed between windows. The corpus is the first 30 qualifiers in hash
+  appendix's qualifiers verbatim, and the rule re-checked on every result, fail closed (licence, size,
+  creation date, fork/archive/template, stars, primary language). `enumerate_created.py recheck` applies
+  a rule check added later to the snapshot's own rows, without an API call, and records it under
+  `rechecks`; it is allowed only while no candidate has a verdict.
+- `qualification.jsonl` is every attempt at every candidate tried (with its run id) and the final
+  verdict when there is one, written by the `decide` job of `qualify-m2-cpp.yml` and committed between
+  windows; `plan` refuses a new window while a finished run's file is not committed, and `decide`
+  refuses a verdict whose index, repository or commit is not the candidate's. An infrastructure failure
+  is retried; after `max_infrastructure_attempts` the verdict is `infrastructure_failed_twice`. The corpus is the first 30 qualifiers in hash
   order, whichever job finished first; candidates are never skipped (a job that did not finish has
   no verdict and is in the next window) and never added by hand.
 

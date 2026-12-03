@@ -1,0 +1,208 @@
+"""The m2-cpp licence gate (build/m2_license.py; docs/rfc-m2-corpus.md, CPP-7), fail closed.
+
+Licence texts are the fixtures of ci/fixtures/m2_licenses/ (each licence's canonical text as
+projects ship it). Nothing here touches the network.
+"""
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+FIX = ROOT / "ci" / "fixtures" / "m2_licenses"
+RULE = json.loads((ROOT / "selection" / "m2-cpp" / "rule.json").read_text())
+TEN = set(RULE["candidates"]["licenses"].values())
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+sys.path.insert(0, str(ROOT / "build"))
+L = load(ROOT / "build" / "m2_license.py", "m2_license")
+lp = load(ROOT / "build" / "lang_pilot.py", "lang_pilot")
+TEXT = {p.stem: p.read_text() for p in FIX.glob("*.txt")}
+
+GPL3 = ("                    GNU GENERAL PUBLIC LICENSE\n                       Version 3, 29 June 2007\n\n"
+        " Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>\n\n"
+        "  The GNU General Public License is a free, copyleft license for\nsoftware and other kinds of works.\n")
+GPL2 = ("                    GNU GENERAL PUBLIC LICENSE\n                       Version 2, June 1991\n\n"
+        "  The licenses for most software are designed to take away your\nfreedom to share and change it.\n")
+AGPL = ("                    GNU AFFERO GENERAL PUBLIC LICENSE\n                       Version 3, 19 November 2007\n\n"
+        "  The GNU Affero General Public License is a free, copyleft license for\nsoftware\n")
+LGPL = "                   GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 2.1, February 1999\n"
+MPL_NO_EXHIBIT = ("Mozilla Public License Version 2.0\n==================================\n\n1. Definitions\n"
+                  "--------------\n\n1.1. \"Contributor\"\n    means each individual or legal entity that creates,\n")
+CC0 = ("Creative Commons Legal Code\n\nCC0 1.0 Universal\n\n    CREATIVE COMMONS CORPORATION IS NOT A LAW FIRM AND "
+       "DOES NOT PROVIDE\n    LEGAL SERVICES.\n\nStatement of Purpose\n\nThe laws of most jurisdictions throughout "
+       "the world automatically confer\nexclusive Copyright and Related Rights\n")
+BUSL = ("Business Source License 1.1\n\nParameters\n\nLicensor:             Example Inc.\n"
+        "Licensed Work:        Example 1.0\nChange Date:          2030-01-01\n"
+        "Change License:       Apache License, Version 2.0\n\n" + TEXT["Apache-2.0"])
+COMMONS = ("\n\"Commons Clause\" License Condition v1.0\n\nThe Software is provided to you by the Licensor "
+           "under the License, as defined below, subject to the following condition.\n")
+
+
+def scan(files):
+    with tempfile.TemporaryDirectory() as d:
+        for rel, text in files.items():
+            (Path(d) / rel).parent.mkdir(parents=True, exist_ok=True)
+            (Path(d) / rel).write_text(text)
+        return L.scan(d, sorted(files), TEN)
+
+
+def named(text):
+    return L.classify(text)[0]
+
+
+class NamesTest(unittest.TestCase):
+    def test_licence_file_names(self):
+        for rel in ("LICENSE", "license", "LICENCE", "COPYING", "UNLICENSE", "NOTICE", "LICENSE.txt",
+                    "License.md", "LICENSE.rst", "LICENSE-MIT", "LICENSE.APACHE", "COPYING.LIB",
+                    "COPYING3", "COPYINGv2", "LICENSE_GPL.txt", "LICENSE_CC0", "LICENSE_1_0.txt",
+                    "LICENSE.html", "COPYING.in", "COPYRIGHT", "COPYRIGHT.txt", "gpl-3.0.txt", "LGPL.txt",
+                    "MPL-2.0.txt", "CC0", "a/b/LICENSE-MIT.txt", "LICENSES/MIT.txt", "x/licenses/Custom.txt",
+                    "third_party/Licenses/Apache-2.0.txt", "LICENSE.json"):
+            self.assertTrue(L.is_license_file(rel), rel)
+        for rel in ("LicenseManager.cpp", "license.h", "LICENSE.cpp", "src/licenses.cc", "LicenseCheck",
+                    "COPYINGHELPER", "Copyrights.txt", "README.md", "LICENSES/check.py", "notice_board.cpp",
+                    "LICENSE.hpp", "licenses/view.ts", "mitigate.txt", "isc_parser.txt"):
+            self.assertFalse(L.is_license_file(rel), rel)
+
+    def test_the_scan_rejects_everything_the_pilot_rejects(self):
+        # the review's fixture: MIT at the root, copyleft and CC0 texts under names the first
+        # name rule missed; whatever the pilot's scan rejects, this one rejects too
+        files = {"LICENSE": TEXT["MIT"], "third_party/a/COPYING3": GPL3, "third_party/b/COPYINGv2": GPL2,
+                 "third_party/c/LICENSE_GPL.txt": GPL3, "third_party/d/LICENSE_CC0": CC0,
+                 "third_party/e/LICENSE_1_0.txt": AGPL, "third_party/f/licenses/terms.txt": AGPL,
+                 "third_party/g/LICENSE.html": GPL2, "third_party/h/COPYING.in": LGPL,
+                 "third_party/i/gpl-3.0.txt": GPL3, "third_party/j/LGPL.txt": LGPL,
+                 "third_party/k/MPL-2.0.txt": MPL_NO_EXHIBIT, "third_party/l/COPYRIGHT": CC0}
+        with tempfile.TemporaryDirectory() as d:
+            for rel, text in files.items():
+                (Path(d) / rel).parent.mkdir(parents=True, exist_ok=True)
+                (Path(d) / rel).write_text(text)
+            pilot = {b.rsplit(":", 1)[0] for b in lp.scan_license_files(d, True)}
+            texts = sorted(r for r in files if L.is_license_file(r))
+            ours = {b.rsplit(":", 1)[0] for b in L.scan(d, texts, TEN)}
+        self.assertGreaterEqual(len(pilot), 6)
+        self.assertLessEqual(pilot, ours)
+        self.assertEqual(ours, set(files) - {"LICENSE"})
+
+
+class ClassifyTest(unittest.TestCase):
+    def test_every_permitted_id_is_a_positive_full_text_match(self):
+        self.assertEqual(set(TEXT), TEN)
+        for spdx, text in TEXT.items():
+            self.assertEqual(L.classify(text), (spdx, None), spdx)
+            self.assertEqual(L.markers(text), [], spdx)
+
+    def test_near_twins_are_told_apart(self):
+        self.assertEqual((named(TEXT["MIT"]), named(TEXT["MIT-0"])), ("MIT", "MIT-0"))
+        self.assertEqual((named(TEXT["ISC"]), named(TEXT["0BSD"])), ("ISC", "0BSD"))
+        self.assertEqual((named(TEXT["BSD-2-Clause"]), named(TEXT["BSD-3-Clause"])), ("BSD-2-Clause", "BSD-3-Clause"))
+
+    def test_only_formatting_and_the_copyright_line_may_vary(self):
+        # curly quotes, dashes, case, wrapping and comment decoration are the same text
+        mit = TEXT["MIT"].replace('"AS IS"', "“AS IS”").replace("(the \"Software\")", "(the “Software”)")
+        self.assertEqual(named(mit), "MIT")
+        self.assertEqual(named(" ".join(TEXT["MIT"].split()).lower()), "MIT")
+        self.assertEqual(named("/*\n" + "".join(" * " + l + "\n" for l in TEXT["MIT"].splitlines()) + " */\n"), "MIT")
+        self.assertEqual(named("# MIT License\n\nCopyright (c) 2025 A. Person <a@example.org>\n"
+                               "Copyright (c) 2026 B. Person\n\n" + TEXT["MIT"].split("\n\n", 1)[1]), "MIT")
+        # a missing final full stop
+        self.assertEqual(named(TEXT["MIT"].rstrip().rstrip(".")), "MIT")
+
+    def test_extra_operative_text_fails(self):
+        cases = {
+            "BUSL naming Apache-2.0 as its change licence": BUSL,
+            "MIT, then a GPL subdirectory": TEXT["MIT"] + "\nFiles in src/codec/ are licensed under the GNU GPL version 3.\n",
+            "MIT, then GPLv3 or later": TEXT["MIT"] + "\nThe optional plugin is GPLv3 or later.\n",
+            "MIT, then the CC0 text": TEXT["MIT"] + "\n" + CC0,
+            "MIT with the Commons Clause": TEXT["MIT"] + COMMONS,
+            "MIT, then MPL-2.0 without Exhibit A": TEXT["MIT"] + "\n" + MPL_NO_EXHIBIT,
+            "MIT, then unknown prose": TEXT["MIT"] + "\nThe logo may only be used with written permission.\n",
+            "Apache-2.0 and MIT in one file": TEXT["Apache-2.0"] + "\n" + TEXT["MIT"],
+        }
+        for what, text in cases.items():
+            with self.subTest(what):
+                self.assertIsNone(named(text))
+                self.assertTrue(scan({"LICENSE": text}), what)
+
+    def test_a_restriction_inside_the_text_is_not_a_leftover(self):
+        # the shape of MIT-0, BSD-2 and ISC with a restriction added is none of them
+        nc = TEXT["MIT-0"].replace("to do so.", "to do so, for non-commercial purposes only.")
+        self.assertIsNone(named(nc))
+        bsd = TEXT["BSD-2-Clause"].replace("with or without\nmodification, are permitted",
+                                           "with or without\nmodification, for non-commercial use only, are permitted")
+        self.assertNotEqual(bsd, TEXT["BSD-2-Clause"])
+        self.assertIsNone(named(bsd))
+        bsd4 = TEXT["BSD-3-Clause"].replace("THIS SOFTWARE IS PROVIDED",
+                                            "4. All advertising materials mentioning features or use of this software\n"
+                                            "   must display the following acknowledgement.\n\nTHIS SOFTWARE IS PROVIDED")
+        self.assertIsNone(named(bsd4))
+        for apostrophe in ("'", "’"):
+            clear = TEXT["BSD-3-Clause"].replace("THIS SOFTWARE IS PROVIDED",
+                                                 f"NO EXPRESS OR IMPLIED LICENSES TO ANY PARTY{apostrophe}S PATENT RIGHTS "
+                                                 "ARE GRANTED BY THIS LICENSE. THIS SOFTWARE IS PROVIDED")
+            self.assertIsNone(named(clear), apostrophe)
+
+    def test_a_name_slot_or_copyright_line_cannot_carry_a_condition(self):
+        slot = TEXT["MIT"].replace("THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE",
+                                   "THE AUTHORS, WHO PROHIBIT COMMERCIAL USE, BE LIABLE")
+        self.assertNotEqual(slot, TEXT["MIT"])
+        self.assertIsNone(named(slot))
+        self.assertIsNone(named("Copyright (c) 2026 Example; not for commercial use\n\n" + TEXT["MIT"].split("\n\n", 1)[1]))
+        self.assertIsNone(named(TEXT["CC0"] if "CC0" in TEXT else CC0))
+
+    def test_the_pilot_classifier_is_unchanged(self):
+        for spdx in ("MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unlicense"):
+            self.assertEqual(lp.classify(TEXT[spdx]), spdx)
+        self.assertEqual(lp.classify(TEXT["BSL-1.0"]), "MIT")  # the pilot's first-match order
+        self.assertEqual(lp.classify(TEXT["Zlib"]), "UNCLASSIFIED")
+
+
+class MarkerTest(unittest.TestCase):
+    def test_every_family_by_name_id_or_operative_phrase(self):
+        cases = {
+            "GPL": ["GPL-3.0-or-later", "GPL-2.0-only", "GNU GPL", "GPLv3", GPL3, GPL2],
+            "LGPL": ["LGPL-2.1", "GNU LGPL", LGPL],
+            "AGPL": ["AGPL-3.0", AGPL],
+            "MPL": ["MPL-2.0", MPL_NO_EXHIBIT],
+            "EPL": ["EPL-2.0", "Eclipse Public License"],
+            "CDDL": ["CDDL-1.0", "Common Development and Distribution License"],
+            "EUPL": ["EUPL-1.2", "European Union Public Licence"],
+            "OSL": ["OSL-3.0", "Open Software License"],
+            "SSPL": ["SSPL-1.0", "Server Side Public License"],
+            "CC-BY-SA": ["CC-BY-SA-4.0", "Attribution-ShareAlike 4.0 International"],
+            "CC-NC": ["CC-BY-NC-4.0", "Attribution-NonCommercial 4.0"],
+            "BUSL": ["BUSL-1.1", BUSL],
+            "Commons-Clause": [COMMONS],
+        }
+        for fam, texts in cases.items():
+            for t in texts:
+                with self.subTest(fam=fam, text=t[:40]):
+                    self.assertIn(fam, L.markers(t))
+
+    def test_a_notice_is_an_attribution_that_fails_only_on_a_marker(self):
+        self.assertEqual(scan({"LICENSE": TEXT["MIT"], "NOTICE": "This product includes software by Example.\n"}), [])
+        for text in ("Portions are GPL-3.0-or-later.\n", "Images: CC-BY-SA-4.0.\n", "The server is SSPL.\n"):
+            with self.subTest(text):
+                bad = scan({"LICENSE": TEXT["MIT"], "NOTICE": text})
+                self.assertEqual(len(bad), 1)
+                self.assertTrue(bad[0].startswith("NOTICE:nonpermissive-"), bad)
+
+    def test_a_marker_fails_whatever_the_first_licence(self):
+        for spdx in ("MIT", "Apache-2.0", "Zlib"):
+            self.assertEqual(scan({"LICENSE": TEXT[spdx] + "\n" + GPL3}), ["LICENSE:nonpermissive-GPL"])
+        self.assertEqual(scan({"LICENSE": TEXT["MIT"]}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
