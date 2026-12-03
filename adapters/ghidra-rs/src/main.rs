@@ -884,28 +884,21 @@ fn decompile_mode(binary: &Path, addresses: &Path, out: &Path) -> Result<(), Str
         let todo: Vec<(usize, u64)> = (next..reqs.len()).map(|i| (i, reqs[i].1)).collect();
         spawn_worker(binary.to_path_buf(), starts.clone(), todo, tx);
         while next < reqs.len() {
-            let r = match rx.recv_timeout(timeout) {
+            // `timed_out`: this adapter's own clock stopped the function at
+            // GHIDRA_RS_FUNCTION_TIMEOUT, the limit it sets for FreshBench
+            let (r, timed_out) = match rx.recv_timeout(timeout) {
                 Ok((i, r)) => {
                     debug_assert_eq!(i, next);
-                    r
+                    (r, false)
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    Err(format!("timeout after {} s", timeout.as_secs()))
+                    (Err(format!("timeout after {} s", timeout.as_secs())), true)
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => Err("decompiler thread exited".into()),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    (Err("decompiler thread exited".into()), false)
+                }
             };
-            let timed_out = matches!(&r, Err(e) if e.starts_with("timeout after"));
-            let line = match r {
-                Ok(fields) => format!(
-                    "{{\"address\":{}{fields},\"error\":null}}",
-                    json(&reqs[next].0)
-                ),
-                Err(e) => format!(
-                    "{{\"address\":{},\"code\":null,\"error\":{}}}",
-                    json(&reqs[next].0),
-                    json(&e)
-                ),
-            };
+            let line = answer_line(&reqs[next].0, r, timed_out);
             writeln!(f, "{line}").map_err(|e| e.to_string())?;
             f.flush().map_err(|e| e.to_string())?;
             next += 1;
@@ -917,6 +910,21 @@ fn decompile_mode(binary: &Path, addresses: &Path, out: &Path) -> Result<(), Str
         }
     }
     Ok(())
+}
+
+/// One line of address mode's output. A function this adapter stopped at
+/// its own per-function limit says so in `timed_out` (adapters/README.md):
+/// FreshBench reads that field, never the error's wording.
+fn answer_line(address: &str, r: Result<String, String>, timed_out: bool) -> String {
+    match r {
+        Ok(fields) => format!("{{\"address\":{}{fields},\"error\":null}}", json(address)),
+        Err(e) => format!(
+            "{{\"address\":{},\"code\":null,\"error\":{}{}}}",
+            json(address),
+            json(&e),
+            if timed_out { ",\"timed_out\":true" } else { "" }
+        ),
+    }
 }
 
 // ---------------------------------------------------------------- list mode
@@ -1040,4 +1048,30 @@ fn main() {
     }
     // a timed-out decompiler thread may still be running
     std::process::exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A function stopped at this adapter's own limit carries `timed_out`;
+    /// any other failure, and an answer, does not.
+    #[test]
+    fn a_timeout_of_this_adapter_s_limit_is_marked() {
+        let t = answer_line("0x10", Err("timeout after 300 s".into()), true);
+        assert_eq!(
+            t,
+            r#"{"address":"0x10","code":null,"error":"timeout after 300 s","timed_out":true}"#
+        );
+        let e = answer_line("0x10", Err("decompiler thread exited".into()), false);
+        assert_eq!(
+            e,
+            r#"{"address":"0x10","code":null,"error":"decompiler thread exited"}"#
+        );
+        let ok = answer_line("0x10", Ok(r#","code":"int f(void){}""#.into()), false);
+        assert_eq!(
+            ok,
+            r#"{"address":"0x10","code":"int f(void){}","error":null}"#
+        );
+    }
 }

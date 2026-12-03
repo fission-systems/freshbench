@@ -148,6 +148,10 @@ public class FreshBenchDecompile extends GhidraScript {
                 boolean thumb = (req & 1) == 1 && tmode != null;
                 long va = thumb ? req & ~1L : req;
                 String fields = null, error = null;
+                // stopped at GHIDRA_FUNCTION_TIMEOUT, the limit this adapter sets
+                // (Ghidra's own state, not its message): FreshBench reruns such
+                // a binary alone when it ran beside others (adapters/README.md)
+                boolean timedOut = false;
                 try {
                     Address addr = toAddr(imageBase + (va - elfBase));
                     Function f = getFunctionAt(addr);
@@ -167,13 +171,15 @@ public class FreshBenchDecompile extends GhidraScript {
                             fields = render(r);
                         } else {
                             error = r == null ? "no result" : r.getErrorMessage();
+                            timedOut = r != null && r.isTimedOut();
                         }
                     }
                 } catch (Exception e) {
                     error = e.toString();
                 }
                 out.println("{\"address\":" + json(line)
-                    + (fields != null ? fields : ",\"code\":null") + ",\"error\":" + json(error) + "}");
+                    + (fields != null ? fields : ",\"code\":null") + ",\"error\":" + json(error)
+                    + (timedOut ? ",\"timed_out\":true" : "") + "}");
             }
         }
         dec.dispose();

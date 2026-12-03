@@ -36,12 +36,19 @@ Root `AGENTS.md` applies. This crate is the v2 scorer and CLI; its output is the
 - `build.rs` hashes the SCORING files of `src/`, all of `crates/rust-joern/src`, the manifest
   lines of the scoring crates and their (and their dependencies') Cargo.lock entries into
   `score::SCORER`. The lists are in `scoring_files.rs`; every `src/*.rs` is in exactly one of
-  SCORING and NON_SCORING, and `build.rs` and `tests/scorer_identity.rs` fail on a file in
-  neither. If a change affects CFG, GED, Joern, type or source-ground-truth scores, the module
-  must be in SCORING. A change to a NON_SCORING file (report, CLI, telemetry, policy, sweep)
-  keeps the id, so failed shards of a sweep can be rerun and joined. Recompile side files are
-  protected by their recorded `code_sha256`, not by `SCORER`, so regenerate them after changing
-  `recompile.rs`.
+  SCORING, RECOMPILE and NON_SCORING, and `build.rs` and `tests/scorer_identity.rs` fail on a
+  file in none. If a change affects CFG, GED, Joern, type or source-ground-truth scores, the
+  module must be in SCORING. A change to a NON_SCORING file (report, CLI, telemetry, policy,
+  sweep) keeps the id, so failed shards of a sweep can be rerun and joined.
+- Recompile side files carry `recompile::recompile_id` (`SCORER` plus a hash of the RECOMPILE
+  files, `recompile.rs`), the output's `code_sha256` and the toolchain that measured them
+  (`recompile::identify`). `load_table` refuses a line without the id, lines of two ids, an id
+  of another scorer than the rows, two toolchains for one build (arch, compiler) and a stale
+  `code_sha256`; `ci/leaderboard_gate.py` also refuses a line not measured by the build image.
+  Regenerate them after changing `recompile.rs` or any SCORING file. A toolchain that cannot
+  rebuild a row's build (`ToolchainSource::for_build`) writes a `not_measured` line; it never
+  compiles the row with another compiler or target. The permissive C flags are each
+  compiler's spelling of one rule (`recompile::permissive_flags`), never a text edit.
 - Languages (`language.rs`, `docs/rfc-multilang-corpus.md`): a corpus, its truth artifact and its
   rows have one language; C is the default and is never written, so a C row, a C `targets.json`
   and a C truth header carry no `language` key and are written back byte for byte.
