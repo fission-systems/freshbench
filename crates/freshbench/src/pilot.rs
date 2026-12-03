@@ -521,6 +521,19 @@ mod tests {
         }
     }
 
+    /// The committed m2-cpp rule is the one `pilot prepare --rule` reads: its
+    /// cap is CPP-4's 150, so qualification (which counts every eligible
+    /// function, before any cap) and preparation agree on the rule file.
+    #[test]
+    fn the_committed_m2_cpp_rule_sets_the_cap_prepare_reads() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../selection/m2-cpp/rule.json"
+        );
+        let rule = std::fs::read(path).unwrap();
+        assert_eq!(rule_row_cap(&rule).unwrap(), 150);
+    }
+
     #[test]
     fn a_missing_zstd_is_an_error_that_names_the_program() {
         let d = tempfile::tempdir().unwrap();
