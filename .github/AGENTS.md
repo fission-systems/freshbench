@@ -25,6 +25,12 @@ say so and fix the cause.
   beside it and uploads `sample-preview`; `publish` also uploads `sample-site`, which `pages.yml` copies into
   every deploy (`ci/fetch_sample_section.py`) after the gate, straight into `site/sample/`. It never dispatches pages.yml. While no official leaderboard was ever deployed, its `deploy` job (`sample-deploy.yml`, own concurrency group, `ci/sample_only_guard.py` before and right before the deploy) publishes landing page + `/sample/`; do not weaken those checks or give it the `pages` group. Keep it out of
   `ci/leaderboard_runs.json` and out of `dl/` and `site-src/`.
+- `tool-ci.yml` is the dogfood of the reusable action `actions/tool-ci` (`docs/tool-ci.md`), which a decompiler's
+  own repository runs on its pull requests: base and head of one tool on the pinned sample, compared row by row,
+  failing on any regressed row by default. It runs on pull requests that touch the action or what it runs
+  (`paths`), Fission at the pin on both sides; it is a test of the action, never a benchmark result. The action's
+  artifact is a sample result (`SAMPLE.json` and `"sample": true` provenance beside every rows directory), which
+  the gate refuses (`refuse_sample`); keep both marks.
 - `truth.yml` builds and verifies the ground-truth artifact of the pinned corpus (`docs/truth-artifact.md`);
   manual, read-only on the dataset, and it publishes nothing.
 - `re-truth.yml` rebuilds M1 with link-time `--emit-relocs` and writes the RE-track truth packs
@@ -43,9 +49,19 @@ say so and fix the cause.
 
 - Pages are built from `evaluate`/`boundaries` artifacts and each run's own `provenance.json`.
   Use the run's pins, not the current `ci/pins.env`, for page metadata.
-- The ranking deploys automatically on a push to `main` that changes `ci/leaderboard_runs.json`.
-  That file is the publication input: review its diff like a publication decision, and make sure
-  each listed run is a completed `evaluate` run of the pinned M1 corpus.
+- The rankings deploy automatically on a push to `main` that changes `ci/leaderboard_runs.json`.
+  That file is the publication input, one list of runs per corpus id (`{"m1": [...]}`; a bare list
+  is M1's): review its diff like a publication decision, and make sure each listed run is a
+  completed `evaluate` run of the corpus it is listed under. Each corpus is its own ranking at its
+  `corpus.json`'s `site_path` (M1 at the root); corpora are never pooled (`ci/corpus_pages.py`).
+  A deploy replaces the whole site, so every corpus the last deploy published is rebuilt from that
+  deploy's own record (artifact `pages-tables` of the newest pages run whose `deploy` succeeded),
+  never from what the live site serves (a CDN 404 or a stale page). A deploy whose history cannot
+  be read stops instead of dropping a ranking; a dispatch's `published` input names the live
+  corpora then. Every corpus's report is written with `--site-root site` (its Korean and Chinese
+  pages at `ko/<site_path>`, `zh/<site_path>`), and `ci/publication_nav.py SITE TABLES` puts the
+  population nav and, with more than one corpus, the corpus switcher on every page in every
+  language (strings in `site-bootstrap/i18n.json`; a corpus label is never translated).
 - The `plan` job decides what runs. `build` and `deploy` run only when the gate has a run list
   and `deploy` is set. Do not add a path that deploys without the gate in `build`.
 - Keep the publication policy: registered, maintained, non-LLM tools only, with the deduplicated
@@ -61,7 +77,7 @@ advisory, not a required check. Run it locally before pushing a workflow change:
 
 ```bash
 actionlint -shellcheck= -pyflakes=
-pipx run zizmor==1.32.0 --offline --min-severity high --config .github/zizmor.yml .github/workflows
+pipx run zizmor==1.32.0 --offline --min-severity high --config .github/zizmor.yml .github/workflows .github/actions
 ```
 
 `.github/zizmor.yml` has no suppressions. Fix a finding in the workflow instead of ignoring it:

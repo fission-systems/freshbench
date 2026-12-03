@@ -131,6 +131,8 @@ pub const NON_SCORING: &[&str] = &[
     "retruth.rs",
     "reuse.rs",
     "sample.rs",
+    // per-row comparison of two sample runs (the tool-CI action); reads rows only
+    "sample_diff.rs",
     "shard.rs",
     "speed.rs",
     "sweep.rs",

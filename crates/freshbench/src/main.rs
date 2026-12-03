@@ -356,6 +356,11 @@ enum Cmd {
         now: Option<String>,
         #[arg(long, default_value_t = 365)]
         max_idle_days: i64,
+        /// the corpus publishes no recompile column (`"recompile": false` in its
+        /// corpus.json, owner decision M2-D20): the page has none, and a
+        /// recompile result or side file among the rows is refused
+        #[arg(long)]
+        no_recompile: bool,
     },
     /// DWARF type ground truth (return, parameter and local classes) of a function.
     Signature {
@@ -510,6 +515,13 @@ enum ProvCmd {
         /// the run belongs to an internal comparison, never published
         #[arg(long)]
         internal: bool,
+        /// the corpus the job ran on (`corpus/<id>/`); empty: not recorded,
+        /// which the publication gate reads as M1
+        #[arg(long, default_value = "")]
+        corpus_id: String,
+        /// sha256 of that corpus's uncompressed manifest (its `corpus.json`'s `manifest_sha256`)
+        #[arg(long, default_value = "", requires = "corpus_id")]
+        corpus_manifest_sha256: String,
         #[arg(long)]
         out: PathBuf,
         /// the job's output directory: its reuse records go into provenance.json
@@ -633,6 +645,29 @@ enum SampleCmd {
         #[arg(long)]
         baseline: PathBuf,
     },
+    /// Compare two runs of one tool row by row (base, then head): every row
+    /// whose GED status or types-perfect flag got worse is a regression, and
+    /// the command exits 1 when more rows regressed than --max-regressions,
+    /// whatever improved elsewhere. Writes diff.json, diff.md and the sample
+    /// marker to --out; never a ranking, never published.
+    Diff {
+        base: PathBuf,
+        head: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value_t = 0)]
+        max_regressions: usize,
+        /// tool registry (ci/tools.json): a tool it marks LLM-based is refused
+        #[arg(long)]
+        registry: Option<PathBuf>,
+        #[arg(long, default_value = "base")]
+        base_label: String,
+        #[arg(long, default_value = "head")]
+        head_label: String,
+        /// rows listed per verdict in diff.md (diff.json has all)
+        #[arg(long, default_value_t = 50)]
+        keep: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -720,6 +755,14 @@ enum PilotCmd {
         /// without it every eligible function is a row, as in the C++ pilot
         #[arg(long)]
         rule: Option<PathBuf>,
+    },
+    /// Count the eligible source functions of one raw C++ build directory
+    /// (`build.json`, `bin/`, `tu_log.jsonl`, `i/`, as a qualification job
+    /// leaves it) with the selection `prepare` runs. Prints JSON; writes
+    /// nothing.
+    Count {
+        /// the build directory
+        build: PathBuf,
     },
 }
 
@@ -1634,9 +1677,15 @@ fn run() -> Result<ExitCode> {
                 track,
                 sweep,
                 internal,
+                corpus_id,
+                corpus_manifest_sha256,
                 out,
                 reuse_entries,
             } => {
+                anyhow::ensure!(
+                    corpus_id.is_empty() == corpus_manifest_sha256.is_empty(),
+                    "--corpus-id and --corpus-manifest-sha256 go together"
+                );
                 use freshbench::provenance as pv;
                 let pins = pv::read_pins(&read(&pins)?);
                 let registry: std::collections::BTreeMap<String, freshbench::policy::ToolInfo> =
@@ -1656,6 +1705,8 @@ fn run() -> Result<ExitCode> {
                         build
                     },
                     track,
+                    corpus: corpus_id,
+                    corpus_manifest_sha256,
                     sweep,
                     internal,
                     reuse: match &reuse_entries {
@@ -1780,7 +1831,21 @@ fn run() -> Result<ExitCode> {
             last_commits,
             now,
             max_idle_days,
+            no_recompile,
         } => {
+            if no_recompile {
+                let mut side = Vec::new();
+                rows::walk_sorted(&root, &mut |p| {
+                    if p.to_string_lossy().ends_with(".recompile.jsonl") {
+                        side.push(p.to_path_buf())
+                    }
+                })?;
+                anyhow::ensure!(
+                    side.is_empty(),
+                    "--no-recompile: recompile side files among the rows: {}",
+                    side[0].display()
+                );
+            }
             let mut meta: freshbench::report::Meta = match meta {
                 Some(p) => serde_json::from_str(&read(&p)?)?,
                 None => Default::default(),
@@ -1938,9 +2003,17 @@ fn run() -> Result<ExitCode> {
             );
             brows.retain(|r| in_table.contains(&r.tool));
             meta.notes.extend(boundary_notes);
+            anyhow::ensure!(
+                !no_recompile
+                    || table
+                        .values()
+                        .all(|per| per.values().all(|r| r.recompile.is_none())),
+                "--no-recompile: rows carry recompile results"
+            );
             let extras = freshbench::report::Extras {
                 boundaries: (!brows.is_empty()).then(|| freshbench::boundaries::summarize(&brows)),
                 speed: (!trows.is_empty()).then(|| freshbench::speed::summarize(&trows)),
+                no_recompile,
             };
             let site_root = site_root.unwrap_or_else(|| out.clone());
             let dir = out.strip_prefix(&site_root).map_err(|_| {
@@ -2226,6 +2299,7 @@ fn run() -> Result<ExitCode> {
                     std::fs::write(p, serde_json::to_vec_pretty(&s)?)?;
                 }
             }
+            PilotCmd::Count { build } => print_json(&freshbench::pilot::count(&build)?)?,
         },
         Cmd::QualifyLanguage {
             corpus,
@@ -2655,6 +2729,30 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
                     print!("sample check FAILED ({tool})\n{m}");
                     return Ok(ExitCode::from(1));
                 }
+            }
+        }
+        SampleCmd::Diff {
+            base,
+            head,
+            out,
+            max_regressions,
+            registry,
+            base_label,
+            head_label,
+            keep,
+        } => {
+            use freshbench::sample_diff;
+            let (b, h) = (
+                sample_diff::read_rows(&base)?,
+                sample_diff::read_rows(&head)?,
+            );
+            if let (Some(reg), Some(r)) = (&registry, b.first().or(h.first())) {
+                sample_diff::refuse_llm(&r.tool, reg)?;
+            }
+            let d = sample_diff::diff(&b, &h, (&base_label, &head_label), max_regressions)?;
+            print!("{}", sample_diff::write(&d, keep, &out)?);
+            if !d.passed {
+                return Ok(ExitCode::from(1));
             }
         }
     }

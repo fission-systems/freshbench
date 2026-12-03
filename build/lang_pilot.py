@@ -344,6 +344,16 @@ MAIN_RE = {"cpp": r"\bmain\s*\(", "go": r"^package main\b", "rust": r"\bfn main\
 SRC_EXT = {"cpp": (".cc", ".cpp", ".cxx", ".c++"), "go": (".go",), "rust": (".rs",)}
 
 
+def has_main(src, lang):
+    """True if a source file of the language outside vendored and test directories defines main."""
+    for r, ds, fs in os.walk(src):
+        ds[:] = [d for d in ds if d not in ("vendor", "third_party", "thirdparty", "external", "deps", "test", "tests")]
+        for f in fs:
+            if f.endswith(SRC_EXT[lang]) and re.search(MAIN_RE[lang], open(f"{r}/{f}", errors="replace").read(), re.M):
+                return True
+    return False
+
+
 def qualify(lang, spec, need="50", cap="100000"):
     """Objective gate, fixed before any candidate is tried (selection/AGENTS.md):
     the repository clones; it has a source file that defines main; its pinned tree carries no
@@ -363,15 +373,7 @@ def qualify(lang, spec, need="50", cap="100000"):
         v.update(result="no_root_go_mod"); print("VERDICT " + json.dumps(v)); return
     if lang == "rust" and not os.path.exists(f"{src}/Cargo.toml"):
         v.update(result="no_root_cargo_toml"); print("VERDICT " + json.dumps(v)); return
-    hasmain = False
-    for r, ds, fs in os.walk(src):
-        ds[:] = [d for d in ds if d not in ("vendor", "third_party", "thirdparty", "external", "deps", "test", "tests")]
-        for f in fs:
-            if f.endswith(SRC_EXT[lang]) and re.search(MAIN_RE[lang], open(f"{r}/{f}", errors="replace").read(), re.M):
-                hasmain = True; break
-        if hasmain:
-            break
-    if not hasmain:
+    if not has_main(src, lang):
         v.update(result="no_main"); print("VERDICT " + json.dumps(v)); return
     bad = meta.get("dependency_license_bad") or []
     if bad:

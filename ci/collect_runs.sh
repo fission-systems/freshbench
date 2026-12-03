@@ -1,22 +1,29 @@
 #!/usr/bin/env bash
-# Gather the results of completed evaluate runs and run the M1 publication
-# gate over them. Shared by pages.yml (before it builds the leaderboard) and
-# sweep-collect.yml (before it proposes a run list), so both apply the same
-# checks to the same inputs.
+# Gather the results of completed evaluate runs of one corpus and run its
+# publication gate over them. Shared by pages.yml (before it builds the
+# corpus's ranking) and sweep-collect.yml (before it publishes a sweep), so
+# both apply the same checks to the same inputs.
 #
-#   ci/collect_runs.sh RUNS_JSON FRESHBENCH_BIN
+#   ci/collect_runs.sh RUNS_JSON FRESHBENCH_BIN [CORPUS]
 #
-# In the current directory it leaves:
-#   dl/<run>/...        every eval-* and bound-* artifact of the runs
-#   site-src/rows/      every rows/<tool>.jsonl, named uniquely
-#   corpus-data/m1/     the pinned M1 truth (no binaries or source files)
-#   meta.json           page metadata from the runs' own provenance
+# CORPUS is a corpus id (corpus/<id>/corpus.json, ci/corpora.py), m1 by
+# default. Everything the gate expects of the population comes from that
+# corpus's pinned files. In the current directory it leaves:
+#   dl/<run>/...              every eval-* and bound-* artifact of the runs
+#   site-src/rows/            every rows/<tool>.jsonl, named uniquely
+#   corpus-data/<subtree>/    the corpus's pinned truth (no binaries or source files)
+#   meta.json                 page metadata from the runs' own provenance
 # It exits 3 when the runs' provenance or the gate refuses them, and with another non-zero status
 # when it could not get that far (a download failed). Needs GH_TOKEN and
-# GITHUB_REPOSITORY.
+# GITHUB_REPOSITORY. It may run from any directory: its scripts and pins are
+# taken from the checkout it is in.
 set -euo pipefail
-runs="$1"; fb="$2"
+runs="$1"; fb="$2"; corpus="${3:-m1}"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 jq -e 'type == "array" and length > 0 and all(.[]; tostring | test("^[0-9]+$"))' <<< "$runs" >/dev/null
+field() { python "$here/ci/corpora.py" field "$corpus" "$1"; }
+# checks the corpus's metadata and that its committed manifest is the pinned one
+label=$(field label); subtree=$(field subtree); dataset=$(field dataset); REVISION=$(field revision)
 
 mkdir -p site-src/rows
 # Everything the gate, the speed tables and the report read, but not the
@@ -24,7 +31,7 @@ mkdir -p site-src/rows
 # bytes, read by nothing here. Collecting a whole sweep this way moves about a sixth of the bytes
 # that `gh run download` did, which is what ran into the account's egress limit.
 for id in $(jq -r '.[]' <<< "$runs"); do
-  python ci/fetch_artifacts.py --repo "$GITHUB_REPOSITORY" --run "$id" --out "dl/$id" \
+  python "$here/ci/fetch_artifacts.py" --repo "$GITHUB_REPOSITORY" --run "$id" --out "dl/$id" \
     --pattern 'eval-*' --pattern 'bound-*' --skip '*records.jsonl.gz'
 done
 find dl -path '*/rows/*.jsonl' | sort | while read -r f; do
@@ -33,19 +40,18 @@ done
 find site-src/rows -name "*.jsonl" | wc -l
 
 python -m pip install -q 'huggingface_hub==0.36.0'
-python - <<'PY'
+DATASET="$dataset" SUBTREE="$subtree" REVISION="$REVISION" python - <<'PY'
+import os
 from huggingface_hub import snapshot_download
-from ci.leaderboard_gate import REVISION
-snapshot_download(repo_id="sjkim1127/freshbench-v2", repo_type="dataset",
-                  revision=REVISION, allow_patterns=["m1/truth/*"],
+snapshot_download(repo_id=os.environ["DATASET"], repo_type="dataset",
+                  revision=os.environ["REVISION"], allow_patterns=[f"{os.environ['SUBTREE']}/truth/*"],
                   local_dir="corpus-data")
 PY
 
-REVISION=$(python -c 'from ci.leaderboard_gate import REVISION; print(REVISION)')
-# refuses runs that measured one tool at two versions or came from two corpus builds
-"$fb" provenance meta dl --corpus "M1 · dataset $REVISION" \
+# refuses runs that measured one tool at two versions or came from two corpus builds or corpora
+"$fb" provenance meta dl --corpus "$label · dataset $REVISION" \
   --note "evaluate runs: $runs" --out meta.json || exit 3
-jq '.title = "FreshBench M1 Leaderboard"' meta.json > meta.tmp
+jq --arg t "FreshBench $label Leaderboard" '.title = $t' meta.json > meta.tmp
 mv meta.tmp meta.json
 
 # The manifest of each sweep the runs say they belong to (artifact `sweep-<id>` of
@@ -56,11 +62,11 @@ mv meta.tmp meta.json
 mkdir -p sweep-manifests
 for sweep in $(find dl -name provenance.json -print0 | xargs -0 jq -r '.sweep // empty' | sort -u); do
   [[ "$sweep" =~ ^[0-9a-f]{9}-[0-9]+$ ]] || continue
-  python ci/fetch_artifacts.py --repo "$GITHUB_REPOSITORY" --run "${sweep#*-}" \
+  python "$here/ci/fetch_artifacts.py" --repo "$GITHUB_REPOSITORY" --run "${sweep#*-}" \
     --out sweep-manifests --pattern "sweep-$sweep" || echo "no manifest for sweep $sweep" >&2
 done
 
-python ci/leaderboard_gate.py --corpus corpus-data/m1 \
-  --manifest corpus/m1/manifest.jsonl.gz --rows site-src/rows \
-  --meta meta.json --registry ci/tools.json --boundaries dl --provenance dl \
+python "$here/ci/leaderboard_gate.py" --corpus-id "$corpus" --corpus "corpus-data/$subtree" \
+  --manifest "$here/corpus/$corpus/manifest.jsonl.gz" --rows site-src/rows \
+  --meta meta.json --registry "$here/ci/tools.json" --boundaries dl --provenance dl \
   --sweep-manifests sweep-manifests || exit 3

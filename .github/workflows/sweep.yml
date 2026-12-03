@@ -1,5 +1,10 @@
 name: sweep
-# One full M1 sweep: every registered tool over every M1 target, both tracks.
+# One full sweep of one corpus (input `corpus`, default m1; corpus/<id>/,
+# ci/corpora.py): every registered tool over every target of that corpus,
+# both tracks. Its manifest, architectures, default split and qualify run
+# come from the corpus's pinned files. Two sweeps never run at once, of one
+# corpus or of two: the start refuses while another sweep's evaluate runs are
+# not done.
 # Tags the commit as sweep/<id> and dispatches every evaluate run from that
 # tag, so a push to main during the sweep cannot give its runs two scorers.
 # The split comes from ci/sweep_plan.py; the run IDs are recorded in the
@@ -8,7 +13,8 @@ name: sweep
 on:
   workflow_dispatch:
     inputs:
-      split: { description: "JSON list of projects that get one job per build", default: '["ComposersDesktop__CDP8"]' }
+      corpus: { description: "the corpus to sweep (corpus/<id>/corpus.json)", default: "m1" }
+      split: { description: "JSON list of projects that get one job per build; empty = the corpus's own (corpus.json `split`)", default: "" }
       total_parallel: { description: "concurrent evaluate jobs of the whole sweep; the organization runs 60 at once", default: "40" }
       tools: { description: 'JSON list of tools for an INTERNAL run of those alone (tagged internal/<id>, never collected or published; compare with ci/internal_carry.py), empty = the full sweep', default: "" }
       reuse: { description: "outputs of pinned tools to reuse: latest (the two newest earlier sweeps), a sweep id, or none", default: "latest" }
@@ -23,17 +29,44 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
+      # the other half of qualify-m2-cpp.yml's own check (docs/rfc-m2-corpus.md, CPP-5): no sweep
+      # starts while an m2-cpp qualification run is queued or running
+      - name: no m2-cpp qualification is running
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          for st in queued in_progress; do
+            n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow qualify-m2-cpp.yml --status "$st" --json databaseId -q length)
+            if [ "$n" != 0 ]; then echo "qualify-m2-cpp has $n $st run(s); start the sweep when they are done" >&2; exit 1; fi
+          done
       - name: plan
         env:
+          CORPUS: "${{ inputs.corpus }}"
           SPLIT: "${{ inputs.split }}"
           TOTAL: "${{ inputs.total_parallel }}"
           TOOLS: "${{ inputs.tools }}"
         run: |
-          python ci/sweep_plan.py --split "$SPLIT" --total-parallel "$TOTAL" --tools "$TOOLS" > plan.json
+          python ci/sweep_plan.py --corpus "$CORPUS" --split "$SPLIT" --total-parallel "$TOTAL" --tools "$TOOLS" > plan.json
           jq -r '.[] | "\(.arch) \(.track): \(.tools | length) tools x \(.projects | length) projects x \(.builds | length) builds x \(.shards | length) shards, \(.max_parallel) at once"' plan.json
+      # one sweep at a time: the concurrency group only orders the start jobs,
+      # and a sweep's evaluate runs go on for hours after its start has ended
+      - name: no other sweep is running
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          busy=$(for st in queued in_progress waiting requested pending; do
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/evaluate.yml/runs?status=$st&per_page=100" \
+              --jq '.workflow_runs[] | select(.display_title | test("\\[sweep [0-9a-f]{9}-[0-9]+\\]$")) | "\(.id) \(.display_title)"'
+          done | sort -u)
+          if [ -n "$busy" ]; then
+            echo "another sweep's evaluate runs are not done; start this one when they are:" >&2
+            echo "$busy" >&2
+            exit 1
+          fi
       - name: tag the commit and dispatch every evaluate run from the tag
         env:
           GH_TOKEN: "${{ github.token }}"
+          CORPUS: "${{ inputs.corpus }}"
           REUSE: "${{ inputs.reuse }}"
           SPLIT: "${{ inputs.split }}"
           TOTAL: "${{ inputs.total_parallel }}"
@@ -47,7 +80,8 @@ jobs:
           prefix=sweep; internal=false
           if [ -n "$TOOLS" ]; then prefix=internal; internal=true; fi
           tag="$prefix/$id"
-          qual=$(python -c 'from ci.leaderboard_gate import QUALIFY_RUN; print(QUALIFY_RUN)')
+          qual=$(python ci/corpora.py field "$CORPUS" qualify_run)
+          label=$(python ci/corpora.py field "$CORPUS" label)
           # earlier runs whose outputs evaluate jobs may reuse, each only on an
           # exact key match; a sweep without a manifest is passed over
           case "$REUSE" in
@@ -64,6 +98,11 @@ jobs:
             # only from the sweep.yml run on main (ci/fetch_artifacts.py checks the run)
             python ci/fetch_artifacts.py --repo "$GITHUB_REPOSITORY" --run "${old#*-}" --out prev \
               --pattern "sweep-$old" || continue
+            # outputs and job times of the same corpus only (a manifest without one is M1's)
+            if [ "$(jq -r '.corpus // "m1"' "prev/sweep-$old/sweep.json")" != "$CORPUS" ]; then
+              [ "$REUSE" = latest ] || { echo "sweep $old is not a sweep of $CORPUS" >&2; exit 1; }
+              continue
+            fi
             reuse_runs=$(jq -c --argjson a "$reuse_runs" '$a + .runs' "prev/sweep-$old/sweep.json")
             weight_sets+=("$(jq -c .runs "prev/sweep-$old/sweep.json")")
             used=$((used + 1)); echo "reusing outputs of sweep $old"
@@ -84,7 +123,7 @@ jobs:
             echo "::warning::job times of runs $runs could not be read; trying the next earlier sweep"
           done
           if [ -n "$weight_runs" ]; then
-            python ci/sweep_plan.py --split "$SPLIT" --total-parallel "$TOTAL" --tools "$TOOLS" --weights weights.json > plan.json
+            python ci/sweep_plan.py --corpus "$CORPUS" --split "$SPLIT" --total-parallel "$TOTAL" --tools "$TOOLS" --weights weights.json > plan.json
             echo "shares weighted by the job times of runs $weight_runs:"
             jq -r '.[] | "\(.arch) \(.track): \(.projects | length) projects x \(.builds | length) builds x \(.shards | length) shards, \(.max_parallel) at once"' plan.json
           else
@@ -95,7 +134,7 @@ jobs:
           for i in $(seq 0 $((n - 1))); do
             s=$(jq -c ".[$i]" plan.json)
             gh workflow run evaluate.yml -R "$GITHUB_REPOSITORY" --ref "$tag" \
-              -f qualify_run="$qual" -f sweep="$id" -f max_parallel="$(jq -r .max_parallel <<< "$s")" \
+              -f qualify_run="$qual" -f corpus="$CORPUS" -f sweep="$id" -f max_parallel="$(jq -r .max_parallel <<< "$s")" \
               -f reuse_runs="$reuse_runs" \
               -f arch="$(jq -r .arch <<< "$s")" -f track="$(jq -r .track <<< "$s")" \
               -f tools="$(jq -c .tools <<< "$s")" -f projects="$(jq -c .projects <<< "$s")" \
@@ -111,12 +150,12 @@ jobs:
             sleep 10
           done
           [ "$(jq length <<< "$runs")" -eq "$n" ] || { echo "found $(jq length <<< "$runs") of $n runs: $runs" >&2; exit 1; }
-          jq -n --arg id "$id" --arg sha "$GITHUB_SHA" --arg tag "$tag" --arg qual "$qual" \
+          jq -n --arg id "$id" --arg corpus "$CORPUS" --arg sha "$GITHUB_SHA" --arg tag "$tag" --arg qual "$qual" \
             --argjson runs "$runs" --argjson reuse "$reuse_runs" --argjson weights "${weight_runs:-null}" --argjson internal "$internal" --slurpfile plan plan.json \
-            '{id: $id, sha: $sha, tag: $tag, internal: $internal, qualify_run: $qual, runs: $runs, reuse_runs: $reuse, weights_runs: $weights, slices: $plan[0]}' > sweep.json
+            '{id: $id, corpus: $corpus, sha: $sha, tag: $tag, internal: $internal, qualify_run: $qual, runs: $runs, reuse_runs: $reuse, weights_runs: $weights, slices: $plan[0]}' > sweep.json
           echo "SWEEP_ID=$id" >> "$GITHUB_ENV"
           {
-            echo "## M1 sweep \`$id\`"
+            echo "## $label sweep \`$id\`"
             echo "Commit \`$GITHUB_SHA\` (tag \`$tag\`), $n evaluate runs: \`$runs\`."
             echo "Reusable earlier runs: \`$reuse_runs\`."
             echo "Each run asks sweep-collect.yml to check the sweep when it ends (also hourly)."

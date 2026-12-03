@@ -24,6 +24,15 @@ pub struct Provenance {
     /// an arch-qualified build, or `all`
     pub build: String,
     pub track: String,
+    /// the corpus the job ran on (`corpus/<id>/corpus.json`, ci/corpora.py);
+    /// empty in a provenance written before corpora existed, which is M1's
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub corpus: String,
+    /// sha256 of that corpus's uncompressed manifest, as its `corpus.json`
+    /// pins it: the publication gate checks it against the corpus a run list
+    /// names, so a run of one corpus is never published as another's
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub corpus_manifest_sha256: String,
     /// the sweep (`sweep.yml`) that started the run; empty for one started by hand
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sweep: String,
@@ -35,6 +44,21 @@ pub struct Provenance {
     /// outputs ([`crate::reuse`]); empty for one that cannot
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reuse: Vec<crate::reuse::Entry>,
+}
+
+/// The corpus of a provenance written before corpora existed.
+pub const LEGACY_CORPUS: &str = "m1";
+
+impl Provenance {
+    /// The corpus the job ran on: its own record, or M1 for a provenance
+    /// written before corpora existed.
+    pub fn corpus_id(&self) -> &str {
+        if self.corpus.is_empty() {
+            LEGACY_CORPUS
+        } else {
+            &self.corpus
+        }
+    }
 }
 
 /// `KEY=value` lines of a pins file (comments and blank lines skipped).
@@ -116,6 +140,12 @@ pub fn meta(provs: &[Provenance], corpus: &str, notes: &[String]) -> Result<crat
             "one tool measured at several versions: {}",
             mixed.join("; ")
         );
+    }
+    // one table, one corpus: never pooled (a provenance without a corpus was
+    // written before corpora existed and is M1's)
+    let corpora: BTreeSet<&str> = provs.iter().map(|p| p.corpus_id()).collect();
+    if corpora.len() != 1 {
+        bail!("artifacts from several corpora: {corpora:?}");
     }
     let qual: BTreeSet<&str> = provs.iter().map(|p| p.qualify_run.as_str()).collect();
     if qual.len() != 1 {
@@ -201,6 +231,8 @@ mod tests {
             project: "p".into(),
             build: "all".into(),
             track: "decompile".into(),
+            corpus: String::new(),
+            corpus_manifest_sha256: String::new(),
             sweep: String::new(),
             internal: false,
             reuse: vec![],
@@ -317,6 +349,42 @@ mod tests {
         let corp = [p("angr", "angr 1", "q"), p("kuna", "kuna 2", "r")];
         assert!(format!("{:#}", meta(&corp, "", &[]).unwrap_err()).contains("corpus builds"));
         assert!(meta(&[], "", &[]).is_err());
+    }
+
+    #[test]
+    fn a_provenance_without_a_corpus_is_m1s_and_writes_no_field() {
+        let old = p("angr", "angr 1", "q");
+        assert_eq!(old.corpus_id(), "m1");
+        // a job of M1 written before corpora reads and writes as it did
+        let json = serde_json::to_string(&old).unwrap();
+        assert!(!json.contains("corpus"), "{json}");
+        let back: Provenance = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, old);
+        let mut new = old.clone();
+        new.corpus = "m2-cpp".into();
+        new.corpus_manifest_sha256 = "ab".into();
+        let json = serde_json::to_string(&new).unwrap();
+        assert!(
+            json.contains(r#""corpus":"m2-cpp","corpus_manifest_sha256":"ab""#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<Provenance>(&json).unwrap(), new);
+    }
+
+    #[test]
+    fn meta_refuses_artifacts_of_two_corpora() {
+        let mut other = p("kuna", "kuna 2", "q");
+        other.corpus = "m2-c".into();
+        let mixed = [p("angr", "angr 1", "q"), other.clone()];
+        let e = format!("{:#}", meta(&mixed, "", &[]).unwrap_err());
+        assert!(e.contains("several corpora"), "{e}");
+        // an explicit m1 is the legacy one: not a second corpus
+        let mut m1 = p("kuna", "kuna 2", "q");
+        m1.corpus = "m1".into();
+        assert!(meta(&[p("angr", "angr 1", "q"), m1], "", &[]).is_ok());
+        let mut also = p("angr", "angr 1", "q");
+        also.corpus = "m2-c".into();
+        assert!(meta(&[also, other], "", &[]).is_ok());
     }
 
     #[test]

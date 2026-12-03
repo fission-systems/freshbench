@@ -44,7 +44,8 @@ class StringTable(unittest.TestCase):
     def test_every_template_key_is_in_the_table_and_every_key_is_used(self):
         template = (i18n.ROOT / "site-bootstrap" / "index.template.html").read_text()
         used = set(re.findall(r"\{\{([a-z_]+)\}\}", template))
-        nav_keys = {"sample_link", "in_english", "population", "all_rows", "deduplicated", "speed", "language"}
+        nav_keys = {"sample_link", "in_english", "population", "all_rows", "deduplicated", "speed", "language",
+                    "corpus_switcher"}
         self.assertEqual(used | nav_keys, set(TABLE["en"]) - {"language"} | nav_keys)
 
 
