@@ -228,6 +228,10 @@ pub fn run_measured(mut cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8
         .rev()
         .collect();
     match status {
+        // the way the process ended goes into the text: a call the kernel killed
+        // at the memory cap has no other mark (`signal: 9 (SIGKILL)`), and a
+        // wrapper that reports its child's death as `exit status: 137` shows it
+        Some(s) if !s.success() => Ok((false, out, format!("{tail}\n[{s}]"), usage)),
         Some(s) => Ok((s.success(), out, tail, usage)),
         None => Ok((
             false,
@@ -704,20 +708,29 @@ pub fn list_functions_measured(
 
 /// Whether a tool call died of SIGKILL, the form the kernel's kill at the job's
 /// memory cap takes (`ci/capped.sh`; the tool's processes are the only ones it
-/// may kill): `exit status -9` from an adapter that reports its child's
-/// return code, or `signal: 9 (SIGKILL)` from a process FreshBench ran. The
-/// bare word "Killed" is not enough (a function or a message can carry it), and
-/// `-9` must not be the start of `-90`. A timeout has its own text, which
-/// [`failure_kind`] checks first. The job's own count of kills
-/// (`$RUNNER_TEMP/oom-kills`) is per job, not per call: not a signal here.
+/// may kill): `signal: 9 (SIGKILL)` (appended by `run_measured` to every failed
+/// call), `exit status: 137` (a shell wrapper reporting its child's death), or
+/// `exit status -9` (an adapter reporting its child's return code). The bare
+/// word "Killed" is not enough (a function or a message can carry it), and a
+/// status must not be the start of a longer number. A timeout has its own text,
+/// which [`failure_kind`] checks first. A wrapper that hides its child's death
+/// (exits 1) shows nothing here; the job's own count of kills
+/// (`$RUNNER_TEMP/oom-kills`) is the fallback for those
+/// (`reuse::mark_after_kills`).
 pub fn is_oom_kill(error: &str) -> bool {
-    let exit9 = error.match_indices("exit status -9").any(|(i, m)| {
-        !error[i + m.len()..]
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_digit())
-    });
-    exit9 || error.contains("signal: 9 (SIGKILL)")
+    // `needle` not followed by another digit (`-9` is not the start of `-90`)
+    let has = |needle: &str| {
+        error.match_indices(needle).any(|(i, m)| {
+            !error[i + m.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit())
+        })
+    };
+    // an adapter reporting its child's return code (python), the shell's
+    // 128 + SIGKILL for a wrapper that exits with its child's status, or the
+    // status FreshBench itself saw (`run_measured`)
+    has("exit status -9") || has("exit status: 137") || error.contains("signal: 9 (SIGKILL)")
 }
 
 /// Why a function has no code, from the error text this module and the
@@ -1219,6 +1232,41 @@ else echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":nul
         // without a deadline nothing is rewritten
         let none = list_functions_within(&tool, &me, Duration::from_secs(1), None).unwrap_err();
         assert!(!format!("{none:#}").contains("job's time budget"));
+    }
+
+    /// A failed call's text carries how the process ended: a real child killed
+    /// with SIGKILL says `signal: 9 (SIGKILL)` (nothing else marked a kill at
+    /// the memory cap), a wrapper reporting its child's death says
+    /// `exit status: 137`, and an ordinary failure says neither.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_calls_text_says_how_the_process_ended() {
+        let run = |script: &str| {
+            let mut c = Command::new("sh");
+            c.args(["-c", script]);
+            let (ok, _, err) = run_with_timeout(c, Duration::from_secs(10)).unwrap();
+            assert!(!ok);
+            format!("adapter failed: {err}")
+        };
+        let killed = run("kill -9 $$");
+        assert!(killed.contains("signal: 9 (SIGKILL)"), "{killed}");
+        assert!(is_oom_kill(&killed));
+        assert_eq!(failure_kind(&killed), "oom");
+        let wrapped = run("echo child died >&2; exit 137");
+        assert!(wrapped.contains("exit status: 137"), "{wrapped}");
+        assert!(is_oom_kill(&wrapped));
+        for (script, why) in [
+            ("exit 1", "exit status: 1"),
+            ("exit 13", "exit status: 13"),
+            ("kill -11 $$", "signal: 11"),
+        ] {
+            let t = run(script);
+            assert!(t.contains(why), "{t}");
+            assert!(!is_oom_kill(&t), "{t}");
+            assert_eq!(failure_kind(&t), "crash", "{t}");
+        }
+        // a status that merely starts with 137 is not it
+        assert!(!is_oom_kill("adapter failed: exit status: 1370"));
     }
 
     #[test]

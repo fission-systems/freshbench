@@ -31,11 +31,14 @@ change is a benchmark change.
   it: rustc needs ~14 GB for its crate, and on a 16 GB runner the build is killed (with 16 GB of
   swap, the runner was lost after 50 minutes).
 - **Memory-cap kills and reuse**: decided per binary in `reuse.rs` (`reusable`, `listing_reusable`), not per job.
-  A kill at the cap (`exit status -9` / `signal: 9 (SIGKILL)`) is the tool's result only for a binary that ran
-  alone (J=1, rev.ng on armv7); beside other binaries it is never reused. A binary on which every function hit
-  the tool's own time limit or was so killed is a finished result and is reused; the job deadline's cut and
-  unreadable output never are. A boundary listing's failure (crash, stall, its own timeout) or empty list is
-  reused with its text.
+  A failed call's text ends with how the process ended (`[signal: 9 (SIGKILL)]`, `[exit status: 137]`); a kill
+  is the tool's result only for a binary that ran alone (J=1, rev.ng on armv7); beside other binaries it is never
+  reused. A wrapper that hides its child's death shows nothing in the text, so a job that ran several binaries at
+  once and was killed at the cap also marks every binary that ended in a crash or a kill as not reusable
+  (`freshbench reuse-mark-kills`, from `oom-kills`). A binary on which every function hit the tool's own time
+  limit is a finished result and is reused (also at J>1: timeouts of partly decompiled binaries already were);
+  the job deadline's cut and unreadable output never are. A boundary listing's failure or empty list is reused
+  with its text.
 - **Collection volume**: `ci/collect_runs.sh` (gate and pages) fetches artifacts with `ci/fetch_artifacts.py`,
   which leaves out `records.jsonl.gz` (83% of an evaluate artifact; only the sample section reads it).
   Do not go back to `gh run download` there: a sweep's whole collection then runs into the account's

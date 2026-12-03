@@ -450,6 +450,76 @@ pub fn listed(roots: &[PathBuf]) -> BTreeMap<String, Listed> {
     out
 }
 
+/// The fallback for kills the call's own text does not show (a wrapper that
+/// exits 1 whatever happened to its child). When the job's memory cap killed
+/// `kills` processes (its `oom-kills` count) while `jobs > 1` binaries ran at
+/// once, which binary lost its call depends on its neighbours: every binary
+/// the job ran under `dir` that ended in a crash or a kill (`crash`, `oom`) is
+/// marked not reusable, in `reuse.jsonl` beside its records and in the
+/// boundary track's `found/*.jsonl`. Binaries without such a failure keep their
+/// outputs, so a job's kill never costs the others. Returns how many entries
+/// were marked; nothing at all when `jobs <= 1` or nothing was killed.
+pub fn mark_after_kills(dir: &Path, jobs: usize, kills: u64) -> Result<usize> {
+    if jobs <= 1 || kills == 0 {
+        return Ok(0);
+    }
+    let suspect_kind = |e: &str| matches!(failure_kind(e), "crash" | "oom");
+    let mut marked = 0;
+    let mut reuse_files = Vec::new();
+    let mut found_files = Vec::new();
+    crate::rows::walk_sorted(dir, &mut |p| {
+        if p.file_name().is_some_and(|n| n == "reuse.jsonl") {
+            reuse_files.push(p.to_path_buf());
+        } else if p.extension().is_some_and(|e| e == "jsonl")
+            && p.parent()
+                .and_then(|d| d.file_name())
+                .is_some_and(|d| d == "found")
+        {
+            found_files.push(p.to_path_buf());
+        }
+    })?;
+    for f in reuse_files {
+        let records = read_records(&f.with_file_name("records.jsonl.gz"))?;
+        let suspects: std::collections::BTreeSet<&str> = records
+            .iter()
+            .filter(|r| r.error.as_deref().is_some_and(suspect_kind))
+            .map(|r| r.binary.as_str())
+            .collect();
+        let mut entries = lines::<Entry>(&f)?;
+        for e in &mut entries {
+            let binary = e.parts.get("binary").map(String::as_str).unwrap_or("");
+            if e.reused_from.is_none() && e.reusable && suspects.contains(binary) {
+                e.reusable = false;
+                marked += 1;
+            }
+        }
+        write_lines(&f, &entries)?;
+    }
+    for f in found_files {
+        let mut all = lines::<Listed>(&f)?;
+        for l in &mut all {
+            if l.entry.reused_from.is_none()
+                && l.entry.reusable
+                && l.error.as_deref().is_some_and(suspect_kind)
+            {
+                l.entry.reusable = false;
+                marked += 1;
+            }
+        }
+        write_lines(&f, &all)?;
+    }
+    Ok(marked)
+}
+
+fn write_lines<T: Serialize>(f: &Path, items: &[T]) -> Result<()> {
+    let mut text = String::new();
+    for i in items {
+        text.push_str(&serde_json::to_string(i)?);
+        text.push('\n');
+    }
+    std::fs::write(f, text).with_context(|| format!("write {}", f.display()))
+}
+
 /// Every [`Entry`] a job wrote under `dir`: `reuse.jsonl` beside decompile
 /// results and `found/*.jsonl` of the boundary track. Damage is an error here:
 /// this is what the job's own provenance claims.
@@ -752,6 +822,99 @@ mod tests {
         old.as_object_mut().unwrap().remove("error");
         let old: Listed = serde_json::from_value(old).unwrap();
         assert_eq!(old.error, None);
+    }
+
+    /// The fallback for kills whose text the call does not show: after a job
+    /// that ran binaries side by side and was killed at the cap, binaries that
+    /// ended in a crash or a kill are not reusable; the others are.
+    #[test]
+    fn after_a_kill_beside_others_the_crashed_and_killed_binaries_are_not_reusable() {
+        let d = tempfile::tempdir().unwrap();
+        let unit = d.path().join("results/ghidra/gcc-O0/p");
+        std::fs::create_dir_all(&unit).unwrap();
+        let recs = vec![
+            // a: a wrapper that exited 1 on its OOM-killed child: "crash"
+            Record {
+                binary: "a".into(),
+                ..rec(
+                    0x10,
+                    "f",
+                    None,
+                    Some("adapter failed: analyzeHeadless died"),
+                )
+            },
+            // b: fine
+            Record {
+                binary: "b".into(),
+                ..rec(0x10, "f", Some("int f(){}"), None)
+            },
+            // c: the text shows the signal
+            Record {
+                binary: "c".into(),
+                ..rec(
+                    0x10,
+                    "f",
+                    None,
+                    Some("adapter failed: x\n[signal: 9 (SIGKILL)]"),
+                )
+            },
+            // d: the tool's own timeout
+            Record {
+                binary: "d".into(),
+                ..rec(0x10, "f", None, Some("adapter failed: timeout after 300s"))
+            },
+        ];
+        crate::adapters::write_records(&unit.join("records.jsonl.gz"), &recs).unwrap();
+        let mut text = String::new();
+        for b in ["a", "b", "c", "d"] {
+            let mut parts = Parts::new();
+            parts.insert("binary".into(), b.into());
+            text += &(serde_json::to_string(&Entry::fresh(parts, true)).unwrap() + "\n");
+        }
+        // one taken from an earlier run keeps its mark whatever happened here
+        let mut parts = Parts::new();
+        parts.insert("binary".into(), "a".into());
+        text +=
+            &(serde_json::to_string(&Entry::reused(parts, "k".into(), "9".into())).unwrap() + "\n");
+        std::fs::write(unit.join("reuse.jsonl"), &text).unwrap();
+        // a boundary listing
+        let found = d.path().join("found");
+        std::fs::create_dir_all(&found).unwrap();
+        let listing = |error: Option<&str>| Listed {
+            entry: Entry::fresh(Parts::new(), true),
+            found: vec![],
+            usage: None,
+            error: error.map(String::from),
+        };
+        std::fs::write(
+            found.join("t-as-built.jsonl"),
+            [listing(Some("adapter failed: b2r2 stalled")), listing(None)]
+                .iter()
+                .map(|l| serde_json::to_string(l).unwrap() + "\n")
+                .collect::<String>(),
+        )
+        .unwrap();
+        let reusable_of = |f: &Path| -> Vec<bool> {
+            lines::<Entry>(f)
+                .unwrap()
+                .iter()
+                .map(|e| e.reusable)
+                .collect()
+        };
+        // one binary at a time, or nothing killed: nothing changes
+        assert_eq!(mark_after_kills(d.path(), 1, 5).unwrap(), 0);
+        assert_eq!(mark_after_kills(d.path(), 3, 0).unwrap(), 0);
+        assert_eq!(reusable_of(&unit.join("reuse.jsonl")), [true; 5]);
+        // side by side, with kills: a and c (and the stalled listing) are marked
+        assert_eq!(mark_after_kills(d.path(), 3, 2).unwrap(), 3);
+        assert_eq!(
+            reusable_of(&unit.join("reuse.jsonl")),
+            [false, true, false, true, true]
+        );
+        let l: Vec<Listed> = lines(&found.join("t-as-built.jsonl")).unwrap();
+        assert_eq!((l[0].entry.reusable, l[1].entry.reusable), (false, true));
+        // without a kill in the job the same crash is the tool's result
+        assert!(reusable(&[recs[0].clone(), recs[1].clone()], 3));
     }
 
     fn artifact(root: &Path, run: &str, entry: &Entry, records: &[Record]) {
