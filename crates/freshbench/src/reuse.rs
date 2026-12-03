@@ -229,15 +229,58 @@ impl Entry {
     }
 }
 
-/// Whether a binary's records are the tool's own result: something was
-/// decompiled, and no function was cut off by the job's deadline or lost to an
-/// output the harness could not read.
-pub fn reusable(records: &[Record]) -> bool {
-    records.iter().any(|r| r.code.is_some())
-        && records.iter().all(|r| match r.error.as_deref() {
-            None => true,
-            Some(e) => !e.contains("job's time budget") && failure_kind(e) != "adapter",
-        })
+/// Whether a binary's records are the tool's own result, run with `jobs`
+/// binaries at once.
+///
+/// Not the tool's: a function the job's deadline cut off, an output the
+/// harness could not read, and a kill at the memory cap when other binaries ran
+/// beside this one (the kernel then kills the largest call in the cap, so which
+/// binary lost its call depends on its neighbours). With `jobs == 1` the kill
+/// can only be this call's own tool (`ci/capped.sh`), and is the tool's result.
+///
+/// A binary is a finished result when something was decompiled, or when every
+/// function failed under the tool's own limit (its per-function or per-binary
+/// time budget, or a kill as above): without that a tool that exhausts its
+/// budget on the big binaries that run first would never be reused, and the
+/// same later binaries would be cut by the job's deadline every sweep. Any
+/// other output of nothing is a broken setup and is not remembered.
+pub fn reusable(records: &[Record], jobs: usize) -> bool {
+    let kill = |r: &Record| r.error.as_deref().is_some_and(crate::adapters::is_oom_kill);
+    let own_limit = |r: &Record| match r.error.as_deref() {
+        Some(e) => {
+            (failure_kind(e) == "timeout" && !e.contains("job's time budget"))
+                || (kill(r) && jobs <= 1)
+        }
+        None => false,
+    };
+    let own = |r: &Record| match r.error.as_deref() {
+        None => true,
+        Some(e) => {
+            !e.contains("job's time budget")
+                && failure_kind(e) != "adapter"
+                && (jobs <= 1 || !crate::adapters::is_oom_kill(e))
+        }
+    };
+    !records.is_empty()
+        && (records.iter().any(|r| r.code.is_some()) || records.iter().all(own_limit))
+        && records.iter().all(own)
+}
+
+/// Whether a function list (or the failure to make one) is the tool's own
+/// result, run with `jobs` binaries at once: a list, even an empty one, from a
+/// run that ended, or a failure of the tool (a crash, a stall, its own
+/// timeout, a kill at the cap when `jobs == 1`). Not a call the job's deadline
+/// cut off, not an output the harness could not read, not a kill beside
+/// other binaries (see [`reusable`]).
+pub fn listing_reusable(error: Option<&str>, jobs: usize) -> bool {
+    match error {
+        None => true,
+        Some(e) => {
+            !e.contains("job's time budget")
+                && failure_kind(e) != "adapter"
+                && (jobs <= 1 || !crate::adapters::is_oom_kill(e))
+        }
+    }
 }
 
 /// An earlier job's decompile output of one binary.
@@ -257,6 +300,10 @@ pub struct Listed {
     pub found: Vec<(u64, Option<u64>)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
+    /// the tool's failure to list this binary, as the row says it (then
+    /// `found` is empty); reused with the list
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// The run that measured an artifact: its `provenance.json`'s `evaluate_run`.
@@ -401,6 +448,76 @@ pub fn listed(roots: &[PathBuf]) -> BTreeMap<String, Listed> {
         }
     }
     out
+}
+
+/// The fallback for kills the call's own text does not show (a wrapper that
+/// exits 1 whatever happened to its child). When the job's memory cap killed
+/// `kills` processes (its `oom-kills` count) while `jobs > 1` binaries ran at
+/// once, which binary lost its call depends on its neighbours: every binary
+/// the job ran under `dir` that ended in a crash or a kill (`crash`, `oom`) is
+/// marked not reusable, in `reuse.jsonl` beside its records and in the
+/// boundary track's `found/*.jsonl`. Binaries without such a failure keep their
+/// outputs, so a job's kill never costs the others. Returns how many entries
+/// were marked; nothing at all when `jobs <= 1` or nothing was killed.
+pub fn mark_after_kills(dir: &Path, jobs: usize, kills: u64) -> Result<usize> {
+    if jobs <= 1 || kills == 0 {
+        return Ok(0);
+    }
+    let suspect_kind = |e: &str| matches!(failure_kind(e), "crash" | "oom");
+    let mut marked = 0;
+    let mut reuse_files = Vec::new();
+    let mut found_files = Vec::new();
+    crate::rows::walk_sorted(dir, &mut |p| {
+        if p.file_name().is_some_and(|n| n == "reuse.jsonl") {
+            reuse_files.push(p.to_path_buf());
+        } else if p.extension().is_some_and(|e| e == "jsonl")
+            && p.parent()
+                .and_then(|d| d.file_name())
+                .is_some_and(|d| d == "found")
+        {
+            found_files.push(p.to_path_buf());
+        }
+    })?;
+    for f in reuse_files {
+        let records = read_records(&f.with_file_name("records.jsonl.gz"))?;
+        let suspects: std::collections::BTreeSet<&str> = records
+            .iter()
+            .filter(|r| r.error.as_deref().is_some_and(suspect_kind))
+            .map(|r| r.binary.as_str())
+            .collect();
+        let mut entries = lines::<Entry>(&f)?;
+        for e in &mut entries {
+            let binary = e.parts.get("binary").map(String::as_str).unwrap_or("");
+            if e.reused_from.is_none() && e.reusable && suspects.contains(binary) {
+                e.reusable = false;
+                marked += 1;
+            }
+        }
+        write_lines(&f, &entries)?;
+    }
+    for f in found_files {
+        let mut all = lines::<Listed>(&f)?;
+        for l in &mut all {
+            if l.entry.reused_from.is_none()
+                && l.entry.reusable
+                && l.error.as_deref().is_some_and(suspect_kind)
+            {
+                l.entry.reusable = false;
+                marked += 1;
+            }
+        }
+        write_lines(&f, &all)?;
+    }
+    Ok(marked)
+}
+
+fn write_lines<T: Serialize>(f: &Path, items: &[T]) -> Result<()> {
+    let mut text = String::new();
+    for i in items {
+        text.push_str(&serde_json::to_string(i)?);
+        text.push('\n');
+    }
+    std::fs::write(f, text).with_context(|| format!("write {}", f.display()))
 }
 
 /// Every [`Entry`] a job wrote under `dir`: `reuse.jsonl` beside decompile
@@ -564,26 +681,240 @@ mod tests {
     fn only_the_tools_own_results_are_reusable() {
         let ok = rec(0x10, "f", Some("int f(){}"), None);
         let with = |e: &str| vec![ok.clone(), rec(0x21, "g", None, Some(e))];
-        assert!(reusable(std::slice::from_ref(&ok)));
-        assert!(reusable(&with("no function at address")));
-        assert!(reusable(&with("adapter failed: Segmentation fault")));
-        assert!(reusable(&with(
-            "timeout after 3600s: the binary's time budget is spent"
-        )));
-        assert!(reusable(&with("adapter failed: timeout after 300s")));
-        assert!(!reusable(&with(
-            "timeout after 17400s: the job's time budget is spent"
-        )));
-        assert!(!reusable(&with("adapter wrote no output")));
-        assert!(!reusable(&with("output is not JSON")));
-        // nothing decompiled: a broken setup must not be remembered
-        assert!(!reusable(&[rec(
-            0x10,
-            "f",
-            None,
-            Some("adapter failed: no java")
-        )]));
-        assert!(!reusable(&[]));
+        assert!(reusable(std::slice::from_ref(&ok), 3));
+        assert!(reusable(&with("no function at address"), 3));
+        assert!(reusable(&with("adapter failed: Segmentation fault"), 3));
+        assert!(reusable(
+            &with("timeout after 3600s: the binary's time budget is spent"),
+            3
+        ));
+        assert!(reusable(&with("adapter failed: timeout after 300s"), 3));
+        assert!(!reusable(
+            &with("timeout after 17400s: the job's time budget is spent"),
+            3
+        ));
+        assert!(!reusable(&with("adapter wrote no output"), 3));
+        assert!(!reusable(&with("output is not JSON"), 3));
+        // nothing decompiled, and not under the tool's own limit: a broken setup
+        assert!(!reusable(
+            &[rec(0x10, "f", None, Some("adapter failed: no java"))],
+            3
+        ));
+        assert!(!reusable(&[], 3));
+    }
+
+    /// A binary on which every function failed under the tool's OWN time limit
+    /// is a finished result: otherwise a tool that spends its budget on the
+    /// big binaries that run first is never reused and the same later binaries
+    /// are cut by the job's deadline every sweep.
+    #[test]
+    fn a_binary_every_function_of_which_hit_the_tools_own_limit_is_reusable() {
+        let own = |e: &str| vec![rec(0x10, "f", None, Some(e)), rec(0x21, "g", None, Some(e))];
+        assert!(reusable(
+            &own("timeout after 3600s: the binary's time budget is spent"),
+            3
+        ));
+        assert!(reusable(&own("adapter failed: timeout after 300s"), 3));
+        // the job's cut is not the tool's, alone or mixed in
+        assert!(!reusable(
+            &own("timeout after 17400s: the job's time budget is spent"),
+            3
+        ));
+        let mixed = vec![
+            rec(0x10, "f", None, Some("adapter failed: timeout after 300s")),
+            rec(
+                0x21,
+                "g",
+                None,
+                Some("timeout after 17400s: the job's time budget is spent"),
+            ),
+        ];
+        assert!(!reusable(&mixed, 3));
+        // a mix of the tool's limits and another failure with nothing decompiled
+        let other = vec![
+            rec(0x10, "f", None, Some("adapter failed: timeout after 300s")),
+            rec(0x21, "g", None, Some("adapter failed: no java")),
+        ];
+        assert!(!reusable(&other, 3));
+    }
+
+    /// D1: a kill at the memory cap is the tool's result only when no other
+    /// binary ran beside it. The limit is enforced here, not only by the
+    /// workflow.
+    #[test]
+    fn a_kill_at_the_memory_cap_is_the_tools_result_only_when_it_ran_alone() {
+        let killed = "adapter failed: revng project init failed: exit status -9";
+        let all = |e: &str| vec![rec(0x10, "f", None, Some(e)), rec(0x21, "g", None, Some(e))];
+        let some = vec![
+            rec(0x10, "f", Some("int f(){}"), None),
+            rec(0x21, "g", None, Some(killed)),
+        ];
+        // one binary at a time: every function killed, or some, is the result
+        assert!(reusable(&all(killed), 1));
+        assert!(reusable(&some, 1));
+        // binaries side by side: the victim depends on the neighbours
+        for jobs in [2usize, 3, 4] {
+            assert!(!reusable(&all(killed), jobs), "{jobs}");
+            assert!(!reusable(&some, jobs), "{jobs}");
+        }
+        // and a binary of the same job without a kill is still reusable
+        assert!(reusable(&[rec(0x10, "f", Some("int f(){}"), None)], 3));
+        // killed on every function plus a deadline cut: never the tool's
+        let mixed = vec![
+            rec(0x10, "f", None, Some(killed)),
+            rec(
+                0x21,
+                "g",
+                None,
+                Some("timeout after 17400s: the job's time budget is spent"),
+            ),
+        ];
+        assert!(!reusable(&mixed, 1));
+        // killed, and something else broken with nothing decompiled
+        assert!(!reusable(
+            &[
+                rec(0x10, "f", None, Some(killed)),
+                rec(0x21, "g", None, Some("adapter failed: no java"))
+            ],
+            1
+        ));
+    }
+
+    /// D2: a list, even an empty one, and the tool's own failures are its
+    /// result; the job's deadline and an unreadable output are not; a kill is
+    /// only when the binary ran alone.
+    #[test]
+    fn a_function_list_or_the_tools_failure_to_make_one_is_reusable() {
+        assert!(listing_reusable(None, 4));
+        let stall = "adapter failed: b2r2 adapter: B2R2 stopped without finishing (under 0.5s of CPU in 60s)";
+        assert!(listing_reusable(Some(stall), 4));
+        assert!(listing_reusable(
+            Some("adapter failed: timeout after 1800s"),
+            4
+        ));
+        let killed = "adapter failed: revng project init failed: exit status -9";
+        assert!(listing_reusable(Some(killed), 1));
+        assert!(!listing_reusable(Some(killed), 3));
+        assert!(!listing_reusable(
+            Some("timeout after 17400s: the job's time budget is spent"),
+            1
+        ));
+        assert!(!listing_reusable(Some("adapter wrote no output"), 1));
+        assert!(!listing_reusable(
+            Some("adapter output is not JSON (function list): x"),
+            1
+        ));
+    }
+
+    /// A failure to list a binary is reused with its text, and an old record
+    /// without the field still reads.
+    #[test]
+    fn a_reused_failure_keeps_its_text_and_old_records_still_read() {
+        let l = Listed {
+            entry: Entry::fresh(Parts::new(), true),
+            found: vec![],
+            usage: None,
+            error: Some("adapter failed: b2r2 adapter: B2R2 stopped without finishing".into()),
+        };
+        let back: Listed = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
+        assert_eq!(back, l);
+        let mut old = serde_json::to_value(&l).unwrap();
+        old.as_object_mut().unwrap().remove("error");
+        let old: Listed = serde_json::from_value(old).unwrap();
+        assert_eq!(old.error, None);
+    }
+
+    /// The fallback for kills whose text the call does not show: after a job
+    /// that ran binaries side by side and was killed at the cap, binaries that
+    /// ended in a crash or a kill are not reusable; the others are.
+    #[test]
+    fn after_a_kill_beside_others_the_crashed_and_killed_binaries_are_not_reusable() {
+        let d = tempfile::tempdir().unwrap();
+        let unit = d.path().join("results/ghidra/gcc-O0/p");
+        std::fs::create_dir_all(&unit).unwrap();
+        let recs = vec![
+            // a: a wrapper that exited 1 on its OOM-killed child: "crash"
+            Record {
+                binary: "a".into(),
+                ..rec(
+                    0x10,
+                    "f",
+                    None,
+                    Some("adapter failed: analyzeHeadless died"),
+                )
+            },
+            // b: fine
+            Record {
+                binary: "b".into(),
+                ..rec(0x10, "f", Some("int f(){}"), None)
+            },
+            // c: the text shows the signal
+            Record {
+                binary: "c".into(),
+                ..rec(
+                    0x10,
+                    "f",
+                    None,
+                    Some("adapter failed: x\n[signal: 9 (SIGKILL)]"),
+                )
+            },
+            // d: the tool's own timeout
+            Record {
+                binary: "d".into(),
+                ..rec(0x10, "f", None, Some("adapter failed: timeout after 300s"))
+            },
+        ];
+        crate::adapters::write_records(&unit.join("records.jsonl.gz"), &recs).unwrap();
+        let mut text = String::new();
+        for b in ["a", "b", "c", "d"] {
+            let mut parts = Parts::new();
+            parts.insert("binary".into(), b.into());
+            text += &(serde_json::to_string(&Entry::fresh(parts, true)).unwrap() + "\n");
+        }
+        // one taken from an earlier run keeps its mark whatever happened here
+        let mut parts = Parts::new();
+        parts.insert("binary".into(), "a".into());
+        text +=
+            &(serde_json::to_string(&Entry::reused(parts, "k".into(), "9".into())).unwrap() + "\n");
+        std::fs::write(unit.join("reuse.jsonl"), &text).unwrap();
+        // a boundary listing
+        let found = d.path().join("found");
+        std::fs::create_dir_all(&found).unwrap();
+        let listing = |error: Option<&str>| Listed {
+            entry: Entry::fresh(Parts::new(), true),
+            found: vec![],
+            usage: None,
+            error: error.map(String::from),
+        };
+        std::fs::write(
+            found.join("t-as-built.jsonl"),
+            [listing(Some("adapter failed: b2r2 stalled")), listing(None)]
+                .iter()
+                .map(|l| serde_json::to_string(l).unwrap() + "\n")
+                .collect::<String>(),
+        )
+        .unwrap();
+        let reusable_of = |f: &Path| -> Vec<bool> {
+            lines::<Entry>(f)
+                .unwrap()
+                .iter()
+                .map(|e| e.reusable)
+                .collect()
+        };
+        // one binary at a time, or nothing killed: nothing changes
+        assert_eq!(mark_after_kills(d.path(), 1, 5).unwrap(), 0);
+        assert_eq!(mark_after_kills(d.path(), 3, 0).unwrap(), 0);
+        assert_eq!(reusable_of(&unit.join("reuse.jsonl")), [true; 5]);
+        // side by side, with kills: a and c (and the stalled listing) are marked
+        assert_eq!(mark_after_kills(d.path(), 3, 2).unwrap(), 3);
+        assert_eq!(
+            reusable_of(&unit.join("reuse.jsonl")),
+            [false, true, false, true, true]
+        );
+        let l: Vec<Listed> = lines(&found.join("t-as-built.jsonl")).unwrap();
+        assert_eq!((l[0].entry.reusable, l[1].entry.reusable), (false, true));
+        // without a kill in the job the same crash is the tool's result
+        assert!(reusable(&[recs[0].clone(), recs[1].clone()], 3));
     }
 
     fn artifact(root: &Path, run: &str, entry: &Entry, records: &[Record]) {
@@ -671,6 +1002,7 @@ mod tests {
                 cpu_s: 2.0,
                 max_rss_mb: 3.0,
             }),
+            error: None,
         };
         std::fs::write(
             d.path().join("found/ghidra-as-built.jsonl"),

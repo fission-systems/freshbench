@@ -30,6 +30,15 @@ change is a benchmark change.
   registry entry has `"decompile": false` (no evidence to score) runs in the boundary track only; one with `"sweep": false` is left out of sweeps. Manifold has
   it: rustc needs ~14 GB for its crate, and on a 16 GB runner the build is killed (with 16 GB of
   swap, the runner was lost after 50 minutes).
+- **Memory-cap kills and reuse**: decided per binary in `reuse.rs` (`reusable`, `listing_reusable`), not per job.
+  A failed call's text ends with how the process ended (`[signal: 9 (SIGKILL)]`, `[exit status: 137]`); a kill
+  is the tool's result only for a binary that ran alone (J=1, rev.ng on armv7); beside other binaries it is never
+  reused. A wrapper that hides its child's death shows nothing in the text, so a job that ran several binaries at
+  once and was killed at the cap also marks every binary that ended in a crash or a kill as not reusable
+  (`freshbench reuse-mark-kills`, from `oom-kills`). A binary on which every function hit the tool's own time
+  limit is a finished result and is reused (also at J>1: timeouts of partly decompiled binaries already were);
+  the job deadline's cut and unreadable output never are. A boundary listing's failure or empty list is reused
+  with its text.
 - **Shards**: a tool entry with `"shards": {"<arch>": N}` (revng on armv7: 4) runs that arch in N jobs per
   (project, build) job, each holding the binaries whose hash of build/project/binary falls in its shard
   (`freshbench decompile|boundaries|rescore --shard KofN`). It is for a tool whose work does not fit the

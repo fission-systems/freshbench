@@ -41,6 +41,8 @@ import shlex
 import shutil
 import subprocess
 import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
+from exitnote import ended  # noqa: E402
 import tempfile
 
 HEADER = re.compile(r"^// ([0-9A-Fa-f]+): ")
@@ -125,7 +127,7 @@ def decompile(a):
         rc = run(td, ["fb.dcproject"], log)
         c = os.path.join(td, "out", "target.c")
         if not os.path.exists(c):
-            sys.stderr.write(f"reko exited {rc} without C output:\n{tail(log)}\n")
+            sys.stderr.write(f"reko exited {rc} {ended(rc)} without C output:\n{tail(log)}\n")
             return 1
         got = {e & mask: v for e, v in parse_c(open(c, errors="replace").read()).items()}
     with open(a.out, "w") as out:
@@ -150,7 +152,7 @@ def list_functions(a):
         od = os.path.join(td, "target.reko")
         asms = sorted(glob.glob(os.path.join(od, "*.asm")))
         if not asms:
-            sys.stderr.write(f"reko exited {rc} without disassembly:\n{tail(log)}\n")
+            sys.stderr.write(f"reko exited {rc} {ended(rc)} without disassembly:\n{tail(log)}\n")
             return 1
         entries, label_end, proc_end = {}, {}, {}
         for p in asms:

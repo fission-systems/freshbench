@@ -219,6 +219,19 @@ enum Cmd {
     /// Rates per tool (overall, distinct binaries, by arch/compiler/level) from
     /// `boundaries` rows (files or directories of *.jsonl); JSON.
     BoundariesSummary { rows: Vec<PathBuf> },
+    /// After a job in which the memory cap killed processes while several
+    /// binaries ran at once: mark the binaries that ended in a crash or a kill
+    /// as not reusable (`reuse::mark_after_kills`).
+    ReuseMarkKills {
+        /// the job's output directory (`reuse.jsonl` and `found/` under it)
+        dir: PathBuf,
+        /// binaries that ran at once (`--jobs` of the job)
+        #[arg(long)]
+        jobs: usize,
+        /// the job's count of processes killed at the cap (`oom-kills`)
+        #[arg(long)]
+        kills: u64,
+    },
     /// What identifies a tool and its setup, for reusing its outputs
     /// (`decompile --reuse-context`, `boundaries --reuse-context`).
     ReuseContext {
@@ -1136,8 +1149,8 @@ fn run() -> Result<ExitCode> {
                                 Duration::from_secs(function_timeout_s),
                                 job,
                             )?;
-                            let entry =
-                                parts.map(|p| reuse::Entry::fresh(p, reuse::reusable(&records)));
+                            let entry = parts
+                                .map(|p| reuse::Entry::fresh(p, reuse::reusable(&records, jobs)));
                             eprintln!("{} {bin}: done", units[i].build);
                             Ok((records, stats, entry, None))
                         })();
@@ -1320,16 +1333,17 @@ fn run() -> Result<ExitCode> {
                             ),
                             found: h.found.clone(),
                             usage: h.usage,
+                            error: h.error.clone(),
                         });
+                        let asked = std::time::Duration::from_secs(binary_timeout_s);
                         let listed = match &reused {
-                            Some(r) => Ok((r.found.clone(), r.usage)),
-                            None => adapters::within_job(
-                                std::time::Duration::from_secs(binary_timeout_s),
-                                job,
-                            )
-                            .map_err(anyhow::Error::msg)
-                            .and_then(|limit| adapters::list_functions_measured(&t, &input, limit))
-                            .map(|(found, usage)| (found, Some(usage))),
+                            // an earlier job's failure to list this binary is reused as it was
+                            Some(r) => match &r.error {
+                                Some(e) => Err(anyhow::anyhow!("{e}")),
+                                None => Ok((r.found.clone(), r.usage)),
+                            },
+                            None => adapters::list_functions_within(&t, &input, asked, job)
+                                .map(|(found, usage)| (found, Some(usage))),
                         };
                         if variant == "no-unwind" {
                             let _ = std::fs::remove_file(&input);
@@ -1337,14 +1351,24 @@ fn run() -> Result<ExitCode> {
                         // scored against the truth now, reused list or not
                         let record = reused.or_else(|| {
                             parts.map(|p| {
-                                let (found, usage) = match &listed {
-                                    Ok((f, u)) => (f.clone(), *u),
-                                    Err(_) => (Vec::new(), None),
+                                let (found, usage, error) = match &listed {
+                                    Ok((f, u)) => (f.clone(), *u, None),
+                                    Err(e) => (
+                                        Vec::new(),
+                                        None,
+                                        Some(
+                                            format!("{e:#}").chars().take(300).collect::<String>(),
+                                        ),
+                                    ),
                                 };
                                 reuse::Listed {
-                                    entry: reuse::Entry::fresh(p, !found.is_empty()),
+                                    entry: reuse::Entry::fresh(
+                                        p,
+                                        reuse::listing_reusable(error.as_deref(), jobs),
+                                    ),
                                     found,
                                     usage,
+                                    error,
                                 }
                             })
                         });
@@ -1410,6 +1434,10 @@ fn run() -> Result<ExitCode> {
         Cmd::BoundariesSummary { rows: paths } => {
             let rows = freshbench::boundaries::load(&paths)?;
             print_json(&freshbench::boundaries::summarize(&rows))?
+        }
+        Cmd::ReuseMarkKills { dir, jobs, kills } => {
+            let n = freshbench::reuse::mark_after_kills(&dir, jobs, kills)?;
+            eprintln!("{n} entries marked not reusable ({kills} kills, {jobs} binaries at once)");
         }
         Cmd::ReuseContext {
             pins,
