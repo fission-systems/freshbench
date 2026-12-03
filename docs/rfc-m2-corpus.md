@@ -10,6 +10,9 @@ Status:
   for each ("권고대로"): a 50 % tool qualification threshold for non-C corpora, every part of a
   hot/cold function indexed before `m2-cpp` is prepared, and no recompile column for non-C
   corpora at their first publication.
+* **M2-D19: decided on 2026-12-04.** The owner said "당분간 무료로 유지" ("stay free for now"):
+  Hugging Face stays on the free plan for now, with one dataset repository per corpus. The
+  decision is revisited before the Rust and Go uploads.
 * **Everything else is proposed, not decided.** That covers C, Go, Rust, Zig and the remaining
   shared items in [section 12](#12-decisions-shared-and-for-the-other-languages).
 * **Nothing is implemented.** This change touches no scoring code, scorer id, corpus manifest,
@@ -64,7 +67,7 @@ decided) and `M2-Dn` (not decided).
   rules and has its own:
   * selection rule, build matrix, truth and scorer id;
   * table and corpus key;
-  * Hugging Face subtree and revision.
+  * Hugging Face dataset repository (`sjkim1127/freshbench-m2-<lang>`) and revision.
 
   "M2" is never frozen as a single artifact and never carries a number of its own. There is no
   cross-language number (#96-D7). M1 stays frozen, and it is still swept and published.
@@ -118,7 +121,9 @@ decided) and `M2-Dn` (not decided).
     remaining balance, and the quota allows one D4as_v4 per region at a time.
   * A cold sweep of a new-language table takes about 0.3-23 h, depending on binary size.
   * Hugging Face storage grows by about 108 GB. That exceeds the "first few gigabytes" of
-    best-effort public storage on a free account (M2-D19).
+    best-effort public storage on a free account. The owner chose to stay on the free plan for
+    now, with one repository per corpus, and to revisit before the Rust and Go uploads (M2-D19,
+    decided).
 
 ## 2. The request and what "M2" is
 
@@ -223,9 +228,14 @@ Three shared decisions that `m2-cpp` depends on were taken the same day, also as
   `m2-cpp` is prepared.
 * **M2-D20:** `m2-cpp` publishes with no recompile column at its first publication.
 
-No further owner decision is needed to build, prepare, sweep or publish `m2-cpp`, with one
-exception: before the upload, M2-D19 must settle which Hugging Face dataset repository holds it
-and on which storage plan. The other prerequisites are implementation work:
+M2-D19 was decided the same day: `m2-cpp` goes on the free plan, in its own dataset
+repository, `sjkim1127/freshbench-m2-cpp`. **`m2-cpp` therefore has no open owner decision.** The
+owner still creates that repository and does the upload with their own credentials; neither is
+done by an agent. At about 8.7 GB and about 4,100 files, `m2-cpp` is within the free plan's
+file limits. Its storage is past "the first few gigabytes", so the best-effort risk of 11.3
+applies.
+
+The remaining prerequisites are implementation work:
 
 * the multi-range index (M2-D18);
 * the root-commit fetch step (CPP-2);
@@ -357,8 +367,9 @@ from 50 MB to 200 MB, and fix N in advance.
 * The directory `corpus/m2-cpp/` holds `README.md`, `manifest.jsonl.gz`, `digest.txt`,
   `toolchains.txt`, `qualification.jsonl`, `duplicates-x86_64.json`, `duplicates-aarch64.json`
   and `sample.jsonl`.
-* The data is the Hugging Face subtree `m2-cpp/`, at a revision recorded in that README. Which
-  dataset repository holds it is M2-D19.
+* The data is the Hugging Face dataset repository `sjkim1127/freshbench-m2-cpp` (one repository
+  per corpus, M2-D19, decided), at a revision recorded in that README. The owner creates the
+  repository and uploads.
 * The corpus is immutable once published. A rebuild is `m2-cpp-r2`.
 
 `m2-cpp` needs these changes to gate, Pages and run list (section 9, items 1-5):
@@ -848,16 +859,36 @@ Rules for these sweeps:
 | `m2-zig` | unknown | 160 | unknown | unknown |
 | **total** | | | **about 108 GB** (about 122 GB with today's) | **about 29,000** (about 59,000 with M1 and pilots) |
 
-* About 122 GB on a free account risks the best-effort limit. M2-D19 offers a PRO plan, a Team
-  organisation, or one dataset repository per corpus.
+* About 122 GB on a free account risks the best-effort limit. The owner decided (M2-D19,
+  2026-12-04) to stay on the free plan for now, with one dataset repository per corpus
+  (`sjkim1127/freshbench-m2-<lang>`), and to revisit before the Rust and Go uploads.
+* Known risks of the free plan (Hugging Face storage-limits page):
+  * public storage is best-effort beyond the first few gigabytes;
+  * a repository should stay under 100k files;
+  * a folder must stay under 10k entries.
+* One repository per corpus keeps every M2 corpus far under the file limits: the largest
+  estimate is `m2-c` at about 22,000 files. The size risk is Rust (about 77 GB) and Go (about
+  11.8 GB).
+* **Future work: making Rust and Go fit the free plan.** Each option needs its own measurement.
+  * Drop dependency-crate debuginfo with `[profile.*.package."*"] debug = false`, which keeps
+    full debuginfo only for workspace crates. The Rust pilot's unstripped binaries are
+    2,395,642,400 bytes against 105,890,736 stripped, so about 95 % of the bytes are DWARF and
+    symbols. Measure the size, and check that project code and its DWARF are unchanged.
+  * `--compress-debug-sections`. Check that FreshBench's readers handle it: `dwarf.rs` reads
+    sections through `object`'s `uncompressed_data()` (seen at three call sites), but neither the
+    full read path nor the tools' readers were tested on compressed sections.
+  * Exclude build-helper binaries such as `xtask` from the binaries built, by a rule fixed in
+    advance.
+  * Go: the pilot averages 98 MB per (project, build); its DWARF share was not measured.
 * `m2-cpp` alone adds about 8.7 GB.
-* The owner uploads each corpus with the owner's own credentials: the `m2-<lang>/` subtree, the
-  truth artifact and the RE-truth pack (none for Go).
+* The owner creates each corpus's repository and uploads it with the owner's own credentials:
+  the corpus files, the truth artifact and the RE-truth pack (none for Go).
 
 ## 12. Decisions: shared and for the other languages
 
 Each item gives options and a *Recommend* line. M2-D7, M2-D18 and M2-D20 were decided on
-2026-12-04 (owner: "권고대로", as recommended) and say so; every other item here is not decided.
+2026-12-04 (owner: "권고대로", as recommended), and M2-D19 on the same day (owner: "당분간 무료로
+유지", stay free for now). Each says so. Every other item here is not decided.
 CPP-1 to CPP-9 are in section 5.
 
 **M2-D1. Zig.**
@@ -1016,6 +1047,9 @@ first. The multi-range index lands before `m2-cpp` is prepared (8.5).
 
 *Recommend (a) with (c).*
 
+*Decided 2026-12-04 (owner): free plan for now, one repo per corpus; revisit before the Rust/Go uploads (Rust pilot: 2,396 MB unstripped vs 106 MB stripped, ~95% DWARF).*
+The free plan's known risks and the future work for Rust and Go are in 11.3.
+
 **M2-D20. Recompile for non-C corpora.**
 * (a) No recompile column for non-C corpora, stated on the page, and the gate accepts the absence
   for them.
@@ -1057,8 +1091,9 @@ Each step is its own PR. Nothing is dispatched before its decisions are taken.
    * one pilot binary per language through every registered tool (11.2);
    * the Rust and Zig build-time probes on Azure;
    * the Zig build-control and grammar probes (M2-D1, M2-D13).
-4. **Upload `m2-cpp`.** The owner uploads it, `corpus/m2-cpp/README.md` pins it, and the manifest
-   is verified on the downloaded tree.
+4. **Upload `m2-cpp`.** The owner creates `sjkim1127/freshbench-m2-cpp` (free plan, M2-D19) and
+   uploads to it. `corpus/m2-cpp/README.md` pins the revision, and the manifest is verified on the
+   downloaded tree.
 5. **Qualify tools, sweep, publish.** Tool qualification on `m2-cpp-sample-v1` at the 50 %
    threshold (M2-D7), then the first `m2-cpp` sweep. Publication follows with no recompile
    column (M2-D20).
@@ -1100,7 +1135,8 @@ Each point of the review of `fdd6da0` was verified before the text changed.
 * **README.** The milestone table had two different M2s, and the sentence saying the M2 and M3
   rows "remain the plan" had been stale since #96. Both are fixed in all three languages.
 * **Owner decisions of 2026-12-04:** the workstream model, C++ first, CPP-1 to CPP-9, then
-  M2-D7, M2-D18 and M2-D20 ("권고대로", as recommended).
+  M2-D7, M2-D18 and M2-D20 ("권고대로", as recommended), and M2-D19 ("당분간 무료로 유지": free
+  plan for now, one repository per corpus).
 
 ## 15. What was not verified
 
