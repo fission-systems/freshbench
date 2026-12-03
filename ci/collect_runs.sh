@@ -48,6 +48,19 @@ REVISION=$(python -c 'from ci.leaderboard_gate import REVISION; print(REVISION)'
 jq '.title = "FreshBench M1 Leaderboard"' meta.json > meta.tmp
 mv meta.tmp meta.json
 
+# The manifest of each sweep the runs say they belong to (artifact `sweep-<id>` of
+# the sweep.yml run, whose id ends the sweep id): the gate lists each job's
+# evaluate run in it, so a run started by hand under a sweep's id does not
+# pass for one of its runs. A manifest that cannot be fetched is not an error
+# here: the gate refuses the jobs that name it.
+mkdir -p sweep-manifests
+for sweep in $(find dl -name provenance.json -print0 | xargs -0 jq -r '.sweep // empty' | sort -u); do
+  [[ "$sweep" =~ ^[0-9a-f]{9}-[0-9]+$ ]] || continue
+  python ci/fetch_artifacts.py --repo "$GITHUB_REPOSITORY" --run "${sweep#*-}" \
+    --out sweep-manifests --pattern "sweep-$sweep" || echo "no manifest for sweep $sweep" >&2
+done
+
 python ci/leaderboard_gate.py --corpus corpus-data/m1 \
   --manifest corpus/m1/manifest.jsonl.gz --rows site-src/rows \
-  --meta meta.json --registry ci/tools.json --boundaries dl --provenance dl || exit 3
+  --meta meta.json --registry ci/tools.json --boundaries dl --provenance dl \
+  --sweep-manifests sweep-manifests || exit 3

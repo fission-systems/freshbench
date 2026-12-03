@@ -28,7 +28,8 @@ BINARY_FIELDS = KEY_FIELDS[:5]
 # requires exactly these):
 # - FreshBench's own: refused, never published as the tool's;
 OUR_FAILURES = {"no_instruction_index": "without an instruction index",
-                "scorer_panic": "where the scorer panicked"}
+                "scorer_panic": "where the scorer panicked",
+                "job_deadline": "cut off by the CI job's own deadline"}
 # - a truth gap that is the same for every tool: the row has no source graph,
 #   so it is out of every tool's distance and coverage;
 TRUTH_GAPS = {"source_missing"}
@@ -297,6 +298,8 @@ def validate_rows(rows, expected, registry, count_files=False, identities=None):
     return files if count_files else set(seen)
 
 
+# what `adapters::within_job` writes on a call the job's deadline cut off
+JOB_BUDGET_TEXT = "the job's time budget is spent"
 SAMPLE_MARKER = "SAMPLE.json"
 
 
@@ -318,6 +321,104 @@ def refuse_sample(*dirs):
         require(not found, f"sample-set results are never published: {found[0] if found else ''}")
 
 
+INTERNAL_MARKER = "INTERNAL.json"
+
+
+def internal_provenance(path):
+    """Whether a provenance.json makes its run internal. Fails closed, the same
+    rule as `freshbench::internal`: a file that does not parse, or an `internal`
+    that is anything but the boolean `false`, counts as internal."""
+    try:
+        doc = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return True
+    if not isinstance(doc, dict):
+        return True
+    return "internal" in doc and doc["internal"] is not False
+
+
+def refuse_internal(*dirs):
+    """An internal comparison run (`ci/internal_carry.py`: one tool re-measured,
+    the others carried from an earlier sweep) is never published, because its
+    table mixes sweeps: the leaderboard takes every tool from one. Refuse any
+    result directory that is, holds or sits in a run marked `INTERNAL.json`
+    (itself, its parent or grandparent, or anything below it), or whose
+    provenance says `"internal": true` there (or cannot be read). The official
+    `report` applies the same rule (`freshbench::internal::refuse_internal_input`)."""
+    for d in dirs:
+        d = Path(d)
+        near = [d, d.parent, d.parent.parent]
+        marks = [x / INTERNAL_MARKER for x in near] + [x / "provenance.json" for x in near]
+        if d.is_dir():
+            marks += list(d.rglob(INTERNAL_MARKER)) + list(d.rglob("provenance.json"))
+        for m in marks:
+            if not m.is_file():
+                continue
+            if m.name == INTERNAL_MARKER or internal_provenance(m):
+                raise ValueError(f"internal comparison runs mix sweeps and are never published: {m}")
+
+
+def require_one_sweep(*dirs):
+    """Every run of a published table belongs to ONE sweep started by
+    `sweep.yml`, none of them an internal run: each job's provenance records the
+    sweep it ran for and whether it was internal. An internal Fission-only run
+    listed beside an older sweep's runs (pages dispatched by hand, or
+    ci/leaderboard_runs.json) is refused here, whatever else they agree on. A
+    provenance without a sweep (a run started by hand, or before sweeps were
+    recorded) cannot be shown to belong to one."""
+    sweeps, problems = {}, []
+    for d in dirs:
+        for prov in sorted(Path(d).rglob("provenance.json")):
+            try:
+                doc = json.loads(prov.read_text())
+            except (OSError, ValueError):
+                problems.append(f"{prov}: unreadable")
+                continue
+            if internal_provenance(prov):
+                problems.append(f"{prov}: an internal run")
+            sweep = doc.get("sweep") if isinstance(doc, dict) else None
+            if not sweep:
+                problems.append(f"{prov}: no sweep recorded")
+            else:
+                sweeps.setdefault(sweep, []).append(str(prov))
+    require(not problems, "the runs are not all of one non-internal sweep: " + "; ".join(problems[:5]))
+    require(len(sweeps) <= 1, f"the runs come from {len(sweeps)} sweeps ({', '.join(sorted(sweeps))}): "
+                              "a table takes every tool from one sweep")
+
+
+def verify_sweep_runs(prov_dirs, manifests):
+    """Each job's `evaluate_run` is one of the runs its sweep started: it is
+    listed in the `runs` of the sweep's manifest (artifact `sweep-<id>`,
+    uploaded by the sweep.yml run). `sweep` and `internal` are free inputs of
+    evaluate.yml, so a provenance alone proves nothing: a Fission-only run
+    dispatched by hand with `sweep=<a public sweep's id>` records that sweep and
+    `internal: false`. Fails closed: no manifest, an unreadable one, an internal
+    one, or a run it does not list is a refusal."""
+    manifests = Path(manifests)
+    cache, problems = {}, []
+    for d in prov_dirs:
+        for prov in sorted(Path(d).rglob("provenance.json")):
+            doc = json.loads(prov.read_text())
+            sweep, run = doc.get("sweep"), str(doc.get("evaluate_run"))
+            if sweep not in cache:
+                f = manifests / f"sweep-{sweep}" / "sweep.json"
+                try:
+                    m = json.loads(f.read_text())
+                    cache[sweep] = (m, None) if isinstance(m, dict) and isinstance(m.get("runs"), list) \
+                        else (None, f"{f}: no list of runs")
+                except (OSError, ValueError) as e:
+                    cache[sweep] = (None, f"no readable manifest for sweep {sweep} ({type(e).__name__})")
+            m, why = cache[sweep]
+            if why:
+                problems.append(why)
+            elif m.get("internal") not in (None, False):
+                problems.append(f"sweep {sweep} is an internal run")
+            elif run not in {str(r) for r in m["runs"]}:
+                problems.append(f"{prov}: run {run} is not one of sweep {sweep}'s runs")
+    require(not problems, "runs that cannot be shown to belong to their sweep: "
+            + "; ".join(sorted(set(problems))[:5]))
+
+
 def validate_boundaries(dirs, binaries, registry):
     """Every tool with boundary rows has one for every M1 binary in both
     variants. A binary without a row is not counted as found or missed by
@@ -335,7 +436,15 @@ def validate_boundaries(dirs, binaries, registry):
                     row = json.loads(line)
                     tool, variant = row["tool"], row["variant"]
                     require(tool in registry, f"unknown tool in boundary rows: {tool}")
+                    # the job's own deadline, not the tool's limit: FreshBench's failure
+                    require(JOB_BUDGET_TEXT not in (row.get("error") or ""),
+                            f"{file}:{n}: boundary row cut off by the CI job's own deadline: {tool} {variant}")
                     require(not registry[tool].get("llm", False), f"LLM tool in M1 boundaries: {tool}")
+                    # an engine another entry counts (`"boundaries": false`, D12) runs
+                    # the job to export its tracks; its rows are never published, so
+                    # their completeness gates nothing
+                    if registry[tool].get("boundaries", True) is False:
+                        continue
                     require(variant in VARIANTS, f"{file}:{n}: unknown variant {variant}")
                     key = tuple(row[field] for field in BINARY_FIELDS)
                     require(key in binaries, f"{file}:{n}: unexpected binary {key}")
@@ -499,12 +608,17 @@ def main():
                         help="directories holding the boundary track's boundaries/*.jsonl")
     parser.add_argument("--provenance", type=Path, nargs="*", default=[],
                         help="directories holding the jobs' provenance.json")
+    parser.add_argument("--sweep-manifests", type=Path, required=True,
+                        help="directory with sweep-<id>/sweep.json of every sweep the runs name")
     args = parser.parse_args()
     meta = json.loads(args.meta.read_text())
     require(meta["pins"]["corpus build (qualify-arch run)"] == QUALIFY_RUN,
             "result provenance does not match M1 qualification run")
     registry = json.loads(args.registry.read_text())
     refuse_sample(args.rows, *args.boundaries, *args.provenance)
+    refuse_internal(args.rows, *args.boundaries, *args.provenance)
+    require_one_sweep(*args.provenance)
+    verify_sweep_runs(args.provenance, args.sweep_manifests)
     targets, binaries, facts, bases, digest = load_population(args.corpus, args.manifest)
     identities = Identities(bases)
     if args.identity_map is not None:

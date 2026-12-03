@@ -21,6 +21,13 @@ without them every run gets an equal share, the remainder going to the
 largest runs. A job with no earlier time (a new tool or project) is assumed
 to take as long as the median earlier job of its tool, or of all tools.
 
+A tool whose registry entry has `"shards": {"<arch>": N}` runs on that
+architecture as N jobs per (project, build) job, each holding one shard of the
+binaries (`freshbench decompile --shard KofN`), in a run of its own. rev.ng on
+armv7 needs more than the job's 290 minutes for one project, and a function
+the job's deadline cuts off is FreshBench's failure, not the tool's: sharding
+makes the work fit the job instead of making the job fail.
+
 The population comes from the pinned M1 manifest (its truth files are
 `truth/<build>/<project>/targets.json`), never from a hand-kept list.
 """
@@ -73,12 +80,29 @@ def tools_for(registry, track):
     return out
 
 
+def shards_of(registry, tool, arch):
+    """How many shards `tool` runs in on `arch` (1: not sharded)."""
+    n = (registry.get(tool, {}).get("shards") or {}).get(arch, 1)
+    if not isinstance(n, int) or n < 1:
+        raise ValueError(f"{tool}: shards for {arch} must be a whole number of at least 1, not {n!r}")
+    return n
+
+
+def shard_names(n):
+    """The matrix values of n shards: `KofN` (an artifact name cannot hold `/`)."""
+    return [f"{k}of{n}" for k in range(n)] if n > 1 else [""]
+
+
+def jobs_of(s):
+    return len(s["tools"]) * len(s["projects"]) * len(s["builds"]) * len(s.get("shards") or [""])
+
+
 def share(slices, total):
     """Set each slice's `max_parallel` so that they sum to `total`."""
     if total < len(slices):
         raise ValueError(f"total_parallel {total} is below one job for each of {len(slices)} runs")
     each, rest = divmod(total, len(slices))
-    jobs = lambda s: len(s["tools"]) * len(s["projects"]) * len(s["builds"])
+    jobs = jobs_of
     for s in slices:
         s["max_parallel"] = each
     for s in sorted(slices, key=jobs, reverse=True)[:rest]:
@@ -115,7 +139,7 @@ def weighted_share(slices, total, work):
     most expected work per slot, never more slots than a run has jobs."""
     if total < len(slices):
         raise ValueError(f"total_parallel {total} is below one job for each of {len(slices)} runs")
-    jobs = [len(s["tools"]) * len(s["projects"]) * len(s["builds"]) for s in slices]
+    jobs = [jobs_of(s) for s in slices]
     share_of = [1] * len(slices)
     for _ in range(total - len(slices)):
         open_ = [i for i in range(len(slices)) if share_of[i] < jobs[i]]
@@ -128,8 +152,15 @@ def weighted_share(slices, total, work):
     return slices
 
 
-def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None):
-    """The dispatches: one dict of evaluate inputs each."""
+def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None, only_tools=None):
+    """The dispatches: one dict of evaluate inputs each. `only_tools` restricts
+    the sweep to those registered tools: an internal run, never a publishable
+    sweep (sweep.yml tags it `internal/<id>`)."""
+    if only_tools is not None:
+        unknown_tools = sorted(set(only_tools) - set(registry))
+        if unknown_tools or not only_tools:
+            raise ValueError(f"tools not in the registry: {unknown_tools or 'none given'}")
+        registry = {t: v for t, v in registry.items() if t in only_tools}
     unknown = sorted(set(split) - {p for ps in pop.values() for p in ps})
     if unknown:
         raise ValueError(f"split projects not in the corpus: {unknown}")
@@ -139,19 +170,27 @@ def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None):
         if not projects:
             raise ValueError(f"no M1 targets for {arch}")
         for track in TRACKS:
-            tools = tools_for(registry, track)
-            if not tools:
+            all_tools = tools_for(registry, track)
+            if not all_tools:
                 raise ValueError(f"no tools for the {track} track")
             ordinary = [p for p in projects if p not in split]
-            if ordinary:
-                slices.append({"arch": arch, "track": track, "tools": tools,
-                               "projects": ordinary, "builds": [""]})
-            for project in split:
-                if project in projects:
+            # tools that run sharded on this architecture, by shard count: a
+            # run of their own each (one tool per run keeps it under 256 jobs)
+            sharded = {t: shards_of(registry, t, arch) for t in all_tools}
+            unsharded = [t for t in all_tools if sharded[t] == 1]
+            groups = ([(unsharded, 1)] if unsharded else []) + [
+                ([t], sharded[t]) for t in all_tools if sharded[t] > 1]
+            for tools, n in groups:
+                if ordinary:
                     slices.append({"arch": arch, "track": track, "tools": tools,
-                                   "projects": [project], "builds": projects[project]})
+                                   "projects": ordinary, "builds": [""], "shards": shard_names(n)})
+                for project in split:
+                    if project in projects:
+                        slices.append({"arch": arch, "track": track, "tools": tools,
+                                       "projects": [project], "builds": projects[project],
+                                       "shards": shard_names(n)})
     for s in slices:
-        jobs = len(s["tools"]) * len(s["projects"]) * len(s["builds"])
+        jobs = jobs_of(s)
         # GitHub runs at most 256 jobs from one matrix
         if jobs > 256:
             raise ValueError(f"{s['arch']} {s['track']} {s['projects'][:3]}: {jobs} jobs > 256; split further")
@@ -177,6 +216,8 @@ def main():
                     help="JSON list of projects that get one job per build")
     ap.add_argument("--total-parallel", type=int, default=TOTAL_PARALLEL,
                     help="concurrent evaluate jobs of the whole sweep")
+    ap.add_argument("--tools", default="",
+                    help="JSON list of tools: an internal run of those alone (default: every tool)")
     ap.add_argument("--weights", type=Path,
                     help="an earlier sweep's job minutes (ci/sweep_weights.py)")
     args = ap.parse_args()
@@ -185,7 +226,10 @@ def main():
     if not isinstance(split, list) or not all(isinstance(p, str) for p in split):
         raise SystemExit("--split must be a JSON list of project names")
     weights = json.loads(args.weights.read_text()) if args.weights else None
-    print(json.dumps(plan(population(args.manifest), registry, split, args.total_parallel, weights)))
+    only = json.loads(args.tools) if args.tools else None
+    if only is not None and not (isinstance(only, list) and all(isinstance(t, str) for t in only)):
+        raise SystemExit("--tools must be a JSON list of tool names")
+    print(json.dumps(plan(population(args.manifest), registry, split, args.total_parallel, weights, only)))
 
 
 if __name__ == "__main__":

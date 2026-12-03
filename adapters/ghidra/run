@@ -26,6 +26,10 @@ cp "$bin" "$tmp/target.elf"
 "$GHIDRA_INSTALL_DIR/support/analyzeHeadless" "$tmp" fb -import "$tmp/target.elf" \
   -scriptPath "$here" -postScript "$script" "$@" \
   -deleteProject -analysisTimeoutPerFile "${GHIDRA_ANALYSIS_TIMEOUT:-1800}" > "$tmp/log" 2>&1 || {
-  tail -40 "$tmp/log" >&2; exit 1; }
+  rc=$?
+  tail -40 "$tmp/log" >&2
+  # the shell's 128 + signal says when the kernel killed it (137: SIGKILL, the memory cap)
+  echo "analyzeHeadless exit status: $rc" >&2
+  exit 1; }
 # a list may be empty; it must exist. A decompile answer always has a line.
 if [ "$list" = 1 ]; then [ -f "$out" ]; else [ -s "$out" ]; fi || { tail -40 "$tmp/log" >&2; exit 1; }

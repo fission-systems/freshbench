@@ -22,7 +22,17 @@ jobs:
           key: cargo-${{ hashFiles('Cargo.lock') }}
       # PyYAML: the workflow-structure tests parse the workflows
       - run: python -m pip install -q pyyaml==6.0.3
-      - run: python -m unittest ci.test_leaderboard_gate ci.test_sweep_plan ci.test_free_model_draft ci.test_profile_summary ci.test_sample_others ci.test_fetch_sample_section ci.test_sample_sweep ci.test_sample_only_guard ci.test_assemble_landing ci.test_workflow_entrypoints ci.test_lang_pilot
+      # the radare2 adapter's end-to-end test (ci/test_radare2_adapter.py) runs the
+      # pinned radare2, the release r2dec uses; it skips itself when it is not 6.2.6
+      - name: pinned radare2
+        run: |
+          set -euo pipefail
+          . ci/pins.env
+          curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors -o "$RUNNER_TEMP/radare2.deb" "$RADARE2_DEB_URL"
+          echo "$RADARE2_DEB_SHA256  $RUNNER_TEMP/radare2.deb" | sha256sum -c -
+          sudo apt-get install -y -q "$RUNNER_TEMP/radare2.deb"
+          r2 -v | head -1
+      - run: python -m unittest ci.test_leaderboard_gate ci.test_sweep_plan ci.test_free_model_draft ci.test_profile_summary ci.test_sample_others ci.test_fetch_sample_section ci.test_sample_sweep ci.test_sample_only_guard ci.test_assemble_landing ci.test_workflow_entrypoints ci.test_radare2_adapter ci.test_lang_pilot
       - run: cargo fmt -p freshbench --check
       - run: cargo clippy --locked -p freshbench --all-targets -- -D warnings
       - run: cargo test --locked -p freshbench
