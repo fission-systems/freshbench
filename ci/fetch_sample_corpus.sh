@@ -10,7 +10,7 @@
 # A file already there is not downloaded again but is checked again, so a
 # second call in one job re-verifies the tree instead of trusting it.
 # Pins, all from this checkout:
-#   * the dataset revision is ci/leaderboard_gate.py's REVISION, and the sample
+#   * the dataset revision is corpus/m1/corpus.json's (`ci/corpora.py field m1 revision`), and the sample
 #     file's header must name the same revision;
 #   * corpus/m1/manifest.jsonl.gz must hash (uncompressed) to the sample
 #     header's manifest_sha256;
