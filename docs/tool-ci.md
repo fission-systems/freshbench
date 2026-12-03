@@ -1,0 +1,222 @@
+# Tool CI: a sample diff on your decompiler's pull requests
+
+A reusable GitHub composite action, [`.github/actions/tool-ci`](../.github/actions/tool-ci/action.yml),
+for a decompiler's own repository. On a pull request it runs the tool's base build and its head build
+on FreshBench's pinned [sample set](sample-set.md), scores both with the normal scorer and compares
+them **row by row**: every row whose GED status (perfect > scored > not scored) or types-perfect flag
+got worse is a regression, and the job fails when more rows regressed than allowed (none, by default).
+Rows that improved elsewhere do not offset a regression, so ten rows worse and ten rows better fail.
+That is the difference from `sample check`, which compares counts only.
+
+**It is never a ranking and never published.** The action's outputs are sample results: every rows
+directory it uploads has the sample marker `SAMPLE.json` and a `provenance.json` that says
+`"sample": true` beside it, and `diff/` has its own marker, so the publication gate
+(`ci/leaderboard_gate.py`, `refuse_sample`) and the official `report` refuse them as they refuse any
+sample run (`ci/test_leaderboard_gate.py`, `ToolCiResultsAreNeverPublishedTest`). The comment it posts
+says so.
+
+## Use it
+
+Two calls in one job: `side: base` with the base build, then `side: head` with the head build. The
+head call compares, writes the diff to the job summary, comments on the pull request and fails the job
+on regressions. One tool per job (the work directory is not per tool).
+
+**Build the two sides apart.** Each side needs its own build output: a separate `CARGO_TARGET_DIR` per
+side, and the binary copied out (`bin-base/`, `bin-head/`). With one shared target directory and both
+trees checked out before either build, every head source is older than the base build's outputs, cargo
+(which decides freshness by modification time) finds nothing to do, and the head side runs the base
+binary: no row can regress and every pull request passes. The action records each side's tool binary
+(`fission-cli`, or `tool-binary` for an adapter) and warns in the summary, the comment and the log when
+base and head ran the same one.
+
+```yaml
+permissions: {}
+jobs:
+  freshbench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    # contents: read for the checkouts; pull-requests: write for the comment, nothing else
+    permissions: { contents: read, pull-requests: write }
+    steps:
+      # ... check out and build the base of the pull request ...
+      - uses: fission-systems/freshbench/.github/actions/tool-ci@<full commit sha>
+        with:
+          side: base
+          tool: mytool
+          adapter: python3 {freshbench}/adapters/mytool/run   # or a path in your repository
+          tool-binary: bin-base/mytool   # recorded; the head call warns when both are one binary
+          version: ${{ github.event.pull_request.base.sha }}
+        env: { MYTOOL_BIN: "${{ github.workspace }}/bin-base/mytool" }
+      # ... build the head ...
+      - uses: fission-systems/freshbench/.github/actions/tool-ci@<the same sha>
+        with:
+          side: head
+          tool: mytool
+          adapter: python3 {freshbench}/adapters/mytool/run
+          tool-binary: bin-head/mytool
+          version: ${{ github.sha }}
+        env: { MYTOOL_BIN: "${{ github.workspace }}/bin-head/mytool" }
+```
+
+| input | |
+|---|---|
+| `side` | `base` or `head`; base first, in the same job |
+| `tool` | the name the rows carry (`[A-Za-z0-9._-]`); the same on both sides |
+| `adapter` | the adapter command of [`adapters/README.md`](../adapters/README.md), one line split on whitespace, no shell. Relative paths are your workspace; `{freshbench}` is this FreshBench checkout, so a registered adapter is `{freshbench}/adapters/<name>/run`. The environment it reads goes in the step's `env:` |
+| `tool-binary` | with `adapter`: the tool binary this side runs; its sha256 is recorded |
+| `fission-cli`, `resource-root` | instead of `adapter`: the harness's built-in `fission_cli` runner, which `freshbench decompile` selects for the tool name `fission`; its sha256 is recorded |
+| `version` | what the side's build is (a commit); shown in the comment and recorded |
+| `jobs` (2), `binary-timeout-s` (1800), `function-timeout-s` (300) | as for `sample run`; refused when the two sides differ |
+| `max-regressions` (0) | head only: the job fails when more rows than this regressed |
+| `allow-identical` (false) | head only: base and head run one binary on purpose (a test of the action, as the dogfood is): a note instead of the warning |
+| `comment` (true), `github-token` (`github.token`) | head only: post or update one comment on the pull request |
+
+Outputs of the head call: `passed`, `regressed`, `improved`, `identical`, `diff-json`. The artifact
+`freshbench-sample-diff-<tool>` (14 days) holds both sides' rows and provenance and `diff/`
+(`diff.json` with every changed row, `diff.md`, and `comment.md`, what was posted).
+
+**Permissions.** Exactly `contents: read` (your own checkouts) and `pull-requests: write` (the comment;
+the action reads the pull request's comments to update its own). No secret is read, nothing is pushed,
+no workflow is dispatched. Without `pull-requests: write`, or when the comments cannot be listed, the
+comment step warns and the job still reports through its summary and exit code. The action updates the
+comment a bot posted earlier (`github.token` posts as `github-actions[bot]`); a personal access token
+posts as a user, so with one a new comment is posted on every run.
+
+**A fork's pull request** gets a read-only token: the action posts no comment, writes the diff to the
+job summary and says why there, and the job's exit code is the check. The action refuses
+`pull_request_target` and `workflow_run`, which hand a pull request's code a write token.
+
+**Not an integrity boundary.** The check guards against honest mistakes, not against a malicious pull
+request: the head build runs in the same job, as the job's user, and can overwrite the `freshbench`
+binary or the base side's rows under `$RUNNER_TEMP` (setup trusts a binary whose `source-key` file
+matches, and the head call only checks that `bin/freshbench` still has the sha256 the base side
+recorded). What the action does keep from the tool: it runs without `GH_TOKEN`/`GITHUB_TOKEN` and
+without `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE` and `GITHUB_STEP_SUMMARY`, so it
+cannot set the environment or `PATH` of the comment step, the one step that holds the token.
+
+**Linux only** (`ubuntu-24.04`), like the harness's adapters. The runner needs `cargo` (preinstalled on
+GitHub's images), `jq`, `curl` and `python3`.
+
+## What it does, and why that way
+
+1. **FreshBench binary.** FreshBench has no binary releases, so the action builds `freshbench` from its
+   own checkout, the commit your `uses:` pins (`cargo build --release --locked`). The cache key is the
+   runner's OS and architecture plus the sha256 of every file that goes into the build (`Cargo.toml`,
+   `Cargo.lock`, `crates/`) and of the toolchain (`rustc -vV`, `RUSTFLAGS`, `RUSTC_WRAPPER`, ...), so a
+   cache can only hold a build of those sources by that toolchain; the binary's sha256 and that key are
+   recorded in each side's `provenance.json`. A cache saved by a pull request's run is visible to that
+   pull request only, so while the action runs on pull requests alone every pull request builds
+   `freshbench` once (about 1.5 minutes); a run on `push` to your default branch would make its cache
+   visible to all of them. A release workflow would add a publishing surface and a second thing to pin for
+   no gain: the commit pin already fixes the scorer, the sample file, the manifest and the action.
+2. **Corpus and truth.** `ci/fetch_sample_corpus.sh` fetches the sample's files (about 100 MB: truth
+   files, binaries, sources) from the dataset revision the publication gate pins (`REVISION`), checks
+   that the sample file names that revision, that `corpus/m1/manifest.jsonl.gz` hashes to the sample's
+   `manifest_sha256`, and every file against the manifest's sha256, the truth files before the source
+   list is read from them. Truth comes from the corpus's own
+   truth files, checked the same way. The ground-truth artifact (`docs/truth-artifact.md`) is not used:
+   none is published yet, and `sample run` scores without it (byte-identical rows either way).
+3. **Your tool** runs through the harness's own `sample run`, with the same adapter contract as a sweep.
+   Only the decompiler under test runs; no corpus binary is executed. The action never looks at the
+   tool's name, except to refuse one `ci/tools.json` marks `"llm": true` (the gate's rule); an
+   unregistered tool is run like a registered one.
+4. **Baseline.** The base side of the same job, run by the same `freshbench` binary on the same runner:
+   the head call refuses to compare without it, with another FreshBench build or with other limits, and
+   `sample diff` refuses rows of two scorers, two tools or two row sets. A baseline downloaded from an
+   earlier run could be stale without anything showing it; this one cannot. It costs a second run of
+   the tool.
+5. **The diff** is `freshbench sample diff <base rows> <head rows> --out DIR` (Rust,
+   `crates/freshbench/src/sample_diff.rs`, NON_SCORING: it reads rows and computes no score). It writes
+   `diff.json`, `diff.md` and the sample marker, prints the Markdown and exits 1 when more rows
+   regressed than `--max-regressions`, 2 when it refuses. The totals show the perfect count next to the
+   total distance on the rows scored on both sides.
+
+A row moving although nothing changed (a timeout that fires on one side only, or a tool that is not
+deterministic) is a regression too; the comment names its failure text, so it can be told apart.
+Failure texts and names in the comment are always inside code spans, so adapter output cannot mention a
+user, reference an issue or carry a link.
+
+**A design point for the owner.** A GED that rises while the row stays in the "scored" level (from 1 to
+1000, say) is listed as *changed otherwise*, not as a regression, and does not fail the job; only a
+status drop does. The comment shows the delta and the totals show the distance next to the perfect
+count, but there is no threshold on it yet. Whether a large rise within "scored" should count is a
+policy decision this pull request does not make.
+
+## In Fission's repository
+
+What a workflow there would be (not added by this repository). `quick-release` is Fission's fast
+profile. Each side has its own target directory and its binary is copied out, so the head side can only
+run the head build; the log names each binary's sha256 next to its commit.
+
+```yaml
+name: freshbench
+on:
+  pull_request:
+    paths: ["crates/**", "utils/**", "Cargo.toml", "Cargo.lock"]
+permissions: {}
+concurrency:
+  group: freshbench-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  sample-diff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions: { contents: read, pull-requests: write }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { path: head, persist-credentials: false }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { ref: "${{ github.event.pull_request.base.sha }}", path: base, persist-credentials: false }
+      # one target directory per side: never let the head side find the base's build up to date
+      - name: build both sides
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          for side in base head; do
+            (cd "$side" && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-$side" cargo build --profile quick-release --locked -p fission-cli)
+            mkdir -p "bin-$side"
+            cp "target-$side/quick-release/fission_cli" "bin-$side/"
+          done
+          echo "base $BASE_SHA $(sha256sum bin-base/fission_cli)"
+          echo "head $HEAD_SHA $(sha256sum bin-head/fission_cli)"
+      - uses: fission-systems/freshbench/.github/actions/tool-ci@<freshbench commit sha>
+        with:
+          side: base
+          tool: fission
+          fission-cli: bin-base/fission_cli
+          resource-root: base/utils
+          version: ${{ github.event.pull_request.base.sha }}
+      - uses: fission-systems/freshbench/.github/actions/tool-ci@<the same sha>
+        with:
+          side: head
+          tool: fission
+          fission-cli: bin-head/fission_cli
+          resource-root: head/utils
+          version: ${{ github.sha }}
+```
+
+Two full `quick-release` builds (dependencies included; they are not shared between the two target
+directories) are the main cost; a cargo cache per side (`actions/cache` pinned by commit, keyed by the
+side's `Cargo.lock`) shortens them. `git -C head ls-files -z | xargs -0 touch` before a head build in a
+shared directory would also make cargo rebuild the head, but separate directories do not depend on file
+times at all. `github.sha` of a `pull_request` run is the merge of the head into the base, so the diff
+is the pull request's own change. Pin the action by full commit and move the pin by a reviewed pull
+request: a FreshBench commit that changes the scorer changes every number, on both sides at once.
+
+## Cost
+
+Measured on the dogfood ([`tool-ci.yml`](../.github/workflows/tool-ci.yml), run 47134785731: Fission at
+the pin on both sides, the whole sample, `jobs: 2`, `ubuntu-24.04`): **8 min 11 s** for the job.
+
+| part | time |
+|---|---:|
+| build `freshbench` (cold; a cache hit skips it) | 1 min 28 s |
+| fetch and check the sample's 661 corpus files (first call; the second re-checks them in about a second) | 1 min 53 s |
+| one side: `sample run` (decompile 102 s, scoring 27 s) | 2 min 10 s |
+| `sample diff`, summary, comment, artifact | 5 s |
+
+Your tool's own builds come on top, and its decompile time is its own: Fission's is about 2 s per
+binary of the sample's 48. A slower tool pays its per-binary start-up twice (see the
+[sample's cost](sample-set.md#cost-of-one-run) and the README's per-tool start-up times).

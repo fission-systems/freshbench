@@ -25,6 +25,12 @@ say so and fix the cause.
   beside it and uploads `sample-preview`; `publish` also uploads `sample-site`, which `pages.yml` copies into
   every deploy (`ci/fetch_sample_section.py`) after the gate, straight into `site/sample/`. It never dispatches pages.yml. While no official leaderboard was ever deployed, its `deploy` job (`sample-deploy.yml`, own concurrency group, `ci/sample_only_guard.py` before and right before the deploy) publishes landing page + `/sample/`; do not weaken those checks or give it the `pages` group. Keep it out of
   `ci/leaderboard_runs.json` and out of `dl/` and `site-src/`.
+- `tool-ci.yml` is the dogfood of the reusable action `actions/tool-ci` (`docs/tool-ci.md`), which a decompiler's
+  own repository runs on its pull requests: base and head of one tool on the pinned sample, compared row by row,
+  failing on any regressed row by default. It runs on pull requests that touch the action or what it runs
+  (`paths`), Fission at the pin on both sides; it is a test of the action, never a benchmark result. The action's
+  artifact is a sample result (`SAMPLE.json` and `"sample": true` provenance beside every rows directory), which
+  the gate refuses (`refuse_sample`); keep both marks.
 - `truth.yml` builds and verifies the ground-truth artifact of the pinned corpus (`docs/truth-artifact.md`);
   manual, read-only on the dataset, and it publishes nothing.
 - `probe.yml` is a diagnostic. It is not a benchmark result.
@@ -58,7 +64,7 @@ advisory, not a required check. Run it locally before pushing a workflow change:
 
 ```bash
 actionlint -shellcheck= -pyflakes=
-pipx run zizmor==1.32.0 --offline --min-severity high --config .github/zizmor.yml .github/workflows
+pipx run zizmor==1.32.0 --offline --min-severity high --config .github/zizmor.yml .github/workflows .github/actions
 ```
 
 `.github/zizmor.yml` has no suppressions. Fix a finding in the workflow instead of ignoring it:

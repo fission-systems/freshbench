@@ -1,0 +1,351 @@
+name: FreshBench sample diff
+description: >-
+  Run a decompiler on FreshBench's pinned M1 sample set, once for the base and once for the head of
+  a pull request, and compare the two runs row by row. Fails when rows regress (any, by default),
+  whatever improved elsewhere. A check for the tool's own repository: never a ranking, never
+  published. See docs/tool-ci.md.
+# Call it twice in one job: `side: base` with the base build of your tool, then `side: head` with the
+# head build. The head call compares, writes the job summary, comments on the pull request (not on a
+# fork's) and fails the job on regressions. One tool per job: the work directory is not per tool.
+#
+# Every tool goes through the harness's own two ways to start a tool, the ones `freshbench decompile`
+# has: an adapter command (`adapter`, the contract of adapters/README.md) or the harness's built-in
+# fission_cli runner (`fission-cli`, `resource-root`), which the harness selects for the tool name
+# `fission`. This action never looks at the tool's name, except to refuse one ci/tools.json marks LLM-based.
+#
+# Not an integrity boundary against a malicious pull request: the head build runs in this job and can
+# overwrite the freshbench binary or the base rows under $RUNNER_TEMP. The tool runs without the
+# job's token and without GITHUB_ENV/GITHUB_PATH/GITHUB_OUTPUT, and the action refuses the triggers
+# that hand a fork's code a write token (pull_request_target, workflow_run).
+inputs:
+  side:
+    description: "base or head. Call base first; head compares with it."
+    required: true
+  tool:
+    description: "The tool's name in the rows ([A-Za-z0-9._-]); the same on both sides."
+    required: true
+  adapter:
+    description: >-
+      The adapter command (adapters/README.md), one line split on whitespace, no shell. Relative paths
+      are the caller's workspace; `{freshbench}` is replaced by this FreshBench checkout, so a
+      registered adapter is `{freshbench}/adapters/<name>/run`. Environment the adapter reads
+      (KUNA_BIN, ...) is set with `env:` on the step.
+    default: ""
+  tool-binary:
+    description: >-
+      With adapter: the tool binary this side runs. Its sha256 is recorded, and the head call warns
+      when base and head ran the same binary (a check that cannot fail). fission-cli is recorded
+      without it.
+    default: ""
+  fission-cli:
+    description: "Path of a fission_cli (the harness's built-in runner; with tool fission). Use instead of adapter."
+    default: ""
+  resource-root:
+    description: "With fission-cli: its resource root."
+    default: ""
+  version:
+    description: "What this side's build is (a commit, a version): shown in the comment and recorded."
+    default: ""
+  jobs:
+    description: "Binaries decompiled at once."
+    default: "2"
+  binary-timeout-s:
+    description: "Per-binary limit; must be the same on both sides."
+    default: "1800"
+  function-timeout-s:
+    description: "Per-function limit; must be the same on both sides."
+    default: "300"
+  max-regressions:
+    description: "Head only: the job fails when more rows than this regressed."
+    default: "0"
+  allow-identical:
+    description: "Head only: base and head run the same binary on purpose (a test of the action); no warning."
+    default: "false"
+  comment:
+    description: "Head only: post (or update) the diff as a pull request comment. Never on a fork's pull request."
+    default: "true"
+  github-token:
+    description: "Head only: token for the comment; needs pull-requests: write."
+    default: "${{ github.token }}"
+outputs:
+  passed:
+    description: "Head only: true when no more rows regressed than allowed."
+    value: "${{ steps.diff.outputs.passed }}"
+  regressed:
+    description: "Head only: rows whose GED status or types-perfect flag got worse."
+    value: "${{ steps.diff.outputs.regressed }}"
+  improved:
+    description: "Head only: rows that got better and nowhere worse."
+    value: "${{ steps.diff.outputs.improved }}"
+  identical:
+    description: "Head only: true when base and head ran a tool binary of the same sha256."
+    value: "${{ steps.diff.outputs.identical }}"
+  diff-json:
+    description: "Head only: path of diff.json."
+    value: "${{ steps.diff.outputs.json }}"
+runs:
+  using: composite
+  steps:
+    - id: setup
+      name: check the inputs
+      shell: bash
+      env:
+        SIDE: "${{ inputs.side }}"
+        TOOL: "${{ inputs.tool }}"
+        ADAPTER: "${{ inputs.adapter }}"
+        TOOL_BINARY: "${{ inputs.tool-binary }}"
+        FISSION_CLI: "${{ inputs.fission-cli }}"
+        RESOURCE_ROOT: "${{ inputs.resource-root }}"
+        JOBS: "${{ inputs.jobs }}"
+        BINARY_TIMEOUT_S: "${{ inputs.binary-timeout-s }}"
+        FUNCTION_TIMEOUT_S: "${{ inputs.function-timeout-s }}"
+        MAX_REGRESSIONS: "${{ inputs.max-regressions }}"
+        ALLOW_IDENTICAL: "${{ inputs.allow-identical }}"
+      run: |
+        set -euo pipefail
+        fail() { echo "::error::$1"; exit 1; }
+        ROOT=$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)
+        FB_CI="$RUNNER_TEMP/freshbench-tool-ci"
+        [ "$RUNNER_OS" = Linux ] || fail "the sample diff runs on a Linux runner"
+        # these triggers give a write token to code from a fork's pull request
+        case "$GITHUB_EVENT_NAME" in pull_request_target|workflow_run)
+          fail "refusing $GITHUB_EVENT_NAME: it runs a pull request's build with a write token; use pull_request";; esac
+        case "$SIDE" in base|head) ;; *) fail "side must be base or head, not $SIDE";; esac
+        [[ "$TOOL" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || fail "tool must match [A-Za-z0-9][A-Za-z0-9._-]*"
+        for n in "$JOBS" "$BINARY_TIMEOUT_S" "$FUNCTION_TIMEOUT_S" "$MAX_REGRESSIONS"; do
+          [[ "$n" =~ ^[0-9]{1,6}$ ]] || fail "not a number: $n"
+        done
+        case "$ALLOW_IDENTICAL" in true|false) ;; *) fail "allow-identical must be true or false";; esac
+        # the publication gate's rule (validate_rows): an LLM-based tool is not measured
+        jq -e --arg t "$TOOL" '(.[$t].llm // false) != true' "$ROOT/ci/tools.json" >/dev/null \
+          || fail "$TOOL is LLM-based in ci/tools.json: FreshBench measures static decompilers only"
+        if [ -n "$ADAPTER" ] && [ -n "$FISSION_CLI" ]; then fail "give adapter or fission-cli, not both"; fi
+        if [ -z "$ADAPTER" ] && [ -z "$FISSION_CLI" ]; then fail "give adapter or fission-cli"; fi
+        if [[ "$ADAPTER" == *$'\n'* ]]; then fail "adapter is one line"; fi
+        if [ -n "$RESOURCE_ROOT" ] && [ -z "$FISSION_CLI" ]; then fail "resource-root goes with fission-cli"; fi
+        if [ -n "$TOOL_BINARY" ] && [ ! -f "$TOOL_BINARY" ]; then fail "tool-binary $TOOL_BINARY is not a file"; fi
+        # what the freshbench binary is built from: every file of this checkout that goes into it,
+        # and the toolchain and flags cargo builds it with
+        toolchain=$({ rustc -vV 2>&1 || echo "no rustc"; uname -m
+          for v in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS RUSTC RUSTC_WRAPPER CARGO_BUILD_TARGET; do echo "$v=${!v-}"; done; } | sha256sum)
+        key=$( { cd "$ROOT" && find Cargo.toml Cargo.lock crates -type f -print0 | LC_ALL=C sort -z \
+          | xargs -0 sha256sum; echo "$toolchain"; } | sha256sum | cut -c1-40)
+        limits="jobs=$JOBS binary_timeout_s=$BINARY_TIMEOUT_S function_timeout_s=$FUNCTION_TIMEOUT_S"
+        [ ! -e "$FB_CI/$SIDE" ] || fail "side $SIDE already ran in this job"
+        if [ "$SIDE" = head ]; then
+          # the baseline is the base side of this job, never an older run
+          B="$FB_CI/base/provenance.json"
+          [ -f "$B" ] || fail "no base run in this job: call this action with side: base first"
+          [ "$(jq -r .tool "$B")" = "$TOOL" ] || fail "the base side ran $(jq -r .tool "$B"), not $TOOL"
+          [ "$(jq -r .freshbench_source "$B")" = "$key" ] || fail "the base side ran another FreshBench (use one action ref for both sides)"
+          [ "$(jq -r .limits "$B")" = "$limits" ] || fail "the base side ran with other limits ($(jq -r .limits "$B")); use the same jobs and timeouts"
+          # the binary the base side ran, not one put there since (a cheap check, not a boundary)
+          [ "$(sha256sum "$FB_CI/bin/freshbench" 2>/dev/null | cut -d' ' -f1)" = "$(jq -r .freshbench_sha256 "$B")" ] \
+            || fail "bin/freshbench is not the binary the base side ran"
+        fi
+        have=false
+        if [ -x "$FB_CI/bin/freshbench" ] && [ "$(cat "$FB_CI/bin/source-key" 2>/dev/null)" = "$key" ]; then have=true; fi
+        { echo "root=$ROOT"; echo "dir=$FB_CI"; echo "key=$key"; echo "have=$have"; echo "limits=$limits"; } >> "$GITHUB_OUTPUT"
+    # The freshbench binary is built from this checkout (the action's own pinned ref), cached by the
+    # content of its sources and the toolchain. FreshBench publishes no binary releases.
+    - id: cache
+      if: steps.setup.outputs.have != 'true'
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: "${{ runner.temp }}/freshbench-tool-ci/bin"
+        key: "freshbench-tool-ci-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup.outputs.key }}"
+    - id: build
+      if: steps.setup.outputs.have != 'true' && steps.cache.outputs.cache-hit != 'true'
+      name: build freshbench
+      shell: bash
+      env:
+        ROOT: "${{ steps.setup.outputs.root }}"
+        FB_CI: "${{ steps.setup.outputs.dir }}"
+        KEY: "${{ steps.setup.outputs.key }}"
+      run: |
+        set -euo pipefail
+        CARGO_TARGET_DIR="$FB_CI/target" cargo build --release --locked -p freshbench --manifest-path "$ROOT/Cargo.toml"
+        mkdir -p "$FB_CI/bin"
+        cp "$FB_CI/target/release/freshbench" "$FB_CI/bin/"
+        echo "$KEY" > "$FB_CI/bin/source-key"
+        rm -rf "$FB_CI/target"
+    - if: steps.build.outcome == 'success'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: "${{ runner.temp }}/freshbench-tool-ci/bin"
+        key: "freshbench-tool-ci-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup.outputs.key }}"
+    - name: the sample's corpus files, checked against the pinned manifest
+      shell: bash
+      env:
+        ROOT: "${{ steps.setup.outputs.root }}"
+        FB_CI: "${{ steps.setup.outputs.dir }}"
+      run: '"$ROOT/ci/fetch_sample_corpus.sh" "$FB_CI/bin/freshbench" "$FB_CI/data/m1"'
+    - id: run
+      name: run the tool on the sample
+      shell: bash
+      env:
+        ROOT: "${{ steps.setup.outputs.root }}"
+        FB_CI: "${{ steps.setup.outputs.dir }}"
+        KEY: "${{ steps.setup.outputs.key }}"
+        LIMITS: "${{ steps.setup.outputs.limits }}"
+        SIDE: "${{ inputs.side }}"
+        TOOL: "${{ inputs.tool }}"
+        ADAPTER: "${{ inputs.adapter }}"
+        TOOL_BINARY: "${{ inputs.tool-binary }}"
+        FISSION_CLI: "${{ inputs.fission-cli }}"
+        RESOURCE_ROOT: "${{ inputs.resource-root }}"
+        VERSION: "${{ inputs.version }}"
+        JOBS: "${{ inputs.jobs }}"
+        BINARY_TIMEOUT_S: "${{ inputs.binary-timeout-s }}"
+        FUNCTION_TIMEOUT_S: "${{ inputs.function-timeout-s }}"
+      run: |
+        set -euo pipefail
+        FB="$FB_CI/bin/freshbench"
+        W="$FB_CI/$SIDE"
+        args=(sample run "$FB_CI/data/m1" --sample "$ROOT/corpus/m1/sample.jsonl" --work "$W" --tool "$TOOL"
+          --jobs "$JOBS" --binary-timeout-s "$BINARY_TIMEOUT_S" --function-timeout-s "$FUNCTION_TIMEOUT_S")
+        tool_sha=""
+        if [ -n "$FISSION_CLI" ]; then
+          args+=(--fission-cli "$(realpath "$FISSION_CLI")")
+          tool_sha=$(sha256sum "$(realpath "$FISSION_CLI")" | cut -d' ' -f1)
+        fi
+        if [ -n "$TOOL_BINARY" ]; then tool_sha=$(sha256sum "$(realpath "$TOOL_BINARY")" | cut -d' ' -f1); fi
+        if [ -n "$RESOURCE_ROOT" ]; then args+=(--resource-root "$(realpath "$RESOURCE_ROOT")"); fi
+        if [ -n "$ADAPTER" ]; then
+          read -ra words <<< "$ADAPTER"
+          for i in "${!words[@]}"; do words[i]="${words[i]//\{freshbench\}/"$ROOT"}"; done
+          args+=(--adapter "${words[@]}")  # last: --adapter takes every word after it
+        fi
+        start=$(date +%s)
+        # the tool under test gets neither the job's token nor the files that change later steps
+        env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STATE -u GITHUB_STEP_SUMMARY \
+          -u GH_TOKEN -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+          -u ACTIONS_ID_TOKEN_REQUEST_URL "$FB" "${args[@]}"
+        rows="$W/rows/$TOOL.jsonl"
+        [ -s "$rows" ] || { echo "::error::no rows for $TOOL"; exit 1; }
+        # a sample result: the marker `sample run` wrote, and a provenance that says so too
+        test -f "$W/SAMPLE.json"
+        jq -n --arg side "$SIDE" --arg tool "$TOOL" --arg version "$VERSION" --arg key "$KEY" --arg limits "$LIMITS" \
+          --arg sha "$(sha256sum "$FB" | cut -d' ' -f1)" --arg scorer "$(head -1 "$rows" | jq -r .scorer)" \
+          --arg tool_sha "$tool_sha" \
+          --arg rule "$(head -1 "$ROOT/corpus/m1/sample.jsonl" | jq -r .sample_set.rule)" \
+          --arg rev "$(head -1 "$ROOT/corpus/m1/sample.jsonl" | jq -r .sample_set.corpus_revision)" \
+          --argjson seconds "$(( $(date +%s) - start ))" \
+          '{sample: true, tool_ci: "freshbench-tool-ci/1", side: $side, tool: $tool, version: $version,
+            tool_sha256: $tool_sha, scorer: $scorer, freshbench_source: $key, freshbench_sha256: $sha,
+            limits: $limits, sample_rule: $rule, corpus_revision: $rev, seconds: $seconds}' > "$W/provenance.json"
+        cat "$W/provenance.json"
+    - id: diff
+      if: inputs.side == 'head'
+      name: compare head with base, row by row
+      shell: bash
+      env:
+        ROOT: "${{ steps.setup.outputs.root }}"
+        FB_CI: "${{ steps.setup.outputs.dir }}"
+        TOOL: "${{ inputs.tool }}"
+        VERSION: "${{ inputs.version }}"
+        MAX_REGRESSIONS: "${{ inputs.max-regressions }}"
+        ALLOW_IDENTICAL: "${{ inputs.allow-identical }}"
+      run: |
+        set -euo pipefail
+        base_version=$(jq -r .version "$FB_CI/base/provenance.json")
+        set +e
+        "$FB_CI/bin/freshbench" sample diff "$FB_CI/base/rows/$TOOL.jsonl" "$FB_CI/head/rows/$TOOL.jsonl" \
+          --out "$FB_CI/diff" --max-regressions "$MAX_REGRESSIONS" --registry "$ROOT/ci/tools.json" \
+          --base-label "${base_version:-base}" --head-label "${VERSION:-head}" --keep 40 > /dev/null
+        rc=$?
+        set -e
+        # 1: regressions (reported, then the job fails); anything else: refused, nothing to report
+        case "$rc" in 0|1) ;; *) echo "::error::sample diff refused the comparison (exit $rc)"; exit "$rc";; esac
+        # Did both sides run one binary? Then the check compared a build with itself and cannot fail.
+        bs=$(jq -r '.tool_sha256 // ""' "$FB_CI/base/provenance.json")
+        hs=$(jq -r '.tool_sha256 // ""' "$FB_CI/head/provenance.json")
+        identical=false
+        if [ -z "$bs" ] || [ -z "$hs" ]; then
+          note="> The tool binaries were not recorded (\`tool-binary\`), so this check cannot tell whether base and head ran different builds."
+        elif [ "$bs" != "$hs" ]; then
+          note=""
+        elif [ "$ALLOW_IDENTICAL" = true ]; then
+          identical=true
+          note="> Base and head ran the same tool binary on purpose (\`allow-identical\`, sha256 \`$hs\`)."
+        else
+          identical=true
+          note="> [!WARNING]
+        > **Base and head ran the same tool binary** (sha256 \`$hs\`): this compared a build with itself and cannot show a regression. Check that the workflow builds the head into its own target directory."
+          echo "::warning::base and head ran the same tool binary ($hs): the check compared a build with itself"
+        fi
+        body="$FB_CI/diff/comment.md"
+        { head -1 "$FB_CI/diff/diff.md"; if [ -n "$note" ]; then printf '%s\n\n' "$note"; fi
+          tail -n +2 "$FB_CI/diff/diff.md"; } > "$body"
+        cat "$body" >> "$GITHUB_STEP_SUMMARY"
+        {
+          echo "rc=$rc"
+          echo "identical=$identical"
+          echo "passed=$(jq -r .passed "$FB_CI/diff/diff.json")"
+          echo "regressed=$(jq -r .regressed "$FB_CI/diff/diff.json")"
+          echo "improved=$(jq -r .improved "$FB_CI/diff/diff.json")"
+          echo "json=$FB_CI/diff/diff.json"
+        } >> "$GITHUB_OUTPUT"
+    # A comment needs pull-requests: write. A fork's pull request gets a read-only token, so it gets
+    # no comment: the job summary and the exit code carry the result. A failure to comment warns.
+    - if: inputs.side == 'head' && inputs.comment == 'true' && steps.diff.outcome == 'success'
+      name: comment on the pull request
+      shell: bash
+      env:
+        GH_TOKEN: "${{ inputs.github-token }}"
+        FB_CI: "${{ steps.setup.outputs.dir }}"
+        TOOL: "${{ inputs.tool }}"
+      run: |
+        set -euo pipefail
+        if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+          echo "not a pull_request run ($GITHUB_EVENT_NAME): no comment"; exit 0
+        fi
+        pr=$(jq -r .pull_request.number "$GITHUB_EVENT_PATH")
+        head_repo=$(jq -r .pull_request.head.repo.full_name "$GITHUB_EVENT_PATH")
+        if [ "$head_repo" != "$GITHUB_REPOSITORY" ]; then
+          echo "A pull request from a fork ($head_repo) gets a read-only token: no comment; the result is in this summary and the job's exit code." >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+        fi
+        mark="<!-- freshbench-sample-diff:$TOOL -->"
+        body="$FB_CI/diff/comment.md"
+        if ! listing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$pr/comments" \
+            --jq '.[] | select(.user.type == "Bot") | [.id, (.body | split("\n") | .[0])] | @tsv'); then
+          echo "::warning::could not list the comments of #$pr; the result is in the job summary"
+          exit 0
+        fi
+        id=$(awk -F'\t' -v m="$mark" '$2 == m { print $1; exit }' <<< "$listing")
+        if [ -n "$id" ] && gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F "body=@$body" >/dev/null; then
+          echo "updated comment $id on #$pr"
+        elif gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -F "body=@$body" >/dev/null; then
+          echo "commented on #$pr"
+        else
+          echo "::warning::could not comment on #$pr (does the job have pull-requests: write?); the result is in the job summary"
+        fi
+    - if: always() && inputs.side == 'head'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: "freshbench-sample-diff-${{ inputs.tool }}"
+        retention-days: 14
+        if-no-files-found: warn
+        # every side keeps its SAMPLE.json and provenance.json ("sample": true) beside its rows, and
+        # diff/ has its own SAMPLE.json: the publication gate refuses any of it (refuse_sample)
+        path: |
+          ${{ runner.temp }}/freshbench-tool-ci/base/rows
+          ${{ runner.temp }}/freshbench-tool-ci/base/SAMPLE.json
+          ${{ runner.temp }}/freshbench-tool-ci/base/provenance.json
+          ${{ runner.temp }}/freshbench-tool-ci/head/rows
+          ${{ runner.temp }}/freshbench-tool-ci/head/SAMPLE.json
+          ${{ runner.temp }}/freshbench-tool-ci/head/provenance.json
+          ${{ runner.temp }}/freshbench-tool-ci/diff
+    - if: inputs.side == 'head'
+      name: fail on regressions
+      shell: bash
+      env:
+        RC: "${{ steps.diff.outputs.rc }}"
+        REGRESSED: "${{ steps.diff.outputs.regressed }}"
+        MAX_REGRESSIONS: "${{ inputs.max-regressions }}"
+      run: |
+        if [ "$RC" != 0 ]; then
+          echo "::error::$REGRESSED sample rows regressed (allowed: $MAX_REGRESSIONS)"
+          exit 1
+        fi
