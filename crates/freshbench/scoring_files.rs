@@ -58,6 +58,7 @@ pub const NON_SCORING: &[&str] = &[
     "report.rs",
     "reuse.rs",
     "sample.rs",
+    "shard.rs",
     "speed.rs",
     "sweep.rs",
     "telemetry.rs",

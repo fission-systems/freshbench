@@ -6,7 +6,7 @@
   "borer": { "repo": "imjustprism/borer", "version": "borer {BORER_TAG} sha256:{BORER_SHA256}" },
   "unlace": { "repo": "coleleavitt/unlace", "version": "unlace {UNLACE_SHA}" },
   "ghidra-rs": { "repo": "koute/ghidra-decompiler", "version": "ghidra-rs {GHIDRA_RS_VERSION} sha256:{GHIDRA_RS_CRATE_SHA256}" },
-  "revng": { "repo": "revng/revng", "version": "revng {REVNG_COMMIT} sha256:{REVNG_SHA256}" },
+  "revng": { "repo": "revng/revng", "shards": { "armv7": 4 }, "version": "revng {REVNG_COMMIT} sha256:{REVNG_SHA256}" },
   "r2sleigh": { "repo": "radareorg/r2sleigh", "version": "r2sleigh {R2SLEIGH_SHA}" },
   "reko": { "repo": "uxmal/reko", "version": "reko {REKO_TAG} sha256:{REKO_SHA256}", "decompile": false },
   "r2dec": { "repo": "wargio/r2dec-js", "version": "r2dec {R2DEC_TAG} sha256:{R2DEC_SRC_SHA256} radare2 {RADARE2_TAG} sha256:{RADARE2_DEB_SHA256}" },
