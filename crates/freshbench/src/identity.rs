@@ -164,6 +164,15 @@ pub fn resolve<'a>(
     }
 }
 
+/// Whether [`compiler_clone`] reads the symbols of a language: C and C++,
+/// whose identifiers have no `.`; Go's (`main.f`) do.
+pub fn clone_rule_applies(lang: crate::language::Language) -> bool {
+    matches!(
+        lang,
+        crate::language::Language::C | crate::language::Language::Cpp
+    )
+}
+
 /// The function symbols of a binary's symbol table by address: the names the
 /// toolchain gave the code at each address. On 32-bit ARM the Thumb bit of a
 /// function symbol is cleared, so the address is the one DWARF and the truth

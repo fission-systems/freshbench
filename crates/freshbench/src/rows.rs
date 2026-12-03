@@ -321,7 +321,8 @@ enum Class {
     Scored,
     /// FreshBench's own failure: `no_instruction_index`, `scorer_panic`
     Ours,
-    /// the truth has no source graph (`source_missing`): the same for every tool
+    /// the truth has no source graph (`source_missing`), or the target's entry
+    /// holds a compiler clone (`compiler_clone`): the same for every tool
     TruthGap,
     /// the tool's: no output, abstained, output that cannot be scored
     Tool,
@@ -339,7 +340,7 @@ fn class(r: &Row) -> Class {
         {
             Class::Ours
         }
-        _ if has("source_missing") => Class::TruthGap,
+        _ if has("source_missing") || has(crate::dataset::COMPILER_CLONE) => Class::TruthGap,
         Outcome::NoOutput | Outcome::Abstain => Class::Tool,
         Outcome::Unscored
             if has(crate::dataset::NO_LINE_MAPPINGS)

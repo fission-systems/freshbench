@@ -31,8 +31,9 @@ OUR_FAILURES = {"no_instruction_index": "without an instruction index",
                 "scorer_panic": "where the scorer panicked",
                 "job_deadline": "cut off by the CI job's own deadline"}
 # - a truth gap that is the same for every tool: the row has no source graph,
-#   so it is out of every tool's distance and coverage;
-TRUTH_GAPS = {"source_missing"}
+#   so it is out of every tool's distance and coverage (`compiler_clone`: the
+#   target's entry holds a compiler clone, not the source function);
+TRUTH_GAPS = {"source_missing", "compiler_clone"}
 # - the tool's: the output cannot be scored.
 TOOL_FAILURES = {"no_line_mappings", "output_unparsable", "output_has_no_function"}
 VARIANTS = ("as-built", "no-unwind")

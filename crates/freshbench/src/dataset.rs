@@ -480,6 +480,10 @@ pub fn rescore_records_with(
             None => identities(root, &targets)?,
         }
     };
+    let clones = match truth {
+        Some(store) => store.compiler_clones(&targets),
+        None => compiler_clones(root, &targets)?,
+    };
     // Recursive-descent parsers and the CFG builder recurse with the nesting of the
     // text; deeply nested decompiler output overflows a default thread stack.
     let pool = big_stack_pool()?;
@@ -490,7 +494,8 @@ pub fn rescore_records_with(
             .par_iter()
             .flat_map_iter(|(sp, ts)| {
                 score_tu(
-                    root, sp, ts, code, tool, budget, cache, &sigs, &starts, &imports, &ids, truth,
+                    root, sp, ts, code, tool, budget, cache, &sigs, &starts, &imports, &ids,
+                    &clones, truth,
                 )
             })
             .collect()
@@ -600,6 +605,46 @@ pub fn identities(
             Ok(v)
         })
         .collect();
+    for r in per_bin {
+        out.extend(r?);
+    }
+    Ok(out)
+}
+
+/// The targets whose entry holds a compiler clone of the function, with the
+/// symbol that names it ([`crate::identity::compiler_clone`]): what the truth
+/// artifact records ([`crate::truth::Record::compiler_clone`]), read from the
+/// unstripped binaries' symbol tables. A binary that is not there gives none,
+/// as it gives no DIE to [`identities`].
+pub fn compiler_clones(root: &Path, targets: &[Target]) -> Result<HashMap<RowKey, String>> {
+    let mut by_bin: BTreeMap<&str, Vec<&Target>> = BTreeMap::new();
+    for t in targets {
+        if let (Some(b), Some(_)) = (&t.binary_path, t.address) {
+            if crate::identity::clone_rule_applies(t.language) {
+                by_bin.entry(b.as_str()).or_default().push(t);
+            }
+        }
+    }
+    let per_bin: Vec<Result<Vec<(RowKey, String)>>> = by_bin
+        .par_iter()
+        .map(|(bin, ts)| {
+            let p = root.join(bin);
+            let Ok(data) = std::fs::read(&p) else {
+                return Ok(Vec::new());
+            };
+            let syms = crate::identity::function_symbols(&data)
+                .with_context(|| format!("compiler clones: symbols of {}", p.display()))?;
+            Ok(ts
+                .iter()
+                .filter_map(|t| {
+                    let at = syms.get(&t.address?)?;
+                    let c = crate::identity::compiler_clone(at)?;
+                    Some((t.key.clone(), c.to_string()))
+                })
+                .collect())
+        })
+        .collect();
+    let mut out = HashMap::new();
     for r in per_bin {
         out.extend(r?);
     }
@@ -733,6 +778,12 @@ const JOB_BUDGET_TEXT: &str = "the job's time budget is spent";
 pub fn is_job_deadline(error: &str) -> bool {
     error.contains(JOB_BUDGET_TEXT)
 }
+
+/// Tag of a row whose target's entry holds a compiler clone of the function
+/// (`.constprop`, `.isra`, `.part`: [`compiler_clones`]), not the function the
+/// source defines: a truth gap, the same for every tool whatever it printed.
+/// The row has no source graph, so it is out of every distance and coverage.
+pub const COMPILER_CLONE: &str = "compiler_clone";
 
 /// Tag of an output that is not scored because no line maps to an instruction
 /// of the function.
@@ -876,6 +927,7 @@ fn score_tu(
     starts: &StartsMap,
     imports: &ImportsMap,
     ids: &HashMap<RowKey, crate::identity::FunctionIdentity>,
+    clones: &HashMap<RowKey, String>,
     truth: Option<&crate::truth::Store>,
 ) -> Vec<Row> {
     let no_imports = (std::collections::BTreeSet::new(), String::new());
@@ -913,6 +965,20 @@ fn score_tu(
             qualified_name: t.qualified_name.clone(),
             linkage_name: t.linkage_name.clone(),
         };
+        // a compiler clone at the entry: the binary has no code of the source
+        // function there, for any tool; whatever was printed is not scored
+        // (its hash is kept, so a recompile side file still belongs to it)
+        if clones.contains_key(&t.key) {
+            row.outcome = Outcome::Unscored;
+            row.tags = vec![COMPILER_CLONE.into()];
+            row.code_sha256 = code
+                .get(&t.key)
+                .map(|(c, _, _)| c)
+                .filter(|c| !c.trim().is_empty())
+                .map(|c| manifest::sha256_bytes(c.as_bytes()));
+            out.push(row);
+            continue;
+        }
         // the source graph is ground truth: recorded on every row, whatever
         // the tool did, so no denominator depends on another tool's result
         let src = tt.src.get(t.key.function.as_str()).and_then(|s| s.as_ref());

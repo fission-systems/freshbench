@@ -942,6 +942,8 @@ class OurFailuresTest(unittest.TestCase):
         classes = [set(OUR_FAILURES), TRUTH_GAPS, TOOL_FAILURES]
         self.assertEqual(sum(map(len, classes)), len(set().union(*classes)), "a tag in two classes")
         self.assertEqual(unscored_tags(self.DATASET.read_text()), set().union(*classes))
+        # a compiler clone at the entry is the truth's gap, never the tool's
+        self.assertEqual(TRUTH_GAPS, {"source_missing", "compiler_clone"})
 
     def test_a_new_tag_is_noticed(self):
         src = self.DATASET.read_text()

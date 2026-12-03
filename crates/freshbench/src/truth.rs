@@ -822,10 +822,15 @@ impl Store {
         self.records.get(key)?.signature.clone()
     }
 
-    /// The symbol that names the compiler clone at the target's entry, if the
-    /// code there is one ([`Record::compiler_clone`]).
-    pub fn compiler_clone(&self, key: &RowKey) -> Option<&str> {
-        self.records.get(key)?.compiler_clone.as_deref()
+    /// `dataset::compiler_clones` from the records.
+    pub fn compiler_clones(&self, targets: &[Target]) -> HashMap<RowKey, String> {
+        targets
+            .iter()
+            .filter_map(|t| {
+                let c = self.records.get(&t.key)?.compiler_clone.clone()?;
+                Some((t.key.clone(), c))
+            })
+            .collect()
     }
 
     /// `dataset::tu_truth` for the targets `ts` of one TU, from the records.
@@ -867,11 +872,14 @@ impl Store {
         tt
     }
 
-    /// The truth a report's denominator needs, without the heavy parts.
+    /// The truth a report's denominator needs, without the heavy parts. A
+    /// compiler clone is in no denominator (`dataset::COMPILER_CLONE`): its
+    /// row has no source graph, and neither has it here.
     pub fn corpus_truth(&self) -> Vec<(RowKey, SourceGraph, Option<TextScore>)> {
         let mut v: Vec<_> = self
             .records
             .values()
+            .filter(|r| r.compiler_clone.is_none())
             .filter_map(|r| Some((r.key.clone(), r.source_graph?, r.text_truth)))
             .collect();
         v.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1011,7 +1019,7 @@ fn binary_truth(root: &Path, rel: &str, ts: &[&Target]) -> Result<BinaryTruth> {
         // C and C++ symbols (`identity::compiler_clone`); no other language's
         let at_entry = symbols
             .get(&address)
-            .filter(|_| t.language.is_c() || t.language == crate::language::Language::Cpp)
+            .filter(|_| crate::identity::clone_rule_applies(t.language))
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         per.push(PerTarget {
@@ -1690,6 +1698,121 @@ mod tests {
         assert!(by["split"].signature.is_some());
         let hot = by["split"].ranges.iter().find(|r| r.0 == 0x401150).unwrap();
         assert_eq!(by["split"].starts.as_ref().unwrap().end, hot.1);
+    }
+
+    /// A corpus whose binary is `tests/fixtures/clones`'s, with two targets:
+    /// `scale` (only `scale.constprop.0` was emitted) and `both`; the tool
+    /// printed a function for each, mapped to its entry.
+    fn clone_corpus(root: &Path) {
+        use crate::adapters::{write_records, Record as ToolRecord};
+        use crate::prepare::{PreparedBinary, PreparedBuild, SelectedFunction};
+        let fx = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clones");
+        let elf = std::fs::read(fx.join("clones-x86_64.elf")).unwrap();
+        std::fs::create_dir_all(root.join("sources/p")).unwrap();
+        std::fs::copy(fx.join("clones.c"), root.join("sources/p/0000.clones.c")).unwrap();
+        let f = |name: &str, address: u64| SelectedFunction {
+            name: name.into(),
+            source: "clones.c".into(),
+            address,
+            high_pc: None,
+            selection_key: String::new(),
+            thumb: false,
+            tu_sha256: "0000".into(),
+            source_path: "sources/p/0000.clones.c".into(),
+            die_offset: None,
+            cu_offset: None,
+            ranges: Vec::new(),
+            line: None,
+            qualified_name: None,
+            linkage_name: None,
+        };
+        let pb = PreparedBuild {
+            language: Default::default(),
+            project: "p".into(),
+            arch: "x86_64".into(),
+            compiler: "gcc".into(),
+            config: "O2".into(),
+            flags: String::new(),
+            compiler_version: String::new(),
+            binaries: [(
+                "bin".to_string(),
+                PreparedBinary {
+                    sha256: sha256_bytes(&elf),
+                    stripped_sha256: String::new(),
+                    strip_tool: String::new(),
+                    functions: vec![f("scale", 0x401120), f("both", 0x4010a0)],
+                },
+            )]
+            .into(),
+        };
+        std::fs::create_dir_all(root.join("gcc-O2/binaries")).unwrap();
+        std::fs::write(
+            root.join("gcc-O2/manifest.json"),
+            serde_json::to_vec(&pb).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(root.join("gcc-O2/binaries/bin"), &elf).unwrap();
+        let rec = |name: &str, address: u64| ToolRecord {
+            binary: "bin".into(),
+            function: name.into(),
+            address,
+            code: Some(format!(
+                "int {name}(int x, int k)\n{{\n  if (k > 2)\n    return x * k;\n  return -x;\n}}\n"
+            )),
+            error: None,
+            evidence: Some(crate::evidence::Evidence {
+                line_mappings: vec![crate::evidence::LineMap {
+                    line: 3,
+                    addresses: vec![address],
+                }],
+                ..Default::default()
+            }),
+        };
+        write_records(
+            &root.join("results/t/gcc-O2/p/records.jsonl.gz"),
+            &[rec("scale", 0x401120), rec("both", 0x4010a0)],
+        )
+        .unwrap();
+    }
+
+    /// A target whose entry holds a compiler clone is a truth gap for every
+    /// tool (`compiler_clone`): no source graph, nothing scored, whatever was
+    /// printed; out of the report's denominator; and the same bytes with the
+    /// truth artifact as without.
+    #[test]
+    fn a_compiler_clone_row_is_a_truth_gap_with_and_without_the_artifact() {
+        let d = tempfile::tempdir().unwrap();
+        clone_corpus(d.path());
+        let plain = rescore(d.path(), "t", None, 1000, &ScoreCache::default(), &[]).unwrap();
+        let out = d.path().join("art");
+        let h = build(d.path(), &out, &opts()).unwrap();
+        assert_eq!((h.targets, h.compiler_clones), (2, 1));
+        let store = open(&out);
+        let with = score_with(d.path(), &store).unwrap();
+        let bytes = |rows: &[crate::rows::Row]| {
+            rows.iter()
+                .map(|r| serde_json::to_string(r).unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(bytes(&plain), bytes(&with));
+        let by: BTreeMap<&str, &crate::rows::Row> =
+            plain.iter().map(|r| (r.key.function.as_str(), r)).collect();
+        let scale = by["scale"];
+        assert_eq!(scale.tags, [crate::dataset::COMPILER_CLONE]);
+        assert_eq!(scale.outcome, crate::rows::Outcome::Unscored);
+        assert!(scale.source_graph.is_none() && scale.ged.is_none() && scale.types.is_none());
+        assert!(scale.code_sha256.is_some());
+        let st = crate::rows::Statuses::derive(scale);
+        assert_eq!(st.ged, crate::rows::MetricStatus::NotMeasured);
+        // the function itself is scored as any
+        assert!(by["both"].source_graph.is_some());
+        assert!(!by["both"].tags.iter().any(|t| t == "compiler_clone"));
+        let denominator: Vec<String> = store
+            .corpus_truth()
+            .into_iter()
+            .map(|(k, _, _)| k.function)
+            .collect();
+        assert_eq!(denominator, ["both"]);
     }
 
     /// A binary that is not the truth's is refused by the plain scorer and
