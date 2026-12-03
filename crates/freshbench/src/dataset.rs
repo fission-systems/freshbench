@@ -1130,11 +1130,14 @@ pub fn score_output(
     let d = ged::distance_with_budget(sg, &og, budget);
     drop(ged_span);
     let (sn, on) = (sg.nodes() as u32, og.nodes() as u32);
+    let mut joern_recovered = false;
     let joern_ged = joern_source.and_then(|jsg| {
-        let jog = {
+        let jo = {
             let _s = profile::span(Stage::JoernOutputCfg);
             crate::joern::output_cfg(text, function)?
         };
+        joern_recovered = jo.recovered;
+        let jog = jo.graph;
         let _s = profile::span(Stage::JoernGed);
         let jd = ged::distance_with_budget(jsg, &jog, budget);
         Some(GedScore {
@@ -1178,6 +1181,9 @@ pub fn score_output(
             if recovered {
                 t.push(PARSE_RECOVERED.into());
             }
+            if joern_recovered {
+                t.push(JOERN_PARSE_RECOVERED.into());
+            }
             t
         },
     }
@@ -1186,12 +1192,26 @@ pub fn score_output(
 /// Tag of a score whose output function needed tree-sitter error recovery.
 pub const PARSE_RECOVERED: &str = "parse_recovered";
 
+/// Tag of a score whose output function rust-joern recovered from an error
+/// in (`joern::OutputCfg::recovered`). Like `parse_recovered` for the
+/// FreshBench CFG, it flags the Joern GED and changes no status: the graph is
+/// scored as built and the report counts the rows it is on. It is not in
+/// `strict`, which is defined on the FreshBench CFG alone.
+pub const JOERN_PARSE_RECOVERED: &str = "joern_parse_recovered";
+
+/// Why a recompile line of a target whose DWARF gives no end address
+/// (`high_pc`) is not measured.
+pub const NO_HIGH_PC: &str = "no high_pc in DWARF: the original function's range is unknown";
+
 /// Recompile every target `tool` printed and compare it with the original code.
-/// `toolchain(arch, compiler, flags)` gives the compiler for a build.
+/// `source` gives the compiler for a build; a build it cannot rebuild the way
+/// the corpus built it gives lines that say so (`not_measured`), never a score
+/// from another compiler or target. Every line carries the recompile id and,
+/// when measured, the identity of its build's toolchain.
 pub fn recompile_all(
     root: &Path,
     tool: &str,
-    toolchain: &(dyn Fn(&str, &str, &str) -> crate::recompile::Toolchain + Sync),
+    source: &crate::recompile::ToolchainSource,
     limit: Option<usize>,
 ) -> Result<Vec<crate::rows::RecompileLine>> {
     let targets = targets(root)?;
@@ -1208,10 +1228,50 @@ pub fn recompile_all(
         })
         .take(limit.unwrap_or(usize::MAX))
         .collect();
+    // each build's toolchain identity, or why there is no toolchain for it;
+    // a toolchain that exists and cannot say what it is fails the run
+    let mut builds: BTreeMap<(String, String), Result<String, String>> = BTreeMap::new();
+    for t in &todo {
+        let b = (t.key.arch.clone(), t.key.compiler.clone());
+        if builds.contains_key(&b) {
+            continue;
+        }
+        let id = match source.for_build(&b.0, &b.1, &t.flags) {
+            Ok(tc) => Ok(crate::recompile::identify(&tc)
+                .with_context(|| format!("identify the {} {} toolchain", b.0, b.1))?),
+            Err(why) => Err(why),
+        };
+        builds.insert(b, id);
+    }
+    use crate::rows::NotMeasuredClass::{self, Coverage, TruthGap};
+    let recompile_id = crate::recompile::recompile_id();
     let pool = big_stack_pool()?;
     let mut out: Vec<crate::rows::RecompileLine> = pool.install(|| {
         todo.par_iter()
             .map(|t| {
+                let line =
+                    |toolchain, not_measured: Option<(NotMeasuredClass, String)>, recompile| {
+                        let (class, reason) = not_measured.unzip();
+                        crate::rows::RecompileLine {
+                            key: t.key.clone(),
+                            tool: tool.to_string(),
+                            code_sha256: Some(manifest::sha256_bytes(code[&t.key].0.as_bytes())),
+                            recompile_id: Some(recompile_id.clone()),
+                            toolchain,
+                            not_measured: reason,
+                            not_measured_class: class,
+                            recompile,
+                        }
+                    };
+                let build = (t.key.arch.clone(), t.key.compiler.clone());
+                let identity = match &builds[&build] {
+                    Ok(id) => id.clone(),
+                    Err(why) => return line(None, Some((Coverage, why.clone())), None),
+                };
+                let tc = match source.for_build(&t.key.arch, &t.key.compiler, &t.flags) {
+                    Ok(tc) => tc,
+                    Err(why) => return line(None, Some((Coverage, why)), None),
+                };
                 let bp = t.binary_path.as_ref().unwrap();
                 let existing = ranges.lock().unwrap().get(bp).cloned();
                 let r = match existing {
@@ -1233,28 +1293,26 @@ pub fn recompile_all(
                 };
                 let low = t.address.unwrap();
                 let score = match r.get(&low) {
-                    Some(&high) => {
-                        let tc = toolchain(&t.key.arch, &t.key.compiler, &t.flags);
-                        crate::recompile::score(
-                            &tc,
-                            &code[&t.key].0,
-                            &t.key.function,
-                            &root.join(bp),
-                            low,
-                            high,
+                    Some(&high) => crate::recompile::score(
+                        &tc,
+                        &code[&t.key].0,
+                        &t.key.function,
+                        &root.join(bp),
+                        low,
+                        high,
+                    ),
+                    // a truth gap, the same for every tool (owner decision
+                    // 2026-12-03): without the end of the original there is
+                    // nothing to compare with, so the row is not measured
+                    None => {
+                        return line(
+                            Some(identity),
+                            Some((TruthGap, NO_HIGH_PC.to_string())),
+                            None,
                         )
                     }
-                    None => crate::recompile::RecompileScore {
-                        error: Some("no high_pc in DWARF".into()),
-                        ..Default::default()
-                    },
                 };
-                crate::rows::RecompileLine {
-                    key: t.key.clone(),
-                    tool: tool.to_string(),
-                    code_sha256: Some(manifest::sha256_bytes(code[&t.key].0.as_bytes())),
-                    recompile: score,
-                }
+                line(Some(identity), None, Some(score))
             })
             .collect()
     });
@@ -1586,6 +1644,80 @@ pub(crate) mod tests {
             };
             let rec = Record { binary: "bin".into(), function: "f".into(), address: 0x10, code: Some(code.into()), error: None, evidence: Some(ev) };
             write_records(&root.join("results/t").join(&build).join("p/records.jsonl.gz"), &[rec]).unwrap();
+        }
+    }
+
+    /// A build the toolchain cannot rebuild gives `coverage` lines: a gap of
+    /// the run, which the publication gate refuses (owner decision
+    /// 2026-12-03), unlike a truth gap. The fixture's builds are GCC builds,
+    /// which a local LLVM does not rebuild, so no compiler runs here.
+    #[test]
+    fn a_build_the_toolchain_cannot_rebuild_gives_coverage_lines() {
+        let d = tempfile::tempdir().unwrap();
+        tree(d.path());
+        let source = crate::recompile::ToolchainSource::Llvm("/nonexistent/llvm".into());
+        let lines = recompile_all(d.path(), "t", &source, None).unwrap();
+        assert_eq!(lines.len(), 3);
+        for l in &lines {
+            assert_eq!(l.recompile, None, "{l:?}");
+            assert_eq!(l.toolchain, None);
+            assert_eq!(
+                l.not_measured_class,
+                Some(crate::rows::NotMeasuredClass::Coverage)
+            );
+            assert!(l.not_measured.as_deref().unwrap().contains("x86_64 clang"));
+        }
+    }
+
+    /// Owner decision 2026-12-03: a target whose DWARF gives no `high_pc` has
+    /// no original range to compare with; that is the truth's gap, the same
+    /// for every tool, so its recompile line is `not_measured` with the reason
+    /// (it was a compile failure, `Fail`, charged to the tool). Needs an LLVM
+    /// to rebuild the fixture's builds as x86_64 clang.
+    #[test]
+    fn a_target_without_high_pc_is_not_measured_for_any_tool() {
+        let llvm = [
+            "/opt/llvm/bin",
+            "/opt/homebrew/opt/llvm/bin",
+            "/usr/lib/llvm-18/bin",
+        ]
+        .iter()
+        .map(std::path::PathBuf::from)
+        .find(|p| p.join("clang").exists() && p.join("llvm-objdump").exists());
+        let Some(llvm) = llvm else {
+            assert!(
+                std::env::var_os("FRESHBENCH_REQUIRE_TOOLCHAIN").is_none(),
+                "no LLVM found and FRESHBENCH_REQUIRE_TOOLCHAIN is set"
+            );
+            return;
+        };
+        let d = tempfile::tempdir().unwrap();
+        tree(d.path());
+        // the fixture's builds as clang builds, which a local LLVM rebuilds
+        for config in ["O2", "O3", "Os"] {
+            let (gcc, clang) = (format!("gcc-{config}"), format!("clang-{config}"));
+            let m = d.path().join(&gcc).join("manifest.json");
+            let mut pb: PreparedBuild =
+                serde_json::from_slice(&std::fs::read(&m).unwrap()).unwrap();
+            pb.compiler = "clang".into();
+            std::fs::write(&m, serde_json::to_vec(&pb).unwrap()).unwrap();
+            std::fs::rename(d.path().join(&gcc), d.path().join(&clang)).unwrap();
+            let r = d.path().join("results/t");
+            std::fs::rename(r.join(&gcc), r.join(&clang)).unwrap();
+        }
+        let source = crate::recompile::ToolchainSource::Llvm(llvm);
+        let lines = recompile_all(d.path(), "t", &source, None).unwrap();
+        assert_eq!(lines.len(), 3);
+        for l in &lines {
+            // the fixture's ELF has no DWARF: no target has a high_pc
+            assert_eq!(l.recompile, None, "{l:?}");
+            assert_eq!(l.not_measured.as_deref(), Some(NO_HIGH_PC));
+            // a property of the target, not of the run: publishable
+            assert_eq!(
+                l.not_measured_class,
+                Some(crate::rows::NotMeasuredClass::TruthGap)
+            );
+            assert!(l.toolchain.is_some() && l.recompile_id.is_some());
         }
     }
 
@@ -2050,6 +2182,40 @@ pub(crate) mod tests {
         assert!(!t.perfect);
         assert_eq!(t.params_output, 0);
         assert!(score(&crate::types::Signature::default()).is_none());
+    }
+
+    /// DecBench #99: a Joern graph rust-joern built after an error inside the
+    /// function carries `joern_parse_recovered`, the same kind of flag as
+    /// tree-sitter's `parse_recovered`; like it, the flag changes no status
+    /// (the graph is scored as built, and `strict` is the FreshBench CFG's).
+    #[test]
+    fn a_joern_error_in_the_function_tags_the_row_and_moves_no_status() {
+        let src = "int f(int a)\n{\n  if (a)\n    return 1;\n  return 0;\n}\n";
+        let tree = csyntax::parse(src).unwrap();
+        let def = csyntax::definitions(&tree, src)["f"].unwrap();
+        let (sg, sf) = (cfg::build(def, src), csyntax::features(def, src));
+        let jsg = crate::joern::source_cfgs(src)["f"].clone().unwrap();
+        let dm = crate::types::DataModel::for_arch("x86_64");
+        let ev = crate::evidence::Evidence::default();
+        let score =
+            |out: &str| score_output(&sg, &sf, Some(&jsg), None, dm, out, "f", 1000, &ev, None);
+        let clean = score(src);
+        assert!(!clean.tags.iter().any(|t| t == JOERN_PARSE_RECOVERED));
+        let out = "int f(int a)\n{\n  if (a)\n    goto *(a + 8);\n  return 0;\n}\n";
+        let c = score(out);
+        assert!(
+            c.tags.iter().any(|t| t == JOERN_PARSE_RECOVERED),
+            "{:?}",
+            c.tags
+        );
+        let mut row = crate::rows::parse_row(
+            r#"{"project":"p","arch":"x86_64","compiler":"gcc","config":"O0","binary":"b","function":"f","tool":"t","outcome":"scored","scorer":"s"}"#,
+        )
+        .unwrap();
+        (row.ged, row.joern_ged, row.tags) = (c.ged.clone(), c.joern_ged.clone(), c.tags.clone());
+        let flagged = crate::rows::Statuses::derive(&row);
+        row.tags.retain(|t| t != JOERN_PARSE_RECOVERED);
+        assert_eq!(flagged, crate::rows::Statuses::derive(&row));
     }
 
     /// An unreadable binary stops scoring with an error naming it, and a
