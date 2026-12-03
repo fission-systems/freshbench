@@ -69,6 +69,9 @@ enum Cmd {
         /// consistently and only a digest from outside proves which one it is
         #[arg(long, requires = "truth", value_parser = parse_sha256)]
         truth_digest: Option<String>,
+        /// only the binaries of this shard `K/N` (see `decompile --shard`)
+        #[arg(long)]
+        shard: Option<freshbench::shard::Shard>,
     },
     /// Eligible functions of one build directory (build.json, tu_log.jsonl, i/, bin/).
     Eligible {
@@ -153,6 +156,11 @@ enum Cmd {
         /// binaries decompiled at once (each one a separate tool process)
         #[arg(long, default_value_t = 1)]
         jobs: usize,
+        /// only the binaries of shard `K/N` (a hash of build, project and
+        /// binary decides): the sweep runs N jobs of a slow tool, each inside
+        /// the job's deadline. `rescore` takes the same value.
+        #[arg(long)]
+        shard: Option<freshbench::shard::Shard>,
         /// Unix time (seconds) by which every call must have ended: whatever
         /// is not decompiled by then is recorded as a timeout. For a CI job
         /// with a hard limit, so a slow tool is charged, not left without rows.
@@ -187,6 +195,9 @@ enum Cmd {
         builds: Vec<String>,
         #[arg(long, default_value_t = 1)]
         jobs: usize,
+        /// only the binaries of shard `K/N` (see `decompile --shard`)
+        #[arg(long)]
+        shard: Option<freshbench::shard::Shard>,
         /// as-built (stripped binary as shipped) or no-unwind (unwind tables removed)
         #[arg(long, default_value = "as-built")]
         variant: String,
@@ -799,6 +810,7 @@ fn run() -> Result<ExitCode> {
             builds,
             truth,
             truth_digest,
+            shard,
         } => {
             freshbench::profile::note("ged_budget", budget);
             let sc = {
@@ -809,15 +821,29 @@ fn run() -> Result<ExitCode> {
                 }
             };
             let t0 = std::time::Instant::now();
-            let rows = match &truth {
-                Some(dir) => {
-                    let store =
-                        freshbench::truth::Store::open(dir, &builds, truth_digest.as_deref())?;
-                    freshbench::dataset::rescore_with_truth(
-                        &root, &tool, limit_tus, budget, &sc, &builds, &store,
-                    )?
-                }
-                None => {
+            let store = match &truth {
+                Some(dir) => Some(freshbench::truth::Store::open(
+                    dir,
+                    &builds,
+                    truth_digest.as_deref(),
+                )?),
+                None => None,
+            };
+            let rows = match (&store, shard) {
+                (_, Some(shard)) => freshbench::dataset::rescore_shard(
+                    &root,
+                    &tool,
+                    limit_tus,
+                    budget,
+                    &sc,
+                    &builds,
+                    store.as_ref(),
+                    shard,
+                )?,
+                (Some(store), None) => freshbench::dataset::rescore_with_truth(
+                    &root, &tool, limit_tus, budget, &sc, &builds, store,
+                )?,
+                (None, None) => {
                     freshbench::dataset::rescore(&root, &tool, limit_tus, budget, &sc, &builds)?
                 }
             };
@@ -835,6 +861,15 @@ fn run() -> Result<ExitCode> {
                 eprintln!("score cache: {n} new entries appended to {}", p.display());
             }
             let _rows_phase = freshbench::profile::phase(freshbench::profile::Stage::RowsWrite);
+            // a shard that holds no binary of this job has nothing to write: no
+            // rows file, so the publication gate sees no job where there is none
+            if let (true, Some(sh)) = (rows.is_empty(), shard) {
+                eprintln!(
+                    "{tool}: shard {}/{} holds no binary of this job",
+                    sh.index, sh.count
+                );
+                return Ok(ExitCode::SUCCESS);
+            }
             if let Some(d) = out.parent() {
                 std::fs::create_dir_all(d)?;
             }
@@ -967,6 +1002,7 @@ fn run() -> Result<ExitCode> {
             function_timeout_s,
             builds,
             jobs,
+            shard,
             deadline,
             reuse_context,
             reuse_from,
@@ -1004,6 +1040,16 @@ fn run() -> Result<ExitCode> {
                 .into_iter()
                 // --builds takes arch-qualified build names (`gcc-O0`, `aarch64-gcc-O0`)
                 .filter(|u| builds.is_empty() || builds.contains(&u.build))
+                .map(|mut u| {
+                    // a shard keeps its binaries only; a unit left with none is dropped
+                    let build = u.build.clone();
+                    let project = u.targets.project.clone();
+                    u.targets.binaries.retain(|b, _| {
+                        freshbench::shard::keeps(shard.as_ref(), &build, &project, b)
+                    });
+                    u
+                })
+                .filter(|u| shard.is_none() || !u.targets.binaries.is_empty())
                 .collect();
             // one job per binary, largest first so a long one starts early;
             // results are collected in a fixed order, so output does not depend on --jobs
@@ -1167,6 +1213,7 @@ fn run() -> Result<ExitCode> {
             binary_timeout_s,
             builds,
             jobs,
+            shard,
             variant,
             deadline,
             reuse_context,
@@ -1209,6 +1256,16 @@ fn run() -> Result<ExitCode> {
             let units: Vec<_> = freshbench::corpus::units(&root)?
                 .into_iter()
                 .filter(|u| builds.is_empty() || builds.contains(&u.build))
+                .map(|mut u| {
+                    // a shard keeps its binaries only; a unit left with none is dropped
+                    let build = u.build.clone();
+                    let project = u.targets.project.clone();
+                    u.targets.binaries.retain(|b, _| {
+                        freshbench::shard::keeps(shard.as_ref(), &build, &project, b)
+                    });
+                    u
+                })
+                .filter(|u| shard.is_none() || !u.targets.binaries.is_empty())
                 .collect();
             let work: Vec<(usize, &String)> = units
                 .iter()
@@ -1323,6 +1380,12 @@ fn run() -> Result<ExitCode> {
                     })
                     .collect()
             });
+            // a shard that holds no binary of this job leaves no file: the
+            // publication gate counts a job where a result file is
+            if rows.is_empty() && shard.is_some() {
+                eprintln!("{tool}: this shard holds no binary of this job");
+                return Ok(ExitCode::SUCCESS);
+            }
             if let Some(d) = out.parent() {
                 std::fs::create_dir_all(d)?;
             }

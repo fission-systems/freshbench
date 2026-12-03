@@ -26,6 +26,15 @@ class SampleOthers(unittest.TestCase):
         self.assertEqual(got, [("1", "eval-a__b-x86_64-angr"), ("1", "eval-a__b-x86_64-ghidra"),
                                ("2", "eval-c__d-armv7-kuna")])
 
+    def test_a_tool_run_in_shards_keeps_every_shard(self):
+        arts = [art(5, f"eval-c__d-armv7-revng-s{k}of4") for k in range(4)]
+        arts += [art(5, "eval-c__d-armv7-revng-armv7-gcc-O2-s1of4"),   # a split project, sharded
+                 art(5, "eval-c__d-armv7-revng-sxof4"),                # not a shard
+                 art(5, "eval-c__d-armv7-revng-s0of4-extra")]
+        got = {n for _, n in select(arts, PAIRS, {"revng", "kuna"})}
+        self.assertEqual(got, {f"eval-c__d-armv7-revng-s{k}of4" for k in range(4)}
+                         | {"eval-c__d-armv7-revng-armv7-gcc-O2-s1of4"})
+
     def test_a_split_project_names_its_build_and_a_longer_tool_name_is_not_its_prefix(self):
         arts = [art(3, "eval-a__b-x86_64-ghidra-gcc-O2"), art(3, "eval-a__b-x86_64-ghidra-rs"),
                 art(3, "eval-a__b-x86_64-ghidra-rs-clang-O0"), art(3, "eval-c__d-armv7-kuna-armv7-clang-Os")]

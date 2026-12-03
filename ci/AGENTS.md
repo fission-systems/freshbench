@@ -30,6 +30,11 @@ change is a benchmark change.
   registry entry has `"decompile": false` (no evidence to score) runs in the boundary track only; one with `"sweep": false` is left out of sweeps. Manifold has
   it: rustc needs ~14 GB for its crate, and on a 16 GB runner the build is killed (with 16 GB of
   swap, the runner was lost after 50 minutes).
+- **Shards**: a tool entry with `"shards": {"<arch>": N}` (revng on armv7: 4) runs that arch in N jobs per
+  (project, build) job, each holding the binaries whose hash of build/project/binary falls in its shard
+  (`freshbench decompile|boundaries|rescore --shard KofN`). It is for a tool whose work does not fit the
+  290-minute job deadline; reuse keys are per binary and do not mention the shard. Artifacts are named
+  `...-sKofN`.
 - **Collection volume**: `ci/collect_runs.sh` (gate and pages) fetches artifacts with `ci/fetch_artifacts.py`,
   which leaves out `records.jsonl.gz` (83% of an evaluate artifact; only the sample section reads it).
   Do not go back to `gh run download` there: a sweep's whole collection then runs into the account's
