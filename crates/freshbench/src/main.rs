@@ -273,6 +273,13 @@ enum Cmd {
         #[command(subcommand)]
         action: SweepCmd,
     },
+    /// Internal comparison of a run that carries other tools' results over
+    /// from an earlier sweep (`ci/internal_carry.py`). Prints text for the
+    /// maintainers; never a site, never a ranking.
+    Internal {
+        #[command(subcommand)]
+        action: InternalCmd,
+    },
     /// The pinned M1 sample set: a small tool-blind subset to check one tool
     /// in minutes. Never a ranking.
     Sample {
@@ -420,6 +427,15 @@ enum Cmd {
 }
 
 #[derive(Subcommand)]
+enum InternalCmd {
+    /// The re-measured tool against its earlier numbers, beside the carried tools.
+    Compare {
+        /// an internal run directory (INTERNAL.json, dl/, baseline/)
+        run: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
 // parsed once per process: the size of a variant does not matter
 #[allow(clippy::large_enum_variant)]
 enum ProvCmd {
@@ -448,6 +464,12 @@ enum ProvCmd {
         build: String,
         #[arg(long, default_value = "decompile")]
         track: String,
+        /// the sweep that started this run (empty: started by hand)
+        #[arg(long, default_value = "")]
+        sweep: String,
+        /// the run belongs to an internal comparison, never published
+        #[arg(long)]
+        internal: bool,
         #[arg(long)]
         out: PathBuf,
         /// the job's output directory: its reuse records go into provenance.json
@@ -1484,6 +1506,8 @@ fn run() -> Result<ExitCode> {
                 project,
                 build,
                 track,
+                sweep,
+                internal,
                 out,
                 reuse_entries,
             } => {
@@ -1506,6 +1530,8 @@ fn run() -> Result<ExitCode> {
                         build
                     },
                     track,
+                    sweep,
+                    internal,
                     reuse: match &reuse_entries {
                         Some(d) if d.is_dir() => freshbench::reuse::entries_under(d)?,
                         _ => Vec::new(),
@@ -1523,6 +1549,7 @@ fn run() -> Result<ExitCode> {
                 out,
             } => {
                 use freshbench::provenance as pv;
+                freshbench::internal::refuse_internal_input(&dir)?;
                 let m = pv::meta(&pv::load(&dir)?, &corpus, &note)?;
                 std::fs::write(&out, serde_json::to_vec_pretty(&m)?)?;
             }
@@ -1532,6 +1559,9 @@ fn run() -> Result<ExitCode> {
         }
         Cmd::Status { file, pairs } => freshbench::provenance::set_status(&file, &pairs)?,
         Cmd::Speed { paths, json } => {
+            for p in &paths {
+                freshbench::internal::refuse_internal_input(p)?;
+            }
             let s = freshbench::speed::summarize(&freshbench::speed::load(&paths)?);
             if json {
                 print_json(&s)?
@@ -1632,6 +1662,9 @@ fn run() -> Result<ExitCode> {
             // their own section (`sample site`)
             for d in std::iter::once(&root).chain(&boundaries).chain(&speed) {
                 freshbench::sample::refuse_sample_input(d)?;
+                // a run that carries one tool's results over from another sweep
+                // is an internal comparison, never a leaderboard
+                freshbench::internal::refuse_internal_input(d)?;
             }
             let mut table = rows::load_table(&root)?;
             if let Some(c) = &corpus {
@@ -1751,6 +1784,9 @@ fn run() -> Result<ExitCode> {
                 out.display()
             );
         }
+        Cmd::Internal { action } => match action {
+            InternalCmd::Compare { run } => print!("{}", freshbench::internal::compare(&run)?),
+        },
         Cmd::Sample { action } => return sample_cmd(action),
         Cmd::Signature { binary, address } => {
             let sigs = freshbench::dwarf::signatures(&std::fs::read(&binary)?)?;

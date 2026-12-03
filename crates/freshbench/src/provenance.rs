@@ -24,6 +24,13 @@ pub struct Provenance {
     /// an arch-qualified build, or `all`
     pub build: String,
     pub track: String,
+    /// the sweep (`sweep.yml`) that started the run; empty for one started by hand
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sweep: String,
+    /// the run belongs to an internal comparison (`sweep.yml` `tools`): it is
+    /// never published, and a table with it is refused (`crate::internal`)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internal: bool,
     /// where each binary's output came from, for a job that may reuse
     /// outputs ([`crate::reuse`]); empty for one that cannot
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -192,6 +199,8 @@ mod tests {
             project: "p".into(),
             build: "all".into(),
             track: "decompile".into(),
+            sweep: String::new(),
+            internal: false,
             reuse: vec![],
         }
     }

@@ -72,6 +72,11 @@ jobs:
               echo "sweep $id: no manifest (its sweep run failed before recording one)"
               continue
             fi
+            # an internal run (sweep.yml `tools`) mixes sweeps once compared: never gated or published
+            if [ "$(jq -r '.internal // false' manifest/sweep.json)" = true ]; then
+              echo "sweep $id: an internal run, not collected"
+              continue
+            fi
             pending=0
             for r in $(jq -r '.runs[]' manifest/sweep.json); do
               s=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$r" --jq .status)
