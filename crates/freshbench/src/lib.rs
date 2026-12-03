@@ -18,6 +18,7 @@ pub mod csyntax;
 pub mod dataset;
 pub mod dwarf;
 pub mod evidence;
+pub mod export;
 pub mod ged;
 pub mod headroom;
 pub mod identity;

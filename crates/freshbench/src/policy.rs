@@ -26,6 +26,65 @@ pub struct ToolInfo {
     /// of `ci/pins.env` (see `provenance::tool_version`)
     #[serde(default)]
     pub version: Option<String>,
+    /// The analysis tracks the tool exports (RFC `rfc-re-tool-tracks.md`, D6):
+    /// declared before any result of the track exists and changed only by a
+    /// reviewed PR. A track not listed is `not_applicable` for the tool: it
+    /// is out of that track's denominator and is never scored as a failure.
+    #[serde(default)]
+    pub tracks: Vec<crate::export::Track>,
+    /// The languages the tool takes part in (`rfc-multilang-corpus.md`);
+    /// absent means C only.
+    #[serde(default = "crate::export::default_languages")]
+    pub languages: Vec<crate::export::Language>,
+    /// Whether the tool's rows are in the published boundary table. `false`
+    /// for an engine another entry already counts there (D12: radare2 core
+    /// runs the boundary track only to export its tracks; r2dec's boundary rows
+    /// are the same radare2 analysis, so the engine is counted once). The
+    /// boundary job still runs and its rows are kept.
+    #[serde(default = "yes")]
+    pub boundaries: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl ToolInfo {
+    /// Whether the tool declared `track`.
+    pub fn declares(&self, track: crate::export::Track) -> bool {
+        self.tracks.contains(&track)
+    }
+}
+
+/// The registry this build was made with (`ci/tools.json`), for what a command
+/// must know whether or not it was given a registry file.
+pub fn embedded_registry() -> BTreeMap<String, ToolInfo> {
+    serde_json::from_str(include_str!("../../../ci/tools.json"))
+        .expect("ci/tools.json is a registry of typed tools (tests/track_contract.rs)")
+}
+
+/// The boundary rows of `tools` that the table publishes: those of tools that
+/// do not opt out in the registry (`ToolInfo::boundaries`), and, with the
+/// tools that did, one note each.
+pub fn boundary_tools(
+    tools: &BTreeSet<String>,
+    registry: &BTreeMap<String, ToolInfo>,
+) -> (BTreeSet<String>, Vec<String>) {
+    let mut notes = Vec::new();
+    let keep = tools
+        .iter()
+        .filter(|t| {
+            let out = registry.get(*t).is_some_and(|i| !i.boundaries);
+            if out {
+                notes.push(format!(
+                    "{t}: its boundary rows are the same engine as another entry's and are not in the boundary table"
+                ));
+            }
+            !out
+        })
+        .cloned()
+        .collect();
+    (keep, notes)
 }
 
 /// Days since 1970-01-01 of a date that starts with `YYYY-MM-DD`.
@@ -106,6 +165,18 @@ mod tests {
     }
 
     #[test]
+    fn an_engine_counted_elsewhere_is_left_out_of_the_boundary_table() {
+        let reg: BTreeMap<String, ToolInfo> =
+            serde_json::from_str(r#"{"a":{"repo":"o/a"},"e":{"repo":"o/e","boundaries":false}}"#)
+                .unwrap();
+        let tools: BTreeSet<String> = ["a", "e", "unregistered"].map(String::from).into();
+        let (keep, notes) = boundary_tools(&tools, &reg);
+        assert_eq!(keep, ["a", "unregistered"].map(String::from).into());
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].starts_with("e: "));
+    }
+
+    #[test]
     fn maintained_registered_non_llm_only() {
         let reg: BTreeMap<String, ToolInfo> = [
             ("a", false),
@@ -121,6 +192,9 @@ mod tests {
                     repo: format!("o/{t}"),
                     llm,
                     version: None,
+                    tracks: vec![],
+                    languages: crate::export::default_languages(),
+                    boundaries: true,
                 },
             )
         })

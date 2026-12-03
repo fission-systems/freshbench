@@ -1346,26 +1346,25 @@ fn run() -> Result<ExitCode> {
                             )),
                             None => None,
                         };
-                        let hit = parts.as_ref().and_then(|p| source.get(&reuse::key(p)));
-                        let reused = parts.as_ref().zip(hit).map(|(p, h)| reuse::Listed {
-                            entry: reuse::Entry::reused(
-                                p.clone(),
-                                h.entry.key.clone(),
-                                h.entry.reused_from.clone().unwrap_or_default(),
-                            ),
-                            found: h.found.clone(),
-                            usage: h.usage,
-                            error: h.error.clone(),
-                        });
+                        // a stored listing is read again by today's reader; one it cannot
+                        // read is no hit
+                        // a stored listing is read again by today's reader; one it cannot
+                        // read is no hit
+                        let reused = parts
+                            .as_ref()
+                            .and_then(|p| reuse::replay(p, source.get(&reuse::key(p))?));
                         let asked = std::time::Duration::from_secs(binary_timeout_s);
                         let listed = match &reused {
                             // an earlier job's failure to list this binary is reused as it was
                             Some(r) => match &r.error {
                                 Some(e) => Err(anyhow::anyhow!("{e}")),
-                                None => Ok((r.found.clone(), r.usage)),
+                                None => Ok((r.found.clone(), r.usage, r.export.clone(), None)),
                             },
-                            None => adapters::list_functions_within(&t, &input, asked, job)
-                                .map(|(found, usage)| (found, Some(usage))),
+                            None => adapters::list_functions_within_export(&t, &input, asked, job)
+                                .map(|l| {
+                                    let (export, raw) = reuse::recorded(&variant, &l);
+                                    (l.found, Some(l.usage), export, raw)
+                                }),
                         };
                         if variant == "no-unwind" {
                             let _ = std::fs::remove_file(&input);
@@ -1373,14 +1372,18 @@ fn run() -> Result<ExitCode> {
                         // scored against the truth now, reused list or not
                         let record = reused.or_else(|| {
                             parts.map(|p| {
-                                let (found, usage, error) = match &listed {
-                                    Ok((f, u)) => (f.clone(), *u, None),
+                                let (found, usage, error, export, listing) = match &listed {
+                                    Ok((f, u, x, raw)) => {
+                                        (f.clone(), *u, None, x.clone(), raw.clone())
+                                    }
                                     Err(e) => (
                                         Vec::new(),
                                         None,
                                         Some(
                                             format!("{e:#}").chars().take(300).collect::<String>(),
                                         ),
+                                        None,
+                                        None,
                                     ),
                                 };
                                 reuse::Listed {
@@ -1391,11 +1394,13 @@ fn run() -> Result<ExitCode> {
                                     found,
                                     usage,
                                     error,
+                                    export,
+                                    listing,
                                 }
                             })
                         });
                         let (counts, error, usage) = match listed {
-                            Ok((found, usage)) => {
+                            Ok((found, usage, _, _)) => {
                                 (boundaries::score(&truth, &found, arm, &plt), None, usage)
                             }
                             Err(e) => (
@@ -1782,6 +1787,21 @@ fn run() -> Result<ExitCode> {
                 trows.retain(|r| keep_tools.contains(&r.tool));
                 meta.notes.extend(notes);
             }
+            // Who is in the boundary table does not depend on --tools: the registry
+            // is read from there when it is given, else the one this build was made
+            // with (`ci/tools.json`). Speed rows (`trows`) are not filtered: the
+            // timing of radare2's analysis is its R5 cost, not a second boundary entry.
+            let registry: std::collections::BTreeMap<String, freshbench::policy::ToolInfo> =
+                match &tools {
+                    Some(reg) => serde_json::from_str(&read(reg)?)?,
+                    None => freshbench::policy::embedded_registry(),
+                };
+            let (in_table, boundary_notes) = freshbench::policy::boundary_tools(
+                &brows.iter().map(|r| r.tool.clone()).collect(),
+                &registry,
+            );
+            brows.retain(|r| in_table.contains(&r.tool));
+            meta.notes.extend(boundary_notes);
             let extras = freshbench::report::Extras {
                 boundaries: (!brows.is_empty()).then(|| freshbench::boundaries::summarize(&brows)),
                 speed: (!trows.is_empty()).then(|| freshbench::speed::summarize(&trows)),

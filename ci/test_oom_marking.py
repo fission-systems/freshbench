@@ -67,7 +67,7 @@ class KillFallbackTest(unittest.TestCase):
         self.assertIn("reuse::reusable(&records, jobs)", main)
         self.assertIn("reuse::listing_reusable(error.as_deref(), jobs)", main)
         # the boundary track's deadline rewrite is called, not inlined
-        self.assertIn("adapters::list_functions_within(&t, &input, asked, job)", main)
+        self.assertIn("adapters::list_functions_within_export(&t, &input, asked, job)", main)
 
 
 if __name__ == "__main__":
