@@ -22,6 +22,12 @@ score exists for them, nothing is published from them, and they are rebuilt rath
 rules apply: never hand-edit a manifest or digest, never add a project by hand, and a rebuild is a new directory
 revision with its own README.
 
+## M2 corpora
+
+`corpus/m2-cpp/` is the first M2 corpus (docs/rfc-m2-corpus.md, CPP-9). Until it is built, its README states
+what exists and what does not; no manifest, digest or sample is committed before the data they describe.
+Each M2 corpus is immutable once published like M1, and a rebuild is a new id (`m2-cpp-r2`).
+
 ## Immutability
 
 - A milestone is immutable once published. Changing the revision, build image, selection rule,

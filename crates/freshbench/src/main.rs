@@ -633,6 +633,29 @@ enum SampleCmd {
         #[arg(long)]
         baseline: PathBuf,
     },
+    /// Compare two runs of one tool row by row (base, then head): every row
+    /// whose GED status or types-perfect flag got worse is a regression, and
+    /// the command exits 1 when more rows regressed than --max-regressions,
+    /// whatever improved elsewhere. Writes diff.json, diff.md and the sample
+    /// marker to --out; never a ranking, never published.
+    Diff {
+        base: PathBuf,
+        head: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value_t = 0)]
+        max_regressions: usize,
+        /// tool registry (ci/tools.json): a tool it marks LLM-based is refused
+        #[arg(long)]
+        registry: Option<PathBuf>,
+        #[arg(long, default_value = "base")]
+        base_label: String,
+        #[arg(long, default_value = "head")]
+        head_label: String,
+        /// rows listed per verdict in diff.md (diff.json has all)
+        #[arg(long, default_value_t = 50)]
+        keep: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -720,6 +743,14 @@ enum PilotCmd {
         /// without it every eligible function is a row, as in the C++ pilot
         #[arg(long)]
         rule: Option<PathBuf>,
+    },
+    /// Count the eligible source functions of one raw C++ build directory
+    /// (`build.json`, `bin/`, `tu_log.jsonl`, `i/`, as a qualification job
+    /// leaves it) with the selection `prepare` runs. Prints JSON; writes
+    /// nothing.
+    Count {
+        /// the build directory
+        build: PathBuf,
     },
 }
 
@@ -2248,6 +2279,7 @@ fn run() -> Result<ExitCode> {
                     std::fs::write(p, serde_json::to_vec_pretty(&s)?)?;
                 }
             }
+            PilotCmd::Count { build } => print_json(&freshbench::pilot::count(&build)?)?,
         },
         Cmd::QualifyLanguage {
             corpus,
@@ -2676,6 +2708,30 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
                     print!("sample check FAILED ({tool})\n{m}");
                     return Ok(ExitCode::from(1));
                 }
+            }
+        }
+        SampleCmd::Diff {
+            base,
+            head,
+            out,
+            max_regressions,
+            registry,
+            base_label,
+            head_label,
+            keep,
+        } => {
+            use freshbench::sample_diff;
+            let (b, h) = (
+                sample_diff::read_rows(&base)?,
+                sample_diff::read_rows(&head)?,
+            );
+            if let (Some(reg), Some(r)) = (&registry, b.first().or(h.first())) {
+                sample_diff::refuse_llm(&r.tool, reg)?;
+            }
+            let d = sample_diff::diff(&b, &h, (&base_label, &head_label), max_regressions)?;
+            print!("{}", sample_diff::write(&d, keep, &out)?);
+            if !d.passed {
+                return Ok(ExitCode::from(1));
             }
         }
     }

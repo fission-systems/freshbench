@@ -77,5 +77,10 @@ Optional, and no baseline is checked in, since one would pin a tool version:
 `sample check <rows> --baseline base.json` fails when the perfect count or the number of scored
 rows drops, and prints the total distance on the rows both scored next to the perfect count.
 
+For a decompiler's own pull requests there is a per-row version of this check:
+[`docs/tool-ci.md`](tool-ci.md), a reusable GitHub action that runs the tool's base and head builds on
+the sample in one job and fails when any row regressed (`freshbench sample diff`), even when as many
+rows improved. Its results are sample results, refused by the gate like these.
+
 `freshbench sweep run sample-run/root ...` also works on the sample root for the
 Fission loop (resume, `sweep diff`).
