@@ -14,7 +14,7 @@ on:
       fission_ref: { description: "git ref of Fission (default: FISSION_SHA in ci/pins.env)", default: "" }
       max_parallel: { description: "concurrent jobs", default: "12" }
       track: { description: "decompile (given function starts) or boundaries (find the functions; as-built and no-unwind)", default: "decompile" }
-      shards: { description: 'JSON list of binary shards, one job each (0of4 ... 3of4: a job holds the binaries whose hash falls in its shard); [""] = every binary in one job', default: '[""]' }
+      shards: { description: 'JSON list of binary shards, one job each (0of4 ... 3of4: a job holds the binaries freshbench balances onto its shard by pinned cost, ci/shard_costs.json); [""] = every binary in one job', default: '[""]' }
       builds: { description: 'JSON list of arch-qualified builds, one job each (gcc-O0, armv7-clang-Os); [""] = every build in one job', default: '[""]' }
       sweep: { description: "set by sweep.yml: the sweep this run belongs to", default: "" }
       internal: { description: "set by sweep.yml for a run of some tools alone (an internal comparison): recorded in every provenance, never published", default: "false" }
@@ -204,7 +204,8 @@ jobs:
         shard: ${{ fromJSON(inputs.shards) }}
     env:
       FB_BUILDS: ${{ matrix.build != '' && format('--builds={0}', matrix.build) || '' }}
-      # KofN: the shard of binaries this job holds (freshbench decompile --shard)
+      # KofN: the shard of binaries this job holds (freshbench decompile|boundaries|rescore
+      # --shard), balanced by pinned cost (crates/freshbench/src/shard.rs, ci/shard_costs.json)
       FB_SHARD: ${{ matrix.shard != '' && format('--shard={0}', matrix.shard) || '' }}
       # ci/setup_tool.sh rejects any name it does not install
       MATRIX_TOOL: ${{ matrix.tool }}

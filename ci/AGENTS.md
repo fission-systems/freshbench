@@ -69,7 +69,7 @@ change is a benchmark change.
     |---|---|---|---|---|
     | ghidra | `GHIDRA_FUNCTION_TIMEOUT` (300 s) | the adapter | `DecompileResults.isTimedOut()` | yes |
     | ghidra-rs | `GHIDRA_RS_FUNCTION_TIMEOUT` (300 s) | the adapter | its own `recv_timeout` | yes |
-    | fission | `--timeout-ms` = `--function-timeout-s` | the harness | none: fission_cli's per-function JSON has only text (`nir_timeout: … timed out after`, an assembly fallback) | no: charged to the tool until fission_cli reports it structurally |
+    | fission | `--timeout-ms` = `--function-timeout-s` | the harness | none: fission_cli's per-function JSON has only text (`nir_timeout: … timed out after`, an assembly fallback) | no: charged to the tool until fission_cli reports it structurally. Note for whoever adds that marker: a Fission timeout row arrives today with `code` set to its **assembly fallback** (`fell_back`, `fallback: assembly`), and `adapters.rs` (the `Tool::Fission` branch of `call`) takes `code` and never reads `error`, so the row is scored as an assembly blob, not recorded as a timeout; the marker must turn such a function into a timeout record too |
     | ghidra (analysis) | `-analysisTimeoutPerFile` 1800 s | the adapter | none per function (analysis stops, the script still runs) | no |
     | manifold | `MANIFOLD_TIMEOUT` | unset by FreshBench; list mode only | — | no |
     | angr, kuna, unlace, borer, revng, r2dec, r2sleigh, radare2, reko, b2r2 | none | — | — | the harness's limits apply |
@@ -88,9 +88,12 @@ change is a benchmark change.
   (`freshbench decompile|boundaries|rescore --shard KofN`). It is for a tool whose work does not fit the
   290-minute job deadline; reuse keys are per binary and do not mention the shard. Artifacts are named
   `...-sKofN`. **Which shard holds a binary is balanced by pinned cost** (owner decision 2026-12-03): the
-  job's binaries, most expensive first by `ci/shard_costs.json` (ties by build/project/binary), each go to the
+  job's binaries, most expensive first by `ci/shard_costs.json` (ties by project/binary/build, so one binary's
+  copies in several builds take turns over the shards), each go to the
   shard with the least cost so far (`shard::balance`, `shard::assign`); a binary with no recorded cost counts as
-  the median of its tool on its arch. The table is embedded in `freshbench` at build time and written by
+  the median of its tool on its arch, else the median of all its tool's costs (an arch with none yet), else 1.
+  A binary or shard count the job's plan does not hold stops the command (`Plan::holds`); only a process that
+  never called `balance` (no command) falls back to a hash. The table is embedded in `freshbench` at build time and written by
   `ci/shard_costs.py` from a sweep's `timing.jsonl` (wall time, a solo rerun's first run included), with its
   source; never live timing. Regenerate it from a finished sweep's collected artifacts in a reviewed PR: a
   binary that moves to another shard is not found by the next job's reuse (its artifact name is per shard),

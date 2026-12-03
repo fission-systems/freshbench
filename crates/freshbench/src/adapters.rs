@@ -1694,7 +1694,7 @@ grep -qx 0x50 "$A" && { echo "Segmentation fault" >&2; exit 139; }
         // Fission's --timeout-ms, Ghidra's decompiler): the tool's answer
         for own in [
             "timeout after 300 s",
-            "\"decompilation timed out after 300000 ms\"",
+            "preview_timeout: Rust-Sleigh render timed out after 300000ms",
             "Decompiler process died or timed out",
         ] {
             assert!(!needs_solo_rerun(&[rec(Some(own))], &none, 3, 5), "{own}");

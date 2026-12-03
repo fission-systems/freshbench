@@ -16,10 +16,13 @@ use freshbench::dataset::is_job_deadline;
 const ADAPTER: &str = r#"#!/bin/sh
 # run MODE DIR --binary B --addresses A --elf-base E --out O
 mode=$1; dir=$2; shift 2
-while [ $# -gt 0 ]; do case "$1" in --binary) B="$2";; --addresses) A="$2";; --out) O="$2";; esac; shift 2; done
+list=0
+while [ $# -gt 0 ]; do case "$1" in --list-functions) list=1; shift; continue;; --binary) B="$2";; --addresses) A="$2";; --out) O="$2";; esac; shift 2; done
 name=$(basename "$B")
 echo "$name" >> "$dir/calls"
 n=$(grep -cx "$name" "$dir/calls")
+# list mode (boundary track): this tool finds no function
+if [ "$list" = 1 ]; then : > "$O"; exit 0; fi
 out() { while read -r a; do echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":null}"; done < "$A" > "$O"; }
 if [ "$name" = b ]; then
   [ "$mode" = no-time ] && sleep 40
@@ -327,7 +330,8 @@ fn a_crash_beside_others_without_a_kill_at_the_cap_is_not_rerun() {
 fn a_tool_s_own_timeout_text_is_not_rerun_whatever_its_wording() {
     for own in [
         "timeout after 300 s",
-        "decompilation timed out after 300000 ms",
+        // fission_cli's own text (rust_decomp/workers.rs at the pinned Fission)
+        "preview_timeout: Rust-Sleigh render timed out after 300000ms",
     ] {
         let job = corpus();
         let o = decompile_with(&job, "own-timeout", "2", &[], own);
@@ -408,4 +412,43 @@ fn a_function_the_adapter_marks_timed_out_is_rerun_alone() {
         assert_eq!(error(&o, "a"), own, "{tool}");
         assert_eq!(o.calls["a"], 1, "{tool}");
     }
+}
+
+/// `boundaries --shard` lists the binaries the pinned costs balance onto its
+/// shard, as `decompile` and `rescore` do (one plan per job).
+#[test]
+fn a_boundary_shard_job_lists_the_binaries_balanced_onto_it() {
+    let mut listed = Vec::new();
+    for shard in ["0of2", "1of2"] {
+        let job = corpus();
+        let dir = job.root.parent().unwrap();
+        let out = dir.join(format!("bound-{shard}.jsonl"));
+        let o = Command::new(env!("CARGO_BIN_EXE_freshbench"))
+            .arg("boundaries")
+            .arg(&job.root)
+            .args(["--tool", "fake", "--shard", shard, "--out"])
+            .arg(&out)
+            .arg("--adapter")
+            .arg(dir.join("run"))
+            .arg("ok")
+            .arg(dir)
+            .env_remove("FRESHBENCH_SENTRY")
+            .env_remove("FISSION_SENTRY")
+            .env_remove("SENTRY_DSN")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let rows: Vec<String> = std::fs::read_to_string(&out)
+            .unwrap()
+            .lines()
+            .map(|l| {
+                serde_json::from_str::<serde_json::Value>(l).unwrap()["binary"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        listed.push(rows);
+    }
+    assert_eq!(listed, [["a"], ["b"]]);
 }
