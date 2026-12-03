@@ -22,7 +22,9 @@ Three parts, each its own function:
 * `markers(text)`: the non-permissive licence families whose name, SPDX id or operative phrase
   appears anywhere in the text (GPL, LGPL, AGPL, MPL, EPL, CDDL, EUPL, OSL, SSPL, CC-BY-SA, CC-NC,
   BUSL, Commons Clause). A file with a marker fails whatever else it holds; a NOTICE or COPYRIGHT
-  file (attribution: holders or a summary, not licence terms) fails only on a marker.
+  file (attribution: holders or a summary, not licence terms) fails only on a marker, unless it holds
+  a full licence text (`full_license_text`: a canonical text of the ten, or Creative Commons / CC0
+  operative text), which must then be one of the ten like any licence file.
 
 `scan(src, texts, allowed)` applies them to the licence files of a tree. The C++ pilot's classifier
 (`lang_pilot.classify`) is not used and not changed, so the pilots' verdicts stay reproducible.
@@ -234,8 +236,35 @@ def markers(text):
     return sorted(f for f, rxs in MARKER_RX.items() if any(r.search(t) for r in rxs))
 
 
+# Creative Commons operative text: a CC licence or CC0 in full, not a mention of one
+CC_FULL = [re.compile(p) for p in (
+    r"\bcreative commons legal code\b", r"\bcc0 1\.0 universal\b", r"\bcreative commons corporation\b",
+    r"\bwaive all of his or her\b", r"\bcreative commons attribution[-\w ]* [0-9.]+ international public licen[cs]e\b",
+    r"\bstatement of purpose\b.*\bcreative commons\b", r"\bcreative commons\b.*\bstatement of purpose\b")]
+
+
+def full_license_text(text):
+    """True when `text` holds a recognisable full licence text: one of the ten canonical texts
+    (anywhere in it) or Creative Commons / CC0 operative text. An attribution file that does is read
+    as a licence text, so the ten-id rule never depends on a file's name."""
+    t = norm(text)
+    flat = " ".join(t.split())
+    return any(rx.search(t) for rx in TEMPLATE.values()) or any(rx.search(flat) for rx in CC_FULL)
+
+
+def counts_as_license(src, rel):
+    """Whether a licence file satisfies `no_license_text`: any file but an attribution one, and an
+    attribution one that holds a full licence text."""
+    if not is_attribution(rel):
+        return True
+    with open(os.path.join(src, rel), errors="replace") as fh:
+        return full_license_text(fh.read())
+
+
 def scan(src, texts, allowed):
-    """The problems of the licence files `texts` (relative to `src`) as "path:reason"; [] passes."""
+    """The problems of the licence files `texts` (relative to `src`) as "path:reason"; [] passes.
+    A NOTICE or COPYRIGHT file is attribution unless it holds a full licence text
+    ([`full_license_text`]): then it must be one of `allowed` like any licence file."""
     bad = []
     for rel in texts:
         with open(os.path.join(src, rel), errors="replace") as fh:
@@ -244,7 +273,7 @@ def scan(src, texts, allowed):
         if fams:
             bad.append(f"{rel}:nonpermissive-{','.join(fams)}")
             continue
-        if is_attribution(rel):
+        if is_attribution(rel) and not full_license_text(text):
             continue
         spdx, why = classify(text)
         if spdx is None:

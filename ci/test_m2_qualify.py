@@ -178,6 +178,8 @@ class ScreenTest(RepoCase):
         # a COPYRIGHT holder list is attribution: it passes beside a licence, and alone it is none
         self.assertEqual(self.screen("onlycopyright", {"main.cpp": MAIN, "COPYRIGHT": "Copyright 2026 Example.\n"})["result"],
                          "no_license_text")
+        # a COPYRIGHT that is the licence text itself is a licence text
+        self.assertEqual(self.screen("copyrightmit", {"main.cpp": MAIN, "COPYRIGHT": MIT})["result"], "screened")
         v = self.screen("withcopyright", {"main.cpp": MAIN, "LICENSE": MIT, "COPYRIGHT": "Copyright 2026 Example.\n"})
         self.assertEqual((v["result"], v["license_files"]), ("screened", ["COPYRIGHT", "LICENSE"]))
 

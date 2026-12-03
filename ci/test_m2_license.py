@@ -93,8 +93,8 @@ class NamesTest(unittest.TestCase):
             ours = {b.rsplit(":", 1)[0] for b in L.scan(d, texts, TEN)}
         self.assertGreaterEqual(len(pilot), 6)
         self.assertLessEqual(pilot, ours)
-        # COPYRIGHT is attribution: CC0 there names no non-permissive family, so it passes
-        self.assertEqual(ours, set(files) - {"LICENSE", "third_party/l/COPYRIGHT"})
+        # a COPYRIGHT file holding the CC0 text is read as a licence text, and CC0 is not one of the ten
+        self.assertEqual(ours, set(files) - {"LICENSE"})
 
 
 class ClassifyTest(unittest.TestCase):
@@ -210,6 +210,26 @@ class MarkerTest(unittest.TestCase):
         self.assertEqual(bad, ["COPYRIGHT:nonpermissive-GPL"])
         for name in ("Copyrights.txt", "COPYRIGHTS", "LICENSE", "copying"):
             self.assertFalse(L.is_attribution(name), name)
+        # a mention of a licence is still attribution
+        self.assertEqual(scan({"LICENSE": TEXT["MIT"], "COPYRIGHT": holders + "Icons: CC0-1.0, see icons/.\n"}), [])
+
+    def test_a_full_licence_text_in_an_attribution_file_is_a_licence_text(self):
+        # the ten-id rule does not depend on the file's name: CC0 in COPYRIGHT fails as in LICENSE
+        self.assertEqual(scan({"LICENSE": TEXT["MIT"], "COPYRIGHT": CC0}), ["COPYRIGHT:UNCLASSIFIED"])
+        self.assertEqual(scan({"LICENSE": TEXT["MIT"], "NOTICE.txt": CC0}), ["NOTICE.txt:UNCLASSIFIED"])
+        # one of the ten, alone, passes and is a licence text; with attribution prose around it, it
+        # is a licence text with extra prose and fails
+        self.assertEqual(scan({"NOTICE": TEXT["Apache-2.0"]}), [])
+        self.assertEqual(scan({"COPYRIGHT": "Parts by Example.\n\n" + TEXT["MIT"] + "\nThanks to all.\n"}),
+                         ["COPYRIGHT:extra_text-MIT"])
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "COPYRIGHT").write_text(TEXT["Zlib"])
+            (Path(d) / "NOTICE").write_text("Copyright 2026 Example.\n")
+            self.assertTrue(L.counts_as_license(d, "COPYRIGHT"))
+            self.assertFalse(L.counts_as_license(d, "NOTICE"))
+        for text in (CC0, "Creative Commons Attribution 4.0 International Public License\n\nBy exercising"):
+            self.assertTrue(L.full_license_text(text), text[:30])
+        self.assertFalse(L.full_license_text("Copyright 2026 Example.\nIcons are CC0.\n"))
 
     def test_a_marker_fails_whatever_the_first_licence(self):
         for spdx in ("MIT", "Apache-2.0", "Zlib"):

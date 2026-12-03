@@ -70,15 +70,19 @@ A candidate qualifies when, in this order (the first failure is its verdict):
      (GPL, LGPL, AGPL, MPL, EPL, CDDL, EUPL, OSL, SSPL, CC-BY-SA, CC-NC, BUSL, Commons Clause, "GNU GPL")
      fails with the family named. A NOTICE or COPYRIGHT file (`NOTICE*`, `COPYRIGHT`, `COPYRIGHT.*`,
      `COPYRIGHT-*`) is attribution, a list of holders or a summary, not licence terms: it fails only on
-     a marker;
-   * at least one licence file besides NOTICE and COPYRIGHT files (`no_license_text`). Every licence file
-     (regular files only, never a symlink) ships with the corpus.
+     a marker, unless it holds a recognisable full licence text (a canonical text of the ten, or Creative
+     Commons / CC0 operative text). Then it is a licence text and must be one of the ten, so the rule
+     never depends on a file's name: CC0 in a COPYRIGHT file fails as it does in a LICENSE file;
+   * at least one licence text: a file other than NOTICE and COPYRIGHT, or one of those holding a full
+     licence text (`no_license_text`). Every licence file (regular files only, never a symlink) ships
+     with the corpus.
 
    On 3,037 licence files of a local crates.io cache, 2,792 pass: 2,735 named as one of the ten (1,465
    MIT, 1,147 Apache-2.0) and 57 NOTICE and COPYRIGHT files without a marker (treating COPYRIGHT as
-   attribution turned 56 files from fail to pass, all of them COPYRIGHT, and none the other way). The
-   245 that fail are licences outside the ten, Apache-2.0 WITH LLVM-exception and licence texts with
-   extra prose;
+   attribution turned 56 files from fail to pass, all of them COPYRIGHT, and none the other way; reading
+   a full licence text in an attribution file as a licence text changed none of the 3,037). The 245
+   that fail are licences outside the ten, Apache-2.0 WITH LLVM-exception and licence texts with extra
+   prose;
 6. on each of x86-64 and AArch64, on the screened tree (the build jobs do not clone again), the six builds
    (`fbcxx-gcc`, `fbcxx-clang` x `O0`, `O2`, `Os`) succeed in the pinned image, offline and confined
    (`--network none`, all capabilities dropped, no privilege gain, the runner's non-root user, 12 GB and
