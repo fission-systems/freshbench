@@ -154,7 +154,7 @@ In order; each is its own change, and nothing is dispatched before the owner has
    `docker run` before pushing), commit its digest as `BUILD_IMAGE_LANG` and its `toolchains.txt` here.
 2. **Qualification.** One `qualify-m2-cpp.yml` window at a time; commit each window's
    `qualification.jsonl` to `selection/m2-cpp/` before the next.
-3. **Assembly and `prepare`, after the multi-range index (M2-D18, #123) lands.** Assemble the qualifying
+3. **Assembly and `prepare`** (the multi-range index, M2-D18, is on main since #123). Assemble the qualifying
    builds (`tree-<index>-<arch>`: `snap.tar.zst`, the runner's snapshots) and the licence texts
    (`license-<index>`) into the pilot layout. The archives hold no link, and assembly must still extract
    them refusing any link member and any path outside the destination (Python's `tarfile` `data`
@@ -162,8 +162,9 @@ In order; each is its own change, and nothing is dispatched before the owner has
    `stripped/`, `preprocessed/`, `projects/`, `sources/` re-fetched at the pin, and `manifest.jsonl.gz`;
    then
    `freshbench pilot prepare <m2-cpp> --pin <manifest sha256> --out <corpus> --rule selection/m2-cpp/rule.json`.
-   `--rule` (#123) applies `max_rows_per_project_build` (150, CPP-4); without it there is no cap. #123 also
-   brings the C++ `ranges_only` counter, so the C++ scorer id moves once.
+   `prepare --rule` and the 150-row cap are available on main since #123: `--rule` applies
+   `max_rows_per_project_build` (150, CPP-4); without it there is no cap. #123 also brought the C++
+   `ranges_only` counter, so the C++ scorer id moved once.
 4. **Truth.** `freshbench truth build <corpus> truth-m2-cpp --manifest corpus/m2-cpp/manifest.jsonl.gz`;
    `truth.yml` reads `m1/` only and needs the corpus parameter. The RE-truth pack (#95) is built from the
    unstripped binaries; no builder for it exists in this repository yet.
