@@ -1583,6 +1583,53 @@ pub(crate) mod tests {
         }
     }
 
+    /// The scorer itself (`score_tu`) tells a function the CI job's deadline
+    /// cut off from the tool's own timeout: reverting that branch makes the
+    /// first assertion fail.
+    #[test]
+    fn a_record_the_job_deadline_cut_is_a_job_deadline_row_not_a_tool_timeout() {
+        let d = tempfile::tempdir().unwrap();
+        tree(d.path());
+        let p = d.path().join("results/t/gcc-O3/p/records.jsonl.gz");
+        let read = || -> Vec<Record> {
+            use std::io::BufRead;
+            std::io::BufReader::new(flate2::read::GzDecoder::new(
+                std::fs::File::open(&p).unwrap(),
+            ))
+            .lines()
+            .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
+            .collect()
+        };
+        let row_with = |error: &str| {
+            let mut r = read();
+            r[0].code = None;
+            r[0].evidence = None;
+            r[0].error = Some(error.into());
+            write_records(&p, &r).unwrap();
+            let rows = rescore(d.path(), "t", None, 1000, &ScoreCache::default(), &[]).unwrap();
+            rows.into_iter().find(|r| r.key.config == "O3").unwrap()
+        };
+        let cut = row_with("timeout after 17400s: the job's time budget is spent");
+        assert_eq!(cut.outcome, Outcome::Unscored);
+        assert_eq!(cut.tags, [JOB_DEADLINE]);
+        assert_eq!(cut.failure.as_deref(), Some(JOB_DEADLINE));
+        assert_eq!(
+            cut.status().ged,
+            crate::rows::MetricStatus::InfrastructureError
+        );
+        // the tool's own limits are the tool's failure
+        for own in [
+            "adapter failed: timeout after 300s",
+            "timeout after 3600s: the binary's time budget is spent",
+        ] {
+            let r = row_with(own);
+            assert_eq!(r.outcome, Outcome::NoOutput, "{own}");
+            assert_eq!(r.failure.as_deref(), Some("timeout"), "{own}");
+            assert_eq!(r.status().ged, crate::rows::MetricStatus::Fail, "{own}");
+            assert!(r.tags.is_empty(), "{own}");
+        }
+    }
+
     /// What the source prints is ground truth: an unscored row carries the
     /// source's text counts with nothing recovered, the same counts as a
     /// scored row of the function.
