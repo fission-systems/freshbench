@@ -51,6 +51,7 @@ pub struct Die {
     pub origin: Option<u64>,
     pub decl_file: Option<PathBuf>,
     pub decl_line: Option<u32>,
+    pub decl_column: Option<u32>,
     pub artificial: bool,
     pub declaration: bool,
     /// the function's code, when the DIE has some
@@ -193,6 +194,13 @@ pub fn read_dies(data: &[u8]) -> Result<Dies> {
                     Some(AttributeValue::Data4(n)) => Some(n),
                     _ => None,
                 },
+                decl_column: match die.attr_value(gimli::DW_AT_decl_column) {
+                    Some(AttributeValue::Udata(n)) => u32::try_from(n).ok(),
+                    Some(AttributeValue::Data1(n)) => Some(n as u32),
+                    Some(AttributeValue::Data2(n)) => Some(n as u32),
+                    Some(AttributeValue::Data4(n)) => Some(n),
+                    _ => None,
+                },
                 artificial: matches!(
                     die.attr_value(gimli::DW_AT_artificial),
                     Some(AttributeValue::Flag(true))
@@ -235,10 +243,6 @@ pub fn read_dies(data: &[u8]) -> Result<Dies> {
                         listed.push((r.begin, r.end));
                     }
                 }
-                // the entry address as `dwarf::subprograms` reads it: low_pc,
-                // else entry_pc, else the first range *listed* (a function split
-                // into hot and cold parts lists the hot one first, which is not
-                // the lowest address)
                 let entry_pc = match die.attr_value(gimli::DW_AT_entry_pc) {
                     Some(v @ AttributeValue::Addr(_))
                     | Some(v @ AttributeValue::DebugAddrIndex(_)) => {
@@ -246,9 +250,9 @@ pub fn read_dies(data: &[u8]) -> Result<Dies> {
                     }
                     _ => None,
                 };
-                let first = listed.iter().find(|(a, b)| a < b).map(|(a, _)| *a);
+                let entry = entry_of(low, entry_pc, &listed);
                 let ranges = crate::dwarf::normalize_ranges(listed);
-                if let Some(entry) = low.or(entry_pc).or(first) {
+                if let Some(entry) = entry {
                     rec.code = Some(Code {
                         entry,
                         high_pc: high,
@@ -348,6 +352,8 @@ pub struct Instance {
     /// declaration file relative to the build's work directory, and its line
     pub source: String,
     pub line: u32,
+    /// `DW_AT_decl_column` (0 when the compiler wrote none)
+    pub column: u32,
     /// the unit's primary source (the TU the compiler read it in)
     pub unit_source: PathBuf,
 }
@@ -359,8 +365,19 @@ impl Instance {
     }
 
     /// The source function: (declaration file, line, qualified name).
-    pub fn site(&self) -> (String, u32, String) {
-        (self.source.clone(), self.line, self.qualified.clone())
+    ///
+    /// Every instance of a template shares its declaration, so the site is
+    /// the declaration's file, line and column; the qualified name has its
+    /// template arguments removed (`Box<int>::get` and `Box<double>::get` are
+    /// one function), which also tells apart two functions of a line when the
+    /// compiler wrote no column.
+    pub fn site(&self) -> (String, u32, u32, String) {
+        (
+            self.source.clone(),
+            self.line,
+            self.column,
+            strip_template_args(&self.qualified),
+        )
     }
 }
 
@@ -403,6 +420,7 @@ pub fn instances(
         }
         let file = d.chase(i, |x| x.decl_file.clone()).map(|(f, _)| f);
         let line = d.chase(i, |x| x.decl_line).map(|(l, _)| l);
+        let column = d.chase(i, |x| x.decl_column).map_or(0, |(c, _)| c);
         let (Some(file), Some(line), Some(qualified)) = (file, line, d.qualified_name(i)) else {
             count(stats, Out::NoDeclaration.as_str());
             continue;
@@ -440,10 +458,52 @@ pub fn instances(
             linkage: d.chase(i, |x| x.linkage.clone()).map(|(l, _)| l),
             source: rel,
             line,
+            column,
             unit_source: unit.source.clone(),
         });
     }
     out
+}
+
+/// `ns::Box<int>::get<char>` -> `ns::Box::get`: the qualified name of the
+/// source function, without the arguments of the instance. A segment that is
+/// an operator is kept as written (`operator<` has no arguments).
+pub fn strip_template_args(q: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0i32;
+    let mut i = 0;
+    let b: Vec<char> = q.chars().collect();
+    let mut seg_start = 0;
+    while i < b.len() {
+        let rest: String = b[i..].iter().collect();
+        if depth == 0 && i == seg_start && rest.starts_with("operator") {
+            out.push_str(&rest);
+            break;
+        }
+        match b[i] {
+            '<' => depth += 1,
+            '>' => depth = (depth - 1).max(0),
+            ':' if depth == 0 && b.get(i + 1) == Some(&':') => {
+                out.push_str("::");
+                i += 2;
+                seg_start = i;
+                continue;
+            }
+            c if depth == 0 => out.push(c),
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The entry address of a function as `dwarf::subprograms` reads it: `low_pc`,
+/// else `DW_AT_entry_pc`, else the first range *listed*. A function split
+/// into hot and cold parts lists the hot one first, which is not the lowest
+/// address, so the sorted ranges are not where the entry is.
+pub fn entry_of(low: Option<u64>, entry_pc: Option<u64>, listed: &[(u64, u64)]) -> Option<u64> {
+    low.or(entry_pc)
+        .or_else(|| listed.iter().find(|(a, b)| a < b).map(|(a, _)| *a))
 }
 
 fn key_hash(key: &str) -> [u8; 32] {
@@ -456,7 +516,7 @@ fn key_hash(key: &str) -> [u8; 32] {
 /// two programs) by binary name, then entry address. Returns the chosen ones
 /// ordered by site, and how many instances were not chosen.
 pub fn choose(all: Vec<Instance>) -> (Vec<Instance>, u64) {
-    let mut by_site: BTreeMap<(String, u32, String), Vec<Instance>> = BTreeMap::new();
+    let mut by_site: BTreeMap<(String, u32, u32, String), Vec<Instance>> = BTreeMap::new();
     for i in all {
         by_site.entry(i.site()).or_default().push(i);
     }
@@ -692,6 +752,7 @@ mod tests {
             linkage: linkage.map(String::from),
             source: site.0.into(),
             line: site.1,
+            column: 1,
             unit_source: PathBuf::from("/w/a.cpp"),
         }
     }
@@ -860,5 +921,61 @@ mod tests {
             read_function(&i, &cands, &mut cache).err(),
             Some(Fail::AmbiguousLine)
         );
+    }
+
+    #[test]
+    fn template_arguments_are_not_part_of_the_source_function() {
+        for (full, want) in [
+            ("tmax<int>", "tmax"),
+            ("ns::Box<int>::get", "ns::Box::get"),
+            ("Box<std::pair<int, char>>::get<long>", "Box::get"),
+            ("A<1>::operator<", "A::operator<"),
+            ("operator<<", "operator<<"),
+            ("main", "main"),
+        ] {
+            assert_eq!(strip_template_args(full), want, "{full}");
+        }
+        // instances of one declaration are one site, whatever their arguments
+        let (a, b) = (
+            inst(
+                "p1",
+                Some("_Z4tmaxIiET_S0_S0_"),
+                "tmax<int>",
+                ("include/t.h", 10, "tmax<int>"),
+            ),
+            inst(
+                "p2",
+                Some("_Z4tmaxIdET_S0_S0_"),
+                "tmax<double>",
+                ("include/t.h", 10, "tmax<double>"),
+            ),
+        );
+        assert_eq!(a.site(), b.site());
+        let (chosen, dropped) = choose(vec![a.clone(), b]);
+        assert_eq!((chosen.len(), dropped), (1, 1));
+        // two functions on one line are told apart by their column
+        let mut c = a.clone();
+        c.column = 40;
+        c.qualified = "tmax<int>".into();
+        assert_ne!(a.site(), c.site());
+    }
+
+    /// A function split into a hot and a cold part lists the hot range first,
+    /// which is not the lowest address: its entry is not the sorted ranges'
+    /// first (this test fails with `ranges.first()` after sorting).
+    #[test]
+    fn the_entry_is_the_first_listed_range_not_the_lowest() {
+        let listed = [(0x2000, 0x2040), (0x1000, 0x1010)];
+        assert_eq!(entry_of(None, None, &listed), Some(0x2000));
+        assert_eq!(
+            crate::dwarf::normalize_ranges(listed.to_vec())
+                .first()
+                .map(|r| r.0),
+            Some(0x1000),
+            "the sorted first is the cold part"
+        );
+        assert_eq!(entry_of(Some(0x3000), Some(0x2000), &listed), Some(0x3000));
+        assert_eq!(entry_of(None, Some(0x2800), &listed), Some(0x2800));
+        assert_eq!(entry_of(None, None, &[(5, 5)]), None);
     }
 }

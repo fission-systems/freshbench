@@ -18,3 +18,9 @@ pub fn tu_truth(
 ) -> crate::dataset::TuTruth {
     unreachable!("no source reference for this language in this build")
 }
+
+/// RFC D15's hook (`Language::types_applicable`): true until this language's
+/// rule for aggregate parameters exists.
+pub fn types_applicable(_sig: &crate::types::Signature) -> bool {
+    true
+}
