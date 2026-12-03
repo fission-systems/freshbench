@@ -42,9 +42,15 @@ A candidate qualifies when, in this order (the first failure is its verdict):
    `root_commit_at`;
 3. it clones at the pin with submodules (`clone_failed`);
 4. a C++ source outside vendored and test directories defines `main` (`no_main`);
-5. the C++ pilot's fail-closed scan classifies every `LICENSE*`/`COPYING*` text of the tree,
-   submodules and vendored directories included, as permissive (`license_scan_failed`), and there is at
-   least one (`no_license_text`). Every text is kept for the corpus;
+5. every licence file of the tree, submodules and vendored directories included, is classified as
+   permissive by the C++ pilot's classifier, fail closed (`license_scan_failed`), and there is at least
+   one besides a NOTICE (`no_license_text`). A licence file is `LICENSE`, `LICENCE`, `COPYING`,
+   `UNLICENSE` or `NOTICE` in any case, alone or with a `-`/`.` suffix (`LICENSE-MIT`, `LICENSE.APACHE`,
+   `LICENSE.txt`), or any file under a REUSE `LICENSES/` directory; a file with a source extension never
+   is. A NOTICE is an attribution and fails only when it names a copyleft licence. The pilot's scan read
+   every file whose name merely starts with `LICENSE`/`COPYING` (`LicenseManager.cpp`) and failed the
+   candidate on it; that rejection depended on file naming, not licensing, so it is not reused. Every
+   licence file is kept for the corpus;
 6. on each of x86-64 and AArch64, the six builds (`fbcxx-gcc`, `fbcxx-clang` x `O0`, `O2`, `Os`) succeed
    offline in the pinned image (`build_failed`, `no_binaries`); both O0 builds of each architecture
    have at least 50 eligible project-owned source functions, counted by `freshbench pilot count`, the
@@ -66,10 +72,9 @@ In order; each is its own change, and nothing is dispatched before the owner has
 3. **`prepare`, after the multi-range index (M2-D18) lands.** Assemble the qualifying builds
    (`tree-<index>-<arch>` artifacts, 90 days) and the licence texts (`screen-<index>`) into the pilot
    layout (`builds/`, `binaries/`, `stripped/`, `preprocessed/`, `projects/`, `sources/` re-fetched at the
-   pin, `manifest.jsonl.gz`), then `freshbench pilot prepare` with the manifest's sha256 pinned. `prepare`
-   does not yet cap rows: CPP-4's 150 rows per (project, build) in sha256 order of the source-function key,
-   and C++'s `ranges_only` counter (RFC 8.5), are a change to `cpp_prepare` that moves the C++ scorer id,
-   best made together with M2-D18's.
+   pin, `manifest.jsonl.gz`), then `freshbench pilot prepare` with the manifest's sha256 pinned. CPP-4's
+   150 rows per (project, build) and C++'s `ranges_only` counter (RFC 8.5) come with the M2-D18 change, so
+   the C++ scorer id moves once.
 4. **Truth.** `freshbench truth build <corpus> truth-m2-cpp --manifest corpus/m2-cpp/manifest.jsonl.gz`;
    `truth.yml` reads `m1/` only and needs the corpus parameter. The RE-truth pack (#95) is built from the
    unstripped binaries; no builder for it exists in this repository yet.

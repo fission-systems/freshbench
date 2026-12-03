@@ -12,7 +12,7 @@ The rule is `selection/<corpus>/rule.json`; the ordered, pinned candidates are
          the indexes whose screen.json says `screened` (the build matrix).
   screen <rule> <candidates> <index> <out>
          no image: the root-commit check (CPP-2), a clone at the pin with submodules, a `main`,
-         the repository licence and the fail-closed licence scan (CPP-7). Writes <out>/screen.json
+         the repository licence and the fail-closed licence scan of every licence file (CPP-7). Writes <out>/screen.json
          and copies every licence text to <out>/license/.
   build  <rule> <candidates> <index> <arch> <out>
          the six builds of one architecture in the pinned image, --network none (CPP-3, CPP-4 4);
@@ -34,11 +34,19 @@ import datetime, json, os, re, shutil, struct, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import lang_pilot  # noqa: E402  (has_main, scan_license_files: the C++ pilot's gates)
+import lang_pilot  # noqa: E402  (has_main, classify: the C++ pilot's gates)
 
 DIGEST_IMAGE = re.compile(r"^[a-z0-9.-]+(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}$")
 BUILD_TIMEOUT = 1800  # seconds per build, as ci/qualify_arch.sh
-LICENSE_FILE = re.compile(r"(LICEN[CS]E|COPYING)", re.I)  # the pilot's scan (lang_pilot.scan_license_files)
+# Licence files (CPP-7). Not the pilot's prefix match, which read any file whose name starts with
+# LICENSE/COPYING (`LicenseManager.cpp`) as an unclassifiable licence text and failed the candidate:
+# a licence-file name with an optional `-`/`.` suffix (LICENSE-MIT, LICENSE.APACHE, COPYING.LIB,
+# LICENSE.txt), and every file under a REUSE `LICENSES/` directory; never a source file.
+LICENSE_NAME = re.compile(r"^(LICEN[CS]E|COPYING|UNLICEN[CS]E|NOTICE)([-.][A-Za-z0-9._+-]*)?$", re.I)
+SOURCE_EXT = (".c", ".cc", ".cpp", ".cxx", ".c++", ".cp", ".h", ".hh", ".hpp", ".hxx", ".h++", ".ipp",
+              ".inl", ".tcc", ".ixx", ".cppm", ".m", ".mm", ".s", ".asm", ".py", ".go", ".rs", ".zig",
+              ".java", ".kt", ".js", ".ts", ".cs", ".swift", ".sh", ".cmake", ".in", ".json", ".yml",
+              ".yaml", ".xml", ".html", ".htm", ".css")
 
 
 def load(path):
@@ -139,13 +147,43 @@ def clone(repo, pin, dest):
     return True, subs, None
 
 
+def is_license_file(rel):
+    """True for a licence file at `rel` (a path relative to the tree)."""
+    parts = rel.replace(os.sep, "/").split("/")
+    name = parts[-1]
+    if name.lower().endswith(SOURCE_EXT):
+        return False
+    return bool(LICENSE_NAME.match(name)) or "LICENSES" in parts[:-1]
+
+
+def is_notice(rel):
+    return os.path.basename(rel).upper().startswith("NOTICE")
+
+
 def license_texts(src):
-    """Every file the pilot's licence scan reads, relative to the tree (submodules included)."""
+    """Every licence file of the tree, submodules and vendored directories included, relative to it."""
     out = []
     for r, ds, fs in os.walk(src):
         ds[:] = sorted(d for d in ds if d != ".git")
-        out += [os.path.relpath(os.path.join(r, f), src) for f in sorted(fs) if LICENSE_FILE.match(f)]
-    return out
+        for f in sorted(fs):
+            rel = os.path.relpath(os.path.join(r, f), src)
+            if os.path.isfile(os.path.join(r, f)) and is_license_file(rel):
+                out.append(rel)
+    return sorted(out)
+
+
+def scan_licenses(src, texts):
+    """The problems as "path:class", fail closed (CPP-7): every licence text must be one the pilot's
+    classifier names as permissive (lang_pilot.classify, lang_pilot.PERMISSIVE); a copyleft or
+    unclassified text fails. A NOTICE file is an attribution, not a licence text: it fails only when
+    it names a copyleft licence."""
+    bad = []
+    for rel in texts:
+        with open(os.path.join(src, rel), errors="replace") as fh:
+            c = lang_pilot.classify(fh.read())
+        if c in ("GPL-family", "MPL-2.0") or (not is_notice(rel) and c not in lang_pilot.PERMISSIVE):
+            bad.append(f"{rel}:{c}")
+    return bad
 
 
 # ---- screen -----------------------------------------------------------------------------------
@@ -194,10 +232,10 @@ def screen(rule, c, out, work):
         dst = os.path.join(out, "license", rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copyfile(os.path.join(src, rel), dst)
-    bad = lang_pilot.scan_license_files(src, strict=True)
+    bad = scan_licenses(src, texts)
     if bad:
         return {**v, "result": "license_scan_failed", "why": bad[:20]}
-    if not texts:
+    if not [t for t in texts if not is_notice(t)]:
         return {**v, "result": "no_license_text"}
     return {**v, "result": "screened"}
 

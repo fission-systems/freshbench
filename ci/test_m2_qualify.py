@@ -170,6 +170,45 @@ class ScreenTest(RepoCase):
         v = mq.screen(RULE, cand(0, "gone", "f" * 40), str(self.out), str(self.work))
         self.assertEqual(v["result"], "root_fetch_failed")
 
+    def test_only_licence_files_are_scanned(self):
+        apache = "Apache License\nVersion 2.0, January 2004\n"
+        v = self.screen("files", {
+            "main.cpp": MAIN, "LICENSE": MIT,
+            # a source file whose name starts with "License" is not a licence text
+            "src/LicenseManager.cpp": "int check_license() { return 1; }\n",
+            "include/license.h": "int check_license();\n",
+            "third_party/a/LICENSE-APACHE": apache,
+            "LICENSES/MIT.txt": MIT,
+            "NOTICE": "This product includes software developed by Example.\n",
+        })
+        self.assertEqual(v["result"], "screened", v)
+        self.assertEqual(v["license_files"], ["LICENSE", "LICENSES/MIT.txt", "NOTICE",
+                                              "third_party/a/LICENSE-APACHE"])
+        # each of those is read: a copyleft text there fails the candidate
+        for n, rel in enumerate(("third_party/a/LICENSE-APACHE", "LICENSES/MIT.txt", "vendor/x/LICENSE.APACHE",
+                                 "deps/y/COPYING.LIB", "UNLICENSE.md")):
+            with self.subTest(rel=rel):
+                v = self.screen(f"gpl{n}", {"main.cpp": MAIN, "LICENSE": MIT, rel: GPL})
+                self.assertEqual((v["result"], v["why"]), ("license_scan_failed", [f"{rel}:GPL-family"]))
+        # an unclassifiable text under LICENSES/ fails closed too
+        v = self.screen("reuse", {"main.cpp": MAIN, "LICENSE": MIT, "LICENSES/Custom.txt": "use it nicely\n"})
+        self.assertEqual(v["why"], ["LICENSES/Custom.txt:UNCLASSIFIED"])
+        # a NOTICE is an attribution: it fails only when it names a copyleft licence, and alone it
+        # is not a licence text
+        v = self.screen("notice", {"main.cpp": MAIN, "LICENSE": MIT, "NOTICE": "Parts are under the " + GPL})
+        self.assertEqual(v["why"], ["NOTICE:GPL-family"])
+        self.assertEqual(self.screen("onlynotice", {"main.cpp": MAIN, "NOTICE": "Copyright Example.\n"})["result"],
+                         "no_license_text")
+
+    def test_licence_file_names(self):
+        for rel in ("LICENSE", "license", "LICENCE", "COPYING", "UNLICENSE", "NOTICE", "LICENSE.txt",
+                    "License.md", "LICENSE.rst", "LICENSE-MIT", "LICENSE.APACHE", "COPYING.LIB",
+                    "a/b/LICENSE-MIT.txt", "LICENSES/MIT.txt", "x/LICENSES/Apache-2.0.txt"):
+            self.assertTrue(mq.is_license_file(rel), rel)
+        for rel in ("LicenseManager.cpp", "license.h", "LICENSE.cpp", "src/licenses.cc", "COPYINGHELPER",
+                    "LicenseCheck", "README.md", "LICENSES/check.py", "notice_board.cpp", "LICENSE.hpp"):
+            self.assertFalse(mq.is_license_file(rel), rel)
+
 
 def elf64(sections):
     """A minimal ELF64 little-endian file whose section headers name `sections`."""
