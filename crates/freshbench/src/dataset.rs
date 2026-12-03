@@ -1286,7 +1286,7 @@ pub fn recompile_all(
     let code = records(root, tool)?;
     // a compiler clone is out of recompilation (owner decision 2026-12-03)
     let clones = compiler_clones(root, &targets)?;
-    let ranges: std::sync::Mutex<HashMap<String, std::sync::Arc<HashMap<u64, Vec<(u64, u64)>>>>> =
+    let ranges: std::sync::Mutex<HashMap<String, std::sync::Arc<crate::dwarf::Ranges>>> =
         Default::default();
     let todo: Vec<&Target> = targets
         .iter()

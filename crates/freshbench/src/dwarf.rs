@@ -220,6 +220,9 @@ fn fbreg(die: &gimli::DebuggingInformationEntry<R<'_>>) -> Option<i64> {
     (i == b.len()).then_some(v)
 }
 
+/// entry -> every address range of the function ([`ranges`]).
+pub type Ranges = HashMap<u64, Vec<(u64, u64)>>;
+
 /// entry -> every address range of the function, for every subprogram with
 /// code: what the instruction-start index of a function covers
 /// (`evidence::starts_in`), and what the boundary track's truth is built from
@@ -238,7 +241,7 @@ fn fbreg(die: &gimli::DebuggingInformationEntry<R<'_>>) -> Option<i64> {
 /// key is the entry, so the identity and the signature of a split function
 /// stay where they were. A `low_pc` DIE keeps its key when a split one has the
 /// same entry.
-pub fn ranges(data: &[u8]) -> Result<HashMap<u64, Vec<(u64, u64)>>> {
+pub fn ranges(data: &[u8]) -> Result<Ranges> {
     let file = object::File::parse(data)?;
     let endian = if file.is_little_endian() {
         RunTimeEndian::Little
