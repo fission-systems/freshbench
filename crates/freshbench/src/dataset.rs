@@ -602,6 +602,22 @@ pub fn binary_imports(root: &Path, targets: &[Target]) -> Result<ImportsMap> {
 /// binary or address): a truth or infrastructure failure, never the tool's.
 pub const NO_INSTRUCTION_INDEX: &str = "no_instruction_index";
 
+/// Tag of a row whose function the job's own deadline cut off before the tool
+/// was run on it (or while it ran under the shortened limit): the job ran out
+/// of CI time, which says nothing about the tool. FreshBench's failure, so the
+/// publication gate refuses it and the sweep is rerun; the tool's own per-call
+/// and per-binary time limits stay tool timeouts.
+pub const JOB_DEADLINE: &str = "job_deadline";
+
+/// The text `adapters::within_job` and `decompile_binary_until` put on a
+/// function the job's deadline cut off.
+const JOB_BUDGET_TEXT: &str = "the job's time budget is spent";
+
+/// Whether a record's error is the job deadline's, not the tool's.
+pub fn is_job_deadline(error: &str) -> bool {
+    error.contains(JOB_BUDGET_TEXT)
+}
+
 /// Tag of an output that is not scored because no line maps to an instruction
 /// of the function.
 pub const NO_LINE_MAPPINGS: &str = "no_line_mappings";
@@ -792,6 +808,17 @@ fn score_tu(
             .map(|(c, _, _)| c)
             .filter(|c| !c.trim().is_empty())
         else {
+            if code
+                .get(&t.key)
+                .and_then(|(_, e, _)| e.as_deref())
+                .is_some_and(is_job_deadline)
+            {
+                row.outcome = Outcome::Unscored;
+                row.tags = vec![JOB_DEADLINE.into()];
+                row.failure = Some(JOB_DEADLINE.into());
+                out.push(row);
+                continue;
+            }
             row.failure = Some(
                 match code.get(&t.key) {
                     // the run never produced a record for this row
@@ -1107,6 +1134,33 @@ pub(crate) mod tests {
 
     /// #43: identities come from the unstripped binary's DWARF; truth that
     /// records a DIE must agree with it.
+    /// The job's deadline is told apart from the tool's own time limits by
+    /// the texts the harness really produces, not by a copy of them.
+    #[test]
+    fn only_the_job_deadline_is_the_jobs_failure() {
+        use std::time::{Duration, Instant};
+        // the text `within_job` gives once the job's time is spent
+        let spent = Some((
+            Instant::now() - Duration::from_secs(1),
+            Duration::from_secs(17400),
+        ));
+        let job = crate::adapters::within_job(Duration::from_secs(300), spent).unwrap_err();
+        assert!(is_job_deadline(&job), "{job}");
+        assert!(is_job_deadline(
+            "adapter failed: timeout after 17400s: the job's time budget is spent"
+        ));
+        // the tool's per-function, per-binary limits and its crashes stay the tool's
+        for tool in [
+            "adapter failed: timeout after 300s",
+            "timeout after 3600s: the binary's time budget is spent",
+            "adapter failed: revng project init failed: exit status -9",
+            "fission_cli failed: Segmentation fault",
+        ] {
+            assert!(!is_job_deadline(tool), "{tool}");
+        }
+        assert_eq!(JOB_DEADLINE, "job_deadline");
+    }
+
     #[test]
     fn identities_read_the_die_and_check_it_against_the_truth() {
         use crate::identity::fixtures::*;
