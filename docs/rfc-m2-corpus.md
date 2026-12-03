@@ -6,8 +6,12 @@ Status:
   workstream, and C++ goes first.
 * **C++ workstream: decided on 2026-12-04.** The owner accepted every recommendation in
   [section 5](#5-c-first-decided-2026-12-04).
-* **Everything else is proposed, not decided.** That covers C, Go, Rust, Zig and the shared items
-  in [section 12](#12-decisions-not-yet-taken).
+* **M2-D7, M2-D18 and M2-D20: decided on 2026-12-04.** The owner accepted the recommendation
+  for each ("권고대로"): a 50 % tool qualification threshold for non-C corpora, every part of a
+  hot/cold function indexed before `m2-cpp` is prepared, and no recompile column for non-C
+  corpora at their first publication.
+* **Everything else is proposed, not decided.** That covers C, Go, Rust, Zig and the remaining
+  shared items in [section 12](#12-decisions-shared-and-for-the-other-languages).
 * **Nothing is implemented.** This change touches no scoring code, scorer id, corpus manifest,
   workflow or published number. Nothing has been dispatched: no build, no sweep, no Azure VM and
   no Hugging Face upload.
@@ -47,7 +51,7 @@ decided) and `M2-Dn` (not decided).
 9. [Publication path for a corpus other than M1](#9-publication-path-for-a-corpus-other-than-m1)
 10. [Candidate supply](#10-candidate-supply)
 11. [Cost and schedule](#11-cost-and-schedule)
-12. [Decisions not yet taken](#12-decisions-not-yet-taken)
+12. [Decisions: shared and for the other languages](#12-decisions-shared-and-for-the-other-languages)
 13. [Implementation order](#13-implementation-order)
 14. [Changes after review](#14-changes-after-review)
 15. [What was not verified](#15-what-was-not-verified)
@@ -105,7 +109,8 @@ decided) and `M2-Dn` (not decided).
   `EXPECTED_TARGETS = 285875` and exactly 960 truth files. Publishing another corpus needs:
   * a corpus key in the gate, the run list and the Pages workflow;
   * a per-corpus sample set;
-  * a recompile policy.
+  * a recompile policy. That policy is decided (M2-D20): a non-C corpus publishes with no
+    recompile column at its first publication.
 * **Cost** (section 11).
   * Builds: about 160-420 runner-hours (paper estimate; C is measured from M1). They run on
     GitHub Actions.
@@ -168,7 +173,7 @@ accepts the decision in this RFC that causes it.
 | #96-D2 | Rust CFG from MIR, fixed `opt-level=0` reference compile | carried (6.3) |
 | #96-D3 | Go CFG from a tree-sitter-go builder, `go/cfg` as CI oracle | carried (6.2) |
 | #96-D4 (owner's version) | no Go `morestack` prologue and no compiler-inserted implicit checks in the reference; source-written `assert!`/`panic!` to EXIT; reference from source only, no binary-derived fact, no fixups | carried, extended to Zig (6.5) |
-| #96-D8 | tool qualification per language; threshold (50 % suggested) **not set** | asked again as M2-D7, with the sample set it is measured on |
+| #96-D8 | tool qualification per language; threshold (50 % suggested) **not set** | **set by M2-D7, decided 2026-12-04**: 50 % for non-C corpora, measured on `m2-<lang>-sample-v1`; C keeps today's rule |
 | #96-D9 | *(c) then (a)*: a scored pilot of about 1,000 rows per language, then 8 projects at <= 150 per build | **departs**: CPP-1 (30 C++ projects) and M2-D3 replace (a). The scored pilot (c), which measures cost per row, is still not done for any language; section 11.2 asks for its per-binary half before sizes are final |
 | #96 6.2 | C++, Rust, Go on x86-64 and AArch64 first, i686/ARMv7 later | carried, not re-decided; CPP-3 and M2-D6 restate it |
 | #96 6.1 | candidates by `pushed:` within two years | **departs**: creation and root-commit date after a cutoff (CPP-2, M2-D10) |
@@ -177,9 +182,9 @@ accepts the decision in this RFC that causes it.
 | #96-D6, D12, D13, D15 | one row per source function, project headers admitted; permissive licences including dependencies; offline vendored builds; `type_not_applicable` for aggregates | carried for C++, Rust, Go, Zig |
 | #95-D2, #96 10.3 | M1 truth-only rebuild (Option A); a corpus whose build changes anyway takes the flags (Option B) | Option B for M2 (CPP-6, M2-D9) |
 | #111 (deferred) | revisit when a registrable model's declared domain contains post-release rows | M2 records the dates; what that does and does not give is in 8.1 |
-| #117 (merged), owner 2026-12-03 | hot/cold functions admitted in corpora prepared from now on | carried, with the scoring gap of 8.5 (M2-D18) |
+| #117 (merged), owner 2026-12-03 | hot/cold functions admitted in corpora prepared from now on | carried; the scoring gap of 8.5 is closed first: **M2-D18, decided 2026-12-04**, indexes every part of a split function before `m2-cpp` is prepared |
 | #117 (merged), owner 2026-12-03 | compiler clones in no metric, `identity::compiler_clone` | C and C++ only (`clone_rule_applies`) |
-| #113, #116 (merged), owner 2026-12-03 | width-only placeholders credited by one rule; straight-line rows get "Union with control flow"; recompile bound to an id and toolchain | first two unchanged; recompile for non-C corpora is M2-D20 (section 9) |
+| #113, #116 (merged), owner 2026-12-03 | width-only placeholders credited by one rule; straight-line rows get "Union with control flow"; recompile bound to an id and toolchain | first two unchanged; for non-C corpora, **M2-D20, decided 2026-12-04**: no recompile column at their first publication (section 9) |
 | PRs #106-#112 | language seam; C++ truth on tree-sitter-cpp; `pilot prepare`, `qualify-language`; Go and Rust stubs | reused; Zig needs `Language::Zig` and `lang/zig.rs` |
 | DecBench lessons in FreshBench | foreign-arch strip verified with the target's tools; DWARF TU ownership; multiple `.text` sections; ARM/Thumb | unchanged for every corpus |
 
@@ -209,11 +214,23 @@ Owner, 2026-12-04: *"C++ 결정 항목은 권고대로 진행 응 진행"*. Each
 2026-12-04 (owner): as recommended**, and states the option that was recommended. These items are
 binding for `m2-cpp`.
 
-Three things `m2-cpp` depends on are **not** in this list and stay open:
+Three shared decisions that `m2-cpp` depends on were taken the same day, also as recommended
+(section 12):
 
-* the tool qualification threshold (M2-D7);
-* the recompile policy for non-C corpora (M2-D20);
-* hot/cold handling (M2-D18), which must be settled before `m2-cpp` is prepared.
+* **M2-D7:** the C++ tool qualification threshold is 50 % of `m2-cpp-sample-v1`'s rows with
+  valid line mappings.
+* **M2-D18:** every part of a hot/cold function is indexed. The multi-range index lands before
+  `m2-cpp` is prepared.
+* **M2-D20:** `m2-cpp` publishes with no recompile column at its first publication.
+
+No further owner decision is needed to build, prepare, sweep or publish `m2-cpp`, with one
+exception: before the upload, M2-D19 must settle which Hugging Face dataset repository holds it
+and on which storage plan. The other prerequisites are implementation work:
+
+* the multi-range index (M2-D18);
+* the root-commit fetch step (CPP-2);
+* the corpus dimension in gate, run list, Pages and sweep plan;
+* the gate accepting a non-C corpus with no recompile files (section 9).
 
 **CPP-1. Project count.** *Decided 2026-12-04 (owner): as recommended.*
 
@@ -285,7 +302,7 @@ Selection rules once a candidate qualifies:
   function key (project, file, declaration line, qualified name).
 * One instance per source function (#96-D6). Project-header functions are admitted.
 * Lambdas are ineligible and are counted.
-* Hot/cold functions are admitted; how they are scored is M2-D18.
+* Hot/cold functions are admitted and scored over every part of their range (M2-D18, decided).
 * Compiler clones are refused by `compiler_clone`.
 
 Compared with the C++ pilot, these gates add AArch64 and the root-commit date, raise the size cap
@@ -329,8 +346,9 @@ from 50 MB to 200 MB, and fix N in advance.
   sha256(`m2-cpp-sample-v1/function/<build>/<project>/<source>/<name>`).
 * It is chosen from the truth only, before any tool runs, and is pinned as
   `corpus/m2-cpp/sample.jsonl`.
-* It is the population on which C++ tool qualification (#96-D8) is measured. The threshold is
-  M2-D7, not yet decided.
+* It is the population on which C++ tool qualification (#96-D8) is measured. A tool joins the
+  `m2-cpp` table when at least 50 % of its rows return code with valid line mappings (M2-D7,
+  decided 2026-12-04).
 * It is never a ranking.
 
 **CPP-9. Frozen artifact and corpus key.** *Decided 2026-12-04 (owner): as recommended.*
@@ -661,6 +679,10 @@ This is weaker for #111 than revision 1's "met by construction" claimed:
   preparation must count these rows the same way.
 * Splitting is mostly GCC behaviour at -O2 and above. Clang and other LLVM compilers rarely or
   never split without profile data (from memory; verify). Go does not split.
+* **Decided 2026-12-04 (owner), M2-D18 (a):** every part of a split function is indexed
+  (`dwarf::ranges` and the evidence and boundary paths that read it) before `m2-cpp` is prepared.
+  This is a SCORING change. It moves the scorer ids once, before any M2 publication, and the
+  multi-range index must land before CPP-4's preparation runs.
 
 ## 9. Publication path for a corpus other than M1
 
@@ -685,10 +707,13 @@ What is needed, in order:
    population and `ARCHES` come from the corpus, not from M1.
 5. **Sample set.** One per corpus (`m2-cpp-sample-v1`, ...), used for tool qualification
    (#96-D8, M2-D7).
-6. **Recompile policy (M2-D20).** The gate refuses any recompile line whose `not_measured_class`
-   is `coverage`. A non-C corpus therefore needs either a defined recompile (toolchain and
-   language) or no recompile column, with the reason stated on the page. Until M2-D20 is decided,
-   `m2-cpp` can be swept and scored but not published.
+6. **Recompile policy (M2-D20, decided 2026-12-04: as recommended).** The gate refuses any
+   recompile line whose `not_measured_class` is `coverage`. So a non-C corpus publishes with
+   **no recompile column at its first publication**, and its page states why: recompile is not
+   defined for that language yet. The gate must accept a non-C corpus that has no
+   `*.recompile.jsonl` files. That is implementation work in the same change as item 2. A
+   per-language recompile definition (for example C++ with `fbcxx`) would be a later, separate
+   decision.
 
 ## 10. Candidate supply
 
@@ -829,9 +854,11 @@ Rules for these sweeps:
 * The owner uploads each corpus with the owner's own credentials: the `m2-<lang>/` subtree, the
   truth artifact and the RE-truth pack (none for Go).
 
-## 12. Decisions not yet taken
+## 12. Decisions: shared and for the other languages
 
-Each item gives options and a *Recommend* line. None is decided. CPP-1 to CPP-9 are in section 5.
+Each item gives options and a *Recommend* line. M2-D7, M2-D18 and M2-D20 were decided on
+2026-12-04 (owner: "권고대로", as recommended) and say so; every other item here is not decided.
+CPP-1 to CPP-9 are in section 5.
 
 **M2-D1. Zig.**
 * (a) A full workstream.
@@ -894,6 +921,11 @@ at different times.
   `m2-<lang>-sample-v1` (CPP-8's rule).
 * C corpora (M1, `m2-c`) keep today's rule: every registered tool is declared for C, because a
   missing `languages` means `["c"]` (#96 10.2).
+
+*Decided 2026-12-04 (owner): as recommended.* Option (a): a tool joins a non-C corpus's table when at least 50 % of that corpus's
+`m2-<lang>-sample-v1` rows return code with valid line mappings. The same number applies to every
+non-C corpus. C keeps today's rule. `freshbench qualify-language --min-share 0.5` replaces
+`threshold_unset`.
 
 **M2-D8. Path rules for code tools may already know** (8.4).
 * (a) Path rules only.
@@ -974,6 +1006,9 @@ window.
 
 *Recommend (a).* It must be settled before CPP-4's preparation runs.
 
+*Decided 2026-12-04 (owner): as recommended.* Option (a): every part of a split (hot/cold) function is indexed
+first. The multi-range index lands before `m2-cpp` is prepared (8.5).
+
 **M2-D19. Hugging Face storage.**
 * (a) A PRO plan (up to 10 TB public) or a Team organisation.
 * (b) Stay on the free tier and rely on best-effort for about 122 GB.
@@ -986,8 +1021,11 @@ window.
   for them.
 * (b) Define recompile per language (C++ with `fbcxx`).
 
-*Recommend (a)* for the first publication. Until this is decided, `m2-cpp` can be built but not
-published.
+*Recommend (a)* for the first publication.
+
+*Decided 2026-12-04 (owner): as recommended.* Option (a): non-C corpora publish with no recompile column at their
+first publication, the page states why, and the gate accepts the absence for them (section 9,
+item 6).
 
 **M2-D21. Rust repositories with `license:other`.**
 * (a) Exclude them, as M1 excludes NOASSERTION.
@@ -1005,7 +1043,9 @@ Each step is its own PR. Nothing is dispatched before its decisions are taken.
    * one Pages ranking per corpus;
    * a corpus parameter for `sweep_plan.py` and `sweep.yml`.
 
-   `m2-cpp` also needs M2-D18 (hot/cold indexing) and the root-commit fetch step first.
+   `m2-cpp` also needs two things first: the multi-range hot/cold index (M2-D18, decided) and the
+   root-commit fetch step. The gate must also accept a non-C corpus without recompile files
+   (M2-D20, decided).
 2. **`m2-cpp`** (decided):
    * `enumerate_lang.py` with `created:`, and the committed candidate file;
    * a rule file with CPP-1 to CPP-8;
@@ -1019,8 +1059,9 @@ Each step is its own PR. Nothing is dispatched before its decisions are taken.
    * the Zig build-control and grammar probes (M2-D1, M2-D13).
 4. **Upload `m2-cpp`.** The owner uploads it, `corpus/m2-cpp/README.md` pins it, and the manifest
    is verified on the downloaded tree.
-5. **Qualify tools and sweep.** Tool qualification on `m2-cpp-sample-v1` with M2-D7's threshold,
-   then the first `m2-cpp` sweep. Publication waits for M2-D20.
+5. **Qualify tools, sweep, publish.** Tool qualification on `m2-cpp-sample-v1` at the 50 %
+   threshold (M2-D7), then the first `m2-cpp` sweep. Publication follows with no recompile
+   column (M2-D20).
 6. **The next workstreams**, in M2-D11's order. Each repeats steps 2, 4 and 5 with its own
    decisions.
 
@@ -1058,7 +1099,8 @@ Each point of the review of `fdd6da0` was verified before the text changed.
   * LLVM specialisation clones (6.3).
 * **README.** The milestone table had two different M2s, and the sentence saying the M2 and M3
   rows "remain the plan" had been stale since #96. Both are fixed in all three languages.
-* **Owner decisions of 2026-12-04:** the workstream model, C++ first, and CPP-1 to CPP-9.
+* **Owner decisions of 2026-12-04:** the workstream model, C++ first, CPP-1 to CPP-9, then
+  M2-D7, M2-D18 and M2-D20 ("권고대로", as recommended).
 
 ## 15. What was not verified
 
