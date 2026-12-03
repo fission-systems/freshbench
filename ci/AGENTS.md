@@ -22,8 +22,13 @@ change is a benchmark change.
   it changes only by a reviewed PR, only together with an adapter that prints the track, and a
   track left out is `not_applicable` for the tool, never a failure. R5 (robustness and cost) needs no
   declaration: `freshbench report --tracks` (`r5.rs`) gives every tool that runs a status per binary and
-  mode and refuses the table on an `infrastructure_error`; `pages.yml` does not pass `--tracks` yet, so
-  publishing R5 is a reviewed one-line change there (the nav tab appears once `site/tracks/` exists). `languages` (default `["c"]`)
+  mode; while a run is an `infrastructure_error` (the job's deadline, unreadable output, a kill, timeout or
+  crash-after-kill beside other binaries never rerun alone) it writes no tracks pages and warns, and the
+  other pages and its exit status are unchanged (owner decision 2026-12-04). `pages.yml` does not pass
+  `--tracks` yet, so publishing R5 is a reviewed one-line change there (a corpus's nav gets the tab once its
+  `<site_path>tracks/` exists; `tracks` is a reserved root name). `engine` of an entry names the registered
+  tool whose engine its list mode runs (r2dec: radare2): R5 counts that analysis once, under the engine's
+  own entry, never with the other's runs (D12, owner decision 2026-12-04). `languages` (default `["c"]`)
   is the same for corpora (`docs/rfc-multilang-corpus.md`). radare2 core is the one entry of its
   engine: r2dec and r2sleigh declare nothing, and its entry has `"boundaries": false` (its boundary rows repeat r2dec's analysis; the job still runs to export the tracks, the row is not in the boundary table). Fission declares nothing until D15 has a mechanism.
 - Never replace a pinned commit with a branch, tag or "latest".

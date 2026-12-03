@@ -18,7 +18,7 @@ Root `AGENTS.md` applies. This crate is the v2 scorer and CLI; its output is the
 | `adapters.rs`, `boundaries.rs`, `callsites.rs`, `speed.rs`, `sweep.rs` | Tool execution and secondary tracks |
 | `export.rs` | The typed analysis export a tool prints beside its function list (RE tracks: call graph, jump tables, xrefs, disasm), its reader and `standing`; not a scorer, not a harness file |
 | `report.rs`, `bands.rs`, `headroom.rs`, `taxonomy.rs`, `policy.rs` | Aggregation and publication policy |
-| `r5.rs` | RE track R5, robustness and cost (`report --tracks`): a status per (tool, binary, mode) from the final rows, `timing.jsonl` and boundary rows, the R5 table and the capability matrix; its own `track_scorer_id`, in NON_SCORING and not in `reuse::HARNESS` |
+| `r5.rs` | RE track R5, robustness and cost (`report --tracks`): a status per (tool, binary, mode) from the final rows, `timing.jsonl` and boundary rows, the R5 table and the capability matrix; its own `track_scorer_id` (the language's scorer id plus a hash of the non-SCORING code it depends on), in NON_SCORING and not in `reuse::HARNESS`; also `clip_error`, the boundary row's error text with its kill/timeout marks kept |
 | `language.rs`, `lang/` | The source language of a corpus (`Language`: `c`, `cpp`, `go`, `rust`) and each language's own source reference. C is the built-in path (`csyntax.rs`, `cfg.rs`); `lang/<language>.rs` is that language's builder and is outside the C scorer id |
 | `profile.rs` | `FRESHBENCH_PROFILE` span log (own file, never rows); see `docs/performance-baseline.md` |
 | `main.rs` | CLI surface; keep commands, flags and help text consistent with behaviour |

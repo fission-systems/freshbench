@@ -253,6 +253,7 @@ mod tests {
                         languages: crate::export::default_languages(),
                         boundaries: true,
                         decompile: true,
+                        engine: None,
                     },
                 )
             })

@@ -924,30 +924,36 @@ pub mod tracks {
             "One status per tool, binary and mode (<code>decompile</code>, and the boundary track's list mode \
     <code>boundaries as-built</code> and <code>boundaries no-unwind</code>): <code>ok</code>, or the tool's \
     failure under FreshBench's per-call and per-binary limits (<code>crash</code>, <code>timeout</code>, \
-    <code>oom</code>, <code>no_output</code>, <code>malformed</code>: printed output none of which reads as C). \
-    The failure rate is failed of measured binaries. A run the CI job's own deadline cut, output the harness \
-    could not read, or a kill beside other binaries that was never rerun alone is <code>infrastructure_error</code>: \
-    FreshBench's, never the tool's, and a table with one is refused. A binary decompiled again alone after a kill \
-    or a timeout beside others has the solo run's result only. Columns per architecture are failure rates. \
-    CPU time is user + system of the tool's whole process tree (a solo rerun's first run included, as in the speed table).",
+    <code>oom</code>, <code>no_output</code>, <code>malformed</code>: output of which the scorer read nothing as the function). \
+    The failure rate is failed of measured binaries. <code>not_measured</code> (outside every rate) is a run with nothing to decide on: \
+    no rows, no timing line, or output the scorer never parsed. A run the CI job's own deadline cut, output the harness \
+    could not read, or a kill, a timeout or a crash after a kill beside other binaries that was never rerun alone is \
+    <code>infrastructure_error</code>: FreshBench's, never the tool's, and while one exists these pages are not published. \
+    A binary decompiled again alone after a kill or a timeout beside others has the solo run's result only. \
+    Columns per architecture are failure rates. CPU time is user + system of the tool's whole process tree \
+    (a solo rerun's first run included, as in the speed table); a failed list-mode run has no recorded cost and is counted as such.",
             "도구, 바이너리, 모드(<code>decompile</code>, 그리고 경계 트랙의 목록 모드인 \
     <code>boundaries as-built</code>와 <code>boundaries no-unwind</code>)마다 상태가 하나 있습니다: <code>ok</code>, 또는 \
     FreshBench의 호출당·바이너리당 제한 안에서 일어난 도구의 실패(<code>crash</code>, <code>timeout</code>, \
-    <code>oom</code>, <code>no_output</code>, <code>malformed</code>: 출력은 있으나 어느 것도 C로 읽히지 않음)입니다. \
-    실패율은 측정된 바이너리 중 실패한 비율입니다. CI 작업 자체의 마감 시간에 잘린 실행, 하네스가 \
-    읽지 못한 출력, 다른 바이너리와 함께 실행되다 강제 종료되고 단독으로 다시 실행되지 않은 경우는 <code>infrastructure_error</code>입니다: \
-    도구가 아니라 FreshBench의 실패이며, 이것이 하나라도 있는 표는 거부됩니다. 다른 바이너리와 함께 실행되다 강제 종료나 \
-    시간 초과 후 단독으로 다시 디컴파일된 바이너리는 단독 실행의 결과만 가집니다. 아키텍처별 열은 실패율입니다. \
-    CPU 시간은 도구의 전체 프로세스 트리의 user + system 시간입니다(속도 표와 마찬가지로 단독 재실행의 첫 실행 포함).",
+    <code>oom</code>, <code>no_output</code>, <code>malformed</code>: 출력은 있으나 채점기가 어느 것도 그 함수로 읽지 못함)입니다. \
+    실패율은 측정된 바이너리 중 실패한 비율입니다. <code>not_measured</code>(모든 비율에서 제외)는 판단할 것이 없는 실행입니다: \
+    행이 없거나, 타이밍 줄이 없거나, 채점기가 파싱하지 않은 출력. CI 작업 자체의 마감 시간에 잘린 실행, 하네스가 \
+    읽지 못한 출력, 다른 바이너리와 함께 실행되다 강제 종료·시간 초과되거나 강제 종료 뒤 충돌하고 단독으로 다시 실행되지 않은 경우는 \
+    <code>infrastructure_error</code>입니다: 도구가 아니라 FreshBench의 실패이며, 이것이 하나라도 있으면 이 페이지는 게시되지 않습니다. \
+    다른 바이너리와 함께 실행되다 강제 종료나 시간 초과 후 단독으로 다시 디컴파일된 바이너리는 단독 실행의 결과만 가집니다. \
+    아키텍처별 열은 실패율입니다. CPU 시간은 도구의 전체 프로세스 트리의 user + system 시간입니다 \
+    (속도 표와 마찬가지로 단독 재실행의 첫 실행 포함). 실패한 목록 모드 실행은 기록된 비용이 없으며 그렇게 셉니다.",
             "每个工具、二进制文件和模式（<code>decompile</code>，以及边界赛道的列表模式 \
     <code>boundaries as-built</code> 和 <code>boundaries no-unwind</code>）各有一个状态：<code>ok</code>，或在 \
     FreshBench 的单次调用和单个二进制文件限制内发生的工具失败（<code>crash</code>、<code>timeout</code>、\
-    <code>oom</code>、<code>no_output</code>、<code>malformed</code>：有输出但没有任何一处能读作 C）。\
-    失败率是已测量二进制文件中失败的比例。被 CI 作业自身截止时间截断的运行、测试框架\
-    无法读取的输出，或与其他二进制文件同时运行时被终止且从未单独重跑的情况，均为 <code>infrastructure_error</code>：\
-    这是 FreshBench 的失败，从不算作工具的失败，含有此类情况的表格会被拒绝。与其他二进制文件同时运行时被终止或\
-    超时、随后单独重新反编译的二进制文件，只采用单独运行的结果。按架构的各列为失败率。\
-    CPU 时间是工具整个进程树的 user + system 时间（与速度表相同，包含单独重跑之前的第一次运行）。";
+    <code>oom</code>、<code>no_output</code>、<code>malformed</code>：有输出但评分器没有把任何一处读作该函数）。\
+    失败率是已测量二进制文件中失败的比例。<code>not_measured</code>（不计入任何比率）是没有可判定内容的运行：\
+    没有结果行、没有计时行，或评分器从未解析的输出。被 CI 作业自身截止时间截断的运行、测试框架\
+    无法读取的输出，或与其他二进制文件同时运行时被终止、超时或在终止后崩溃且从未单独重跑的情况，均为 \
+    <code>infrastructure_error</code>：这是 FreshBench 的失败，从不算作工具的失败，只要存在此类情况，这些页面就不发布。\
+    与其他二进制文件同时运行时被终止或超时、随后单独重新反编译的二进制文件，只采用单独运行的结果。\
+    按架构的各列为失败率。CPU 时间是工具整个进程树的 user + system 时间\
+    （与速度表相同，包含单独重跑之前的第一次运行）；失败的列表模式运行没有记录开销，按此计数。";
         R5_ORDER:
             "Order, fixed before any result (RFC D8): failure rate first, then median CPU seconds per binary, \
     each as shown; ties by name. Analysis-only tools are in the same table, marked, and never in the decompilation ranking.",
@@ -956,12 +962,23 @@ pub mod tracks {
             "顺序在任何结果出现之前即已固定（RFC D8）：按显示的数值，先比较失败率，再比较每个二进制文件 \
     CPU 秒数的中位数；相同时按名称排序。仅分析工具列在同一表格中并加以标注，从不进入反编译排名。";
         ENGINE_ONCE:
-            "<code>{0}</code>: its list-mode runs are the same engine's analysis as another entry's, so that engine \
-    is counted once, under the entry the boundary table keeps (RFC D12).",
-            "<code>{0}</code>: 이 도구의 목록 모드 실행은 다른 항목과 같은 엔진의 분석이므로, 그 엔진은 \
-    경계 표가 유지하는 항목 아래에서 한 번만 셉니다(RFC D12).",
-            "<code>{0}</code>：其列表模式运行与另一条目属于同一引擎的分析，因此该引擎\
-    只计一次，计在边界表保留的条目之下（RFC D12）。";
+            "<code>{0}</code>: its list mode runs the engine of <code>{1}</code>, so that analysis is counted once, \
+    under <code>{1}</code>'s own entry, and <code>{0}</code> has no list-mode row (RFC D12).",
+            "<code>{0}</code>: 이 도구의 목록 모드는 <code>{1}</code>의 엔진을 실행하므로, 그 분석은 \
+    <code>{1}</code> 자신의 항목 아래에서 한 번만 세며 <code>{0}</code>에는 목록 모드 행이 없습니다(RFC D12).",
+            "<code>{0}</code>：其列表模式运行的是 <code>{1}</code> 的引擎，因此该分析只计一次，\
+    计在 <code>{1}</code> 自己的条目之下，<code>{0}</code> 没有列表模式行（RFC D12）。";
+        ENGINE_NO_RUNS:
+            "<b>Partial.</b> <code>{0}</code> has no list-mode run yet: its row shows none, and no other entry's runs stand in for it.",
+            "<b>부분 결과.</b> <code>{0}</code>에는 아직 목록 모드 실행이 없습니다: 그 행은 없음으로 표시되며, 다른 항목의 실행으로 대신하지 않습니다.",
+            "<b>部分结果。</b><code>{0}</code> 尚无列表模式运行：其行显示为无，也不用其他条目的运行代替。";
+        UNDER_ENGINE: "under {0}", "{0} 아래", "计在 {0} 之下";
+        NO_RUNS: "no runs yet", "아직 실행 없음", "尚无运行";
+        NO_COST: "runs without cost", "비용 없는 실행", "无开销记录的运行";
+        NOT_CHARGED:
+            "{0} runs are not charged to the tool: first runs beside other binaries that a solo rerun replaced (<code>not_charged</code> and <code>solo_reruns</code> in <a href=\"{1}\">r5.json</a>).",
+            "실행 {0}개는 도구의 책임으로 세지 않습니다: 다른 바이너리와 함께 실행된 첫 실행을 단독 재실행이 대신한 경우입니다(<a href=\"{1}\">r5.json</a>의 <code>not_charged</code>와 <code>solo_reruns</code>).",
+            "{0} 次运行不计入工具的失败：与其他二进制文件同时运行、随后被单独重跑取代的第一次运行（见 <a href=\"{1}\">r5.json</a> 中的 <code>not_charged</code> 和 <code>solo_reruns</code>）。";
         PARTIAL:
             "<b>Partial.</b> {0} binary runs have no result to read (<code>not_measured</code>) and are outside every rate.",
             "<b>부분 결과.</b> 바이너리 실행 {0}개는 읽을 결과가 없어(<code>not_measured</code>) 모든 비율에서 빠집니다.",
@@ -973,13 +990,16 @@ pub mod tracks {
         SIZE_H: "Cost by binary size", "바이너리 크기별 비용", "按二进制文件大小的开销";
         SIZE_P:
             "A binary's size is the number of functions in its unstripped truth (the boundary track's), the same for \
-    every tool; <code>unknown</code> without a boundary row. Each cell: median / max CPU seconds per binary. \
+    every tool; <code>unknown</code> without a boundary row. Each cell: median / max CPU seconds per binary over the runs \
+    with a recorded cost, their count, and <code>+n no cost</code> for runs without one. \
     Wall time and peak memory are in <a href=\"{0}\">r5.json</a>.",
             "바이너리의 크기는 스트립되지 않은 정답(경계 트랙의 것)에 있는 함수의 수이며, 모든 도구에 \
-    같습니다. 경계 행이 없으면 <code>unknown</code>입니다. 각 칸: 바이너리당 CPU 초의 중앙값 / 최댓값. \
+    같습니다. 경계 행이 없으면 <code>unknown</code>입니다. 각 칸: 비용이 기록된 실행에 대한 바이너리당 CPU 초의 중앙값 / 최댓값, \
+    그 수, 그리고 비용이 없는 실행은 <code>+n no cost</code>. \
     실제 경과 시간과 최대 메모리는 <a href=\"{0}\">r5.json</a>에 있습니다.",
             "二进制文件的大小是其未剥离真值（边界赛道的真值）中的函数数量，对每个工具\
-    都相同；没有边界行时为 <code>unknown</code>。每个单元格：每个二进制文件 CPU 秒数的中位数 / 最大值。\
+    都相同；没有边界行时为 <code>unknown</code>。每个单元格：有开销记录的运行中每个二进制文件 CPU 秒数的中位数 / 最大值、\
+    其数量，以及无开销记录的运行 <code>+n no cost</code>。\
     挂钟时间和峰值内存见 <a href=\"{0}\">r5.json</a>。";
         FOOTER:
             "Generated by <code>freshbench report --tracks</code> from timing lines, boundary rows and result rows. \

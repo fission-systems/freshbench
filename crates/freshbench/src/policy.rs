@@ -49,6 +49,13 @@ pub struct ToolInfo {
     /// and never appears in the decompilation ranking (RFC D11).
     #[serde(default = "yes")]
     pub decompile: bool,
+    /// The registered tool whose engine this tool's list mode runs (r2dec:
+    /// radare2, whose `aaa; aflj` r2dec's adapter lists). R5 counts that
+    /// analysis once, under the engine's own entry (RFC D12, owner decision
+    /// 2026-12-04): this tool's list-mode runs are not R5 entries, and the
+    /// engine's entry is never filled with them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
 }
 
 fn yes() -> bool {
@@ -234,6 +241,7 @@ mod tests {
                     languages: crate::export::default_languages(),
                     boundaries: true,
                     decompile: true,
+                    engine: None,
                 },
             )
         })

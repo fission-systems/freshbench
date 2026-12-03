@@ -363,9 +363,11 @@ enum Cmd {
         no_recompile: bool,
         /// also write the RE tool tracks section (`<out>/tracks/`: the
         /// capability matrix and the R5 robustness and cost table, `r5.rs`)
-        /// from --speed, --boundaries and the rows; refused, with nothing
-        /// written, when an R5 run is an infrastructure_error
-        #[arg(long)]
+        /// from --speed, --boundaries and the rows. While an R5 run is an
+        /// infrastructure_error the section is not written (a warning says
+        /// why); the other pages and the exit status are not affected. Only
+        /// for the all-rows view: R5's unit is the binary.
+        #[arg(long, requires = "speed", conflicts_with_all = ["dedup", "matched"])]
         tracks: bool,
     },
     /// DWARF type ground truth (return, parameter and local classes) of a function.
@@ -1543,9 +1545,7 @@ fn run() -> Result<ExitCode> {
                                     Err(e) => (
                                         Vec::new(),
                                         None,
-                                        Some(
-                                            format!("{e:#}").chars().take(300).collect::<String>(),
-                                        ),
+                                        Some(freshbench::r5::clip_error(&format!("{e:#}"), 300)),
                                         None,
                                         None,
                                     ),
@@ -1569,7 +1569,7 @@ fn run() -> Result<ExitCode> {
                             }
                             Err(e) => (
                                 boundaries::score(&truth, &[], arm, &plt),
-                                Some(format!("{e:#}").chars().take(300).collect()),
+                                Some(freshbench::r5::clip_error(&format!("{e:#}"), 300)),
                                 None,
                             ),
                         };
@@ -1993,8 +1993,10 @@ fn run() -> Result<ExitCode> {
             }
             // Who is in the boundary table does not depend on --tools: the registry
             // is read from there when it is given, else the one this build was made
-            // with (`ci/tools.json`). Speed rows (`trows`) are not filtered: the
-            // timing of radare2's analysis is its R5 cost, not a second boundary entry.
+            // with (`ci/tools.json`). Speed rows (`trows`) are not filtered by it, and
+            // R5 (--tracks) reads every boundary row: radare2 core's list-mode runs are
+            // its engine's one R5 entry, and r2dec's (the same engine, `engine` in the
+            // registry) are not R5's (D12, `r5::entries`).
             let registry: std::collections::BTreeMap<String, freshbench::policy::ToolInfo> =
                 match &tools {
                     Some(reg) => serde_json::from_str(&read(reg)?)?,
@@ -2004,7 +2006,7 @@ fn run() -> Result<ExitCode> {
                 &brows.iter().map(|r| r.tool.clone()).collect(),
                 &registry,
             );
-            // R5 counts an engine's list-mode runs itself (D12)
+            // R5 decides which list-mode runs count, engine by engine (D12)
             let r5_brows = tracks.then(|| brows.clone());
             brows.retain(|r| in_table.contains(&r.tool));
             meta.notes.extend(boundary_notes);
@@ -2052,15 +2054,23 @@ fn run() -> Result<ExitCode> {
                     .chain(r5_brows.iter().map(|r| r.tool.clone()))
                     .chain(trows.iter().map(|r| r.tool.clone()))
                     .collect();
+                let killed = freshbench::r5::killed_runs(
+                    &speed.iter().chain(&boundaries).cloned().collect::<Vec<_>>(),
+                )?;
                 let (r5, entries) = freshbench::r5::summarize(&freshbench::r5::Inputs {
                     timings: &trows,
                     outcomes,
                     boundaries: r5_brows,
+                    killed: &killed,
                     registry: &registry,
                     tools: &shown,
+                    language: meta.language,
                 });
-                freshbench::r5::refuse_infrastructure_errors(&entries)?;
-                files.extend(freshbench::r5::site(&r5, &dir.join("/")));
+                // only the tracks pages are refused (owner decision 2026-12-04)
+                match freshbench::r5::refusal(&entries) {
+                    Some(why) => eprintln!("warning: {why}"),
+                    None => files.extend(freshbench::r5::site(&r5, &dir.join("/"))),
+                }
             }
             for (name, body) in &files {
                 let path = site_root.join(name);
