@@ -22,15 +22,19 @@ echo "$name" >> "$dir/calls"
 n=$(grep -cx "$name" "$dir/calls")
 out() { while read -r a; do echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":null}"; done < "$A" > "$O"; }
 if [ "$name" = b ]; then
-  [ "$mode" = no-time ] && sleep 6
+  [ "$mode" = no-time ] && sleep 40
   out; exit 0
 fi
 case "$mode" in
   kill-once) [ "$n" -eq 1 ] && kill -9 $$ ;;
   kill-always|no-time) kill -9 $$ ;;
-  kill-then-hang) [ "$n" -eq 1 ] && kill -9 $$; sleep 30 ;;
-  slow-once) [ "$n" -eq 1 ] && sleep 10 ;;
+  kill-then-hang) [ "$n" -eq 1 ] && kill -9 $$; sleep 60 ;;
+  slow-once) [ "$n" -eq 1 ] && sleep 60 ;;
   crash-always) exit 3 ;;
+  own-timeout)
+    # a tool's own per-function timeout, as ghidra-rs and Fission word theirs
+    while read -r a; do echo "{\"address\":\"$a\",\"code\":null,\"error\":\"$OWN\"}"; done < "$A" > "$O"
+    exit 0 ;;
 esac
 out
 "#;
@@ -49,15 +53,19 @@ fn corpus() -> Job {
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/radare2/mini-x86_64.stripped");
     let stripped = root.join("stripped/gcc-O0/p");
+    let unstripped = root.join("binaries/gcc-O0/p");
     std::fs::create_dir_all(&stripped).unwrap();
+    std::fs::create_dir_all(&unstripped).unwrap();
+    let sha = freshbench::manifest::sha256_file(&fixture).unwrap();
     let f = |name: &str| {
-        serde_json::json!({"sha256": "", "stripped_sha256": "", "strip_tool": "",
+        serde_json::json!({"sha256": sha, "stripped_sha256": "", "strip_tool": "",
             "functions": [{"name": format!("f_{name}"), "source": "s.c", "address": 0x1000,
                 "high_pc": null, "selection_key": "", "tu_sha256": "", "source_path": ""}]})
     };
     let mut binaries = serde_json::Map::new();
     for name in ["a", "b"] {
         std::fs::copy(&fixture, stripped.join(name)).unwrap();
+        std::fs::copy(&fixture, unstripped.join(name)).unwrap();
         binaries.insert(name.into(), f(name));
     }
     let truth = root.join("truth/gcc-O0/p");
@@ -98,6 +106,11 @@ struct Out {
 }
 
 fn decompile(job: &Job, mode: &str, jobs: &str, extra: &[&str]) -> Out {
+    decompile_with(job, mode, jobs, extra, "")
+}
+
+/// `own`: the text of the adapter's own per-function timeout (`own-timeout`)
+fn decompile_with(job: &Job, mode: &str, jobs: &str, extra: &[&str], own: &str) -> Out {
     let dir = job.root.parent().unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_freshbench"))
         .arg("decompile")
@@ -113,6 +126,7 @@ fn decompile(job: &Job, mode: &str, jobs: &str, extra: &[&str]) -> Out {
         .env_remove("FRESHBENCH_SENTRY")
         .env_remove("FISSION_SENTRY")
         .env_remove("SENTRY_DSN")
+        .env("OWN", own)
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -197,7 +211,7 @@ fn killed_beside_others_then_decompiled_alone_is_the_solo_result() {
 #[test]
 fn a_timeout_beside_others_is_rerun_alone_under_the_same_limits() {
     let job = corpus();
-    let limits = ["--binary-timeout-s", "3", "--function-timeout-s", "3"];
+    let limits = ["--binary-timeout-s", "12", "--function-timeout-s", "12"];
     let o = decompile(&job, "slow-once", "2", &limits);
     assert!(o.records["a"][0].code.is_some(), "{}", error(&o, "a"));
     let t = &o.timing["a"];
@@ -242,7 +256,7 @@ fn no_time_left_for_the_solo_rerun_is_the_job_s_deadline() {
         .unwrap()
         .as_secs();
     // `a` is killed at once; `b` runs into the deadline, so none is left after it
-    let deadline = (now + 3).to_string();
+    let deadline = (now + 12).to_string();
     let o = decompile(&job, "no-time", "2", &["--deadline", &deadline]);
     let e = error(&o, "a");
     assert!(is_job_deadline(&e), "{e}");
@@ -263,7 +277,7 @@ fn a_solo_rerun_the_deadline_cuts_is_the_job_s_deadline() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    let deadline = (now + 4).to_string();
+    let deadline = (now + 15).to_string();
     let o = decompile(&job, "kill-then-hang", "2", &["--deadline", &deadline]);
     let e = error(&o, "a");
     assert!(is_job_deadline(&e), "{e}");
@@ -296,4 +310,64 @@ fn a_crash_beside_others_without_a_kill_at_the_cap_is_not_rerun() {
         assert_eq!(o.calls["a"], 1);
         assert!(o.timing["a"].get("solo_rerun").is_none());
     }
+}
+
+/// A tool's own per-function timeout is the tool's answer for that function,
+/// whatever its wording: ghidra-rs prints "timeout after 300 s" (which reads
+/// as a timeout in the rows), Fission's `--timeout-ms` "timed out after". Only
+/// FreshBench's own time limits are run again alone, for every tool alike.
+#[test]
+fn a_tool_s_own_timeout_text_is_not_rerun_whatever_its_wording() {
+    for own in [
+        "timeout after 300 s",
+        "decompilation timed out after 300000 ms",
+    ] {
+        let job = corpus();
+        let o = decompile_with(&job, "own-timeout", "2", &[], own);
+        assert_eq!(error(&o, "a"), own);
+        assert_eq!(o.calls["a"], 1, "{own}");
+        assert!(o.timing["a"].get("solo_rerun").is_none(), "{own}");
+    }
+}
+
+/// `decompile --shard` holds the binaries the pinned costs balance onto it
+/// (`shard::balance`), not those a hash of the name picks: `a` and `b` hash
+/// to the same half, and with equal costs (none recorded for this tool) the
+/// balance puts one in each, in name order.
+#[test]
+fn a_shard_job_holds_the_binaries_balanced_onto_it() {
+    let mut held = Vec::new();
+    for shard in ["0of2", "1of2"] {
+        let job = corpus();
+        let o = decompile(&job, "ok", "1", &["--shard", shard]);
+        held.push(o.records.keys().cloned().collect::<Vec<_>>());
+    }
+    assert_eq!(held, [["a"], ["b"]]);
+    // `rescore --shard` of the job scores the same binaries
+    let job = corpus();
+    decompile(&job, "ok", "1", &[]);
+    let mut scored = Vec::new();
+    for shard in ["0of2", "1of2"] {
+        let out = job.root.join(format!("rows-{shard}.jsonl"));
+        let o = Command::new(env!("CARGO_BIN_EXE_freshbench"))
+            .arg("rescore")
+            .arg(&job.root)
+            .args(["--tool", "fake", "--shard", shard, "--out"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let rows: Vec<String> = std::fs::read_to_string(&out)
+            .unwrap()
+            .lines()
+            .map(|l| {
+                serde_json::from_str::<serde_json::Value>(l).unwrap()["binary"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        scored.push(rows);
+    }
+    assert_eq!(scored, [["a"], ["b"]]);
 }

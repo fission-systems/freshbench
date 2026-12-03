@@ -914,6 +914,7 @@ fn run() -> Result<ExitCode> {
                 )?),
                 None => None,
             };
+            freshbench::shard::balance(&root, &builds, &tool, shard.as_ref())?;
             let rows = match (&store, shard) {
                 (_, Some(shard)) => freshbench::dataset::rescore_shard(
                     &root,
@@ -1098,6 +1099,8 @@ fn run() -> Result<ExitCode> {
             adapters::refuse_instrumented_run("decompile")?;
             check_adapter_command(&adapter)?;
             let job = adapters::job_deadline(deadline);
+            // which binaries this shard holds: balanced by pinned cost
+            freshbench::shard::balance(&root, &builds, &tool, shard.as_ref())?;
             let ctx = reuse_context_of(reuse_context.as_deref(), &tool)?;
             let source = match ctx {
                 Some(_) => reuse::decompiled(&reuse_from),
@@ -1249,7 +1252,7 @@ fn run() -> Result<ExitCode> {
                 let Some((records, stats, entry, None)) = slot else {
                     continue;
                 };
-                if !adapters::needs_solo_rerun(records, jobs, kills) {
+                if !adapters::needs_solo_rerun(records, stats, jobs, kills) {
                     continue;
                 }
                 let (i, bin) = work[k];
@@ -1356,6 +1359,8 @@ fn run() -> Result<ExitCode> {
             adapters::refuse_instrumented_run("boundaries")?;
             check_adapter_command(&adapter)?;
             let job = adapters::job_deadline(deadline);
+            // which binaries this shard holds: balanced by pinned cost
+            freshbench::shard::balance(&root, &builds, &tool, shard.as_ref())?;
             let ctx = reuse_context_of(reuse_context.as_deref(), &tool)?;
             let source = match ctx {
                 Some(_) => freshbench::reuse::listed(&reuse_from),

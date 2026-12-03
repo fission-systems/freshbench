@@ -1,17 +1,32 @@
-//! A shard of a job's binaries: `--shard K/N` keeps the binaries whose identity
-//! hashes to K modulo N.
+//! A shard of a job's binaries: `--shard K/N` runs one of N jobs that
+//! together hold every binary of the job once.
 //!
 //! A CI job that decompiles every build of a project (or every binary of a
 //! 12-build project) can take longer than the job's deadline for a slow tool
-//! (rev.ng on armv7). The sweep plan then runs N jobs for it, each with one
-//! shard. The shard of a binary depends on nothing but its name (build, project,
-//! binary), so `decompile`, `boundaries` and `rescore` of one job agree on it
-//! without sharing a list, and the N jobs together hold every binary once.
-//! Reuse keys are per binary and do not mention the shard.
+//! (rev.ng). The sweep plan then runs N jobs for it, each with one shard.
+//!
+//! Which shard holds a binary is decided by cost (owner decision 2026-12-03,
+//! "cost-balanced assignment"): [`balance`] sorts the job's binaries by their
+//! pinned past cost (`ci/shard_costs.json`, embedded at build time, written
+//! by `ci/shard_costs.py` from a sweep's `timing.jsonl`), most expensive
+//! first with ties by (build, project, binary), and gives each to the shard
+//! with the least cost so far (the lowest index on a tie). The binaries
+//! that use up their whole time budget are spread over the shards instead of
+//! falling where a hash puts them. A binary without a recorded cost counts as
+//! the median recorded cost of its tool on its architecture (else of its
+//! tool, else 1). The plan depends only on the job's binaries and the table,
+//! so `decompile`, `boundaries` and `rescore` of one job, each calling
+//! [`balance`] first, agree on it, and the N jobs together hold every binary
+//! once. A process that never called it falls back to a hash of the
+//! binary's name. Reuse keys are per binary and do not mention the shard.
 
+use std::collections::BTreeMap;
+use std::path::Path;
 use std::str::FromStr;
+use std::sync::OnceLock;
 
 use anyhow::{bail, Context as _};
+use serde::Deserialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shard {
@@ -38,10 +53,17 @@ impl FromStr for Shard {
 }
 
 impl Shard {
-    /// Whether this shard holds the binary.
+    /// Whether this shard holds the binary: by the plan [`balance`]
+    /// installed for this process, else by a hash of its name.
     pub fn keeps(&self, build: &str, project: &str, binary: &str) -> bool {
         if self.count == 1 {
             return true;
+        }
+        if let Some(p) = PLAN.get().filter(|p| p.count == self.count) {
+            let key = (build.to_string(), project.to_string(), binary.to_string());
+            if let Some(&k) = p.of.get(&key) {
+                return k == self.index;
+            }
         }
         let h = crate::manifest::sha256_bytes(format!("{build}\0{project}\0{binary}").as_bytes());
         let n = u64::from_str_radix(&h[..16], 16).expect("hex digest");
@@ -52,6 +74,118 @@ impl Shard {
 /// [`Shard::keeps`] for an optional shard: no shard keeps everything.
 pub fn keeps(shard: Option<&Shard>, build: &str, project: &str, binary: &str) -> bool {
     shard.is_none_or(|s| s.keeps(build, project, binary))
+}
+
+/// The pinned per-binary costs (`ci/shard_costs.json`).
+#[derive(Debug, Deserialize)]
+pub struct Costs {
+    /// the sweep and files the costs were read from
+    pub source: String,
+    /// tool -> arch -> `build/project/binary` -> seconds the binary occupied
+    /// its job (its run, and a first run beside others before a solo rerun)
+    pub costs: BTreeMap<String, BTreeMap<String, BTreeMap<String, f64>>>,
+}
+
+const PINNED: &str = include_str!("../../../ci/shard_costs.json");
+
+/// The checked-in table, read once.
+pub fn pinned() -> &'static Costs {
+    static C: OnceLock<Costs> = OnceLock::new();
+    C.get_or_init(|| serde_json::from_str(PINNED).expect("ci/shard_costs.json is a cost table"))
+}
+
+fn median(mut v: Vec<f64>) -> Option<f64> {
+    v.sort_by(f64::total_cmp);
+    (!v.is_empty()).then(|| v[(v.len() - 1) / 2])
+}
+
+impl Costs {
+    /// The cost of one binary of `tool` on `arch`: recorded, else the median
+    /// recorded cost of the tool on that arch, else of the tool, else 1.
+    pub fn of(&self, tool: &str, arch: &str, build: &str, project: &str, binary: &str) -> f64 {
+        let t = self.costs.get(tool);
+        let a = t.and_then(|t| t.get(arch));
+        if let Some(c) = a.and_then(|a| a.get(&format!("{build}/{project}/{binary}"))) {
+            return *c;
+        }
+        a.and_then(|a| median(a.values().copied().collect()))
+            .or_else(|| {
+                t.and_then(|t| median(t.values().flat_map(|a| a.values().copied()).collect()))
+            })
+            .unwrap_or(1.0)
+    }
+}
+
+/// (build, project, binary)
+pub type Key = (String, String, String);
+
+/// Longest processing time first: binaries by cost, highest first (ties by
+/// key), each to the shard with the least cost so far (ties: lowest index).
+/// Every binary gets exactly one shard below `count`; the result depends on
+/// the set given, not on its order.
+pub fn assign(binaries: &[(Key, f64)], count: u32) -> BTreeMap<Key, u32> {
+    let mut order: Vec<&(Key, f64)> = binaries.iter().collect();
+    order.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut load = vec![0f64; count.max(1) as usize];
+    let mut out = BTreeMap::new();
+    for (key, cost) in order {
+        let k = (0..load.len())
+            .min_by(|&i, &j| load[i].total_cmp(&load[j]).then(i.cmp(&j)))
+            .expect("at least one shard");
+        load[k] += cost;
+        out.insert(key.clone(), k as u32);
+    }
+    out
+}
+
+struct Plan {
+    count: u32,
+    of: BTreeMap<Key, u32>,
+}
+
+static PLAN: OnceLock<Plan> = OnceLock::new();
+
+/// Balance the binaries of the job under `root` (its `builds`; all when
+/// empty) over `shard`'s count by `tool`'s pinned costs ([`assign`]), for
+/// every [`Shard::keeps`] of this process. Nothing without a shard. A second
+/// call must give the same plan.
+pub fn balance(
+    root: &Path,
+    builds: &[String],
+    tool: &str,
+    shard: Option<&Shard>,
+) -> anyhow::Result<()> {
+    let Some(s) = shard.filter(|s| s.count > 1) else {
+        return Ok(());
+    };
+    let costs = pinned();
+    let mut binaries = Vec::new();
+    for u in crate::corpus::units(root)? {
+        if !builds.is_empty() && !builds.contains(&u.build) {
+            continue;
+        }
+        for b in u.targets.binaries.keys() {
+            let c = costs.of(tool, &u.targets.arch, &u.build, &u.targets.project, b);
+            binaries.push(((u.build.clone(), u.targets.project.clone(), b.clone()), c));
+        }
+    }
+    let of = assign(&binaries, s.count);
+    let mine = of.values().filter(|&&k| k == s.index).count();
+    eprintln!(
+        "shard {}/{}: {mine} of {} binaries, balanced by pinned cost",
+        s.index,
+        s.count,
+        of.len()
+    );
+    let plan = Plan { count: s.count, of };
+    if let Err(plan) = PLAN.set(plan) {
+        let p = PLAN.get().expect("set");
+        anyhow::ensure!(
+            p.count == plan.count && p.of == plan.of,
+            "two shard plans in one process"
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -117,5 +251,119 @@ mod tests {
         assert_eq!(a, s.keeps("gcc-O0", "p", "b"));
         assert!(keeps(None, "x", "y", "z"));
         assert!(keeps(Some(&Shard { index: 0, count: 1 }), "x", "y", "z"));
+    }
+
+    fn key(b: &str, p: &str, n: &str) -> Key {
+        (b.to_string(), p.to_string(), n.to_string())
+    }
+
+    /// Every binary in exactly one shard, for any count and costs.
+    #[test]
+    fn the_balanced_shards_hold_every_binary_exactly_once() {
+        let bins: Vec<(Key, f64)> = names()
+            .into_iter()
+            .enumerate()
+            .map(|(i, (b, p, n))| (key(&b, &p, &n), ((i * 37) % 11) as f64 * 600.0))
+            .collect();
+        for count in 1..=8u32 {
+            let of = assign(&bins, count);
+            assert_eq!(of.len(), bins.len());
+            for (k, _) in &bins {
+                assert!(of[k] < count, "{k:?} {count}");
+            }
+        }
+    }
+
+    /// The same binaries and costs give the same shards in any order, ties
+    /// included; one more binary does not reorder by chance.
+    #[test]
+    fn the_balanced_shards_are_deterministic() {
+        let mut bins: Vec<(Key, f64)> = (0..30)
+            .map(|i| {
+                (
+                    key("gcc-O0", "p", &format!("b{i:02}")),
+                    if i % 3 == 0 { 3600.0 } else { 60.0 },
+                )
+            })
+            .collect();
+        let a = assign(&bins, 4);
+        bins.reverse();
+        assert_eq!(assign(&bins, 4), a);
+        bins.swap(3, 17);
+        assert_eq!(assign(&bins, 4), a);
+        // equal costs: in key order, round robin
+        let same: Vec<(Key, f64)> = (0..8)
+            .map(|i| (key("gcc-O0", "p", &format!("b{i}")), 1.0))
+            .collect();
+        let of = assign(&same, 4);
+        for i in 0..8u32 {
+            assert_eq!(of[&key("gcc-O0", "p", &format!("b{i}"))], i % 4);
+        }
+    }
+
+    /// The expensive binaries are spread: 11 that use their whole budget and
+    /// one cheap one over 4 shards hold at most 3 each (a hash put 5 in one).
+    #[test]
+    fn expensive_binaries_are_spread_over_the_shards() {
+        let mut bins: Vec<(Key, f64)> = (0..11)
+            .map(|i| (key(&format!("b{i:02}"), "p", "x"), 3600.0))
+            .collect();
+        bins.push((key("b99", "p", "x"), 30.0));
+        let of = assign(&bins, 4);
+        let mut heavy = [0; 4];
+        for (k, c) in &bins {
+            if *c > 1000.0 {
+                heavy[of[k] as usize] += 1;
+            }
+        }
+        heavy.sort();
+        assert_eq!(heavy, [2, 3, 3, 3]);
+    }
+
+    /// The shards' total costs are what longest-processing-time first gives,
+    /// not what an even count of binaries gives: 10 6 5 4 3 2 over two
+    /// shards is 16 / 14 (one each in turn would be 18 / 12).
+    #[test]
+    fn the_shards_are_balanced_by_cost_not_by_count() {
+        let bins: Vec<(Key, f64)> = [10.0, 6.0, 5.0, 4.0, 3.0, 2.0]
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (key("gcc-O0", "p", &format!("b{i}")), *c))
+            .collect();
+        let of = assign(&bins, 2);
+        let mut load = [0.0; 2];
+        for (k, c) in &bins {
+            load[of[k] as usize] += c;
+        }
+        assert_eq!(load, [16.0, 14.0]);
+    }
+
+    #[test]
+    fn a_binary_without_a_recorded_cost_counts_as_the_median() {
+        let c: Costs = serde_json::from_str(
+            r#"{"source": "t", "costs": {"t": {"x86_64": {"gcc-O0/p/a": 10, "gcc-O0/p/b": 30, "gcc-O0/p/c": 3600}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(c.of("t", "x86_64", "gcc-O0", "p", "c"), 3600.0);
+        assert_eq!(c.of("t", "x86_64", "gcc-O0", "p", "new"), 30.0);
+        assert_eq!(c.of("t", "armv7", "armv7-gcc-O0", "p", "a"), 30.0);
+        assert_eq!(c.of("other", "x86_64", "gcc-O0", "p", "a"), 1.0);
+    }
+
+    /// The checked-in table parses, and names only tools the registry shards.
+    #[test]
+    fn the_pinned_table_reads() {
+        let c = pinned();
+        assert!(!c.source.is_empty());
+        let reg: serde_json::Value =
+            serde_json::from_str(include_str!("../../../ci/tools.json")).unwrap();
+        for (tool, arches) in &c.costs {
+            for arch in arches.keys() {
+                assert!(
+                    reg[tool]["shards"][arch].as_u64().is_some_and(|n| n > 1),
+                    "{tool} {arch} is not sharded"
+                );
+            }
+        }
     }
 }

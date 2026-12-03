@@ -172,7 +172,13 @@ pub fn run_with_timeout(cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8
 
 /// [`run_with_timeout`] with the wall time, CPU time and peak memory of the
 /// process tree (CPU and memory on Unix; elsewhere wall time only).
-pub fn run_measured(mut cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8>, String, Usage)> {
+pub fn run_measured(cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8>, String, Usage)> {
+    run_timed(cmd, timeout).map(|(ok, out, err, usage, _)| (ok, out, err, usage))
+}
+
+/// [`run_measured`], and whether FreshBench stopped the process at `timeout`
+/// (`true`): known from the harness's own clock, never from what the tool printed.
+fn run_timed(mut cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8>, String, Usage, bool)> {
     let dir = tempfile::tempdir()?;
     let (out_p, err_p) = (dir.path().join("out"), dir.path().join("err"));
     #[cfg(unix)]
@@ -231,16 +237,32 @@ pub fn run_measured(mut cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8
         // the way the process ended goes into the text: a call the kernel killed
         // at the memory cap has no other mark (`signal: 9 (SIGKILL)`), and a
         // wrapper that reports its child's death as `exit status: 137` shows it
-        Some(s) if !s.success() => Ok((false, out, format!("{tail}\n[{s}]"), usage)),
-        Some(s) => Ok((s.success(), out, tail, usage)),
+        Some(s) if !s.success() => Ok((false, out, format!("{tail}\n[{s}]"), usage, false)),
+        Some(s) => Ok((s.success(), out, tail, usage, false)),
         None => Ok((
             false,
             out,
             format!("{TIMEOUT} {}s", timeout.as_secs()),
             usage,
+            true,
         )),
     }
 }
+
+/// A call FreshBench stopped at its own time limit (the per-call limit of
+/// [`bisect`]); the text is the one every such call has always had. Told apart
+/// from the tool's failures by type, not by text: what a tool prints (its own
+/// per-function timeout, whatever its wording) never reads as one.
+#[derive(Debug)]
+struct HarnessTimeout(String);
+
+impl std::fmt::Display for HarnessTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for HarnessTimeout {}
 
 /// address -> (code or error) for one call of the tool on `addrs`.
 fn call(
@@ -278,8 +300,11 @@ fn call(
                 c.arg("--resource-root").arg(r);
             }
             c.env("FISSION_BENCHMARK_NO_CACHE", "1");
-            let (ok, out, err, u) = run_measured(c, timeout)?;
+            let (ok, out, err, u, timed_out) = run_timed(c, timeout)?;
             usage.add(&u);
+            if timed_out {
+                return Err(HarnessTimeout(format!("{FISSION_FAILED}: {err}")).into());
+            }
             if !ok {
                 bail!("{FISSION_FAILED}: {err}");
             }
@@ -331,8 +356,11 @@ fn call(
                 .arg(format!("{base:#x}"))
                 .arg("--out")
                 .arg(&outf);
-            let (ok, _, err, u) = run_measured(c, timeout)?;
+            let (ok, _, err, u, timed_out) = run_timed(c, timeout)?;
             usage.add(&u);
+            if timed_out {
+                return Err(HarnessTimeout(format!("{ADAPTER_FAILED}: {err}")).into());
+            }
             if !ok {
                 bail!("{ADAPTER_FAILED}: {err}");
             }
@@ -375,6 +403,12 @@ pub struct CallStats {
     /// wall time, CPU time and peak memory of all invocations
     #[serde(default)]
     pub usage: Usage,
+    /// FreshBench's own time limits the binary ran into: calls it stopped at
+    /// their limit, and the binary's budget once spent (never the job's
+    /// deadline). Counted from the harness's clock, the same for every tool;
+    /// a tool's own per-function timeout is not one ([`needs_solo_rerun`]).
+    #[serde(default)]
+    pub timeouts: u32,
 }
 
 /// A job's deadline given as Unix seconds (`--deadline`), as an instant and
@@ -429,7 +463,7 @@ fn bisect(
     addrs: &[u64],
     base: u64,
     (binary_timeout, function_timeout): (Duration, Duration),
-    deadline: (std::time::Instant, &str),
+    deadline: (std::time::Instant, &str, bool),
     stats: &mut CallStats,
     out: &mut BTreeMap<u64, Result<Got, String>>,
 ) {
@@ -439,6 +473,10 @@ fn bisect(
     if left.is_zero() {
         for a in addrs {
             out.insert(*a, Err(deadline.1.to_string()));
+        }
+        // the binary's own budget is FreshBench's limit; the job's deadline is not
+        if !deadline.2 {
+            stats.timeouts += 1;
         }
         return;
     }
@@ -455,6 +493,11 @@ fn bisect(
         Ok(m) => out.extend(m),
         Err(e) => {
             stats.failed_calls += 1;
+            // stopped at its own limit, or at the binary's budget that cut it
+            // short; a limit the job's deadline cut short is the deadline's
+            if e.downcast_ref::<HarnessTimeout>().is_some() && !(clipped && deadline.2) {
+                stats.timeouts += 1;
+            }
             let text = format!("{e:#}");
             if addrs.len() == 1 {
                 let why = if clipped && failure_kind(&text) == "timeout" {
@@ -552,13 +595,14 @@ pub fn decompile_binary_until(
     if !addrs.is_empty() {
         let budget = binary_timeout.saturating_mul(BINARY_BUDGET_FACTOR);
         let own = std::time::Instant::now() + budget;
-        let (when, why) = match job {
+        let (when, why, the_job) = match job {
             Some((end, len)) if end < own => (
                 end,
                 format!(
                     "{TIMEOUT} {}s: the job's time budget is spent",
                     len.as_secs()
                 ),
+                true,
             ),
             _ => (
                 own,
@@ -566,6 +610,7 @@ pub fn decompile_binary_until(
                     "{TIMEOUT} {}s: the binary's time budget is spent",
                     budget.as_secs()
                 ),
+                false,
             ),
         };
         bisect(
@@ -574,7 +619,7 @@ pub fn decompile_binary_until(
             &addrs,
             base,
             (binary_timeout, function_timeout),
-            (when, &why),
+            (when, &why, the_job),
             &mut stats,
             &mut got,
         );
@@ -609,23 +654,35 @@ const JOB_SPENT: &str = "the job's time budget is spent";
 /// 2026-12-03; DecBench #20/#22/#79). Beside other binaries a timeout depends
 /// on what shared the runner's CPUs, and a kill at the memory cap on which
 /// call the kernel chose: neither is the tool's own result until it happens
-/// alone. So: a function that hit the tool's own time limit (per call or per
-/// binary), a function killed at the cap, and, once the job's cap killed
-/// anything (`kills`, the cgroup's count while the binaries ran), a crash,
-/// which is how a wrapper that hides its child's death reports a kill (the
-/// fallback `reuse::mark_after_kills` uses). A function the job's deadline cut
-/// is not: it is FreshBench's failure either way. Never at `jobs <= 1`: the
-/// binary already ran alone (D1: such a kill is the tool's and is reused).
-pub fn needs_solo_rerun(records: &[Record], jobs: usize, kills: u64) -> bool {
+/// alone. The rule is the same for every tool and reads no tool's wording:
+///
+/// * a time limit of FreshBench's own ran out (`stats.timeouts`: a call
+///   stopped at its limit, or the binary's budget spent), known from the
+///   harness's clock. A tool's own per-function timeout (Fission's
+///   `--timeout-ms`, Ghidra's and ghidra-rs's 300 s) is the tool's answer for
+///   that function, whatever its text, and is not one;
+/// * a function killed at the cap: SIGKILL as `run_measured` saw it, or as an
+///   adapter reports its child's death (`adapters/common/exitnote.py`, the
+///   one documented form, [`is_oom_kill`]);
+/// * once the job's cap killed anything (`kills`, the cgroup's count while
+///   the binaries ran), a crash, which is how a wrapper that hides its
+///   child's death reports a kill (the fallback `reuse::mark_after_kills`
+///   uses).
+///
+/// The job's deadline is never a trigger: it is FreshBench's failure either
+/// way. Never at `jobs <= 1`: the binary already ran alone (D1: such a kill is
+/// the tool's and is reused).
+pub fn needs_solo_rerun(records: &[Record], stats: &CallStats, jobs: usize, kills: u64) -> bool {
     jobs > 1
-        && records.iter().filter_map(|r| r.error.as_deref()).any(|e| {
-            !e.contains(JOB_SPENT)
-                && match failure_kind(e) {
-                    "timeout" | "oom" => true,
+        && (stats.timeouts > 0
+            || records
+                .iter()
+                .filter_map(|r| r.error.as_deref())
+                .any(|e| match failure_kind(e) {
+                    "oom" => true,
                     "crash" => kills > 0,
                     _ => false,
-                }
-        })
+                }))
 }
 
 /// A binary decompiled again alone ([`needs_solo_rerun`]): what its first
@@ -1592,9 +1649,10 @@ grep -qx 0x50 "$A" && { echo "Segmentation fault" >&2; exit 139; }
         assert!(stats.calls <= 9, "{stats:?}");
     }
 
-    /// Which first results beside other binaries are run again alone: the
-    /// tool's own timeouts and kills at the cap, a crash once the cap killed
-    /// something, never the job's deadline, never at J=1.
+    /// Which first results beside other binaries are run again alone: one
+    /// that ran into FreshBench's own time limit (counted by the harness),
+    /// a kill at the cap, a crash once the cap killed something; never the
+    /// job's deadline, never at J=1, and never a tool's own timeout text.
     #[test]
     fn solo_rerun_triggers() {
         let rec = |error: Option<&str>| Record {
@@ -1605,31 +1663,96 @@ grep -qx 0x50 "$A" && { echo "Segmentation fault" >&2; exit 139; }
             error: error.map(str::to_string),
             evidence: None,
         };
+        let none = CallStats::default();
+        let harness = CallStats {
+            timeouts: 1,
+            ..CallStats::default()
+        };
         let ok = rec(None);
-        let timeout = rec(Some("adapter failed: timeout after 300s"));
-        let budget = rec(Some(
-            "timeout after 3600s: the binary's time budget is spent",
-        ));
-        let kill = rec(Some("adapter failed: x\n[signal: 9 (SIGKILL)]"));
-        let crash = rec(Some("adapter failed: x\n[exit status: 1]"));
-        let deadline = rec(Some("timeout after 17400s: the job's time budget is spent"));
-        let tool_error = rec(Some("no function at address"));
-        for r in [&timeout, &budget, &kill] {
-            let both = [ok.clone(), r.clone()];
-            assert!(needs_solo_rerun(&both, 2, 0), "{:?}", r.error);
-            assert!(needs_solo_rerun(&both, 4, 3), "{:?}", r.error);
-            assert!(!needs_solo_rerun(&both, 1, 3), "J=1: {:?}", r.error);
+        // FreshBench's own timeout: the stats say so, whatever the records read
+        let timed = [ok.clone(), rec(Some("adapter failed: timeout after 300s"))];
+        assert!(needs_solo_rerun(&timed, &harness, 2, 0));
+        assert!(needs_solo_rerun(std::slice::from_ref(&ok), &harness, 4, 0));
+        assert!(!needs_solo_rerun(&timed, &harness, 1, 0), "J=1");
+        // the same text without the harness's count is not one
+        assert!(!needs_solo_rerun(&timed, &none, 2, 0));
+        // tools' own per-function timeouts, as each prints it (ghidra-rs,
+        // Fission's --timeout-ms, Ghidra's decompiler): the tool's answer
+        for own in [
+            "timeout after 300 s",
+            "\"decompilation timed out after 300000 ms\"",
+            "Decompiler process died or timed out",
+        ] {
+            assert!(!needs_solo_rerun(&[rec(Some(own))], &none, 3, 5), "{own}");
         }
-        assert!(!needs_solo_rerun(std::slice::from_ref(&crash), 3, 0));
-        assert!(needs_solo_rerun(std::slice::from_ref(&crash), 3, 1));
-        assert!(!needs_solo_rerun(&[crash], 1, 1));
-        for r in [ok, deadline, tool_error] {
+        let kill = rec(Some("adapter failed: x\n[signal: 9 (SIGKILL)]"));
+        let reported = rec(Some(
+            "adapter failed: revng project init failed: exit status -9",
+        ));
+        for k in [&kill, &reported] {
             assert!(
-                !needs_solo_rerun(std::slice::from_ref(&r), 3, 5),
+                needs_solo_rerun(std::slice::from_ref(k), &none, 2, 0),
+                "{:?}",
+                k.error
+            );
+            assert!(
+                !needs_solo_rerun(std::slice::from_ref(k), &none, 1, 3),
+                "J=1"
+            );
+        }
+        let crash = rec(Some("adapter failed: x\n[exit status: 1]"));
+        assert!(!needs_solo_rerun(std::slice::from_ref(&crash), &none, 3, 0));
+        assert!(needs_solo_rerun(std::slice::from_ref(&crash), &none, 3, 1));
+        assert!(!needs_solo_rerun(&[crash], &none, 1, 1));
+        let deadline = rec(Some("timeout after 17400s: the job's time budget is spent"));
+        for r in [ok, deadline, rec(Some("no function at address"))] {
+            assert!(
+                !needs_solo_rerun(std::slice::from_ref(&r), &none, 3, 5),
                 "{:?}",
                 r.error
             );
         }
+    }
+
+    /// The harness counts its own time limits: a call it stopped at its
+    /// limit, and a binary whose budget ran out. A tool that reports a
+    /// timeout of its own in its output (exit 0) is not counted.
+    #[cfg(unix)]
+    #[test]
+    fn the_harness_counts_its_own_timeouts_and_no_tool_text() {
+        let d = tempfile::tempdir().unwrap();
+        let me = std::env::current_exe().unwrap();
+        let tool = |name: &str, body: &str| {
+            let script = d.path().join(name);
+            std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            Tool::Script {
+                name: name.into(),
+                command: vec![script.to_string_lossy().into_owned()],
+            }
+        };
+        let funcs: BTreeMap<u64, String> = [(0x10, "a".to_string())].into();
+        let run = |t: &Tool| {
+            decompile_binary_until(
+                t,
+                &me,
+                "me",
+                &funcs,
+                Duration::from_secs(10),
+                Duration::from_secs(5),
+                None,
+            )
+            .unwrap()
+        };
+        let (recs, stats) = run(&tool("slow", "sleep 60"));
+        assert!(stats.timeouts >= 1, "{stats:?}");
+        assert_eq!(failure_kind(recs[0].error.as_deref().unwrap()), "timeout");
+        let own = r#"while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done
+echo '{"address":"0x10","code":null,"error":"timeout after 300 s"}' > "$out""#;
+        let (recs, stats) = run(&tool("own", own));
+        assert_eq!(stats.timeouts, 0, "{stats:?}");
+        assert_eq!(recs[0].error.as_deref(), Some("timeout after 300 s"));
     }
 
     /// A solo rerun the deadline cut anywhere is the deadline's on every
