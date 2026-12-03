@@ -1,8 +1,10 @@
 # RFC: C++, Rust and Go corpora for FreshBench
 
-Status: **proposal, for the owner's decision.** Nothing in this change touches scoring code,
-the scorer id, a corpus manifest or a published number. The README's M2 and M3 rows are still the
-plan of record until the decisions below are taken.
+Status: **owner-approved 2026-12-03, all recommendations except D4 (decided differently, section 9); not implemented.** Nothing in this change touches scoring code,
+the scorer id, a corpus manifest or a published number. The README's M2 and M3 rows remain the
+plan of record until the implementation PRs land. Reconciled with the accepted RE-tool-tracks RFC
+([`rfc-re-tool-tracks.md`](rfc-re-tool-tracks.md), PR #95) in section 10; where they differ,
+#95 wins unless section 10 flags it.
 
 Request: *"add C++, Rust and Go corpora instead of only C; figure out how FreshBench should do it
 first."*
@@ -11,7 +13,7 @@ Everything numeric below was measured by the probes in
 [`docs/rfc-assets/multilang/`](rfc-assets/multilang/README.md) on **one tiny project per
 language**. That is feasibility evidence, not a benchmark: n is small, the toolchains are not M1's
 pinned ones, and the three graph definitions probed are not comparable with each other or with M1.
-What was not probed is listed in [section 10](#10-what-was-not-probed).
+What was not probed is listed in [section 11](#11-what-was-not-probed).
 
 ## Contents
 
@@ -24,8 +26,9 @@ What was not probed is listed in [section 10](#10-what-was-not-probed).
 7. [Leaderboard policy and tool support](#7-leaderboard-policy-and-tool-support)
 8. [Scorer impact and keeping M1 byte-identical](#8-scorer-impact-and-keeping-m1-byte-identical)
 9. [Decisions](#9-decisions)
-10. [What was not probed](#10-what-was-not-probed)
-11. [Appendix: probe results and commands](#11-appendix-probe-results-and-commands)
+10. [Relationship to the RE tool tracks RFC (#95)](#10-relationship-to-the-re-tool-tracks-rfc-95)
+11. [What was not probed](#11-what-was-not-probed)
+12. [Appendix: probe results and commands](#12-appendix-probe-results-and-commands)
 
 ## 1. Summary
 
@@ -37,11 +40,13 @@ What was not probed is listed in [section 10](#10-what-was-not-probed).
   (1,361 error nodes on a 200 KB preprocessed translation unit, 87 of 375 function definitions
   addressable by name). Rust and Go have no preprocessed translation unit. The output side stays
   unchanged: decompilers print C, `csyntax` parses the output for every language.
-* **A C-printed output compared with a non-C source CFG is meaningful only if the reference graph
-  models what the compiler put into the machine control flow**: mandated checks (bounds, overflow,
-  nil) as branches to EXIT, the Go stack-growth check, and no unwinder-only edges. Without that
-  the Go reference is wrong by a constant: 90 of 100 Go outputs contain the `morestack` call, and
-  a trivial non-leaf Go function costs GED 11 before it says anything about the tool.
+* **A C-printed output compared with a non-C source CFG is meaningful only as "distance to a
+  reference built from the source".** The reference contains what the source spells out (explicit
+  `panic`, `assert!`, `assert_eq!`, `debug_assert!` where compiled in, any check the source
+  writes) and **not** what the compiler inserts (Go's `morestack` prologue, Go nil and bounds
+  checks, Rust bounds and overflow checks), and no unwinder-only edges. This is the owner's
+  decision D4. The cost, measured: a trivial non-leaf Go function costs GED 11 for any tool that
+  prints the prologue, and a tool that recognises and omits it is rewarded for that.
 * **Do not publish one combined number.** The graph definitions differ per language. Keep the C
   ranking as the headline and give each language its own table (decision 7).
 * **Land the language seam before the first publication.** `ci/leaderboard_runs.json` is `[]`, so
@@ -131,20 +136,23 @@ every call has an unwind edge. After dropping cleanup blocks and unwind edges an
 straight chains (what `cfg.rs`'s `finish` does for C) the median is **1.37** (p90 2.33), and 38
 of 80 functions are within one block of the crude estimate. 35 of the 80 functions have no
 source decision at all, and 31 of those still have more than one MIR block. So MIR needs a
-lowering to FreshBench's graph shape, not a direct import. `assert` terminators (bounds checks,
-overflow checks in debug builds) are 35 in the debug MIR and 0 in the optimized MIR.
+lowering to FreshBench's graph shape, not a direct import. MIR `Assert` terminators (the
+compiler's implicit bounds and overflow checks) are 35 in the debug MIR and 0 in the optimized MIR.
+They are **not** in the reference (decision D4): explicit `panic!`, `assert!` and `debug_assert!`
+are already ordinary branches ending in a diverging call, which the lowering sends to EXIT.
 
 Joined to the 75 project DIEs of the debug binary: **68 (90.7 %) got a graph**; the 7 without are
-macro or derive output. The same lowering with the `assert` panic arm added as an edge to EXIT
-(as `cfg.rs` does for a call to `abort`) moves GED on the micro cases `bounds` and `overflow`
-from 6 to 3.
+macro or derive output. Under the accepted rule the reference has no panic arm for `Assert`, so
+the micro cases `bounds` and `overflow` keep GED 6 each at `-O0` (the output prints the check, the
+reference does not). Adding the arm would give 3; that variant is kept in `results/` as a
+sensitivity check only and is not the definition.
 
 **Recommendation.** MIR via `--emit=mir`, from a **reference compile at `opt-level=0`** (same
 overflow-checks, debug-assertions and panic strategy as the benchmark build), lowered to the
-shared `Graph` with `assert` as a branch to EXIT and cleanup blocks and unwind edges dropped.
+shared `Graph` with `Assert` terminators treated as plain edges (no panic arm), diverging calls
+(explicit `panic!` and friends) ending at EXIT, and cleanup blocks and unwind edges dropped.
 Reason for a fixed reference: at `opt-level=3` the emitted MIR already has MIR-level inlining
-(1,115 blocks vs 1,074 here) and loses the `assert`s, so the "source" would move with the
-optimization level. MIR is data the compiler writes at build time, exactly as the preprocessed
+(1,115 blocks vs 1,074 here), so the "source" would move with the optimization level. MIR is data the compiler writes at build time, exactly as the preprocessed
 `.i` file is for C; the scorer only parses text.
 
 ### 3.3 Go
@@ -178,10 +186,18 @@ A decompiler prints C. Comparing it with a Go, Rust or C++ reference graph is me
 on the same rows of one language, and **not** a comparison between languages. For it to be fair
 between tools the reference must be built from the source and the language rules alone, never
 from any tool's output, and must model what the compiler guarantees to put in the machine
-control flow:
+control flow **that the source itself spells out** (owner decision D4):
 
-* include what the language mandates as a branch (Rust `assert`/bounds/overflow, Go bounds and
-  nil checks, the Go stack-growth check), as a branch to EXIT like a call to `abort`;
+* include a check the source writes (Rust `panic!`, `assert!`, `assert_eq!`, `debug_assert!`
+  where it is compiled in; Go `panic(...)`; C++ `throw`) as a branch to EXIT like a call to
+  `abort`;
+* exclude what the compiler inserts, because it is not in the source: Go's `morestack` stack-growth
+  prologue and implicit nil and bounds checks, Rust implicit bounds and overflow checks. A tool
+  that recognises and removes runtime prologue code should be credited for it; under the
+  alternative (prologue in the reference) it would lose points and printing the prologue would be
+  rewarded. Tool output is never stripped to compensate: fixups stay forbidden, and the reference
+  is built from source only, with no binary-derived fact (no `NOSPLIT`, no prologue detection) in
+  the truth;
 * exclude what only the unwinder reaches (C++ `catch` handlers and cleanups, Rust cleanup
   blocks, Go `recover` closures): they are not reachable from the entry in machine code, and no
   decompiler prints them.
@@ -198,27 +214,32 @@ Measured on micro functions, one construct each (`micro/`, Fission 0.5.0 on stri
 | C++ | `new`/`delete` | 2/1 | 4/4 | 6 | |
 | C++ | `tmax<int>` vs `tmax<double>`, one source function | 5/5 | 5/6 and 9/12 | 3 and **14** | instances of one template differ per instance |
 | Rust | control `if` | 5/5 | 5/6 | 3 | baseline |
-| Rust | slice index (bounds check) | 2/1, with panic arm 3/3 | 4/4 | 6, with panic arm **3** | a mandated check must be in the reference |
-| Rust | `a + b` (overflow check, debug) | 2/1, with panic arm 3/3 | 4/4 | 6, with panic arm **3** | same |
+| Rust | slice index (implicit bounds check) | 2/1 | 4/4 | **6** (3 if the arm were in the reference) | implicit check: printed by the tool, absent from the reference by D4 |
+| Rust | `a + b` (implicit overflow check, debug) | 2/1 | 4/4 | **6** (3 with the arm) | same |
+| Rust | explicit `panic!` (`explicit_panic`) | 4/4 | 4/4 | 2 | a written check is a branch in the reference |
 | Rust | `generic_max<i32>` vs `<f64>` | 5/5 | 5/6 and 9/12 | 3 and **14** | monomorphized instances |
 | Rust | `string_len` at `opt-level=3` (`chars().filter().count()`) | 2/1 | 14/19 | **31** | std inlined at O2+; the reference has a call chain |
 | Go | control `if`, leaf | 4/4 | 5/6 | 4 | baseline |
 | Go | leaf, no calls (`cleanup`, `worker`) | 2/1 | 2/1 | **0** | no prologue |
-| Go | any non-leaf: `withGo`, `main`, `multiRet`, `withIface`, `withPanic` | 2/1 to 4/4 | 6/7 to 8/10 | **11** each | the **stack-growth prologue** (`morestack` branch): +4 nodes, +6 edges, constant |
+| Go | any non-leaf: `withGo`, `main`, `multiRet`, `withIface`, `withPanic` | 2/1 to 4/4 | 6/7 to 8/10 | **11** each | the **stack-growth prologue** (`morestack` branch): +4 nodes, +6 edges, constant; absent from the reference by D4, so every tool that prints it pays it |
 | Go | `defer` | 4/4 | 9/12 | 14 | open-coded defer path |
 | Go | `select` | 6/7 | 8/10 | 8 | |
 | Go | `for _, c := range s` (UTF-8 decode) | 6/7 | 14/20 (33/48 with inlining) | 24 (72) | |
 
 On the 100 scored Go project functions of `gjson` (`-N -l`), the mean output has **45.8 nodes
 against 16.6** in the reference; 90 outputs contain a `morestack` call and 57 a bounds or slice
-panic call. Five of 100 are perfect. These numbers are what an unmodelled prologue does, not a
-statement about the tool. Go needs the prologue and the bounds branches in the reference (it is
-derivable per function from the unstripped binary: a `NOSPLIT` function has none), or the
-metric charges every tool the same large constant.
+panic call. Five of 100 are perfect. **This is the cost of D4 today**: about 11 GED per non-leaf
+Go function for Fission, and the same for any tool that prints the runtime prologue (it is not
+specific to Fission; Fission was the only tool run). It is a deliberate property of the metric,
+not a defect to repair in the tool's output: a tool that recognises runtime prologue code and
+leaves it out scores better, which is the behaviour the benchmark wants to reward. Read the Go
+numbers in this section as such, and compare tools only on the same language rows. The Rust
+numbers with and without the arm are in `results/ged-rs-*.json` (mean 18.34 and 18.13 at `-O0`).
 
 The same-optimizer caveat that already exists for C applies: LLVM and `gc` delete checks they
-can prove (the Rust bounds function at `opt-level=3` has the `assert` in the reference and none
-in the binary). Nothing in this RFC tries to hide that.
+can prove (at `opt-level=3` the Rust `bounds` check is gone from the binary). Under D4 the
+reference carries no implicit check, so this particular mismatch cannot arise from them. Nothing in
+this RFC tries to hide the remaining ones.
 
 ## 4. Function identity and truth
 
@@ -286,7 +307,7 @@ in Go, 31 sites hold 251 DIEs (`pkg.Type[go.shape.X]` shapes).
 5. **Go runtime stubs and wrappers never qualify**: `runtime.*`, `<autogenerated>` method-value
    and pointer-receiver wrappers, and the 154 `io.init`-style stubs have no declaration in a
    project file (5 of the 106 project-package DIEs here are `init` or wrappers). The `morestack` trampoline is in the runtime,
-   not in the project; the prologue *inside* each function is the issue of section 3.4.
+   not in the project; the prologue *inside* each function is not in the reference (section 3.4).
 6. **A DIE with no declaration site is not a row.** 7 of 75 project Rust DIEs (macro or derive
    output) and 5 of 106 Go project-package DIEs. They must be counted, not dropped silently.
 
@@ -517,7 +538,8 @@ publication the same one-time id change requires rescoring the published runs.
 `reuse.rs` keys a tool output on the hash of four files (`HARNESS`: `adapters.rs`,
 `boundaries.rs`, `evidence.rs`, `reuse.rs`). **Editing any of them invalidates every cached tool
 output for all languages** and forces a full re-run of every tool (the 20 h sweep). Language
-support must therefore not edit them: the evidence format already carries parameters and
+support must therefore not edit them, except inside the batch window that #95 (D5, its 8.4)
+already opens for the same files (section 10.3): the evidence format already carries parameters and
 stack-slot locals by position, and Rust/Go applicability lives in `types.rs`. If a language
 cannot avoid one of those files, that is a Decision, not a side effect.
 
@@ -543,7 +565,9 @@ cannot avoid one of those files, that is a Decision, not a side effect.
 
 ## 9. Decisions
 
-Each question: options, then a **recommendation**.
+Accepted 2026-12-03 (owner): all recommendations except D4, decided as above. D8's
+threshold stays "suggested 50 %, owner to confirm". Each question: options, then a
+**recommendation**.
 
 **1. Source of truth for the new languages.**
 (a) per-language source CFG builders producing the shared `Graph` (this RFC); (b) keep the
@@ -552,25 +576,38 @@ README's M3 plan, "binary-grounded signals only", with no GED for Rust and Go.
 
 **2. Rust source CFG method.**
 (a) MIR from stable `--emit=mir`; (b) a tree-sitter-rust extractor; (c) LLVM IR; (d) no CFG.
-**(a), from a fixed `opt-level=0` reference compile**, lowered with cleanup/unwind edges dropped
-and `assert` as a branch to EXIT. 80 of 80 compiled functions matched and 68 of 75 project DIEs
+**(a), from a fixed `opt-level=0` reference compile**, lowered with cleanup/unwind edges dropped,
+`Assert` terminators (implicit bounds/overflow checks) as plain edges, and explicit `panic!`,
+`assert!`, `assert_eq!`, `debug_assert!` (where compiled in) as branches to EXIT. 80 of 80 compiled functions matched and 68 of 75 project DIEs
 got a graph. (b) is the fallback for functions MIR cannot supply (macro output is the same
 problem for both).
 
-**3. Go source CFG method.**
+**3. Go source CFG method.** (The builder models only what the source writes, per D4: no
+prologue, no implicit nil or bounds branches; explicit `panic` ends at EXIT.)
 (a) a tree-sitter-go builder in Rust, differentially tested against `go/cfg` in CI as an oracle;
 (b) `go/cfg` through a Go helper at truth-build time; (c) `gosrc2cpg`.
 **(a).** `truth.rs` forbids a second implementation of the truth builder, and the parse is
 already exact (133 of 133 functions agree with `go/parser`).
 
-**4. How Go's stack-growth prologue and mandated checks enter the reference.**
-(a) model them in the reference (bounds, nil, the `morestack` branch; per function from the
-unstripped binary's `NOSPLIT` information); (b) leave them out and accept a constant GED of 11 on
-every non-leaf function; (c) score the output with the prologue removed (a fixup; forbidden by
-the repository's invariants).
-**(a).** It is source-side modelling, the same kind of decision as `&&` being a branch; (b)
-makes the Go table a measure of the prologue (5 of 100 perfect here), and (c) is excluded.
-The same question for Rust is "do `assert` arms enter the reference": recommend yes.
+**4. How Go's stack-growth prologue and compiler-inserted checks enter the reference.**
+*Owner decided differently from the original recommendation.* Options were: (a) model them in the
+reference (derived per function from the unstripped binary); (b) leave them out; (c) score the
+output with the prologue removed (a fixup; forbidden).
+**Decided: (b), as follows.**
+* Go's `morestack` prologue and implicit nil and bounds checks are **not** in the reference: they
+  are not in the source.
+* Rust `assert!`, `assert_eq!`, `debug_assert!` (where compiled in), explicit `panic!` and any
+  check the source spells out **are** in the reference as a branch to EXIT. Implicit compiler
+  checks (Rust bounds and overflow checks not written in the source; Go nil and bounds checks)
+  are not.
+* Rationale: a tool that recognises and removes runtime prologue code should get credit. Under
+  the original recommendation such a tool would lose points and printing the prologue would be
+  rewarded.
+* Fixups stay forbidden: tool output is never stripped. The reference is built from source only;
+  no binary-derived fact such as `NOSPLIT` or prologue presence enters the truth.
+* Cost today, measured (3.4): about 11 GED per non-leaf Go function for Fission, and the same for
+  any tool that prints the prologue; Rust `bounds` and `overflow` micro cases are GED 6 each at
+  `-O0` (3 under the rejected rule).
 
 **5. C++ exceptions.**
 (a) handlers and cleanups are not part of the reference graph, tested explicitly; `throw` ends at
@@ -592,7 +629,7 @@ instance.
 (a) every registered tool is run on every language and shows `unsupported` where it fails;
 (b) a tool joins a language's table only after a qualification run passes a minimum share of
 valid-line-mapping outputs.
-**(b)**, with the share set by the owner (suggest 50 % of the language's sample set); a tool
+**(b)**, with the share set by the owner (*suggested* 50 % of the language's sample set, owner to confirm; no threshold has been set); a tool
 that is not run is `not run`, never 0 %.
 
 **9. Corpus sizes.**
@@ -612,7 +649,7 @@ times M1); (c) a sample-set-sized pilot first (about 1,000 rows per language).
 **(a) C++, Go, Rust, with the language seam PR first**, and PE/PDB/MSVC kept as a separate axis
 after them (a different format reader and no DWARF, not a language). C++ has the shortest
 distance to C (the output is C-like, a preprocessed TU exists, DWARF is the same). Go's reference
-is the best defined once decision 4 is taken. Rust's reference needs the most new work (MIR
+is well defined from the source alone (decision 4). Rust's reference needs the most new work (MIR
 lowering, the unspecified ABI, monomorphization at scale).
 
 **12. Permissive licences only.**
@@ -633,7 +670,100 @@ vendored before the offline build; (b) allow network at build time.
 (b) model the flattened ABI now, per ISA.
 **(a).** (b) is a per-ISA ABI table for Go's `regabi` and an unspecified Rust ABI.
 
-## 10. What was not probed
+## 10. Relationship to the RE tool tracks RFC (#95)
+
+[`rfc-re-tool-tracks.md`](rfc-re-tool-tracks.md) was accepted on 2026-12-03 (all recommendations,
+D1-D15). It defines R1 call graph, R2 jump tables, R3 xrefs, R4 disassembly pilot and R5
+robustness and cost, a `tracks` list in `ci/tools.json` (its D6), `not_applicable` for a track a
+tool does not export (D9), per-track `track_scorer_id` with new modules in `NON_SCORING` (D14), and
+one batched change window with the cold sweep (D5, its 8.4). Its section 11 already says the truth
+sources (relocations, symtab, DWARF) are language independent, that the truth pack has a `lang`
+field and that tracks never mix languages in one aggregate. This section applies that per
+language. Nothing here was run on the tracks; the facts below are from the probes of this RFC
+(Fission was the only tool run) and from reading #95.
+
+### 10.1 How each track applies per language, and where its truth breaks
+
+| track | C++ | Go | Rust |
+|---|---|---|---|
+| **R1 call graph** (relocations in the caller's code, plus DWARF call sites) | Same truth as C. Virtual calls are indirect sites; the address-taken set must include vtable entries (data relocations to functions in `.data.rel.ro`). Constructor/destructor variants and COMDAT folding make aliases: key on `function_id`, not names (13 entries carry two DIEs in the probe). Calls into `__cxa_*` are import edges. Needs `--emit-relocs` like C. | **Relocations are the weak point (from knowledge of the Go toolchain, not probed).** `go build` links with its own linker, which does not keep static relocations in an executable (`-ldflags` has no `--emit-relocs` equivalent; external linking needs cgo, which `CGO_ENABLED=0` excludes). Not probed; treat as unavailable until a probe shows otherwise. Fallbacks: `DW_TAG_call_site` (whether Go emits them was not probed) or the compiler's own `-S` assembly output at build time. Until one is chosen, R1 for Go is `not_measured`, never a guess. Go also calls via closures and interface tables everywhere, so the indirect-site share is high. | The linker is the system one (`cc`/`lld`), so `-C link-arg=-Wl,--emit-relocs` should work; not probed. Monomorphization makes one source function N callees; edges are scored per binary function, and the dedup rule of section 4 (one instance per source function) applies to the caller. `drop_in_place` and std generics produce many edges that no source line states; the truth is binary-grounded and stays correct, but edges into std are excluded by the same project-owned-function rule as in section 4. Panic and unwind landing pads are reachable only by the unwinder: calls inside cleanup blocks are real calls in the binary, so they are truth edges that the source-level decompiler output may omit. |
+| **R2 jump tables** | Same truth as C on x86 (relocations in read-only data). `switch` and `std::variant`/virtual dispatch both occur; only table-based `switch` is in the track. | Go compiles dense `switch` to jump tables (Go 1.19+; not probed); the table sits in rodata with no relocation in a statically linked executable, so the target set has no metadata truth: `not_measured`, as for AArch64 in #95. | LLVM emits tables for `match` on integers; same status as C under clang, subject to `--emit-relocs` working. |
+| **R3 xrefs** | Same truth as C (code relocations against data objects and strings). | Same relocation problem as R1; also Go strings are (pointer, length) pairs in rodata with no NUL and no symbol, so "strings in merged sections match by exact start address" does not give boundaries. `not_measured` until a source exists. | Strings are (ptr, len) in `.rodata` without NUL, packed by LLVM into one blob; start addresses are not per-string. Relocations give the start of the blob plus addend; matching by exact address (#95 5.5) can work; not probed. |
+| **R4 disassembly pilot** | Unchanged. | Go binaries contain data in `.text` islands and assembly stubs with unusual frames; the pilot will say. | Same pilot. |
+| **R5 robustness and cost** | No truth; applies as is. Size bands by caller must use the language's own reference graph. | Applies. Go binaries are 1.3-2.2 MB stripped in the probe (C++ 134 KB), a 10-20x larger code base per binary, so cost per binary rises; a separate cost table per language, never one pooled median. | Applies; stripped binaries are 0.4-0.5 MB. |
+
+**Function boundaries (the existing track, which `boundaries.rs` shares with R1's `functions`
+list).** In Go the analogue of `.eh_frame` is `.gopclntab`: stripped binaries still expose all
+function starts and names (3,490 vs 3,488 DWARF subprograms). The existing `as-built` boundary
+variant is therefore saturated for Go, and `no-unwind` does nothing; this RFC's `no-pclntab`
+variant (section 6.3) is the meaningful one, and R1's `functions` list inherits that variant.
+For C++ and Rust, `.eh_frame` is kept after stripping, so `as-built` and `no-unwind` both apply.
+
+**Source CFG and R1-R3 are separate truths.** R1-R3 are binary-grounded and need no reference
+graph. The D4 rule (reference built from source only) concerns GED, not them: R1 truth for Go or
+Rust may legitimately include edges to `runtime.morestack` or `core::panicking` that exist in the
+binary, since that truth is explicitly binary-grounded and a tool is asked what the binary calls.
+
+### 10.2 One capability matrix: (tool, track, language)
+
+#95 D6 pre-registers `tracks` per tool. This RFC's D8 (a tool joins a language table only after a
+qualification run) is folded into it, not added beside it:
+
+* **Declaration.** `ci/tools.json` keeps `tracks` as in #95 and gains an optional `languages`
+  list per tool, and optionally a per-track override, e.g. `"tracks": ["callgraph"],
+  "languages": ["c", "cpp"], "track_languages": {"callgraph": ["c", "cpp", "rust"]}`. Absent means
+  `["c"]` only, so every existing entry keeps today's meaning and M1 is unaffected. The capability
+  unit becomes (tool, track, language), with the decompilation table as the track `decompile`.
+* **Qualification.** The D8 qualification run is the evidence for a *declaration PR*, in the same
+  owner-approved PR that #95 D6 requires. Declared and no valid output: `fail`. Not declared:
+  `not_applicable` for that (track, language), shown as "no export" in the matrix, never in that
+  table's denominator. This replaces the separate `not run` label of D8 with #95's
+  `not_applicable` where the tool never declared the language; `not run` remains only for a
+  declared pair whose run has not happened yet, which publication refuses (partial evaluations are
+  reported as partial).
+* **Threshold.** D8's minimum share of valid line-mapped outputs stays "suggested 50 %, owner to
+  confirm". It gates the declaration PR, not a score.
+* **Pre-registration.** Declaring a language after results exist is a new labelled revision, as in
+  #95 6.2.
+* **No composite.** #95 D7 and D8 (one table per track, no composite, headline metrics fixed in
+  advance) are unchanged; each (track, language) is its own table, with its own scorer id.
+
+### 10.3 Conflicts with accepted #95 decisions, and how to resolve them
+
+#95 wins unless flagged. Three points differ; none changes #95's decisions.
+
+1. **#95 D14 vs this RFC's seam (decision 14).** #95 D14(a) keeps `SCORER` and every M1 row
+   byte-identical by putting the new track modules in `NON_SCORING`. This RFC's language seam
+   edits shared SCORING files (`rows.rs`, `dataset.rs`, `prepare.rs`, `dwarf.rs`, `types.rs`,
+   `truth.rs`, `score.rs`) and so changes the C scorer id once. Resolution: no change to D14. The
+   seam is a *separate* change from the tracks, lands before the first publication (when no
+   table carries an id), and is verified by the golden-row test of 8.4 (rows equal except the
+   scorer field). The track modules stay `NON_SCORING` and are unaffected. If the owner prefers
+   not to move the C id at all, the alternative is to land the seam after M1's first publication
+   and rescore from stored outputs; flagged, not recommended.
+2. **#95 D5 / 8.4 batch window vs this RFC's 8.3 "must not touch the harness files".** #95
+   deliberately edits `boundaries.rs` (in `SCORING` and `HARNESS`) and the shared reader in the
+   batched cold-sweep window, which invalidates every cached tool output. This RFC's rule
+   was a rule against *incidental* edits. Resolution: the accepted window wins; language support
+   must not make a *second* harness edit, so any harness change the languages need (for example a
+   `language` field in the envelope, `no-pclntab` boundary variant, `oom`) goes into the same
+   window. The 8.3 sentence reads accordingly: language work may edit the harness files only inside
+   #95's batch window.
+3. **#95 D2 and 7.2 (truth-only rebuild of M1 with `--emit-relocs`) vs the new corpora's build
+   flags.** #95 gives the flags for C. For C++ they are the same. Rust and Go builds must
+   *choose* their flags at corpus-design time (section 6.2: `-C link-arg=-Wl,--emit-relocs` for
+   Rust, to be probed; no equivalent for Go, so Go R1-R3 start as `not_measured`). That is a
+   consequence, not a conflict: the new corpora are built once with the final flags, so
+   #95's Option B (flags in the corpus revision) is the natural fit for them, while #95's
+   Option A stays for M1.
+
+Also consistent without change: #95 D9 (`not_applicable`, never 0), D11 (analysis-only tools in
+the same track tables, never in the decompilation ranking, per language), D12 (radare2 counted
+once, so a language declaration is made on the radare2 core entry), D15 (Fission track adapters
+authored or reviewed by someone other than the maintainer: the same applies to any adapter or
+declaration this RFC adds for Fission).
+
+## 11. What was not probed
 
 * **Joern** (`c2cpg`, `gosrc2cpg`, the Rust frontend): not installed. Only the vendored
   rust-joern was run, in its `c` and `cpp` modes.
@@ -658,7 +788,7 @@ vendored before the offline build; (b) allow network at build time.
 * **Cost per row** on the new languages and the rev.ng time per binary.
 * **No Rust or Go source was excluded or filtered** against the DecBench fingerprints.
 
-## 11. Appendix: probe results and commands
+## 12. Appendix: probe results and commands
 
 All paths are under [`rfc-assets/multilang/`](rfc-assets/multilang/README.md). The README there
 has the exact commands in run order and the pinned inputs.
@@ -688,8 +818,8 @@ default, and `-ldflags=-s -w` copies as the stripped input.
 |---|---:|---:|---:|---:|---|
 | C++ `-O0` | 208 of 208 | 3.70 | 0 | 135 | 5.3 / 5.7 |
 | C++ `-O2` | 209 of 209 | 20.39 | 8 | 65 | 5.5 / 11.4 |
-| Rust `-O0` (unwind dropped) | 68 of 68 | 18.34 | 6 | 21 | 10.1 / 10.1 |
-| Rust `-O0` (`assert` arm to EXIT) | 68 of 68 | 18.13 | 6 | 20 | |
+| Rust `-O0` (accepted definition: unwind dropped, no `Assert` arm) | 68 of 68 | 18.34 | 6 | 21 | 10.1 / 10.1 |
+| Rust `-O0` (rejected variant: `Assert` arm to EXIT) | 68 of 68 | 18.13 | 6 | 20 | sensitivity only |
 | Rust `-O3` | 24 of 24 | 68.12 | 47 | 3 | 18.3 / 33.5 |
 | Go `-N -l` | 100 of 101 (1 no output) | 96.87 | 46 | 5 | 16.6 / 45.8 |
 | Go default | 69 of 72 (2 no output, 1 no single function) | 111.83 | 78 | 1 | 19.6 / 53.3 |
