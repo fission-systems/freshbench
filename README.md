@@ -158,6 +158,11 @@ each call is printed once, not that its arguments are right. A better score is
 not evidence that a change is correct, and a worse one is not evidence that it
 is wrong.
 
+**Proposed, not implemented:** tracks that measure what a reverse engineer's tool recovers
+beneath the decompiler (call graph, jump tables, cross-references, robustness), with truth from
+compiler and linker metadata and no composite score, are described in
+[`docs/rfc-re-tool-tracks.md`](docs/rfc-re-tool-tracks.md). Nothing in it changes today's metrics.
+
 ## How GED is computed
 
 * **One CFG builder for both sides.** Source and output are parsed with
@@ -464,7 +469,7 @@ comparison rescore only the rows whose output changed.
 | [`corpus/`](corpus/) | pinned corpus manifests and digests |
 | [`selection/`](selection/) | candidate enumeration and project lists |
 | [`ci/`](ci/) | tool pins, tool registry, qualification and gate scripts |
-| [`docs/`](docs/) | DecBench compatibility audit |
+| [`docs/`](docs/) | DecBench compatibility audit; [proposed RE tool-completeness tracks](docs/rfc-re-tool-tracks.md) (RFC, not implemented) |
 | [`.github/workflows/`](.github/workflows/) | tests, qualification, evaluation, Pages |
 | [`assets/`](assets/) | diagrams used in this README |
 
