@@ -158,14 +158,39 @@ pub struct UnitSummary {
 #[derive(Debug, Serialize)]
 pub struct Summary {
     pub manifest_sha256: String,
+    /// the rows per (project, build) the corpus's rule allows (CPP-4); None:
+    /// no cap, every eligible function is a row (the C++ pilot)
+    pub row_cap: Option<usize>,
     pub units: Vec<UnitSummary>,
     /// the sum of every unit's counts
     pub total: BTreeMap<String, u64>,
 }
 
+/// The row cap a corpus's selection rule sets: `max_rows_per_project_build`
+/// of `selection/<corpus>/rule.json` (CPP-4: 150 for `m2-cpp`). A rule
+/// without the key, or with anything but a positive integer there, is an
+/// error, never "no cap".
+pub fn rule_row_cap(rule: &[u8]) -> Result<usize> {
+    let v: serde_json::Value = serde_json::from_slice(rule).context("parse the rule")?;
+    let n = v
+        .get("max_rows_per_project_build")
+        .and_then(|n| n.as_u64())
+        .filter(|&n| n > 0)
+        .context("the rule has no positive max_rows_per_project_build")?;
+    usize::try_from(n).context("max_rows_per_project_build")
+}
+
 /// Prepare every (build, project) of the pilot (those whose build name is in
-/// `only`, when it is not empty) and assemble the corpus at `out`.
-pub fn prepare(pilot: &Opened, out: &Path, only: &[String], zstd: &str) -> Result<Summary> {
+/// `only`, when it is not empty) and assemble the corpus at `out`. `row_cap`:
+/// at most that many rows per (project, build) ([`rule_row_cap`]); None keeps
+/// every eligible function, as the C++ pilot was prepared.
+pub fn prepare(
+    pilot: &Opened,
+    out: &Path,
+    only: &[String],
+    zstd: &str,
+    row_cap: Option<usize>,
+) -> Result<Summary> {
     let units: Vec<(String, String)> = pilot
         .units()?
         .into_iter()
@@ -181,6 +206,7 @@ pub fn prepare(pilot: &Opened, out: &Path, only: &[String], zstd: &str) -> Resul
         .context("create the working directory")?;
     let mut summary = Summary {
         manifest_sha256: pilot.manifest_sha256.clone(),
+        row_cap,
         units: Vec::new(),
         total: BTreeMap::new(),
     };
@@ -244,6 +270,7 @@ pub fn prepare(pilot: &Opened, out: &Path, only: &[String], zstd: &str) -> Resul
                     tu_log: &tu_log,
                     ii_dir: &ii,
                     strip_tool: "llvm-strip --strip-all -R .comment -R .note.gnu.build-id",
+                    row_cap,
                 },
                 &tree,
             )
@@ -319,6 +346,27 @@ mod tests {
         std::fs::write(d.path().join("extra.txt"), b"x").unwrap();
         let e = open(d.path(), &pin).unwrap_err().to_string();
         assert!(e.contains("unlisted extra.txt"), "{e}");
+    }
+
+    /// The cap comes from the corpus's rule (`selection/m2-cpp/rule.json`:
+    /// 150) and only from there; a rule that does not set it is refused, never
+    /// read as "no cap".
+    #[test]
+    fn the_row_cap_is_the_rules_and_nothing_else() {
+        let rule = br#"{"corpus": "m2-cpp", "max_rows_per_project_build": 150}"#;
+        assert_eq!(rule_row_cap(rule).unwrap(), 150);
+        for bad in [
+            &br#"{"corpus": "m2-cpp"}"#[..],
+            br#"{"max_rows_per_project_build": 0}"#,
+            br#"{"max_rows_per_project_build": "150"}"#,
+            b"not json",
+        ] {
+            assert!(
+                rule_row_cap(bad).is_err(),
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
+        }
     }
 
     #[test]

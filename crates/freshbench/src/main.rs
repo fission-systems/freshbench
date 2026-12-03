@@ -709,6 +709,11 @@ enum PilotCmd {
         /// write the per-build counts and every refused function here (JSON)
         #[arg(long)]
         summary: Option<PathBuf>,
+        /// the corpus's selection rule (`selection/m2-cpp/rule.json`): at most
+        /// its `max_rows_per_project_build` rows per (project, build) (CPP-4);
+        /// without it every eligible function is a row, as in the C++ pilot
+        #[arg(long)]
+        rule: Option<PathBuf>,
     },
 }
 
@@ -2175,7 +2180,17 @@ fn run() -> Result<ExitCode> {
                 builds,
                 zstd,
                 summary,
+                rule,
             } => {
+                let row_cap = match &rule {
+                    Some(p) => Some(
+                        freshbench::pilot::rule_row_cap(
+                            &std::fs::read(p).with_context(|| format!("read {}", p.display()))?,
+                        )
+                        .with_context(|| p.display().to_string())?,
+                    ),
+                    None => None,
+                };
                 let opened = freshbench::pilot::open(&pilot, &pin)?;
                 eprintln!(
                     "pilot {}: manifest {} verified, {} files",
@@ -2183,7 +2198,13 @@ fn run() -> Result<ExitCode> {
                     opened.manifest_sha256,
                     opened.files
                 );
-                let s = freshbench::pilot::prepare(&opened, &out, &builds, &zstd)?;
+                eprintln!(
+                    "row cap: {}",
+                    row_cap.map_or("none (every eligible function)".into(), |n| format!(
+                        "{n} per (project, build)"
+                    ))
+                );
+                let s = freshbench::pilot::prepare(&opened, &out, &builds, &zstd, row_cap)?;
                 for u in &s.units {
                     println!(
                         "{}/{}: rows {} of {} source functions ({} refused)",

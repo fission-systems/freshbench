@@ -211,13 +211,18 @@ pub struct BinaryRec {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StartsRec {
-    /// sha256 of the instruction starts in `[entry, end)`, each as 8 bytes
-    /// little endian, ascending
+    /// sha256 of the instruction starts of every indexed range (`[entry, end)`
+    /// and `other_parts`), each as 8 bytes little endian, ascending
     pub digest: String,
     pub count: u32,
-    /// the end of the indexed range: the DWARF range's end, else the end of
-    /// the section
+    /// the end of the indexed range that holds the entry: the DWARF range's
+    /// end, else the end of the section
     pub end: u64,
+    /// the function's other indexed ranges: the cold part of a function split
+    /// into a hot and a cold part (`dwarf::ranges`, M2-D18); absent for a
+    /// contiguous function, whose record is what it was before
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_parts: Vec<(u64, u64)>,
 }
 
 /// The FreshBench source function: fingerprint, graph and features.
@@ -939,20 +944,30 @@ impl Pins {
     }
 }
 
-/// The end of the indexed range of a function: its DWARF range, else the end of
-/// the section that holds `low` (what `evidence::starts_in` indexes to).
-fn starts_end(file: &object::File, low: u64, dwarf_high: Option<u64>) -> Option<u64> {
-    use object::{Object, ObjectSection};
-    let s = file
-        .sections()
-        .find(|s| s.file_range().is_some() && s.address() <= low && low < s.address() + s.size())?;
-    let end = s.address() + s.size();
-    Some(dwarf_high.unwrap_or(end).min(end).max(low))
-}
-
 struct BinaryTruth {
     info: BinaryInfo,
     per: Vec<PerTarget>,
+}
+
+/// The record of a function's instruction-start index: what `evidence::starts_in`
+/// indexed, every range of it. An empty range at the entry ends at the entry.
+fn starts_rec(st: &crate::evidence::Starts, entry: u64) -> StartsRec {
+    let end = crate::dwarf::entry_part(entry, st.parts()).map_or(entry, |(_, end)| end);
+    let mut bytes = Vec::new();
+    for a in st.addresses() {
+        bytes.extend_from_slice(&a.to_le_bytes());
+    }
+    StartsRec {
+        digest: sha256_bytes(&bytes),
+        count: st.addresses().len() as u32,
+        end,
+        other_parts: st
+            .parts()
+            .iter()
+            .copied()
+            .filter(|&(a, b)| !(a <= entry && entry < b))
+            .collect(),
+    }
 }
 
 /// What a binary says about one target.
@@ -993,28 +1008,14 @@ fn binary_truth(root: &Path, rel: &str, ts: &[&Target]) -> Result<BinaryTruth> {
         .with_context(|| format!("truth: dynamic symbols of {}", p.display()))?;
     let symbols = crate::identity::function_symbols(&data)
         .with_context(|| format!("truth: symbols of {}", p.display()))?;
-    let file = object::File::parse(&*data).ok();
     let mut per = Vec::new();
     for t in ts {
         let address = t.address.unwrap_or(0);
         let (id, hit, how) = dataset::resolve_target(&subs, t, &p)?;
         let starts = t.address.and_then(|low| {
-            let high = ranges.get(&low).copied();
-            let st = crate::evidence::starts_in(&data, &t.key.arch, low, high)?;
-            let end = starts_end(file.as_ref()?, low, high)?;
-            let mut bytes = Vec::new();
-            let mut count = 0u32;
-            for a in low..end {
-                if st.contains(a) {
-                    bytes.extend_from_slice(&a.to_le_bytes());
-                    count += 1;
-                }
-            }
-            Some(StartsRec {
-                digest: sha256_bytes(&bytes),
-                count,
-                end,
-            })
+            let parts = ranges.get(&low).map(Vec::as_slice);
+            let st = crate::evidence::starts_in(&data, &t.key.arch, low, parts)?;
+            Some(starts_rec(&st, low))
         });
         // C and C++ symbols (`identity::compiler_clone`); no other language's
         let at_entry = symbols
@@ -1667,8 +1668,8 @@ mod tests {
     /// The truth names a compiler clone at a target's entry and nothing at a
     /// function's own (`tests/fixtures/clones`: gcc emitted `scale` only as
     /// `scale.constprop.0`, and `both` as itself and as a clone). A split
-    /// function (`split`, no `low_pc`) has its DWARF signature and an index
-    /// that ends with its hot part, as any function has.
+    /// function (`split`, no `low_pc`) has its DWARF signature, and an index
+    /// of its hot part (where `end` is) and of its cold part (`other_parts`).
     #[test]
     fn a_compiler_clone_is_recorded_with_the_symbol_that_names_it() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clones");
@@ -1716,13 +1717,95 @@ mod tests {
         assert_eq!(by["split"].compiler_clone, None);
         assert!(by["split"].signature.is_some());
         let hot = by["split"].ranges.iter().find(|r| r.0 == 0x401150).unwrap();
-        assert_eq!(by["split"].starts.as_ref().unwrap().end, hot.1);
+        let st = by["split"].starts.as_ref().unwrap();
+        assert_eq!(st.end, hot.1);
+        // and its cold part is indexed too (M2-D18)
+        let cold: Vec<(u64, u64)> = by["split"]
+            .ranges
+            .iter()
+            .copied()
+            .filter(|r| r != hot)
+            .collect();
+        assert_eq!(st.other_parts, cold);
+        // a contiguous function's record has no other part
+        assert!(by["both"].starts.as_ref().unwrap().other_parts.is_empty());
+    }
+
+    /// M2-D18: `split` of `tests/fixtures/clones` is one function in two
+    /// parts, hot `[0x401150, 0x401167)` (the entry) and cold
+    /// `[0x401009, 0x401036)`, with `main` and five more functions between
+    /// them and `rare` before them. Both parts are indexed: an address in the
+    /// cold part counts, and an output whose only evidence is there is scored.
+    /// An address of a later function (`main`, `both`), of an earlier one
+    /// (`rare`) or inside a cold instruction is still dropped, and an output
+    /// with only those is not scored. The same rows with the truth artifact,
+    /// whose record lists the cold part.
+    #[test]
+    fn evidence_in_the_cold_part_of_a_split_function_counts() {
+        let code = "int split(int a, int b)\n{\n  g = a;\n  return a + b;\n}\n".to_string();
+        // two cold-part starts; main, both, rare, the middle of a cold instruction
+        let foreign = vec![0x401040, 0x4010a0, 0x401000, 0x40100a];
+        let mut mapped = vec![0x401009, 0x401031];
+        mapped.extend(&foreign);
+        let rows = |mapped: Vec<u64>| {
+            let d = tempfile::tempdir().unwrap();
+            fixture_corpus(d.path(), &[("split", 0x401150, code.clone(), mapped)]);
+            let plain = rescore(d.path(), "t", None, 1000, &ScoreCache::default(), &[]).unwrap();
+            let out = d.path().join("art");
+            build(d.path(), &out, &opts()).unwrap();
+            let store = open(&out);
+            let with = score_with(d.path(), &store).unwrap();
+            let bytes = |rows: &[crate::rows::Row]| {
+                rows.iter()
+                    .map(|r| serde_json::to_string(r).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(bytes(&plain), bytes(&with));
+            let rec = store.record(&plain[0].key).unwrap().clone();
+            (plain.into_iter().next().unwrap(), rec)
+        };
+        let (row, rec) = rows(mapped);
+        let ev = row.evidence.clone().unwrap();
+        assert_eq!(
+            (ev.mapped_lines, ev.valid_addresses, ev.dropped_addresses),
+            (1, 2, 4)
+        );
+        assert_eq!(row.outcome, crate::rows::Outcome::Scored, "{:?}", row.tags);
+        assert!(row.ged.is_some());
+        let st = rec.instruction_starts.unwrap();
+        assert_eq!(st.end, 0x401167);
+        assert_eq!(st.other_parts, [(0x401009, 0x401036)]);
+        // the index of both parts: 9 cold instructions, 6 hot ones
+        assert_eq!(st.count, 15);
+        // only addresses outside the function: nothing maps, nothing is scored
+        let (row, _) = rows(foreign);
+        assert_eq!(row.outcome, crate::rows::Outcome::Unscored);
+        assert_eq!(row.tags, [crate::dataset::NO_LINE_MAPPINGS]);
+        assert_eq!(row.evidence.unwrap().valid_addresses, 0);
     }
 
     /// A corpus whose binary is `tests/fixtures/clones`'s, with two targets:
     /// `scale` (only `scale.constprop.0` was emitted) and `both`; the tool
     /// printed a function for each, mapped to its entry.
     fn clone_corpus(root: &Path) {
+        let code = |name: &str| {
+            format!(
+                "int {name}(int x, int k)\n{{\n  if (k > 2)\n    return x * k;\n  return -x;\n}}\n"
+            )
+        };
+        fixture_corpus(
+            root,
+            &[
+                ("scale", 0x401120, code("scale"), vec![0x401120]),
+                ("both", 0x4010a0, code("both"), vec![0x4010a0]),
+            ],
+        );
+    }
+
+    /// A corpus whose binary is `tests/fixtures/clones`'s: one target per
+    /// function (name, entry), and tool `t`'s output for it, whose line 3 maps
+    /// to the addresses given.
+    fn fixture_corpus(root: &Path, functions: &[(&str, u64, String, Vec<u64>)]) {
         use crate::adapters::{write_records, Record as ToolRecord};
         use crate::prepare::{PreparedBinary, PreparedBuild, SelectedFunction};
         let fx = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clones");
@@ -1759,7 +1842,7 @@ mod tests {
                     sha256: sha256_bytes(&elf),
                     stripped_sha256: String::new(),
                     strip_tool: String::new(),
-                    functions: vec![f("scale", 0x401120), f("both", 0x4010a0)],
+                    functions: functions.iter().map(|(n, a, _, _)| f(n, *a)).collect(),
                 },
             )]
             .into(),
@@ -1771,27 +1854,24 @@ mod tests {
         )
         .unwrap();
         std::fs::write(root.join("gcc-O2/binaries/bin"), &elf).unwrap();
-        let rec = |name: &str, address: u64| ToolRecord {
-            binary: "bin".into(),
-            function: name.into(),
-            address,
-            code: Some(format!(
-                "int {name}(int x, int k)\n{{\n  if (k > 2)\n    return x * k;\n  return -x;\n}}\n"
-            )),
-            error: None,
-            evidence: Some(crate::evidence::Evidence {
-                line_mappings: vec![crate::evidence::LineMap {
-                    line: 3,
-                    addresses: vec![address],
-                }],
-                ..Default::default()
-            }),
-        };
-        write_records(
-            &root.join("results/t/gcc-O2/p/records.jsonl.gz"),
-            &[rec("scale", 0x401120), rec("both", 0x4010a0)],
-        )
-        .unwrap();
+        let records: Vec<ToolRecord> = functions
+            .iter()
+            .map(|(name, address, code, mapped)| ToolRecord {
+                binary: "bin".into(),
+                function: name.to_string(),
+                address: *address,
+                code: Some(code.clone()),
+                error: None,
+                evidence: Some(crate::evidence::Evidence {
+                    line_mappings: vec![crate::evidence::LineMap {
+                        line: 3,
+                        addresses: mapped.clone(),
+                    }],
+                    ..Default::default()
+                }),
+            })
+            .collect();
+        write_records(&root.join("results/t/gcc-O2/p/records.jsonl.gz"), &records).unwrap();
     }
 
     /// A target whose entry holds a compiler clone is a truth gap for every

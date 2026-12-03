@@ -39,6 +39,11 @@ pub struct Input<'a> {
     pub ii_dir: &'a Path,
     /// the command that stripped the binaries (provenance only)
     pub strip_tool: &'a str,
+    /// at most this many rows per (project, build), the corpus's own rule
+    /// (`max_rows_per_project_build` of `selection/<corpus>/rule.json`: 150
+    /// for `m2-cpp`, CPP-4); None: every eligible function is a row, as in the
+    /// C++ pilot, which has no cap
+    pub row_cap: Option<usize>,
 }
 
 /// Which of the selection's rows have a Joern graph, and why the others do
@@ -135,6 +140,9 @@ pub fn prepare_build(inp: &Input, out: &Path) -> Result<Selection> {
     }
     let tus = cpp_select::read_tus(inp.tu_log, inp.ii_dir);
     let mut sel = cpp_select::select(&unstripped, &tus, inp.work_dir, inp.compiler, inp.config)?;
+    // the corpus's row cap (CPP-4), before anything else is read for the rows;
+    // without one every row stays, and the counts are written all the same
+    cpp_select::cap_rows(&mut sel, inp.project, inp.row_cap.unwrap_or(usize::MAX));
     joern_report(&mut sel);
     let build = build_name(inp.arch, inp.compiler, inp.config);
     let odir = out.join(&build);
@@ -238,6 +246,7 @@ mod tests {
                 entry: 0x1000,
                 high_pc: None,
                 ranges: vec![],
+                ranges_only: false,
                 name: name.into(),
                 qualified: name.into(),
                 linkage: None,
