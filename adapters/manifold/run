@@ -62,6 +62,8 @@ import os
 import re
 import subprocess
 import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
+from exitnote import ended  # noqa: E402
 import tempfile
 
 FUN = re.compile(r"^FUN_([0-9a-f]+)$")
@@ -86,7 +88,7 @@ def tail(text, n=600):
 def failure(rc, log, what):
     """One line naming how Manifold ended and its own panic/error message (callers keep only a
     short prefix of stderr), then the log tail."""
-    how = "timed out" if rc is None else (f"was killed by signal {-rc}" if rc < 0 else f"exited {rc}")
+    how = "timed out" if rc is None else (f"was killed by signal {-rc} {ended(rc)}" if rc < 0 else f"exited {rc} {ended(rc)}")
     lines = log.splitlines()
     cause = ""
     for i, l in enumerate(lines):

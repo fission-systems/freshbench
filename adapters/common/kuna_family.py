@@ -21,6 +21,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from exitnote import ended  # noqa: E402
+
 
 def exec_segments(path):
     """[lo, hi) of every executable PT_LOAD segment of an ELF file."""
@@ -103,7 +106,7 @@ def list_functions(tool, a):
         doc = json.loads(p.stdout)
         entries = doc["functions"]
     except Exception:  # noqa: BLE001
-        sys.stderr.write(f"functions exited {p.returncode}: {p.stderr[-500:]}\n")
+        sys.stderr.write(f"functions exited {p.returncode} {ended(p.returncode)}: {p.stderr[-500:]}\n")
         return 1
     if isinstance(doc, dict) and doc.get("error"):
         # Kuna exits 1 when it discovered no body, after writing the document
@@ -142,7 +145,7 @@ def decompile(tool, a):
         try:
             got = records(json.loads(p.stdout), arm)
         except Exception:  # noqa: BLE001
-            note = f" (decompile-all exited {p.returncode}: {p.stderr[-300:]})"
+            note = f" (decompile-all exited {p.returncode} {ended(p.returncode)}: {p.stderr[-300:]})"
     with open(a.out, "w") as out:
         for va, r in sorted(want.items()):
             code, err, ev = got.get(va, (None, None, None))
@@ -154,7 +157,7 @@ def decompile(tool, a):
                     if code is None and err is None:
                         err = "no record for the address" + note
                 except Exception:  # noqa: BLE001
-                    err = f"decompile exited {q.returncode}: {q.stderr[-300:]}{note}"
+                    err = f"decompile exited {q.returncode} {ended(q.returncode)}: {q.stderr[-300:]}{note}"
             line = {"address": r, "code": code, "error": None if code else (str(err)[:500] if err else "no code")}
             if code and ev:
                 line.update(ev)

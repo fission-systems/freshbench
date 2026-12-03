@@ -228,6 +228,10 @@ pub fn run_measured(mut cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8
         .rev()
         .collect();
     match status {
+        // the way the process ended goes into the text: a call the kernel killed
+        // at the memory cap has no other mark (`signal: 9 (SIGKILL)`), and a
+        // wrapper that reports its child's death as `exit status: 137` shows it
+        Some(s) if !s.success() => Ok((false, out, format!("{tail}\n[{s}]"), usage)),
         Some(s) => Ok((s.success(), out, tail, usage)),
         None => Ok((
             false,
@@ -441,18 +445,27 @@ fn bisect(
         }
         return;
     }
-    let limit = function_timeout
+    let wanted = function_timeout
         .saturating_mul(addrs.len() as u32)
         .min(binary_timeout)
-        .max(function_timeout)
-        .min(left);
+        .max(function_timeout);
+    let limit = wanted.min(left);
+    // a call whose limit the deadline cut short and that ran into it was
+    // stopped by the deadline, not by the tool's own limit
+    let clipped = left < wanted;
     stats.calls += 1;
     match call(tool, binary, addrs, base, limit, &mut stats.usage) {
         Ok(m) => out.extend(m),
         Err(e) => {
             stats.failed_calls += 1;
+            let text = format!("{e:#}");
             if addrs.len() == 1 {
-                out.insert(addrs[0], Err(format!("{e:#}")));
+                let why = if clipped && failure_kind(&text) == "timeout" {
+                    deadline.1.to_string()
+                } else {
+                    text
+                };
+                out.insert(addrs[0], Err(why));
             } else {
                 let (l, r) = addrs.split_at(addrs.len() / 2);
                 bisect(
@@ -637,7 +650,7 @@ pub fn list_functions_measured(
                 let Some(a) = it.get("address").and_then(|a| a.as_str()) else {
                     continue;
                 };
-                let start = hex(a)?;
+                let start = hex(a).context("fission_cli output is not JSON (bad address)")?;
                 let size = it.get("size").and_then(|x| x.as_u64()).unwrap_or(0);
                 found.push((start, (size > 0).then(|| start + size)));
             }
@@ -673,18 +686,59 @@ pub fn list_functions_measured(
                 if line.trim().is_empty() {
                     continue;
                 }
-                let l: Line = serde_json::from_str(line)?;
-                found.push((hex(&l.start)?, l.end.as_deref().map(hex).transpose()?));
+                // a line that does not parse is output the harness cannot read:
+                // never the tool's result, never reused
+                let unreadable = |e: &dyn std::fmt::Display| {
+                    anyhow::anyhow!("adapter output is not JSON (function list): {e}")
+                };
+                let l: Line = serde_json::from_str(line).map_err(|e| unreadable(&e))?;
+                found.push((
+                    hex(&l.start).map_err(|e| unreadable(&e))?,
+                    l.end
+                        .as_deref()
+                        .map(hex)
+                        .transpose()
+                        .map_err(|e| unreadable(&e))?,
+                ));
             }
             Ok((found, usage))
         }
     }
 }
 
+/// Whether a tool call died of SIGKILL, the form the kernel's kill at the job's
+/// memory cap takes (`ci/capped.sh`; the tool's processes are the only ones it
+/// may kill): `signal: 9 (SIGKILL)` (appended by `run_measured` to every failed
+/// call), `exit status: 137` (a shell wrapper reporting its child's death), or
+/// `exit status -9` (an adapter reporting its child's return code). The bare
+/// word "Killed" is not enough (a function or a message can carry it), and a
+/// status must not be the start of a longer number. A timeout has its own text,
+/// which [`failure_kind`] checks first. A wrapper that hides its child's death
+/// (exits 1) shows nothing here; the job's own count of kills
+/// (`$RUNNER_TEMP/oom-kills`) is the fallback for those
+/// (`reuse::mark_after_kills`).
+pub fn is_oom_kill(error: &str) -> bool {
+    // `needle` not followed by another digit (`-9` is not the start of `-90`)
+    let has = |needle: &str| {
+        error.match_indices(needle).any(|(i, m)| {
+            !error[i + m.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit())
+        })
+    };
+    // an adapter reporting its child's return code (python), the shell's
+    // 128 + SIGKILL for a wrapper that exits with its child's status, or the
+    // status FreshBench itself saw (`run_measured`)
+    has("exit status -9") || has("exit status: 137") || error.contains("signal: 9 (SIGKILL)")
+}
+
 /// Why a function has no code, from the error text this module and the
-/// adapters write: `timeout`, `crash` (the tool exited non-zero), `missing`
-/// (the tool returned nothing for the address), `adapter` (unreadable
-/// output) or `tool_error` (the tool reported an error for the function).
+/// adapters write: `timeout`, `missing` (the tool returned nothing for the
+/// address), `adapter` (unreadable output), `oom` (the tool was killed at the
+/// memory cap), `crash` (the tool exited non-zero) or `tool_error` (the tool
+/// reported an error for the function). Unreadable output outranks a kill: a
+/// text that is both is the harness's, not the tool's.
 pub fn failure_kind(error: &str) -> &'static str {
     if error.contains("timeout after") {
         "timeout"
@@ -692,11 +746,34 @@ pub fn failure_kind(error: &str) -> &'static str {
         "missing"
     } else if error.contains("adapter wrote no output") || error.contains("output is not JSON") {
         "adapter"
+    } else if is_oom_kill(error) {
+        "oom"
     } else if error.starts_with("adapter failed") || error.starts_with("fission_cli failed") {
         "crash"
     } else {
         "tool_error"
     }
+}
+
+/// [`list_functions_measured`] within a job's deadline: the call's limit is
+/// `asked`, or less when the job ends sooner, and a call the deadline cut
+/// short that ran into it carries the job's text, not a tool timeout.
+pub fn list_functions_within(
+    tool: &Tool,
+    binary: &Path,
+    asked: Duration,
+    job: Option<(std::time::Instant, Duration)>,
+) -> Result<(Found, Usage)> {
+    let limit = within_job(asked, job).map_err(anyhow::Error::msg)?;
+    list_functions_measured(tool, binary, limit).map_err(|e| match job {
+        Some((_, len)) if limit < asked && failure_kind(&format!("{e:#}")) == "timeout" => {
+            anyhow::anyhow!(
+                "timeout after {}s: the job's time budget is spent",
+                len.as_secs()
+            )
+        }
+        _ => e,
+    })
 }
 
 /// Variables that turn on error reporting in FreshBench (`FRESHBENCH_SENTRY`),
@@ -998,6 +1075,272 @@ else echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":nul
         assert!(recs
             .iter()
             .all(|r| failure_kind(r.error.as_deref().unwrap()) == "timeout"));
+    }
+
+    /// A call the job's deadline cut short, that ran into it, is the job's
+    /// failure; the same call timing out under the tool's own limit is the
+    /// tool's.
+    #[cfg(unix)]
+    #[test]
+    fn a_call_stopped_by_the_deadline_is_told_from_one_stopped_by_the_tools_limit() {
+        let d = tempfile::tempdir().unwrap();
+        let script = d.path().join("run");
+        std::fs::write(&script, "#!/bin/sh\nsleep 30\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let me = std::env::current_exe().unwrap();
+        let tool = Tool::Script {
+            name: "slow".into(),
+            command: vec![script.to_string_lossy().into_owned()],
+        };
+        let funcs: BTreeMap<u64, String> = [(0x10, "f".to_string())].into();
+        let one = |function_s: u64, job_ms: u64| {
+            let job = Some((
+                std::time::Instant::now() + Duration::from_millis(job_ms),
+                Duration::from_millis(job_ms),
+            ));
+            let (recs, _) = decompile_binary_until(
+                &tool,
+                &me,
+                "me",
+                &funcs,
+                Duration::from_secs(60),
+                Duration::from_secs(function_s),
+                job,
+            )
+            .unwrap();
+            recs[0].error.clone().unwrap()
+        };
+        // the deadline (0.6 s) comes long before the tool's limit (60 s)
+        let cut = one(60, 600);
+        assert!(cut.contains("the job's time budget is spent"), "{cut}");
+        // the tool's limit (1 s) comes long before the deadline (600 s)
+        let own = one(1, 600_000);
+        assert!(own.contains("timeout after"), "{own}");
+        assert!(!own.contains("job's time budget"), "{own}");
+        assert_eq!(failure_kind(&own), "timeout");
+    }
+
+    /// The words that make a call "killed at the memory cap" are the signal's
+    /// own, nothing a message can merely contain, and the harness's own
+    /// failures outrank them.
+    #[test]
+    fn only_a_sigkill_is_an_oom_kill() {
+        for yes in [
+            "adapter failed: revng project init failed: exit status -9",
+            "adapter failed: exit status -9\n",
+            "adapter failed: signal: 9 (SIGKILL)",
+        ] {
+            assert!(is_oom_kill(yes), "{yes}");
+            assert_eq!(failure_kind(yes), "oom", "{yes}");
+        }
+        for no in [
+            "adapter failed: Killed",
+            "tool_error: function Killed_Bill has no body",
+            "adapter failed: the process was Killed by the user",
+            "adapter failed: exit status -90",
+            "adapter failed: exit status -1",
+            "adapter failed: signal: 11 (SIGSEGV)",
+            "adapter failed: timeout after 300s",
+        ] {
+            assert!(!is_oom_kill(no), "{no}");
+            assert_ne!(failure_kind(no), "oom", "{no}");
+        }
+        // unreadable output outranks a kill in the same text, and a timeout outranks both
+        assert_eq!(
+            failure_kind("adapter wrote no output: exit status -9"),
+            "adapter"
+        );
+        assert_eq!(
+            failure_kind("output is not JSON, signal: 9 (SIGKILL)"),
+            "adapter"
+        );
+        assert_eq!(failure_kind("timeout after 5s exit status -9"), "timeout");
+    }
+
+    /// A function list the harness cannot read (a malformed line, a bad
+    /// address) is unreadable output, never the tool's result.
+    #[cfg(unix)]
+    #[test]
+    fn a_malformed_function_list_is_unreadable_output() {
+        let d = tempfile::tempdir().unwrap();
+        let me = std::env::current_exe().unwrap();
+        let tool_with = |lines: &str| {
+            let script = d.path().join("run");
+            // the adapter's list mode: write the lines to the --out file
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = --out ] && out=$2; shift; done\ncat > \"$out\" <<'EOF'\n{lines}EOF\n"
+                ),
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            Tool::Script {
+                name: "t".into(),
+                command: vec![script.to_string_lossy().into_owned()],
+            }
+        };
+        let list =
+            |lines: &str| list_functions_measured(&tool_with(lines), &me, Duration::from_secs(20));
+        let good = list("{\"start\":\"0x10\",\"end\":\"0x20\"}\n").unwrap().0;
+        assert_eq!(good, vec![(0x10, Some(0x20))]);
+        for bad in [
+            "{not json\n",
+            "{\"start\":\"zz\"}\n",
+            "{\"start\":\"0x10\",\"end\":\"qq\"}\n",
+        ] {
+            let e = format!("{:#}", list(bad).unwrap_err());
+            assert_eq!(failure_kind(&e), "adapter", "{bad}: {e}");
+            assert!(!crate::reuse::listing_reusable(Some(&e), 1), "{bad}: {e}");
+        }
+    }
+
+    /// The boundary track's deadline rewrite lives in `list_functions_within`
+    /// (the `boundaries` command calls it): a listing the deadline cut short is
+    /// the job's failure; one stopped by the tool's own limit is the tool's.
+    #[cfg(unix)]
+    #[test]
+    fn a_listing_stopped_by_the_deadline_is_told_from_one_stopped_by_the_tools_limit() {
+        let d = tempfile::tempdir().unwrap();
+        let script = d.path().join("run");
+        std::fs::write(&script, "#!/bin/sh\nsleep 30\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let me = std::env::current_exe().unwrap();
+        let tool = Tool::Script {
+            name: "slow".into(),
+            command: vec![script.to_string_lossy().into_owned()],
+        };
+        let job = |ms: u64| {
+            Some((
+                std::time::Instant::now() + Duration::from_millis(ms),
+                Duration::from_millis(ms),
+            ))
+        };
+        // the deadline (0.6 s) comes long before the tool's limit (60 s)
+        let cut = list_functions_within(&tool, &me, Duration::from_secs(60), job(600)).unwrap_err();
+        let cut = format!("{cut:#}");
+        assert!(cut.contains("the job's time budget is spent"), "{cut}");
+        // the tool's limit (1 s) comes before the deadline (10 min)
+        let own =
+            list_functions_within(&tool, &me, Duration::from_secs(1), job(600_000)).unwrap_err();
+        let own = format!("{own:#}");
+        assert_eq!(failure_kind(&own), "timeout", "{own}");
+        assert!(!own.contains("job's time budget"), "{own}");
+        // without a deadline nothing is rewritten
+        let none = list_functions_within(&tool, &me, Duration::from_secs(1), None).unwrap_err();
+        assert!(!format!("{none:#}").contains("job's time budget"));
+    }
+
+    /// A failed call's text carries how the process ended: a real child killed
+    /// with SIGKILL says `signal: 9 (SIGKILL)` (nothing else marked a kill at
+    /// the memory cap), a wrapper reporting its child's death says
+    /// `exit status: 137`, and an ordinary failure says neither.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_calls_text_says_how_the_process_ended() {
+        let run = |script: &str| {
+            let mut c = Command::new("sh");
+            c.args(["-c", script]);
+            let (ok, _, err) = run_with_timeout(c, Duration::from_secs(10)).unwrap();
+            assert!(!ok);
+            format!("adapter failed: {err}")
+        };
+        let killed = run("kill -9 $$");
+        assert!(killed.contains("signal: 9 (SIGKILL)"), "{killed}");
+        assert!(is_oom_kill(&killed));
+        assert_eq!(failure_kind(&killed), "oom");
+        let wrapped = run("echo child died >&2; exit 137");
+        assert!(wrapped.contains("exit status: 137"), "{wrapped}");
+        assert!(is_oom_kill(&wrapped));
+        for (script, why) in [
+            ("exit 1", "exit status: 1"),
+            ("exit 13", "exit status: 13"),
+            ("kill -11 $$", "signal: 11"),
+        ] {
+            let t = run(script);
+            assert!(t.contains(why), "{t}");
+            assert!(!is_oom_kill(&t), "{t}");
+            assert_eq!(failure_kind(&t), "crash", "{t}");
+        }
+        // a status that merely starts with 137 is not it
+        assert!(!is_oom_kill("adapter failed: exit status: 1370"));
+    }
+
+    /// The adapters that run the tool as a child and catch its death themselves
+    /// (the kuna family: kuna and unlace, and borer) write a per-function error
+    /// under exit status 0. A child killed with SIGKILL, which at the memory
+    /// cap is the kernel's kill, must read as one (`oom`), as a call FreshBench
+    /// ran itself does; an ordinary failure must not. Real adapters, a real
+    /// child that kills itself.
+    #[cfg(unix)]
+    #[test]
+    fn an_adapter_that_catches_its_childs_death_says_how_it_ended() {
+        if Command::new("python3").arg("--version").output().is_err() {
+            return;
+        }
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let elf = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/dwarf/gcc16_lto_aarch64.elf");
+        let funcs: BTreeMap<u64, String> = [(0x10000u64, "f".to_string())].into();
+        use std::os::unix::fs::PermissionsExt;
+        let exec = |p: &Path, text: &str| {
+            std::fs::write(p, text).unwrap();
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        for (adapter, var) in [
+            ("kuna", "KUNA_BIN"),
+            ("unlace", "UNLACE_BIN"),
+            ("borer", "BORER_BIN"),
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            let run_with = |child: &str| -> Vec<Record> {
+                let fake = d.path().join("fake");
+                exec(&fake, &format!("#!/bin/sh\n{child}\n"));
+                let wrapper = d.path().join("run");
+                exec(
+                    &wrapper,
+                    &format!(
+                        "#!/bin/sh\n{var}={} exec python3 {} \"$@\"\n",
+                        fake.display(),
+                        repo.join("adapters").join(adapter).join("run").display()
+                    ),
+                );
+                let tool = Tool::Script {
+                    name: adapter.into(),
+                    command: vec![wrapper.to_string_lossy().into_owned()],
+                };
+                decompile_binary_until(
+                    &tool,
+                    &elf,
+                    "elf",
+                    &funcs,
+                    Duration::from_secs(60),
+                    Duration::from_secs(60),
+                    None,
+                )
+                .unwrap()
+                .0
+            };
+            let killed = run_with("kill -9 $$");
+            assert!(!killed.is_empty());
+            for r in &killed {
+                let e = r.error.as_deref().unwrap_or_default();
+                assert!(is_oom_kill(e), "{adapter}: {e}");
+                assert_eq!(failure_kind(e), "oom", "{adapter}: {e}");
+            }
+            // alone, the kill is the tool's result; beside others it is not
+            assert!(crate::reuse::reusable(&killed, 1), "{adapter}");
+            assert!(!crate::reuse::reusable(&killed, 4), "{adapter}");
+            // an ordinary failure of the child is not a kill
+            for r in &run_with("exit 3") {
+                let e = r.error.as_deref().unwrap_or_default();
+                assert!(!is_oom_kill(e), "{adapter}: {e}");
+                assert!(e.contains("[exit status: 3]"), "{adapter}: {e}");
+            }
+        }
     }
 
     #[test]
