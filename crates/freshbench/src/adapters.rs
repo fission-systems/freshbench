@@ -236,7 +236,7 @@ pub fn run_measured(mut cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8
         None => Ok((
             false,
             out,
-            format!("timeout after {}s", timeout.as_secs()),
+            format!("{TIMEOUT} {}s", timeout.as_secs()),
             usage,
         )),
     }
@@ -281,10 +281,10 @@ fn call(
             let (ok, out, err, u) = run_measured(c, timeout)?;
             usage.add(&u);
             if !ok {
-                bail!("fission_cli failed: {err}");
+                bail!("{FISSION_FAILED}: {err}");
             }
             let v: serde_json::Value =
-                serde_json::from_slice(&out).context("fission_cli output is not JSON")?;
+                serde_json::from_slice(&out).context(format!("fission_cli {NOT_JSON}"))?;
             let items = match &v {
                 serde_json::Value::Array(a) => a.clone(),
                 serde_json::Value::Object(o) => o
@@ -334,7 +334,7 @@ fn call(
             let (ok, _, err, u) = run_measured(c, timeout)?;
             usage.add(&u);
             if !ok {
-                bail!("adapter failed: {err}");
+                bail!("{ADAPTER_FAILED}: {err}");
             }
             #[derive(Deserialize)]
             struct Line {
@@ -343,10 +343,7 @@ fn call(
                 error: Option<String>,
             }
             let mut m = BTreeMap::new();
-            for line in std::fs::read_to_string(&outf)
-                .context("adapter wrote no output")?
-                .lines()
-            {
+            for line in std::fs::read_to_string(&outf).context(NO_OUTPUT)?.lines() {
                 if line.trim().is_empty() {
                     continue;
                 }
@@ -402,7 +399,7 @@ pub fn within_job(
     let left = end.saturating_duration_since(std::time::Instant::now());
     if left.is_zero() {
         Err(format!(
-            "timeout after {}s: the job's time budget is spent",
+            "{TIMEOUT} {}s: the job's time budget is spent",
             len.as_secs()
         ))
     } else {
@@ -559,14 +556,14 @@ pub fn decompile_binary_until(
             Some((end, len)) if end < own => (
                 end,
                 format!(
-                    "timeout after {}s: the job's time budget is spent",
+                    "{TIMEOUT} {}s: the job's time budget is spent",
                     len.as_secs()
                 ),
             ),
             _ => (
                 own,
                 format!(
-                    "timeout after {}s: the binary's time budget is spent",
+                    "{TIMEOUT} {}s: the binary's time budget is spent",
                     budget.as_secs()
                 ),
             ),
@@ -585,9 +582,7 @@ pub fn decompile_binary_until(
     let recs = funcs
         .iter()
         .map(|(a, name)| {
-            let r = got
-                .remove(a)
-                .unwrap_or_else(|| Err("missing from output".into()));
+            let r = got.remove(a).unwrap_or_else(|| Err(MISSING.into()));
             let (code, error, evidence) = match r {
                 Ok((c, ev)) => (Some(c), None, ev),
                 Err(e) => (None, Some(e), None),
@@ -624,18 +619,26 @@ pub fn list_functions_measured(
     binary: &Path,
     timeout: Duration,
 ) -> Result<(Found, Usage)> {
-    list_functions_export(tool, binary, timeout).map(|(f, _, u)| (f, u))
+    list_functions_export(tool, binary, timeout).map(|l| (l.found, l.usage))
+}
+
+/// What one list-mode call gave: the functions, what the tool exported beside
+/// them, what it cost, and the adapter's output as written (`raw`) so a stored
+/// listing can be read again by the reader of the day (`reuse::Listed`).
+#[derive(Clone, Debug)]
+pub struct Listing {
+    pub found: Found,
+    pub export: crate::export::Export,
+    pub usage: Usage,
+    /// the adapter's `--out` file; none for a tool that is not an adapter
+    pub raw: Option<String>,
 }
 
 /// [`list_functions_measured`] with what the tool exported beside its list
 /// (`export.rs`: per-function attributes and the tracks it declares, from
 /// the same call). Fission's list is its own output, not an adapter's, and
 /// exports nothing here.
-pub fn list_functions_export(
-    tool: &Tool,
-    binary: &Path,
-    timeout: Duration,
-) -> Result<(Found, crate::export::Export, Usage)> {
+pub fn list_functions_export(tool: &Tool, binary: &Path, timeout: Duration) -> Result<Listing> {
     let hex = |s: &str| u64::from_str_radix(s.trim().trim_start_matches("0x"), 16);
     match tool {
         Tool::Fission {
@@ -648,10 +651,10 @@ pub fn list_functions_export(
             }
             let (ok, out, err, usage) = run_measured(c, timeout)?;
             if !ok {
-                bail!("fission_cli failed: {err}");
+                bail!("{FISSION_FAILED}: {err}");
             }
             let v: Vec<serde_json::Value> =
-                serde_json::from_slice(&out).context("fission_cli output is not JSON")?;
+                serde_json::from_slice(&out).context(format!("fission_cli {NOT_JSON}"))?;
             let mut found = Vec::new();
             for it in v {
                 let flag = |k: &str| it.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
@@ -662,11 +665,16 @@ pub fn list_functions_export(
                 let Some(a) = it.get("address").and_then(|a| a.as_str()) else {
                     continue;
                 };
-                let start = hex(a).context("fission_cli output is not JSON (bad address)")?;
+                let start = hex(a).context(format!("fission_cli {NOT_JSON} (bad address)"))?;
                 let size = it.get("size").and_then(|x| x.as_u64()).unwrap_or(0);
                 found.push((start, (size > 0).then(|| start + size)));
             }
-            Ok((found, crate::export::Export::default(), usage))
+            Ok(Listing {
+                found,
+                export: crate::export::Export::default(),
+                usage,
+                raw: None,
+            })
         }
         Tool::Script { command, .. } => {
             let dir = tempfile::tempdir()?;
@@ -683,20 +691,26 @@ pub fn list_functions_export(
                 .arg(&outf);
             let (ok, _, err, usage) = run_measured(c, timeout)?;
             if !ok {
-                bail!("adapter failed: {err}");
+                bail!("{ADAPTER_FAILED}: {err}");
             }
-            let text = std::fs::read_to_string(&outf).context("adapter wrote no output")?;
+            let text = std::fs::read_to_string(&outf).context(NO_OUTPUT)?;
             // a line of the function list that does not parse is output the
             // harness cannot read: never the tool's result, never reused
-            let (found, export) = crate::export::parse_listing(&text).map_err(|e| {
-                anyhow::anyhow!("adapter output is not JSON (function list): {e:#}")
-            })?;
-            Ok((found, export, usage))
+            let (found, export) = crate::export::parse_listing(&text)
+                .map_err(|e| anyhow::anyhow!("adapter {NOT_JSON} (function list): {e:#}"))?;
+            Ok(Listing {
+                found,
+                export,
+                usage,
+                raw: Some(text),
+            })
         }
     }
 }
 
 pub use crate::taxonomy::{failure_kind, is_oom_kill};
+// the phrases `failure_kind` sorts on are defined next to it
+use crate::taxonomy::{ADAPTER_FAILED, FISSION_FAILED, MISSING, NOT_JSON, NO_OUTPUT, TIMEOUT};
 
 /// [`list_functions_measured`] within a job's deadline: the call's limit is
 /// `asked`, or less when the job ends sooner, and a call the deadline cut
@@ -707,7 +721,7 @@ pub fn list_functions_within(
     asked: Duration,
     job: Option<(std::time::Instant, Duration)>,
 ) -> Result<(Found, Usage)> {
-    list_functions_within_export(tool, binary, asked, job).map(|(f, _, u)| (f, u))
+    list_functions_within_export(tool, binary, asked, job).map(|l| (l.found, l.usage))
 }
 
 /// [`list_functions_within`] with what the tool exported beside its list.
@@ -716,12 +730,12 @@ pub fn list_functions_within_export(
     binary: &Path,
     asked: Duration,
     job: Option<(std::time::Instant, Duration)>,
-) -> Result<(Found, crate::export::Export, Usage)> {
+) -> Result<Listing> {
     let limit = within_job(asked, job).map_err(anyhow::Error::msg)?;
     list_functions_export(tool, binary, limit).map_err(|e| match job {
         Some((_, len)) if limit < asked && failure_kind(&format!("{e:#}")) == "timeout" => {
             anyhow::anyhow!(
-                "timeout after {}s: the job's time budget is spent",
+                "{TIMEOUT} {}s: the job's time budget is spent",
                 len.as_secs()
             )
         }
@@ -1122,7 +1136,7 @@ else echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":nul
             };
             list_functions_export(&tool, &me, Duration::from_secs(20))
         };
-        let (found, export, _) = run(concat!(
+        let Listing { found, export, .. } = run(concat!(
             "{\"start\":\"0x10\",\"end\":\"0x20\",\"kind\":\"function\"}\n",
             "{\"track\":\"xrefs\",\"refs\":[{\"from\":\"0x11\",\"to\":\"0x90\",\"kind\":\"data\"}]}\n",
             "{\"track\":\"callgraph\",\"edges\":[{\"site\":\"0x12\"}]}\n",
@@ -1133,7 +1147,7 @@ else echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":nul
         assert!(export.callgraph.is_none() && export.errors.contains_key("callgraph"));
         assert_eq!(export.functions.len(), 1);
         // the list-only readers see the same functions
-        let (found, export, _) = run("{\"start\":\"0x10\",\"end\":null}\n").unwrap();
+        let Listing { found, export, .. } = run("{\"start\":\"0x10\",\"end\":null}\n").unwrap();
         assert_eq!(found, vec![(0x10, None)]);
         assert!(export.is_empty());
     }

@@ -192,10 +192,12 @@ struct FunctionLine {
     start: u64,
     #[serde(default, with = "hex::opt")]
     end: Option<u64>,
+    // read leniently: the boundary track needs `start` and `end` only, so a
+    // value of the wrong type here costs that attribute, not the listing
     #[serde(default)]
-    kind: Option<FunctionKind>,
+    kind: Option<serde_json::Value>,
     #[serde(default)]
-    noreturn: Option<bool>,
+    noreturn: Option<serde_json::Value>,
 }
 
 // ---- track payloads -------------------------------------------------------
@@ -433,6 +435,18 @@ impl Export {
         }
     }
 
+    /// `track` could not be read: its error, and no payload of it.
+    fn fail_track(&mut self, track: &str, why: String) {
+        self.fail(track, why);
+        match track {
+            "callgraph" => self.drop_track(Track::Callgraph),
+            "jumptables" => self.drop_track(Track::Jumptables),
+            "xrefs" => self.drop_track(Track::Xrefs),
+            "disasm" => self.drop_track(Track::Disasm),
+            _ => {}
+        }
+    }
+
     fn fail(&mut self, track: &str, why: String) {
         self.errors.entry(track.to_string()).or_insert(why);
     }
@@ -473,10 +487,27 @@ impl Export {
     }
 }
 
+/// The track a line that is not JSON says it is for (`"track": "xrefs"`),
+/// `?` when it does not say; `None` when it is not a track line at all.
+fn damaged_track_name(line: &str) -> Option<String> {
+    let rest = line.split_once("\"track\"")?.1;
+    let rest = rest.trim_start().strip_prefix(':')?.trim_start();
+    let name: String = rest
+        .strip_prefix('"')
+        .map(|r| {
+            r.chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(if name.is_empty() { "?".into() } else { name })
+}
+
 /// Read the `--out` file of a list-mode call: the functions (as the boundary
 /// track has always read them: a damaged function line is an error) and
-/// the export beside them (a damaged track line is that track's error and
-/// costs nothing else).
+/// the export beside them (a damaged track line, JSON or not, is that track's
+/// error and costs nothing else; its payload, if an earlier line gave one, is
+/// dropped with it).
 pub fn parse_listing(text: &str) -> Result<(Found, Export)> {
     let mut found = Found::new();
     let mut export = Export::default();
@@ -484,7 +515,16 @@ pub fn parse_listing(text: &str) -> Result<(Found, Export)> {
         if line.trim().is_empty() {
             continue;
         }
-        let value: serde_json::Value = serde_json::from_str(line)?;
+        let value: serde_json::Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(e) => match damaged_track_name(line) {
+                Some(name) => {
+                    export.fail_track(&name, format!("not JSON: {e}"));
+                    continue;
+                }
+                None => return Err(e.into()),
+            },
+        };
         if let Some(name) = value
             .get("track")
             .map(|t| t.as_str().unwrap_or("?").to_string())
@@ -501,22 +541,43 @@ pub fn parse_listing(text: &str) -> Result<(Found, Export)> {
                 }
                 Ok(l) if export.errors.contains_key(&name) => drop(l),
                 Ok(l) => export.put(l),
-                Err(e) => export.fail(&name, format!("{e:#}")),
+                Err(e) => export.fail_track(&name, format!("{e:#}")),
             }
             continue;
         }
         let f: FunctionLine = serde_json::from_value(value).context("function line")?;
         found.push((f.start, f.end));
-        if f.kind.is_some() || f.noreturn.is_some() {
+        let kind = f
+            .kind
+            .and_then(|k| serde_json::from_value::<FunctionKind>(k).ok());
+        let noreturn = f.noreturn.and_then(|n| n.as_bool());
+        if kind.is_some() || noreturn.is_some() {
             export.functions.push(FunctionAttr {
                 start: f.start,
-                kind: f.kind,
-                noreturn: f.noreturn,
+                kind,
+                noreturn,
             });
         }
     }
     export.normalize();
     Ok((found, export))
+}
+
+/// `text` without its track lines: the function lines of a list-mode output,
+/// as kept for a variant whose export is not kept.
+pub fn without_tracks(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines() {
+        let is_track = match serde_json::from_str::<serde_json::Value>(line) {
+            Ok(v) => v.get("track").is_some(),
+            Err(_) => damaged_track_name(line).is_some(),
+        };
+        if !is_track && !line.trim().is_empty() {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 impl Export {
@@ -710,6 +771,49 @@ mod tests {
         assert!(parse_listing(both).unwrap().1.callgraph.is_none());
         let no_caller = r#"{"track":"callgraph","edges":[{"to":"0x2"}]}"#;
         assert!(parse_listing(no_caller).unwrap().1.errors["callgraph"].contains("caller"));
+    }
+
+    /// The three ways a bad extra used to cost more than itself.
+    #[test]
+    fn a_bad_extra_costs_only_itself() {
+        // a wrong-typed kind or noreturn is not a damaged function line
+        let (found, e) = parse_listing(
+            "{\"start\":\"0x10\",\"end\":\"0x20\",\"kind\":7,\"noreturn\":\"yes\"}\n\
+             {\"start\":\"0x30\",\"kind\":\"thunk\",\"noreturn\":3}\n",
+        )
+        .unwrap();
+        assert_eq!(found, vec![(0x10, Some(0x20)), (0x30, None)]);
+        assert_eq!(
+            e.functions,
+            vec![FunctionAttr {
+                start: 0x30,
+                kind: Some(FunctionKind::Thunk),
+                noreturn: None
+            }]
+        );
+        // a track line that is not JSON is that track's error, the rest reads
+        let (found, e) = parse_listing(
+            "{\"start\":\"0x10\"}\n{\"track\": \"xrefs\", \"refs\": [{\"from\": \n{\"track\":\"callgraph\",\"edges\":[{\"site\":\"0x1\",\"to\":\"0x2\"}]}\n",
+        )
+        .unwrap();
+        assert_eq!(found, vec![(0x10, None)]);
+        assert!(e.errors["xrefs"].starts_with("not JSON"), "{:?}", e.errors);
+        assert!(e.callgraph.is_some() && e.xrefs.is_none());
+        // ... but a function line that is not JSON is still the listing's error
+        assert!(parse_listing("{\"start\": \"0x10\"\n").is_err());
+        // a good track line followed by a bad one of the same track keeps the error only
+        let good = r#"{"track":"xrefs","refs":[{"from":"0x1","to":"0x2","kind":"data"}]}"#;
+        for bad in [
+            r#"{"track":"xrefs","refs":[{"from":"zz"}]}"#,
+            r#"{"track": "xrefs", "refs": [ "#,
+        ] {
+            let (_, e) = parse_listing(&format!("{good}\n{bad}\n")).unwrap();
+            assert!(e.xrefs.is_none(), "{bad}");
+            assert!(e.errors.contains_key("xrefs"), "{bad}");
+        }
+        // the function lines of a listing without its track lines
+        let both = format!("{{\"start\":\"0x10\"}}\n{good}\n{{\"track\": \"x\n");
+        assert_eq!(without_tracks(&both), "{\"start\":\"0x10\"}\n");
     }
 
     #[test]

@@ -1267,32 +1267,39 @@ fn run() -> Result<ExitCode> {
                             )),
                             None => None,
                         };
-                        let hit = parts.as_ref().and_then(|p| source.get(&reuse::key(p)));
-                        let reused = parts.as_ref().zip(hit).map(|(p, h)| reuse::Listed {
-                            entry: reuse::Entry::reused(
-                                p.clone(),
-                                h.entry.key.clone(),
-                                h.entry.reused_from.clone().unwrap_or_default(),
-                            ),
-                            found: h.found.clone(),
-                            usage: h.usage,
-                            error: h.error.clone(),
-                            export: h.export.clone(),
-                        });
+                        // a stored listing is read again by today's reader; one it cannot
+                        // read is no hit
+                        let hit = parts
+                            .as_ref()
+                            .and_then(|p| source.get(&reuse::key(p)))
+                            .and_then(|h| h.read().map(|(found, export)| (h, found, export)));
+                        let reused =
+                            parts
+                                .as_ref()
+                                .zip(hit)
+                                .map(|(p, (h, found, export))| reuse::Listed {
+                                    entry: reuse::Entry::reused(
+                                        p.clone(),
+                                        h.entry.key.clone(),
+                                        h.entry.reused_from.clone().unwrap_or_default(),
+                                    ),
+                                    found,
+                                    usage: h.usage,
+                                    error: h.error.clone(),
+                                    export,
+                                    listing: h.listing.clone(),
+                                });
                         let asked = std::time::Duration::from_secs(binary_timeout_s);
                         let listed = match &reused {
                             // an earlier job's failure to list this binary is reused as it was
                             Some(r) => match &r.error {
                                 Some(e) => Err(anyhow::anyhow!("{e}")),
-                                None => Ok((r.found.clone(), r.usage, r.export.clone())),
+                                None => Ok((r.found.clone(), r.usage, r.export.clone(), None)),
                             },
                             None => adapters::list_functions_within_export(&t, &input, asked, job)
-                                .map(|(found, export, usage)| {
-                                    // the tracks are exported for the binary as stripped; what a
-                                    // tool says about the no-unwind copy is not a statement about it
-                                    let export = (variant == "as-built" && !export.is_empty())
-                                        .then_some(export);
-                                    (found, Some(usage), export)
+                                .map(|l| {
+                                    let (export, raw) = reuse::recorded(&variant, &l);
+                                    (l.found, Some(l.usage), export, raw)
                                 }),
                         };
                         if variant == "no-unwind" {
@@ -1301,14 +1308,17 @@ fn run() -> Result<ExitCode> {
                         // scored against the truth now, reused list or not
                         let record = reused.or_else(|| {
                             parts.map(|p| {
-                                let (found, usage, error, export) = match &listed {
-                                    Ok((f, u, x)) => (f.clone(), *u, None, x.clone()),
+                                let (found, usage, error, export, listing) = match &listed {
+                                    Ok((f, u, x, raw)) => {
+                                        (f.clone(), *u, None, x.clone(), raw.clone())
+                                    }
                                     Err(e) => (
                                         Vec::new(),
                                         None,
                                         Some(
                                             format!("{e:#}").chars().take(300).collect::<String>(),
                                         ),
+                                        None,
                                         None,
                                     ),
                                 };
@@ -1321,11 +1331,12 @@ fn run() -> Result<ExitCode> {
                                     usage,
                                     error,
                                     export,
+                                    listing,
                                 }
                             })
                         });
                         let (counts, error, usage) = match listed {
-                            Ok((found, usage, _)) => {
+                            Ok((found, usage, _, _)) => {
                                 (boundaries::score(&truth, &found, arm, &plt), None, usage)
                             }
                             Err(e) => (

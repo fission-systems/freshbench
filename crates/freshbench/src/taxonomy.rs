@@ -23,6 +23,16 @@ pub const TAGS: [&str; 9] = [
     "lost_switch",
 ];
 
+/// The phrases of the error texts `adapters.rs` writes, which [`failure_kind`]
+/// sorts on. They are defined here, where the category is part of a row, and
+/// `adapters.rs` builds its texts from them.
+pub const TIMEOUT: &str = "timeout after";
+pub const MISSING: &str = "missing from output";
+pub const NO_OUTPUT: &str = "adapter wrote no output";
+pub const NOT_JSON: &str = "output is not JSON";
+pub const ADAPTER_FAILED: &str = "adapter failed";
+pub const FISSION_FAILED: &str = "fission_cli failed";
+
 /// Whether a tool call died of SIGKILL, the form the kernel's kill at the job's
 /// memory cap takes (`ci/capped.sh`; the tool's processes are the only ones it
 /// may kill): `signal: 9 (SIGKILL)` (appended by `run_measured` to every failed
@@ -57,15 +67,15 @@ pub fn is_oom_kill(error: &str) -> bool {
 /// reported an error for the function). Unreadable output outranks a kill: a
 /// text that is both is the harness's, not the tool's.
 pub fn failure_kind(error: &str) -> &'static str {
-    if error.contains("timeout after") {
+    if error.contains(TIMEOUT) {
         "timeout"
-    } else if error.contains("missing from output") {
+    } else if error.contains(MISSING) {
         "missing"
-    } else if error.contains("adapter wrote no output") || error.contains("output is not JSON") {
+    } else if error.contains(NO_OUTPUT) || error.contains(NOT_JSON) {
         "adapter"
     } else if is_oom_kill(error) {
         "oom"
-    } else if error.starts_with("adapter failed") || error.starts_with("fission_cli failed") {
+    } else if error.starts_with(ADAPTER_FAILED) || error.starts_with(FISSION_FAILED) {
         "crash"
     } else {
         "tool_error"

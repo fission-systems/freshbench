@@ -308,6 +308,49 @@ pub struct Listed {
     /// input only; absent for a tool that exports nothing. Reused with the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub export: Option<crate::export::Export>,
+    /// the adapter's output as written (the function lines, and the track
+    /// lines for the as-built input), so that a reuse reads it again with the
+    /// reader of that day (`export.rs` is not part of the harness hash: a
+    /// fix of its reader must reach outputs it already parsed). `found` and
+    /// `export` above are what it parsed to when it was recorded; absent for
+    /// a tool that is not an adapter and in records from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listing: Option<String>,
+}
+
+/// What a fresh list-mode call keeps of its export and its raw output for the
+/// input of `variant`: the tracks are the tool's statement about the binary as
+/// stripped (`as-built`); what it says about the copy without unwind tables is
+/// not one, so that variant keeps the function lines only.
+pub fn recorded(
+    variant: &str,
+    l: &crate::adapters::Listing,
+) -> (Option<crate::export::Export>, Option<String>) {
+    let as_built = variant == "as-built";
+    let export = (as_built && !l.export.is_empty()).then(|| l.export.clone());
+    let raw = l.raw.as_ref().map(|r| {
+        if as_built {
+            r.clone()
+        } else {
+            crate::export::without_tracks(r)
+        }
+    });
+    (export, raw)
+}
+
+impl Listed {
+    /// The function list and export this record stands for: the raw adapter
+    /// output read by the current reader, else what was recorded. A raw
+    /// listing today's reader cannot read is no hit (`None`): the tool runs.
+    pub fn read(&self) -> Option<(Vec<(u64, Option<u64>)>, Option<crate::export::Export>)> {
+        match &self.listing {
+            None => Some((self.found.clone(), self.export.clone())),
+            Some(raw) => {
+                let (found, export) = crate::export::parse_listing(raw).ok()?;
+                Some((found, (!export.is_empty()).then_some(export)))
+            }
+        }
+    }
 }
 
 /// The run that measured an artifact: its `provenance.json`'s `evaluate_run`.
@@ -820,6 +863,7 @@ mod tests {
             usage: None,
             error: Some("adapter failed: b2r2 adapter: B2R2 stopped without finishing".into()),
             export: None,
+            listing: None,
         };
         let back: Listed = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
         assert_eq!(back, l);
@@ -891,6 +935,7 @@ mod tests {
             usage: None,
             error: error.map(String::from),
             export: None,
+            listing: None,
         };
         std::fs::write(
             found.join("t-as-built.jsonl"),
@@ -1016,6 +1061,7 @@ mod tests {
                 .unwrap()
                 .1,
             ),
+            listing: None,
         };
         std::fs::write(
             d.path().join("found/ghidra-as-built.jsonl"),
@@ -1031,5 +1077,88 @@ mod tests {
         std::fs::write(d.path().join("found/ghidra-as-built.jsonl"), "{bad\n").unwrap();
         assert!(listed(&[d.path().to_path_buf()]).is_empty());
         assert!(entries_under(d.path()).is_err());
+    }
+
+    /// The export is kept for the as-built input only; the other variant keeps
+    /// the function lines of the raw output; Fission's own list has no raw.
+    #[test]
+    fn the_export_is_recorded_for_the_as_built_input_only() {
+        use crate::adapters::Listing;
+        let raw = concat!(
+            "{\"start\":\"0x10\"}\n",
+            "{\"track\":\"xrefs\",\"refs\":[{\"from\":\"0x1\",\"to\":\"0x2\",\"kind\":\"data\"}]}\n"
+        );
+        let (found, export) = crate::export::parse_listing(raw).unwrap();
+        let l = Listing {
+            found,
+            export,
+            usage: Usage {
+                wall_s: 0.0,
+                cpu_s: 0.0,
+                max_rss_mb: 0.0,
+            },
+            raw: Some(raw.into()),
+        };
+        let (e, r) = recorded("as-built", &l);
+        assert!(e.unwrap().xrefs.is_some());
+        assert_eq!(r.as_deref(), Some(raw));
+        let (e, r) = recorded("no-unwind", &l);
+        assert!(e.is_none());
+        assert_eq!(r.as_deref(), Some("{\"start\":\"0x10\"}\n"));
+        // Fission's list: no raw output, no export
+        let f = Listing {
+            export: crate::export::Export::default(),
+            raw: None,
+            ..l
+        };
+        assert_eq!(recorded("as-built", &f), (None, None));
+    }
+
+    /// `export.rs` is not in the harness hash, so a reused listing is read
+    /// again from the adapter's raw output: a fix of the reader reaches an
+    /// output the tool is not run for again, and a rejection the old reader
+    /// made is not frozen into it.
+    #[test]
+    fn a_reused_listing_is_read_by_the_reader_of_the_day() {
+        let raw = concat!(
+            "{\"start\":\"0x10\",\"end\":\"0x20\"}\n",
+            "{\"track\":\"xrefs\",\"refs\":[{\"from\":\"0x1\",\"to\":\"0x2\",\"kind\":\"data\"}]}\n"
+        );
+        // what an older, stricter reader recorded: the track rejected, a function lost
+        let mut frozen = crate::export::Export::default();
+        frozen
+            .errors
+            .insert("xrefs".into(), "malformed (old reader)".into());
+        let l = Listed {
+            entry: Entry::fresh(Parts::new(), true),
+            found: vec![],
+            usage: None,
+            error: None,
+            export: Some(frozen.clone()),
+            listing: Some(raw.into()),
+        };
+        let (found, export) = l.read().unwrap();
+        assert_eq!(found, vec![(0x10, Some(0x20))]);
+        let export = export.unwrap();
+        assert!(export.errors.is_empty() && export.xrefs.is_some());
+        // without the raw text the recorded result stands (records from before)
+        let old = Listed {
+            listing: None,
+            ..l.clone()
+        };
+        assert_eq!(old.read().unwrap().1, Some(frozen));
+        // raw output today's reader cannot read is no hit at all
+        let bad = Listed {
+            listing: Some("{not json\n".into()),
+            ..l
+        };
+        assert!(bad.read().is_none());
+        // a listing with no track lines exports nothing
+        let plain = Listed {
+            listing: Some("{\"start\":\"0x10\"}\n".into()),
+            export: None,
+            ..bad
+        };
+        assert_eq!(plain.read().unwrap(), (vec![(0x10, None)], None));
     }
 }
