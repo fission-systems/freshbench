@@ -25,20 +25,29 @@ pub const TAGS: [&str; 9] = [
 
 /// Whether a tool call died of SIGKILL, the form the kernel's kill at the job's
 /// memory cap takes (`ci/capped.sh`; the tool's processes are the only ones it
-/// may kill): `exit status -9` from an adapter that reports its child's
-/// return code, or `signal: 9 (SIGKILL)` from a process FreshBench ran. The
-/// bare word "Killed" is not enough (a function or a message can carry it), and
-/// `-9` must not be the start of `-90`. A timeout has its own text, which
-/// [`failure_kind`] checks first. The job's own count of kills
-/// (`$RUNNER_TEMP/oom-kills`) is per job, not per call: not a signal here.
+/// may kill): `signal: 9 (SIGKILL)` (appended by `run_measured` to every failed
+/// call), `exit status: 137` (a shell wrapper reporting its child's death), or
+/// `exit status -9` (an adapter reporting its child's return code). The bare
+/// word "Killed" is not enough (a function or a message can carry it), and a
+/// status must not be the start of a longer number. A timeout has its own text,
+/// which [`failure_kind`] checks first. A wrapper that hides its child's death
+/// (exits 1) shows nothing here; the job's own count of kills
+/// (`$RUNNER_TEMP/oom-kills`) is the fallback for those
+/// (`reuse::mark_after_kills`).
 pub fn is_oom_kill(error: &str) -> bool {
-    let exit9 = error.match_indices("exit status -9").any(|(i, m)| {
-        !error[i + m.len()..]
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_digit())
-    });
-    exit9 || error.contains("signal: 9 (SIGKILL)")
+    // `needle` not followed by another digit (`-9` is not the start of `-90`)
+    let has = |needle: &str| {
+        error.match_indices(needle).any(|(i, m)| {
+            !error[i + m.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit())
+        })
+    };
+    // an adapter reporting its child's return code (python), the shell's
+    // 128 + SIGKILL for a wrapper that exits with its child's status, or the
+    // status FreshBench itself saw (`run_measured`)
+    has("exit status -9") || has("exit status: 137") || error.contains("signal: 9 (SIGKILL)")
 }
 
 /// Why a function has no code, from the error text this module and the

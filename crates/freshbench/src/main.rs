@@ -208,6 +208,19 @@ enum Cmd {
     /// Rates per tool (overall, distinct binaries, by arch/compiler/level) from
     /// `boundaries` rows (files or directories of *.jsonl); JSON.
     BoundariesSummary { rows: Vec<PathBuf> },
+    /// After a job in which the memory cap killed processes while several
+    /// binaries ran at once: mark the binaries that ended in a crash or a kill
+    /// as not reusable (`reuse::mark_after_kills`).
+    ReuseMarkKills {
+        /// the job's output directory (`reuse.jsonl` and `found/` under it)
+        dir: PathBuf,
+        /// binaries that ran at once (`--jobs` of the job)
+        #[arg(long)]
+        jobs: usize,
+        /// the job's count of processes killed at the cap (`oom-kills`)
+        #[arg(long)]
+        kills: u64,
+    },
     /// What identifies a tool and its setup, for reusing its outputs
     /// (`decompile --reuse-context`, `boundaries --reuse-context`).
     ReuseContext {
@@ -1367,6 +1380,10 @@ fn run() -> Result<ExitCode> {
         Cmd::BoundariesSummary { rows: paths } => {
             let rows = freshbench::boundaries::load(&paths)?;
             print_json(&freshbench::boundaries::summarize(&rows))?
+        }
+        Cmd::ReuseMarkKills { dir, jobs, kills } => {
+            let n = freshbench::reuse::mark_after_kills(&dir, jobs, kills)?;
+            eprintln!("{n} entries marked not reusable ({kills} kills, {jobs} binaries at once)");
         }
         Cmd::ReuseContext {
             pins,

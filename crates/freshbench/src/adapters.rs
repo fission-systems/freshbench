@@ -228,6 +228,10 @@ pub fn run_measured(mut cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8
         .rev()
         .collect();
     match status {
+        // the way the process ended goes into the text: a call the kernel killed
+        // at the memory cap has no other mark (`signal: 9 (SIGKILL)`), and a
+        // wrapper that reports its child's death as `exit status: 137` shows it
+        Some(s) if !s.success() => Ok((false, out, format!("{tail}\n[{s}]"), usage)),
         Some(s) => Ok((s.success(), out, tail, usage)),
         None => Ok((
             false,
@@ -1208,6 +1212,41 @@ else echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":nul
         // without a deadline nothing is rewritten
         let none = list_functions_within(&tool, &me, Duration::from_secs(1), None).unwrap_err();
         assert!(!format!("{none:#}").contains("job's time budget"));
+    }
+
+    /// A failed call's text carries how the process ended: a real child killed
+    /// with SIGKILL says `signal: 9 (SIGKILL)` (nothing else marked a kill at
+    /// the memory cap), a wrapper reporting its child's death says
+    /// `exit status: 137`, and an ordinary failure says neither.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_calls_text_says_how_the_process_ended() {
+        let run = |script: &str| {
+            let mut c = Command::new("sh");
+            c.args(["-c", script]);
+            let (ok, _, err) = run_with_timeout(c, Duration::from_secs(10)).unwrap();
+            assert!(!ok);
+            format!("adapter failed: {err}")
+        };
+        let killed = run("kill -9 $$");
+        assert!(killed.contains("signal: 9 (SIGKILL)"), "{killed}");
+        assert!(is_oom_kill(&killed));
+        assert_eq!(failure_kind(&killed), "oom");
+        let wrapped = run("echo child died >&2; exit 137");
+        assert!(wrapped.contains("exit status: 137"), "{wrapped}");
+        assert!(is_oom_kill(&wrapped));
+        for (script, why) in [
+            ("exit 1", "exit status: 1"),
+            ("exit 13", "exit status: 13"),
+            ("kill -11 $$", "signal: 11"),
+        ] {
+            let t = run(script);
+            assert!(t.contains(why), "{t}");
+            assert!(!is_oom_kill(&t), "{t}");
+            assert_eq!(failure_kind(&t), "crash", "{t}");
+        }
+        // a status that merely starts with 137 is not it
+        assert!(!is_oom_kill("adapter failed: exit status: 1370"));
     }
 
     #[test]
