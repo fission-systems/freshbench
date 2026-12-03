@@ -719,22 +719,12 @@ pub fn row_key(project: &str, inst: &Instance) -> String {
 /// the rows after it (`rows`), and the split functions among the rows
 /// (`rows_ranges_only`).
 pub fn cap_rows(sel: &mut Selection, project: &str, cap: usize) {
-    let mut order: Vec<(String, (String, u32, u32, String), &str, u64, usize)> = sel
-        .rows
-        .iter()
-        .enumerate()
-        .map(|(i, r)| {
-            (
-                row_key(project, &r.inst),
-                r.inst.site(),
-                r.inst.binary.as_str(),
-                r.inst.entry,
-                i,
-            )
-        })
-        .collect();
-    order.sort();
-    let mut keep: Vec<usize> = order.iter().take(cap).map(|o| o.4).collect();
+    let mut order: Vec<usize> = (0..sel.rows.len()).collect();
+    order.sort_by_cached_key(|&i| {
+        let r = &sel.rows[i].inst;
+        (row_key(project, r), r.site(), r.binary.clone(), r.entry, i)
+    });
+    let mut keep: Vec<usize> = order.into_iter().take(cap).collect();
     keep.sort_unstable();
     let eligible = sel.rows.len();
     let mut rows: Vec<Option<Selected>> = std::mem::take(&mut sel.rows)
