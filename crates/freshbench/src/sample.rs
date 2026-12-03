@@ -702,13 +702,66 @@ pub fn import_outputs(
                 .join(&project)
                 .join("records.jsonl.gz");
             if dst.exists() && std::fs::read(&dst)? != std::fs::read(&f)? {
-                bail!("two artifacts hold different {tool} outputs for {build}/{project}");
+                // a tool run in shards of binaries (ci/tools.json) has one
+                // artifact per shard for the same build and project: their
+                // records are disjoint and are joined; two different records
+                // of one function are still refused
+                merge_records(&dst, &f).with_context(|| {
+                    format!("two artifacts hold different {tool} outputs for {build}/{project}")
+                })?;
+            } else {
+                put(&f, &dst)?;
             }
-            put(&f, &dst)?;
             e.units.insert((build, project));
         }
     }
     Ok(got)
+}
+
+/// Join the records of `src` into `dst` (both `records.jsonl.gz`): the union,
+/// in order of first appearance. A function present in both with different
+/// contents is an error.
+fn merge_records(dst: &Path, src: &Path) -> Result<()> {
+    use std::io::{BufRead, Write};
+    let read = |p: &Path| -> Result<Vec<String>> {
+        std::io::BufReader::new(flate2::read::GzDecoder::new(std::fs::File::open(p)?))
+            .lines()
+            .map(|l| Ok(l?))
+            .filter(|l: &Result<String>| l.as_ref().map_or(true, |s| !s.trim().is_empty()))
+            .collect()
+    };
+    let key = |line: &str| -> Result<String> {
+        let v: serde_json::Value = serde_json::from_str(line)?;
+        let f = |k: &str| v.get(k).map(|x| x.to_string()).unwrap_or_default();
+        Ok(format!(
+            "{}\0{}\0{}",
+            f("binary"),
+            f("function"),
+            f("address")
+        ))
+    };
+    let mut lines = read(dst)?;
+    let mut seen: BTreeMap<String, String> = BTreeMap::new();
+    for l in &lines {
+        seen.insert(key(l)?, l.clone());
+    }
+    for l in read(src)? {
+        match seen.get(&key(&l)?) {
+            Some(old) if *old != l => bail!("the same function has two different records"),
+            Some(_) => {}
+            None => {
+                seen.insert(key(&l)?, l.clone());
+                lines.push(l);
+            }
+        }
+    }
+    let mut w =
+        flate2::write::GzEncoder::new(std::fs::File::create(dst)?, flate2::Compression::default());
+    for l in &lines {
+        writeln!(w, "{l}")?;
+    }
+    w.finish()?;
+    Ok(())
 }
 
 /// Rescore every tool under `root/results` with the normal scorer; one rows
@@ -1871,6 +1924,77 @@ mod tests {
         artifact(bare.path(), "x", "kuna", "kuna 1", "9", &units[0]);
         std::fs::remove_file(bare.path().join("x/provenance.json")).unwrap();
         assert!(import_outputs(&[bare.path().to_path_buf()], &s, root2.path(), "mine").is_err());
+    }
+
+    /// A tool run in shards of binaries leaves one artifact per shard for the
+    /// same build and project: their records are joined, and a function with two
+    /// different records is still refused.
+    #[test]
+    fn shard_artifacts_of_one_unit_are_joined() {
+        use std::io::{BufRead, Write};
+        let d = tempfile::tempdir().unwrap();
+        corpus(d.path());
+        let s = gen(d.path());
+        let unit = s.units().into_iter().next().unwrap();
+        let art = tempfile::tempdir().unwrap();
+        let put = |name: &str, run: &str, lines: &[&str]| {
+            artifact(art.path(), name, "revng", "revng 1", run, &unit);
+            let f = art
+                .path()
+                .join(name)
+                .join("results/revng")
+                .join(&unit.0)
+                .join(&unit.1)
+                .join("records.jsonl.gz");
+            let mut w = flate2::write::GzEncoder::new(
+                std::fs::File::create(f).unwrap(),
+                flate2::Compression::default(),
+            );
+            for l in lines {
+                writeln!(w, "{l}").unwrap();
+            }
+            w.finish().unwrap();
+        };
+        let rec = |bin: &str, addr: u32, code: &str| {
+            format!(r#"{{"binary":"{bin}","function":"f","address":"{addr}","code":"{code}"}}"#)
+        };
+        put(
+            "eval-x-armv7-revng-s0of2",
+            "1",
+            &[&rec("b0", 16, "A"), &rec("b0", 32, "B")],
+        );
+        put("eval-x-armv7-revng-s1of2", "2", &[&rec("b1", 16, "C")]);
+        let root = tempfile::tempdir().unwrap();
+        let got = import_outputs(&[art.path().to_path_buf()], &s, root.path(), "mine").unwrap();
+        assert_eq!(
+            got["revng"].evaluate_runs,
+            ["1".to_string(), "2".to_string()].into()
+        );
+        let f = root
+            .path()
+            .join("results/revng")
+            .join(&unit.0)
+            .join(&unit.1)
+            .join("records.jsonl.gz");
+        let lines: Vec<String> = std::io::BufReader::new(flate2::read::GzDecoder::new(
+            std::fs::File::open(&f).unwrap(),
+        ))
+        .lines()
+        .map(|l| l.unwrap())
+        .collect();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        // a third artifact that disagrees about a function of the first
+        put(
+            "eval-x-armv7-revng-s2of2",
+            "3",
+            &[&rec("b0", 16, "DIFFERENT")],
+        );
+        let root2 = tempfile::tempdir().unwrap();
+        let e = import_outputs(&[art.path().to_path_buf()], &s, root2.path(), "mine").unwrap_err();
+        assert!(
+            format!("{e:#}").contains("two artifacts hold different revng outputs"),
+            "{e:#}"
+        );
     }
 
     #[test]

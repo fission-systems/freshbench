@@ -86,10 +86,87 @@ class SweepPlanTest(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         reg = json.loads((root / "ci/tools.json").read_text())
         slices = plan(population(root / "corpus/m1/manifest.jsonl.gz"), reg, ["ComposersDesktop__CDP8"])
-        self.assertEqual(len(slices), 16)
+        # 16, and the armv7 runs of revng (sharded) beside the others'
+        self.assertEqual(len(slices), 16 + 4)
         self.assertEqual(sum(s["max_parallel"] for s in slices), TOTAL_PARALLEL)
         for s in slices:
             self.assertLessEqual(len(s["tools"]) * len(s["projects"]) * len(s["builds"]), 256)
+
+
+class ShardedToolTest(unittest.TestCase):
+    ARCHES = ("x86_64", "i686", "aarch64", "armv7")
+
+    def pop(self):
+        return {a: {"big": [f"{a}-b{i}" for i in range(12)], "p": [f"{a}-b0"], "q": [f"{a}-b1"]}
+                for a in self.ARCHES}
+
+    def test_a_sharded_tool_gets_runs_of_its_own_on_that_arch_only(self):
+        reg = {"a": {}, "slow": {"shards": {"armv7": 4}}}
+        slices = plan(self.pop(), reg, ["big"])
+        for arch in self.ARCHES:
+            mine = [s for s in slices if s["arch"] == arch and s["track"] == "decompile"]
+            if arch != "armv7":
+                self.assertEqual([s["tools"] for s in mine], [["a", "slow"]] * 2, arch)
+                self.assertTrue(all(s["shards"] == [""] for s in mine))
+            else:
+                self.assertEqual(sorted(map(tuple, (s["tools"] for s in mine))),
+                                 [("a",), ("a",), ("slow",), ("slow",)])
+                for s in mine:
+                    self.assertEqual(s["shards"], ["0of4", "1of4", "2of4", "3of4"] if s["tools"] == ["slow"] else [""])
+
+    def test_every_job_exists_once_and_the_shards_partition_each_one(self):
+        reg = {"a": {}, "slow": {"shards": {"armv7": 4, "i686": 2}}}
+        slices = plan(self.pop(), reg, ["big"])
+        jobs = {}
+        for s in slices:
+            for p in s["projects"]:
+                for t in s["tools"]:
+                    for b in s["builds"]:
+                        for sh in s["shards"]:
+                            key = (s["arch"], s["track"], p, t, b)
+                            jobs.setdefault(key, []).append(sh)
+        for (arch, track, p, t, b), shards in jobs.items():
+            want = {"slow": {"armv7": 4, "i686": 2}.get(arch, 1)}.get(t, 1)
+            self.assertEqual(len(shards), want, (arch, p, t, b))
+            self.assertEqual(len(set(shards)), want)
+        # the unsplit projects of the other builds are covered too
+        self.assertEqual({k[2] for k in jobs}, {"big", "p", "q"})
+
+    def test_shards_count_in_the_cap_and_the_256_limit(self):
+        reg = {"a": {}, "slow": {"shards": {"armv7": 4}}}
+        slices = plan(self.pop(), reg, ["big"], 40)
+        self.assertEqual(sum(s["max_parallel"] for s in slices), 40)
+        for s in slices:
+            self.assertLessEqual(s["max_parallel"], len(s["tools"]) * len(s["projects"]) * len(s["builds"]) * len(s["shards"]))
+        big = {a: {f"p{i}": [f"{a}-b{j}" for j in range(12)] for i in range(20)} for a in self.ARCHES}
+        with self.assertRaises(ValueError):
+            plan(big, {"slow": {"shards": {"armv7": 30}}}, ["p0"])  # 12 builds x 30 shards
+
+    def test_a_bad_shard_count_is_refused(self):
+        for bad in (0, -1, "4", 2.5):
+            with self.assertRaises(ValueError):
+                plan(self.pop(), {"slow": {"shards": {"armv7": bad}}}, ["big"])
+
+    def test_sharded_and_unsharded_job_names_are_one_job_of_a_project_and_tool(self):
+        def job(name, minutes):
+            return {"name": name, "status": "completed", "started_at": "2026-12-01T00:00:00Z",
+                    "completed_at": f"2026-12-01T{minutes // 60:02d}:{minutes % 60:02d}:00Z"}
+        jobs = [job("run (P, revng, , 0of4)", 60), job("run (P, revng, , 1of4)", 70),
+                job("run (CDP8, revng, armv7-gcc-O0, 2of4)", 30), job("run (Q, kuna)", 1)]
+        w = job_weights([("evaluate armv7 decompile [sweep a-1]", jobs)])
+        self.assertEqual(w, {"armv7 decompile CDP8 revng": 30.0, "armv7 decompile P revng": 130.0,
+                             "armv7 decompile Q kuna": 1.0})
+
+    def test_checked_in_registry_shards_revng_on_armv7_inside_the_matrix_limit(self):
+        root = Path(__file__).resolve().parent.parent
+        reg = json.loads((root / "ci/tools.json").read_text())
+        self.assertEqual(reg["revng"]["shards"], {"armv7": 4})
+        slices = plan(population(root / "corpus/m1/manifest.jsonl.gz"), reg, ["ComposersDesktop__CDP8"])
+        revng = [s for s in slices if s["tools"] == ["revng"]]
+        self.assertEqual({(s["arch"], s["track"]) for s in revng}, {("armv7", "decompile"), ("armv7", "boundaries")})
+        for s in slices:
+            self.assertLessEqual(len(s["tools"]) * len(s["projects"]) * len(s["builds"]) * len(s["shards"]), 256)
+        self.assertEqual(sum(s["max_parallel"] for s in slices), TOTAL_PARALLEL)
 
 
 class WeightedShareTest(unittest.TestCase):

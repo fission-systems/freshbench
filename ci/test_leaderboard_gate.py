@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ci.leaderboard_gate import (BINARY_FIELDS, IDENTITY_MAP_FORMAT, KEY_FIELDS, OUR_FAILURES,
                                  TOOL_FAILURES, TRUTH_GAPS, Identities, identity_key,
-                                 load_identity_map, refuse_sample, reuse_key, truth_digest,
+                                 load_identity_map, refuse_internal, refuse_sample, require_one_sweep, verify_sweep_runs, reuse_key, truth_digest,
                                  truth_facts, validate_boundaries,
                                  validate_provenance_present, validate_reuse, validate_rows)
 
@@ -58,6 +58,7 @@ class LeaderboardGateTest(unittest.TestCase):
     def test_our_own_failures_are_never_published_as_the_tools(self):
         # an unscored row is charged to the tool; these two are FreshBench's
         for tag, what in (("scorer_panic", "scorer panicked"),
+                          ("job_deadline", "job's own deadline"),
                           ("no_instruction_index", "instruction index")):
             self.write("a", self.keys)
             self.write("b", self.keys, tags=[tag])
@@ -339,6 +340,173 @@ class SampleSetIsNeverPublishedTest(unittest.TestCase):
             refuse_sample(self.work / "dl")
 
 
+class InternalRunsAreNeverPublishedTest(unittest.TestCase):
+    """A run that carries one tool over from another sweep is an internal comparison."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.run = Path(self.tmp.name) / "internal-run"
+        self.art = self.run / "dl" / "eval-a"
+        self.rows = self.art / "rows"
+        self.rows.mkdir(parents=True)
+        (self.rows / "a.jsonl").write_text("{}\n")
+
+    def refused(self, *dirs):
+        with self.assertRaisesRegex(ValueError, "mix sweeps and are never published"):
+            refuse_internal(*dirs)
+
+    def test_nothing_marked_is_not_refused(self):
+        refuse_internal(self.rows, self.run, Path(self.tmp.name) / "elsewhere")
+        (self.art / "provenance.json").write_text(json.dumps({"tool": "a", "internal": False}))
+        refuse_internal(self.rows, self.run)
+
+    def test_the_marker_beside_above_and_below_the_input(self):
+        for marker_dir, inp, place in ((self.rows, self.rows, "beside"), (self.art, self.rows, "parent"),
+                                       (self.run / "dl", self.rows, "grandparent"),
+                                       (self.rows, self.run, "below")):
+            marker = marker_dir / "INTERNAL.json"
+            marker.write_text("{}")
+            with self.subTest(place):
+                self.refused(inp)
+            marker.unlink()
+        # a marker further up than the grandparent is not this input's
+        (self.run / "INTERNAL.json").write_text("{}")
+        refuse_internal(self.rows)
+        self.refused(self.run)
+
+    def test_a_provenance_that_says_internal_is_refused_beside_and_below(self):
+        (self.art / "provenance.json").write_text(json.dumps({"tool": "a", "internal": True}))
+        self.refused(self.rows)
+        self.refused(self.run)
+        self.refused(self.run / "dl")
+
+    def test_it_fails_closed_on_a_provenance_it_cannot_read_or_a_flag_that_is_not_false(self):
+        for text in ("{not json", "", "[]", '{"internal": "false"}', '{"internal": 0}', '{"internal": null}'):
+            (self.art / "provenance.json").write_text(text)
+            with self.subTest(text):
+                self.refused(self.rows)
+        for text in ('{"tool": "a"}', '{"tool": "a", "internal": false}'):
+            (self.art / "provenance.json").write_text(text)
+            refuse_internal(self.rows)
+
+    def test_the_gate_runs_it_on_every_input_before_anything_else(self):
+        src = (Path(__file__).parent / "leaderboard_gate.py").read_text()
+        self.assertIn("refuse_internal(args.rows, *args.boundaries, *args.provenance)", src)
+        self.assertLess(src.index("refuse_sample(args.rows"), src.index("refuse_internal(args.rows"))
+
+
+class OneSweepTest(unittest.TestCase):
+    """Every run of a published table belongs to one sweep, none of them internal:
+    the evaluate jobs record both, so an internal Fission run set beside an older
+    sweep's runs is refused by the gate however the run list was made up."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dl = Path(self.tmp.name) / "dl"
+
+    def prov(self, run, name, **doc):
+        d = self.dl / run / name
+        d.mkdir(parents=True)
+        (d / "provenance.json").write_text(json.dumps({"tool": "t", "evaluate_run": run, **doc}))
+
+    def test_one_sweep_passes(self):
+        self.prov("1", "eval-a", sweep="abc-9")
+        self.prov("2", "bound-a", sweep="abc-9")
+        require_one_sweep(self.dl)
+
+    def test_two_sweeps_are_refused(self):
+        self.prov("1", "eval-a", sweep="abc-9")
+        self.prov("2", "eval-b", sweep="def-7")
+        with self.assertRaisesRegex(ValueError, "2 sweeps"):
+            require_one_sweep(self.dl)
+
+    def test_an_internal_run_beside_an_older_sweep_is_refused_even_without_any_marker(self):
+        # what pages dispatched by hand would see: no INTERNAL.json anywhere
+        self.prov("1", "eval-a", sweep="abc-9")
+        self.prov("900", "eval-fission", sweep="fff-8", internal=True)
+        with self.assertRaisesRegex(ValueError, "internal run"):
+            require_one_sweep(self.dl)
+        with self.assertRaisesRegex(ValueError, "never published"):
+            refuse_internal(self.dl)
+
+    def test_a_run_without_a_sweep_or_with_an_unreadable_provenance_is_refused(self):
+        self.prov("1", "eval-a")
+        with self.assertRaisesRegex(ValueError, "no sweep recorded"):
+            require_one_sweep(self.dl)
+        (self.dl / "1" / "eval-a" / "provenance.json").write_text("{bad")
+        with self.assertRaisesRegex(ValueError, "unreadable"):
+            require_one_sweep(self.dl)
+
+    def test_the_gate_calls_it(self):
+        src = (Path(__file__).parent / "leaderboard_gate.py").read_text()
+        self.assertIn("require_one_sweep(*args.provenance)", src)
+        self.assertIn("verify_sweep_runs(args.provenance, args.sweep_manifests)", src)
+
+
+class SweepManifestTest(unittest.TestCase):
+    """`sweep` and `internal` are free inputs of evaluate.yml; the sweep's own
+    manifest says which runs it started."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.dl, self.man = self.root / "dl", self.root / "man"
+
+    def prov(self, run, name="eval-a", sweep="abc123def-77", **doc):
+        d = self.dl / str(run) / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "provenance.json").write_text(json.dumps({"tool": "t", "evaluate_run": str(run), "sweep": sweep, **doc}))
+
+    def manifest(self, sweep="abc123def-77", **doc):
+        d = self.man / f"sweep-{sweep}"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "sweep.json").write_text(json.dumps({"id": sweep, "runs": [101, 102], **doc}))
+
+    def refused(self, pattern):
+        with self.assertRaisesRegex(ValueError, pattern):
+            verify_sweep_runs([self.dl], self.man)
+
+    def test_runs_listed_in_their_sweep_pass(self):
+        self.prov(101)
+        self.prov(102, "bound-a")
+        self.manifest()
+        verify_sweep_runs([self.dl], self.man)
+
+    def test_a_forged_sweep_id_is_refused(self):
+        # a Fission-only run dispatched by hand under a real sweep's id: it records that sweep
+        # and internal=false, and passes require_one_sweep beside the sweep's other runs
+        self.prov(101)
+        self.prov(999, "eval-fission")
+        self.manifest()
+        require_one_sweep(self.dl)
+        self.refused("run 999 is not one of sweep abc123def-77's runs")
+
+    def test_a_missing_or_unreadable_manifest_fails_closed(self):
+        self.prov(101)
+        self.refused("no readable manifest")
+        d = self.man / "sweep-abc123def-77"
+        d.mkdir(parents=True)
+        (d / "sweep.json").write_text("{bad")
+        self.refused("no readable manifest")
+        (d / "sweep.json").write_text(json.dumps({"id": "x"}))
+        self.refused("no list of runs")
+
+    def test_a_manifest_of_an_internal_run_is_refused(self):
+        self.prov(101)
+        self.manifest(internal=True)
+        self.refused("internal run")
+
+    def test_an_evaluate_rerun_of_a_listed_run_is_still_that_run(self):
+        # sweep-collect reruns failed jobs: same run id, another attempt
+        self.prov(101)
+        self.prov(101, "eval-b")
+        self.manifest()
+        verify_sweep_runs([self.dl], self.man)
+
+
 class SampleSectionIsKeptApartTest(unittest.TestCase):
     """The sample section (`/sample/`, sample.yml) reaches the site beside the
     leaderboard, never through its inputs."""
@@ -493,6 +661,18 @@ class BoundaryGateTest(unittest.TestCase):
         self.write("1", "b", "as-built", self.bins, error="timeout after 60s")
         self.write("1", "b", "no-unwind", self.bins)
         self.assertEqual(validate_boundaries([self.root], self.bins, self.registry), {"a", "b"})
+
+    def test_a_row_cut_off_by_the_job_deadline_is_refused_but_the_tools_limits_are_not(self):
+        self.both("a", self.bins)
+        for tool_limit in ("timeout after 60s", "timeout after 3600s: the binary's time budget is spent"):
+            self.write("1", "b", "as-built", self.bins, error=tool_limit)
+            self.write("1", "b", "no-unwind", self.bins)
+            self.assertEqual(validate_boundaries([self.root], self.bins, self.registry), {"a", "b"})
+            (self.root / "1" / "bound-b" / "boundaries" / "b-as-built.jsonl").unlink()
+        self.write("1", "b", "as-built", {min(self.bins)}, error="timeout after 17400s: the job's time budget is spent")
+        self.write("1", "b", "as-built", self.bins - {min(self.bins)})
+        with self.assertRaisesRegex(ValueError, "job's own deadline"):
+            validate_boundaries([self.root], self.bins, self.registry)
 
     def test_a_cancelled_job_leaves_a_tool_incomplete(self):
         self.both("a", self.bins)

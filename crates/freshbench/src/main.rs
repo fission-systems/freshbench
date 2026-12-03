@@ -69,6 +69,9 @@ enum Cmd {
         /// consistently and only a digest from outside proves which one it is
         #[arg(long, requires = "truth", value_parser = parse_sha256)]
         truth_digest: Option<String>,
+        /// only the binaries of this shard `K/N` (see `decompile --shard`)
+        #[arg(long)]
+        shard: Option<freshbench::shard::Shard>,
     },
     /// Eligible functions of one build directory (build.json, tu_log.jsonl, i/, bin/).
     Eligible {
@@ -153,6 +156,11 @@ enum Cmd {
         /// binaries decompiled at once (each one a separate tool process)
         #[arg(long, default_value_t = 1)]
         jobs: usize,
+        /// only the binaries of shard `K/N` (a hash of build, project and
+        /// binary decides): the sweep runs N jobs of a slow tool, each inside
+        /// the job's deadline. `rescore` takes the same value.
+        #[arg(long)]
+        shard: Option<freshbench::shard::Shard>,
         /// Unix time (seconds) by which every call must have ended: whatever
         /// is not decompiled by then is recorded as a timeout. For a CI job
         /// with a hard limit, so a slow tool is charged, not left without rows.
@@ -187,6 +195,9 @@ enum Cmd {
         builds: Vec<String>,
         #[arg(long, default_value_t = 1)]
         jobs: usize,
+        /// only the binaries of shard `K/N` (see `decompile --shard`)
+        #[arg(long)]
+        shard: Option<freshbench::shard::Shard>,
         /// as-built (stripped binary as shipped) or no-unwind (unwind tables removed)
         #[arg(long, default_value = "as-built")]
         variant: String,
@@ -208,6 +219,19 @@ enum Cmd {
     /// Rates per tool (overall, distinct binaries, by arch/compiler/level) from
     /// `boundaries` rows (files or directories of *.jsonl); JSON.
     BoundariesSummary { rows: Vec<PathBuf> },
+    /// After a job in which the memory cap killed processes while several
+    /// binaries ran at once: mark the binaries that ended in a crash or a kill
+    /// as not reusable (`reuse::mark_after_kills`).
+    ReuseMarkKills {
+        /// the job's output directory (`reuse.jsonl` and `found/` under it)
+        dir: PathBuf,
+        /// binaries that ran at once (`--jobs` of the job)
+        #[arg(long)]
+        jobs: usize,
+        /// the job's count of processes killed at the cap (`oom-kills`)
+        #[arg(long)]
+        kills: u64,
+    },
     /// What identifies a tool and its setup, for reusing its outputs
     /// (`decompile --reuse-context`, `boundaries --reuse-context`).
     ReuseContext {
@@ -248,6 +272,13 @@ enum Cmd {
     Sweep {
         #[command(subcommand)]
         action: SweepCmd,
+    },
+    /// Internal comparison of a run that carries other tools' results over
+    /// from an earlier sweep (`ci/internal_carry.py`). Prints text for the
+    /// maintainers; never a site, never a ranking.
+    Internal {
+        #[command(subcommand)]
+        action: InternalCmd,
     },
     /// The pinned M1 sample set: a small tool-blind subset to check one tool
     /// in minutes. Never a ranking.
@@ -396,6 +427,15 @@ enum Cmd {
 }
 
 #[derive(Subcommand)]
+enum InternalCmd {
+    /// The re-measured tool against its earlier numbers, beside the carried tools.
+    Compare {
+        /// an internal run directory (INTERNAL.json, dl/, baseline/)
+        run: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
 // parsed once per process: the size of a variant does not matter
 #[allow(clippy::large_enum_variant)]
 enum ProvCmd {
@@ -424,6 +464,12 @@ enum ProvCmd {
         build: String,
         #[arg(long, default_value = "decompile")]
         track: String,
+        /// the sweep that started this run (empty: started by hand)
+        #[arg(long, default_value = "")]
+        sweep: String,
+        /// the run belongs to an internal comparison, never published
+        #[arg(long)]
+        internal: bool,
         #[arg(long)]
         out: PathBuf,
         /// the job's output directory: its reuse records go into provenance.json
@@ -799,6 +845,7 @@ fn run() -> Result<ExitCode> {
             builds,
             truth,
             truth_digest,
+            shard,
         } => {
             freshbench::profile::note("ged_budget", budget);
             let sc = {
@@ -809,15 +856,29 @@ fn run() -> Result<ExitCode> {
                 }
             };
             let t0 = std::time::Instant::now();
-            let rows = match &truth {
-                Some(dir) => {
-                    let store =
-                        freshbench::truth::Store::open(dir, &builds, truth_digest.as_deref())?;
-                    freshbench::dataset::rescore_with_truth(
-                        &root, &tool, limit_tus, budget, &sc, &builds, &store,
-                    )?
-                }
-                None => {
+            let store = match &truth {
+                Some(dir) => Some(freshbench::truth::Store::open(
+                    dir,
+                    &builds,
+                    truth_digest.as_deref(),
+                )?),
+                None => None,
+            };
+            let rows = match (&store, shard) {
+                (_, Some(shard)) => freshbench::dataset::rescore_shard(
+                    &root,
+                    &tool,
+                    limit_tus,
+                    budget,
+                    &sc,
+                    &builds,
+                    store.as_ref(),
+                    shard,
+                )?,
+                (Some(store), None) => freshbench::dataset::rescore_with_truth(
+                    &root, &tool, limit_tus, budget, &sc, &builds, store,
+                )?,
+                (None, None) => {
                     freshbench::dataset::rescore(&root, &tool, limit_tus, budget, &sc, &builds)?
                 }
             };
@@ -835,6 +896,15 @@ fn run() -> Result<ExitCode> {
                 eprintln!("score cache: {n} new entries appended to {}", p.display());
             }
             let _rows_phase = freshbench::profile::phase(freshbench::profile::Stage::RowsWrite);
+            // a shard that holds no binary of this job has nothing to write: no
+            // rows file, so the publication gate sees no job where there is none
+            if let (true, Some(sh)) = (rows.is_empty(), shard) {
+                eprintln!(
+                    "{tool}: shard {}/{} holds no binary of this job",
+                    sh.index, sh.count
+                );
+                return Ok(ExitCode::SUCCESS);
+            }
             if let Some(d) = out.parent() {
                 std::fs::create_dir_all(d)?;
             }
@@ -967,6 +1037,7 @@ fn run() -> Result<ExitCode> {
             function_timeout_s,
             builds,
             jobs,
+            shard,
             deadline,
             reuse_context,
             reuse_from,
@@ -1004,6 +1075,16 @@ fn run() -> Result<ExitCode> {
                 .into_iter()
                 // --builds takes arch-qualified build names (`gcc-O0`, `aarch64-gcc-O0`)
                 .filter(|u| builds.is_empty() || builds.contains(&u.build))
+                .map(|mut u| {
+                    // a shard keeps its binaries only; a unit left with none is dropped
+                    let build = u.build.clone();
+                    let project = u.targets.project.clone();
+                    u.targets.binaries.retain(|b, _| {
+                        freshbench::shard::keeps(shard.as_ref(), &build, &project, b)
+                    });
+                    u
+                })
+                .filter(|u| shard.is_none() || !u.targets.binaries.is_empty())
                 .collect();
             // one job per binary, largest first so a long one starts early;
             // results are collected in a fixed order, so output does not depend on --jobs
@@ -1090,8 +1171,8 @@ fn run() -> Result<ExitCode> {
                                 Duration::from_secs(function_timeout_s),
                                 job,
                             )?;
-                            let entry =
-                                parts.map(|p| reuse::Entry::fresh(p, reuse::reusable(&records)));
+                            let entry = parts
+                                .map(|p| reuse::Entry::fresh(p, reuse::reusable(&records, jobs)));
                             eprintln!("{} {bin}: done", units[i].build);
                             Ok((records, stats, entry, None))
                         })();
@@ -1167,6 +1248,7 @@ fn run() -> Result<ExitCode> {
             binary_timeout_s,
             builds,
             jobs,
+            shard,
             variant,
             deadline,
             reuse_context,
@@ -1209,6 +1291,16 @@ fn run() -> Result<ExitCode> {
             let units: Vec<_> = freshbench::corpus::units(&root)?
                 .into_iter()
                 .filter(|u| builds.is_empty() || builds.contains(&u.build))
+                .map(|mut u| {
+                    // a shard keeps its binaries only; a unit left with none is dropped
+                    let build = u.build.clone();
+                    let project = u.targets.project.clone();
+                    u.targets.binaries.retain(|b, _| {
+                        freshbench::shard::keeps(shard.as_ref(), &build, &project, b)
+                    });
+                    u
+                })
+                .filter(|u| shard.is_none() || !u.targets.binaries.is_empty())
                 .collect();
             let work: Vec<(usize, &String)> = units
                 .iter()
@@ -1263,16 +1355,17 @@ fn run() -> Result<ExitCode> {
                             ),
                             found: h.found.clone(),
                             usage: h.usage,
+                            error: h.error.clone(),
                         });
+                        let asked = std::time::Duration::from_secs(binary_timeout_s);
                         let listed = match &reused {
-                            Some(r) => Ok((r.found.clone(), r.usage)),
-                            None => adapters::within_job(
-                                std::time::Duration::from_secs(binary_timeout_s),
-                                job,
-                            )
-                            .map_err(anyhow::Error::msg)
-                            .and_then(|limit| adapters::list_functions_measured(&t, &input, limit))
-                            .map(|(found, usage)| (found, Some(usage))),
+                            // an earlier job's failure to list this binary is reused as it was
+                            Some(r) => match &r.error {
+                                Some(e) => Err(anyhow::anyhow!("{e}")),
+                                None => Ok((r.found.clone(), r.usage)),
+                            },
+                            None => adapters::list_functions_within(&t, &input, asked, job)
+                                .map(|(found, usage)| (found, Some(usage))),
                         };
                         if variant == "no-unwind" {
                             let _ = std::fs::remove_file(&input);
@@ -1280,14 +1373,24 @@ fn run() -> Result<ExitCode> {
                         // scored against the truth now, reused list or not
                         let record = reused.or_else(|| {
                             parts.map(|p| {
-                                let (found, usage) = match &listed {
-                                    Ok((f, u)) => (f.clone(), *u),
-                                    Err(_) => (Vec::new(), None),
+                                let (found, usage, error) = match &listed {
+                                    Ok((f, u)) => (f.clone(), *u, None),
+                                    Err(e) => (
+                                        Vec::new(),
+                                        None,
+                                        Some(
+                                            format!("{e:#}").chars().take(300).collect::<String>(),
+                                        ),
+                                    ),
                                 };
                                 reuse::Listed {
-                                    entry: reuse::Entry::fresh(p, !found.is_empty()),
+                                    entry: reuse::Entry::fresh(
+                                        p,
+                                        reuse::listing_reusable(error.as_deref(), jobs),
+                                    ),
                                     found,
                                     usage,
+                                    error,
                                 }
                             })
                         });
@@ -1323,6 +1426,12 @@ fn run() -> Result<ExitCode> {
                     })
                     .collect()
             });
+            // a shard that holds no binary of this job leaves no file: the
+            // publication gate counts a job where a result file is
+            if rows.is_empty() && shard.is_some() {
+                eprintln!("{tool}: this shard holds no binary of this job");
+                return Ok(ExitCode::SUCCESS);
+            }
             if let Some(d) = out.parent() {
                 std::fs::create_dir_all(d)?;
             }
@@ -1347,6 +1456,10 @@ fn run() -> Result<ExitCode> {
         Cmd::BoundariesSummary { rows: paths } => {
             let rows = freshbench::boundaries::load(&paths)?;
             print_json(&freshbench::boundaries::summarize(&rows))?
+        }
+        Cmd::ReuseMarkKills { dir, jobs, kills } => {
+            let n = freshbench::reuse::mark_after_kills(&dir, jobs, kills)?;
+            eprintln!("{n} entries marked not reusable ({kills} kills, {jobs} binaries at once)");
         }
         Cmd::ReuseContext {
             pins,
@@ -1393,6 +1506,8 @@ fn run() -> Result<ExitCode> {
                 project,
                 build,
                 track,
+                sweep,
+                internal,
                 out,
                 reuse_entries,
             } => {
@@ -1415,6 +1530,8 @@ fn run() -> Result<ExitCode> {
                         build
                     },
                     track,
+                    sweep,
+                    internal,
                     reuse: match &reuse_entries {
                         Some(d) if d.is_dir() => freshbench::reuse::entries_under(d)?,
                         _ => Vec::new(),
@@ -1432,6 +1549,7 @@ fn run() -> Result<ExitCode> {
                 out,
             } => {
                 use freshbench::provenance as pv;
+                freshbench::internal::refuse_internal_input(&dir)?;
                 let m = pv::meta(&pv::load(&dir)?, &corpus, &note)?;
                 std::fs::write(&out, serde_json::to_vec_pretty(&m)?)?;
             }
@@ -1441,6 +1559,9 @@ fn run() -> Result<ExitCode> {
         }
         Cmd::Status { file, pairs } => freshbench::provenance::set_status(&file, &pairs)?,
         Cmd::Speed { paths, json } => {
+            for p in &paths {
+                freshbench::internal::refuse_internal_input(p)?;
+            }
             let s = freshbench::speed::summarize(&freshbench::speed::load(&paths)?);
             if json {
                 print_json(&s)?
@@ -1541,6 +1662,9 @@ fn run() -> Result<ExitCode> {
             // their own section (`sample site`)
             for d in std::iter::once(&root).chain(&boundaries).chain(&speed) {
                 freshbench::sample::refuse_sample_input(d)?;
+                // a run that carries one tool's results over from another sweep
+                // is an internal comparison, never a leaderboard
+                freshbench::internal::refuse_internal_input(d)?;
             }
             let mut table = rows::load_table(&root)?;
             if let Some(c) = &corpus {
@@ -1660,6 +1784,9 @@ fn run() -> Result<ExitCode> {
                 out.display()
             );
         }
+        Cmd::Internal { action } => match action {
+            InternalCmd::Compare { run } => print!("{}", freshbench::internal::compare(&run)?),
+        },
         Cmd::Sample { action } => return sample_cmd(action),
         Cmd::Signature { binary, address } => {
             let sigs = freshbench::dwarf::signatures(&std::fs::read(&binary)?)?;

@@ -44,6 +44,8 @@ import os
 import re
 import subprocess
 import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
+from exitnote import ended  # noqa: E402
 import tempfile
 
 MARK = re.compile(r"^FBR2S_(BEGIN|MID|END)_(0x[0-9a-f]+)_FBR2S\n", re.M)
@@ -161,14 +163,14 @@ def decompile(a):
                 done[r] = record(r, segs, k, unit_mode, err)
             elif ("BEGIN", k) in seen:
                 # r2s ended inside this function: its failure; the rest run again
-                done[r] = {"address": r, "code": None, "error": f"r2s exited {rc} decompiling it: {err.strip()[-400:]}"[:500]}
+                done[r] = {"address": r, "code": None, "error": f"r2s exited {rc} {ended(rc)} decompiling it: {err.strip()[-400:]}"[:500]}
             elif rc == 0:
                 done[r] = {"address": r, "code": None, "error": "r2s: no output"}
             else:
                 rest.append(r)
         if not seen and rest:
             # r2s could not open or analyse the binary at all
-            sys.stderr.write(f"r2s exited {rc}: {err[-500:]}\n")
+            sys.stderr.write(f"r2s exited {rc} {ended(rc)}: {err[-500:]}\n")
             return 1
         todo = rest
     with open(a.out, "w") as f:
@@ -182,7 +184,7 @@ def list_functions(a):
     try:
         entries = json.loads(next(l for l in out.splitlines() if l.startswith("[")))
     except (StopIteration, ValueError):
-        sys.stderr.write(f"r2s aflj exited {rc}: {err[-500:]}\n")
+        sys.stderr.write(f"r2s aflj exited {rc} {ended(rc)}: {err[-500:]}\n")
         return 1
     starts = sorted({int(e["addr"]) for e in entries if not str(e.get("name", "")).startswith("sym.imp.")})
     script = "aaa\n" + "".join(f"?e FBR2S_BEGIN_{s:#x}_FBR2S\nafb {s:#x}\n?e FBR2S_END_{s:#x}_FBR2S\n" for s in starts)
