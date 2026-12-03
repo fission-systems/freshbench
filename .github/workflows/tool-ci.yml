@@ -8,6 +8,8 @@ name: tool-ci
 #   builds nothing of the tool (on a miss it builds the pin as evaluate.yml does). Both sides run
 #   the same build, so the expected diff is empty and the check passes; a row that moves anyway is
 #   a nondeterminism of the tool or the harness, and the job fails on it, as a caller's would.
+# * Cost: about 8 minutes (run 47134785731: freshbench build 1.5 min when not cached, corpus
+#   fetch 2 min, each side 2 min 10 s); docs/tool-ci.md#cost.
 # * The comment on the pull request needs pull-requests: write; a fork's pull request gets a
 #   read-only token, and the action then writes the job summary only.
 on:

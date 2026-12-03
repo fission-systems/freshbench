@@ -163,7 +163,16 @@ FreshBench commit that changes the scorer changes every number, on both sides at
 
 ## Cost
 
-See the pull request that added the action for the dogfood run's measured times
-([`tool-ci.yml`](../.github/workflows/tool-ci.yml): Fission at the pin, both sides, the whole sample).
-The one earlier measurement of a Fission run on the whole sample is in
-[sample-set.md](sample-set.md#cost-of-one-run).
+Measured on the dogfood ([`tool-ci.yml`](../.github/workflows/tool-ci.yml), run 47134785731: Fission at
+the pin on both sides, the whole sample, `jobs: 2`, `ubuntu-24.04`): **8 min 11 s** for the job.
+
+| part | time |
+|---|---:|
+| build `freshbench` (cold; a cache hit skips it) | 1 min 28 s |
+| fetch and check the sample's 661 corpus files (first call; the second re-checks them in about a second) | 1 min 53 s |
+| one side: `sample run` (decompile 102 s, scoring 27 s) | 2 min 10 s |
+| `sample diff`, summary, comment, artifact | 5 s |
+
+Your tool's own builds come on top, and its decompile time is its own: Fission's is about 2 s per
+binary of the sample's 48. A slower tool pays its per-binary start-up twice (see the
+[sample's cost](sample-set.md#cost-of-one-run) and the README's per-tool start-up times).
