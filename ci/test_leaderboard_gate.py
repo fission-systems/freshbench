@@ -680,6 +680,22 @@ class BoundaryGateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete boundary results: b as-built, b no-unwind"):
             validate_boundaries([self.root], self.bins, self.registry)
 
+    def test_an_opted_out_engine_never_blocks_the_gate(self):
+        """radare2 runs the boundary job to export its tracks (`"boundaries": false`);
+        its rows are not published, so an incomplete or lost job of it gates nothing,
+        and it is not among the tools the boundary table has."""
+        registry = {**self.registry, "e": {"boundaries": False}}
+        self.both("a", self.bins)
+        self.both("e", {min(self.bins)})
+        self.assertEqual(validate_boundaries([self.root], self.bins, registry), {"a"})
+        # the same job of a tool that did not opt out is incomplete
+        with self.assertRaisesRegex(ValueError, "e as-built"):
+            validate_boundaries([self.root], self.bins, {**registry, "e": {}})
+        # an opted-out tool is still a registered tool
+        self.both("zz", self.bins)
+        with self.assertRaisesRegex(ValueError, "unknown tool"):
+            validate_boundaries([self.root], self.bins, registry)
+
     def test_one_variant_missing(self):
         self.both("a", self.bins)
         self.write("1", "b", "as-built", self.bins)

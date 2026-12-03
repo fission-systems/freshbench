@@ -236,7 +236,7 @@ pub fn run_measured(mut cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8
         None => Ok((
             false,
             out,
-            format!("timeout after {}s", timeout.as_secs()),
+            format!("{TIMEOUT} {}s", timeout.as_secs()),
             usage,
         )),
     }
@@ -281,10 +281,10 @@ fn call(
             let (ok, out, err, u) = run_measured(c, timeout)?;
             usage.add(&u);
             if !ok {
-                bail!("fission_cli failed: {err}");
+                bail!("{FISSION_FAILED}: {err}");
             }
             let v: serde_json::Value =
-                serde_json::from_slice(&out).context("fission_cli output is not JSON")?;
+                serde_json::from_slice(&out).context(format!("fission_cli {NOT_JSON}"))?;
             let items = match &v {
                 serde_json::Value::Array(a) => a.clone(),
                 serde_json::Value::Object(o) => o
@@ -334,7 +334,7 @@ fn call(
             let (ok, _, err, u) = run_measured(c, timeout)?;
             usage.add(&u);
             if !ok {
-                bail!("adapter failed: {err}");
+                bail!("{ADAPTER_FAILED}: {err}");
             }
             #[derive(Deserialize)]
             struct Line {
@@ -343,10 +343,7 @@ fn call(
                 error: Option<String>,
             }
             let mut m = BTreeMap::new();
-            for line in std::fs::read_to_string(&outf)
-                .context("adapter wrote no output")?
-                .lines()
-            {
+            for line in std::fs::read_to_string(&outf).context(NO_OUTPUT)?.lines() {
                 if line.trim().is_empty() {
                     continue;
                 }
@@ -402,7 +399,7 @@ pub fn within_job(
     let left = end.saturating_duration_since(std::time::Instant::now());
     if left.is_zero() {
         Err(format!(
-            "timeout after {}s: the job's time budget is spent",
+            "{TIMEOUT} {}s: the job's time budget is spent",
             len.as_secs()
         ))
     } else {
@@ -559,14 +556,14 @@ pub fn decompile_binary_until(
             Some((end, len)) if end < own => (
                 end,
                 format!(
-                    "timeout after {}s: the job's time budget is spent",
+                    "{TIMEOUT} {}s: the job's time budget is spent",
                     len.as_secs()
                 ),
             ),
             _ => (
                 own,
                 format!(
-                    "timeout after {}s: the binary's time budget is spent",
+                    "{TIMEOUT} {}s: the binary's time budget is spent",
                     budget.as_secs()
                 ),
             ),
@@ -585,9 +582,7 @@ pub fn decompile_binary_until(
     let recs = funcs
         .iter()
         .map(|(a, name)| {
-            let r = got
-                .remove(a)
-                .unwrap_or_else(|| Err("missing from output".into()));
+            let r = got.remove(a).unwrap_or_else(|| Err(MISSING.into()));
             let (code, error, evidence) = match r {
                 Ok((c, ev)) => (Some(c), None, ev),
                 Err(e) => (None, Some(e), None),
@@ -624,6 +619,26 @@ pub fn list_functions_measured(
     binary: &Path,
     timeout: Duration,
 ) -> Result<(Found, Usage)> {
+    list_functions_export(tool, binary, timeout).map(|l| (l.found, l.usage))
+}
+
+/// What one list-mode call gave: the functions, what the tool exported beside
+/// them, what it cost, and the adapter's output as written (`raw`) so a stored
+/// listing can be read again by the reader of the day (`reuse::Listed`).
+#[derive(Clone, Debug)]
+pub struct Listing {
+    pub found: Found,
+    pub export: crate::export::Export,
+    pub usage: Usage,
+    /// the adapter's `--out` file; none for a tool that is not an adapter
+    pub raw: Option<String>,
+}
+
+/// [`list_functions_measured`] with what the tool exported beside its list
+/// (`export.rs`: per-function attributes and the tracks it declares, from
+/// the same call). Fission's list is its own output, not an adapter's, and
+/// exports nothing here.
+pub fn list_functions_export(tool: &Tool, binary: &Path, timeout: Duration) -> Result<Listing> {
     let hex = |s: &str| u64::from_str_radix(s.trim().trim_start_matches("0x"), 16);
     match tool {
         Tool::Fission {
@@ -636,10 +651,10 @@ pub fn list_functions_measured(
             }
             let (ok, out, err, usage) = run_measured(c, timeout)?;
             if !ok {
-                bail!("fission_cli failed: {err}");
+                bail!("{FISSION_FAILED}: {err}");
             }
             let v: Vec<serde_json::Value> =
-                serde_json::from_slice(&out).context("fission_cli output is not JSON")?;
+                serde_json::from_slice(&out).context(format!("fission_cli {NOT_JSON}"))?;
             let mut found = Vec::new();
             for it in v {
                 let flag = |k: &str| it.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
@@ -650,11 +665,16 @@ pub fn list_functions_measured(
                 let Some(a) = it.get("address").and_then(|a| a.as_str()) else {
                     continue;
                 };
-                let start = hex(a).context("fission_cli output is not JSON (bad address)")?;
+                let start = hex(a).context(format!("fission_cli {NOT_JSON} (bad address)"))?;
                 let size = it.get("size").and_then(|x| x.as_u64()).unwrap_or(0);
                 found.push((start, (size > 0).then(|| start + size)));
             }
-            Ok((found, usage))
+            Ok(Listing {
+                found,
+                export: crate::export::Export::default(),
+                usage,
+                raw: None,
+            })
         }
         Tool::Script { command, .. } => {
             let dir = tempfile::tempdir()?;
@@ -671,89 +691,26 @@ pub fn list_functions_measured(
                 .arg(&outf);
             let (ok, _, err, usage) = run_measured(c, timeout)?;
             if !ok {
-                bail!("adapter failed: {err}");
+                bail!("{ADAPTER_FAILED}: {err}");
             }
-            #[derive(Deserialize)]
-            struct Line {
-                start: String,
-                end: Option<String>,
-            }
-            let mut found = Vec::new();
-            for line in std::fs::read_to_string(&outf)
-                .context("adapter wrote no output")?
-                .lines()
-            {
-                if line.trim().is_empty() {
-                    continue;
-                }
-                // a line that does not parse is output the harness cannot read:
-                // never the tool's result, never reused
-                let unreadable = |e: &dyn std::fmt::Display| {
-                    anyhow::anyhow!("adapter output is not JSON (function list): {e}")
-                };
-                let l: Line = serde_json::from_str(line).map_err(|e| unreadable(&e))?;
-                found.push((
-                    hex(&l.start).map_err(|e| unreadable(&e))?,
-                    l.end
-                        .as_deref()
-                        .map(hex)
-                        .transpose()
-                        .map_err(|e| unreadable(&e))?,
-                ));
-            }
-            Ok((found, usage))
+            let text = std::fs::read_to_string(&outf).context(NO_OUTPUT)?;
+            // a line of the function list that does not parse is output the
+            // harness cannot read: never the tool's result, never reused
+            let (found, export) = crate::export::parse_listing(&text)
+                .map_err(|e| anyhow::anyhow!("adapter {NOT_JSON} (function list): {e:#}"))?;
+            Ok(Listing {
+                found,
+                export,
+                usage,
+                raw: Some(text),
+            })
         }
     }
 }
 
-/// Whether a tool call died of SIGKILL, the form the kernel's kill at the job's
-/// memory cap takes (`ci/capped.sh`; the tool's processes are the only ones it
-/// may kill): `signal: 9 (SIGKILL)` (appended by `run_measured` to every failed
-/// call), `exit status: 137` (a shell wrapper reporting its child's death), or
-/// `exit status -9` (an adapter reporting its child's return code). The bare
-/// word "Killed" is not enough (a function or a message can carry it), and a
-/// status must not be the start of a longer number. A timeout has its own text,
-/// which [`failure_kind`] checks first. A wrapper that hides its child's death
-/// (exits 1) shows nothing here; the job's own count of kills
-/// (`$RUNNER_TEMP/oom-kills`) is the fallback for those
-/// (`reuse::mark_after_kills`).
-pub fn is_oom_kill(error: &str) -> bool {
-    // `needle` not followed by another digit (`-9` is not the start of `-90`)
-    let has = |needle: &str| {
-        error.match_indices(needle).any(|(i, m)| {
-            !error[i + m.len()..]
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_digit())
-        })
-    };
-    // an adapter reporting its child's return code (python), the shell's
-    // 128 + SIGKILL for a wrapper that exits with its child's status, or the
-    // status FreshBench itself saw (`run_measured`)
-    has("exit status -9") || has("exit status: 137") || error.contains("signal: 9 (SIGKILL)")
-}
-
-/// Why a function has no code, from the error text this module and the
-/// adapters write: `timeout`, `missing` (the tool returned nothing for the
-/// address), `adapter` (unreadable output), `oom` (the tool was killed at the
-/// memory cap), `crash` (the tool exited non-zero) or `tool_error` (the tool
-/// reported an error for the function). Unreadable output outranks a kill: a
-/// text that is both is the harness's, not the tool's.
-pub fn failure_kind(error: &str) -> &'static str {
-    if error.contains("timeout after") {
-        "timeout"
-    } else if error.contains("missing from output") {
-        "missing"
-    } else if error.contains("adapter wrote no output") || error.contains("output is not JSON") {
-        "adapter"
-    } else if is_oom_kill(error) {
-        "oom"
-    } else if error.starts_with("adapter failed") || error.starts_with("fission_cli failed") {
-        "crash"
-    } else {
-        "tool_error"
-    }
-}
+pub use crate::taxonomy::{failure_kind, is_oom_kill};
+// the phrases `failure_kind` sorts on are defined next to it
+use crate::taxonomy::{ADAPTER_FAILED, FISSION_FAILED, MISSING, NOT_JSON, NO_OUTPUT, TIMEOUT};
 
 /// [`list_functions_measured`] within a job's deadline: the call's limit is
 /// `asked`, or less when the job ends sooner, and a call the deadline cut
@@ -764,11 +721,21 @@ pub fn list_functions_within(
     asked: Duration,
     job: Option<(std::time::Instant, Duration)>,
 ) -> Result<(Found, Usage)> {
+    list_functions_within_export(tool, binary, asked, job).map(|l| (l.found, l.usage))
+}
+
+/// [`list_functions_within`] with what the tool exported beside its list.
+pub fn list_functions_within_export(
+    tool: &Tool,
+    binary: &Path,
+    asked: Duration,
+    job: Option<(std::time::Instant, Duration)>,
+) -> Result<Listing> {
     let limit = within_job(asked, job).map_err(anyhow::Error::msg)?;
-    list_functions_measured(tool, binary, limit).map_err(|e| match job {
+    list_functions_export(tool, binary, limit).map_err(|e| match job {
         Some((_, len)) if limit < asked && failure_kind(&format!("{e:#}")) == "timeout" => {
             anyhow::anyhow!(
-                "timeout after {}s: the job's time budget is spent",
+                "{TIMEOUT} {}s: the job's time budget is spent",
                 len.as_secs()
             )
         }
@@ -869,21 +836,6 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn failure_kinds() {
-        assert_eq!(
-            failure_kind("adapter failed: timeout after 300s"),
-            "timeout"
-        );
-        assert_eq!(
-            failure_kind("adapter failed: Segmentation fault (whole-binary call: x)"),
-            "crash"
-        );
-        assert_eq!(failure_kind("missing from output"), "missing");
-        assert_eq!(failure_kind("fission_cli output is not JSON"), "adapter");
-        assert_eq!(failure_kind("no function at address"), "tool_error");
-    }
 
     /// The tool and the processes it spawns are the first the kernel kills
     /// when memory runs out; the harness keeps its own score.
@@ -1156,6 +1108,74 @@ else echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":nul
             "adapter"
         );
         assert_eq!(failure_kind("timeout after 5s exit status -9"), "timeout");
+    }
+
+    /// A real adapter process prints function lines and track lines in one
+    /// file: the harness reads both from the one call, a track line it cannot
+    /// read costs that track only, and a tool that prints a plain list exports
+    /// nothing.
+    #[cfg(unix)]
+    #[test]
+    fn list_mode_carries_the_export_beside_the_functions() {
+        let d = tempfile::tempdir().unwrap();
+        let me = std::env::current_exe().unwrap();
+        let run = |lines: &str| {
+            let script = d.path().join("run");
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = --out ] && out=$2; shift; done\ncat > \"$out\" <<'EOF'\n{lines}EOF\n"
+                ),
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let tool = Tool::Script {
+                name: "t".into(),
+                command: vec![script.to_string_lossy().into_owned()],
+            };
+            list_functions_export(&tool, &me, Duration::from_secs(20))
+        };
+        let Listing { found, export, .. } = run(concat!(
+            "{\"start\":\"0x10\",\"end\":\"0x20\",\"kind\":\"function\"}\n",
+            "{\"track\":\"xrefs\",\"refs\":[{\"from\":\"0x11\",\"to\":\"0x90\",\"kind\":\"data\"}]}\n",
+            "{\"track\":\"callgraph\",\"edges\":[{\"site\":\"0x12\"}]}\n",
+        ))
+        .unwrap();
+        assert_eq!(found, vec![(0x10, Some(0x20))]);
+        assert_eq!(export.xrefs.unwrap().refs.len(), 1);
+        assert!(export.callgraph.is_none() && export.errors.contains_key("callgraph"));
+        assert_eq!(export.functions.len(), 1);
+        // the list-only readers see the same functions
+        let Listing { found, export, .. } = run("{\"start\":\"0x10\",\"end\":null}\n").unwrap();
+        assert_eq!(found, vec![(0x10, None)]);
+        assert!(export.is_empty());
+    }
+
+    /// Fission's list is its own CLI output, not an adapter's: it exports
+    /// nothing and has no raw listing to store.
+    #[cfg(unix)]
+    #[test]
+    fn fissions_list_exports_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let cli = d.path().join("fission_cli");
+        std::fs::write(
+            &cli,
+            "#!/bin/sh\necho '[{\"address\":\"0x10\",\"size\":16},{\"address\":\"0x40\",\"size\":0,\"is_import\":true}]'\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let tool = Tool::Fission {
+            cli,
+            resource_root: None,
+            function_timeout_ms: 0,
+            rayon_threads: None,
+        };
+        let me = std::env::current_exe().unwrap();
+        let l = list_functions_export(&tool, &me, Duration::from_secs(20)).unwrap();
+        assert_eq!(l.found, vec![(0x10, Some(0x20))]);
+        assert!(l.export.is_empty() && l.raw.is_none());
     }
 
     /// A function list the harness cannot read (a malformed line, a bad
