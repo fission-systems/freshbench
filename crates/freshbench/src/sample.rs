@@ -909,6 +909,7 @@ pub fn meta(s: &Sample, tool_note: &str, extra: Vec<String>) -> crate::report::M
         corpus: format!("M1 sample set (dataset {})", s.header.corpus_revision),
         pins: BTreeMap::new(),
         notes,
+        language: Default::default(),
     }
 }
 
@@ -1569,6 +1570,7 @@ mod tests {
                     })
                     .collect();
                 let pb = PreparedBuild {
+                    language: Default::default(),
                     project: p.to_string(),
                     arch: arch.to_string(),
                     compiler: compiler.into(),

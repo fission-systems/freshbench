@@ -13,6 +13,7 @@ use anyhow::{Context, Result};
 use rayon::prelude::*;
 use serde::Deserialize;
 
+use crate::language::Language;
 use crate::profile::{self, Stage};
 use crate::rows::{open_lines, split_build, GedScore, Outcome, Row, RowKey};
 use crate::{cfg, csyntax, ged, manifest, score, taxonomy};
@@ -32,6 +33,8 @@ pub struct Target {
     pub binary_sha256: String,
     /// the DIE and unit offsets the truth recorded (newer truth only)
     pub truth_die: Option<(u64, u64)>,
+    /// the language of the corpus the target is from (`Language`)
+    pub language: crate::language::Language,
 }
 
 /// Targets in an assembled corpus or per-project prepared tree.
@@ -42,6 +45,16 @@ pub fn targets(root: &Path) -> Result<Vec<Target>> {
         "no prepared targets in {}",
         root.display()
     );
+    // a corpus is one language, and this build must be able to score it
+    let language = targets[0].language;
+    anyhow::ensure!(
+        targets.iter().all(|t| t.language == language),
+        "{} mixes languages: a corpus has one",
+        root.display()
+    );
+    language
+        .ensure_supported()
+        .with_context(|| format!("corpus {}", root.display()))?;
     Ok(targets)
 }
 
@@ -70,6 +83,7 @@ fn prepared_targets(root: &Path) -> Result<Vec<Target>> {
                         flags: pb.flags.clone(),
                         binary_sha256: b.sha256.clone(),
                         truth_die: f.die_offset.zip(f.cu_offset),
+                        language: pb.language,
                     },
                 );
             }
@@ -208,18 +222,31 @@ impl ScoreCache {
         Ok(c)
     }
 
-    pub fn key(budget: u64, function: &str, src_fp: &str, out_sha: &str) -> String {
-        Self::key_at(METRICS_REV, budget, function, src_fp, out_sha)
+    pub fn key(
+        language: Language,
+        budget: u64,
+        function: &str,
+        src_fp: &str,
+        out_sha: &str,
+    ) -> String {
+        Self::key_at(METRICS_REV, language, budget, function, src_fp, out_sha)
     }
 
     /// The key under a given metrics revision: a change to a CFG builder, the
     /// vendored rust-joern or the type classes bumps `METRICS_REV`, so no score
     /// from an older definition is ever returned.
-    fn key_at(rev: &str, budget: u64, function: &str, src_fp: &str, out_sha: &str) -> String {
+    fn key_at(
+        rev: &str,
+        language: Language,
+        budget: u64,
+        function: &str,
+        src_fp: &str,
+        out_sha: &str,
+    ) -> String {
         manifest::sha256_bytes(
             format!(
                 "{}|{rev}|budget={budget}|{function}|{src_fp}|{out_sha}",
-                score::SCORER
+                score::scorer_of(language)
             )
             .as_bytes(),
         )
@@ -703,6 +730,19 @@ pub struct TuTruth {
     pub src: HashMap<String, Option<SourceFn>>,
 }
 
+/// The ground truth of the TU at `root/sp` for the targets `ts`, from their
+/// language's source reference. C is [`tu_truth`] below, by function name; the
+/// other languages' references are in `crate::lang` and are never reached for
+/// a language this build does not support (`targets` refuses that corpus).
+pub fn tu_truth_of(root: &Path, sp: &str, ts: &[&Target]) -> TuTruth {
+    match ts.first().map(|t| t.language).unwrap_or_default() {
+        Language::C => tu_truth(root, sp, ts.iter().map(|t| t.key.function.as_str())),
+        Language::Cpp => crate::lang::cpp::tu_truth(root, sp, ts),
+        Language::Go => crate::lang::go::tu_truth(root, sp, ts),
+        Language::Rust => crate::lang::rust::tu_truth(root, sp, ts),
+    }
+}
+
 /// Build the ground truth of the TU at `root/sp` for `functions`.
 pub fn tu_truth<'a>(root: &Path, sp: &str, functions: impl Iterator<Item = &'a str>) -> TuTruth {
     let tu = std::fs::read(root.join(sp))
@@ -807,7 +847,7 @@ fn score_tu(
     // or read from the truth artifact (the same values, `crate::truth`)
     let tt = match truth {
         Some(store) => store.tu_truth(ts),
-        None => tu_truth(root, sp, ts.iter().map(|t| t.key.function.as_str())),
+        None => tu_truth_of(root, sp, ts),
     };
     let labels = &tt.labels;
     let labels_fp = &tt.labels_fp;
@@ -824,7 +864,7 @@ fn score_tu(
             types: None,
             recompile: None,
             tags: vec![],
-            scorer: score::scorer_id(budget),
+            scorer: score::scorer_id(t.language, budget),
             failure: None,
             source: Some(t.source.clone()),
             evidence: None,
@@ -833,6 +873,7 @@ fn score_tu(
             row_schema: None,
             status: None,
             function_id: ids.get(&t.key).cloned(),
+            language: t.language,
         };
         // the source graph is ground truth: recorded on every row, whatever
         // the tool did, so no denominator depends on another tool's result
@@ -949,6 +990,7 @@ fn score_tu(
         let dm = crate::types::DataModel::for_arch(&t.key.arch);
         let graph_id = |g: &cfg::Graph| manifest::sha256_bytes(format!("{g:?}").as_bytes());
         let key = ScoreCache::key(
+            t.language,
             budget,
             &t.key.function,
             &format!(
@@ -1260,6 +1302,7 @@ pub(crate) mod tests {
             flags: String::new(),
             binary_sha256: sha.clone(),
             truth_die,
+            language: Default::default(),
         };
         let subs = crate::dwarf::subprograms(&elf).unwrap();
         let cu_of = |die: u64| subs.iter().find(|s| s.die_offset == die).unwrap().cu_offset;
@@ -1340,6 +1383,7 @@ pub(crate) mod tests {
             flags: String::new(),
             binary_sha256: manifest::sha256_bytes(&elf),
             truth_die: Some((offs[0][0].1, 0)),
+            language: Default::default(),
         };
         let e = format!(
             "{:#}",
@@ -1365,6 +1409,7 @@ pub(crate) mod tests {
         ] {
             let build = format!("gcc-{config}");
             let pb = PreparedBuild {
+                language: Default::default(),
                 project: "p".into(),
                 arch: "x86_64".into(),
                 compiler: "gcc".into(),
@@ -1566,6 +1611,7 @@ pub(crate) mod tests {
                 std::fs::create_dir_all(dir.join("binaries")).unwrap();
                 std::fs::write(dir.join("binaries/bin"), &elf).unwrap();
                 let pb = PreparedBuild {
+                    language: Default::default(),
                     project: project.clone(),
                     arch: "x86_64".into(),
                     compiler: compiler.into(),
@@ -1948,12 +1994,15 @@ pub(crate) mod tests {
 
     #[test]
     fn cache_key_changes_with_the_metrics_revision() {
-        let k = ScoreCache::key(200_000, "f", "src", "out");
+        let k = ScoreCache::key(Language::C, 200_000, "f", "src", "out");
         assert_eq!(
             k,
-            ScoreCache::key_at(METRICS_REV, 200_000, "f", "src", "out")
+            ScoreCache::key_at(METRICS_REV, Language::C, 200_000, "f", "src", "out")
         );
-        assert_ne!(k, ScoreCache::key_at("older", 200_000, "f", "src", "out"));
+        assert_ne!(
+            k,
+            ScoreCache::key_at("older", Language::C, 200_000, "f", "src", "out")
+        );
     }
 
     #[test]
@@ -2222,6 +2271,12 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(!h.complete, "a build filter says the artifact is partial");
+        // a C artifact has no language key: what was written before the key
+        // existed reads as C, and a C artifact reads back as it was written
+        assert!(h.language.is_c());
+        let text = std::fs::read_to_string(out.join("TRUTH.json")).unwrap();
+        assert!(!text.contains("language"), "{text}");
+        assert_eq!(h.scorer, score::scorer_of(Language::C));
         // another scorer: the header is rewritten consistently (digest too)
         let rewrite = |scorer: &str| {
             let dir = d.path().join("other");
@@ -2299,5 +2354,196 @@ pub(crate) mod tests {
             Some(7)
         );
         assert!(crate::rows::source_graph_for(&key("zzz"), &none).is_none());
+    }
+
+    /// The C rows are pinned: a fixed corpus of C functions, scored through the
+    /// same path every sweep uses (`rescore_records`), must serialize to the
+    /// bytes in `tests/golden/c_rows.jsonl`, with the scorer id masked (it
+    /// moves whenever a scoring file does; nothing else may). The golden file
+    /// was written by the parent of the language-seam change
+    /// (`FRESHBENCH_WRITE_GOLDEN=<path>` on that commit), so the seam passes
+    /// it unmodified. A C row has no `language` key.
+    #[test]
+    fn c_rows_are_byte_identical_to_the_golden_ones() {
+        let d = tempfile::tempdir().unwrap();
+        golden_corpus(d.path());
+        let code = records(d.path(), "t").unwrap();
+        let rows = rescore_records(
+            d.path(),
+            &code,
+            "t",
+            None,
+            200_000,
+            &ScoreCache::default(),
+            &[],
+        )
+        .unwrap();
+        let scorer = score::scorer_id(Default::default(), 200_000);
+        let mut text = String::new();
+        for r in &rows {
+            let line = serde_json::to_string(r).unwrap();
+            assert!(line.contains(&scorer), "{line}");
+            text += &line.replace(&scorer, "<scorer>");
+            text.push('\n');
+        }
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/c_rows.jsonl");
+        if let Some(out) = std::env::var_os("FRESHBENCH_WRITE_GOLDEN") {
+            std::fs::write(out, &text).unwrap();
+            return;
+        }
+        let golden = std::fs::read_to_string(&path).unwrap();
+        assert!(!golden.contains("language"), "a C row has no language key");
+        assert_eq!(text, golden, "C rows changed (scorer masked)");
+        // the golden set has every kind of row
+        for kind in [
+            "\"outcome\":\"scored\"",
+            "\"outcome\":\"unscored\"",
+            "\"outcome\":\"no_output\"",
+            "no_line_mappings",
+            "source_missing",
+            "output_has_no_function",
+            "extra_goto",
+            "no_record",
+        ] {
+            assert!(golden.contains(kind), "the golden rows lack {kind}");
+        }
+    }
+
+    /// A corpus of a language this build has no source reference for is
+    /// refused where its targets are read, before anything is scored: a
+    /// language is never scored by guessing, and never as C.
+    #[test]
+    fn a_corpus_of_a_language_without_a_reference_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        golden_corpus(d.path());
+        assert!(targets(d.path()).is_ok());
+        for lang in Language::ALL.into_iter().filter(|l| !l.supported()) {
+            for build in ["gcc-O0", "clang-O2"] {
+                let p = d.path().join(build).join("manifest.json");
+                let mut v: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+                v["language"] = lang.as_str().into();
+                std::fs::write(&p, serde_json::to_vec(&v).unwrap()).unwrap();
+            }
+            let e = format!("{:#}", targets(d.path()).unwrap_err());
+            assert!(
+                e.contains(&format!("no source reference for language {lang}")),
+                "{e}"
+            );
+        }
+    }
+
+    /// The corpus of the golden test: two builds of one project, one binary,
+    /// eight C functions of different shapes and a tool output for each that
+    /// is perfect, wrong in a known way, or missing.
+    fn golden_corpus(root: &Path) {
+        const SRC: &[(&str, &str)] = &[
+            ("both", "int both(int a, int b)\n{\n  if (a && b) return g(a);\n  return 0;\n}\n"),
+            ("loop", "int loop(int n)\n{\n  int s = 0;\n  while (n > 0) { s += n; n--; }\n  return s;\n}\n"),
+            ("pick", "int pick(int k)\n{\n  switch (k) { case 0: return 10; case 1: return 20; case 2: return 30; default: return 0; }\n}\n"),
+            ("tail", "int tail(int a, int b)\n{\n  if (a) { if (b) return g(b); }\n  return -1;\n}\n"),
+            ("flat", "int flat(int a)\n{\n  return a + 1;\n}\n"),
+            ("orphan", "int orphan(int a)\n{\n  if (a) return 1;\n  return 2;\n}\n"),
+            ("nomap", "int nomap(int a)\n{\n  while (a) a--;\n  return a;\n}\n"),
+            ("garbled", "int garbled(int a)\n{\n  return a ? 1 : 2;\n}\n"),
+        ];
+        // what a tool printed, per function and build (None: no record at all)
+        let out = |name: &str, build: usize| -> Option<String> {
+            Some(match (name, build) {
+                ("both", _) => "int FUN_1(int param_1, int param_2)\n{\n  if (param_1 != 0) {\n    if (param_2 != 0) {\n      return g(param_1);\n    }\n  }\n  return 0;\n}\n".into(),
+                ("loop", 0) => "int FUN_2(int param_1)\n{\n  int iVar1 = 0;\n  while (0 < param_1) {\n    iVar1 = iVar1 + param_1;\n    param_1 = param_1 + -1;\n  }\n  return iVar1;\n}\n".into(),
+                ("loop", _) => "int FUN_2(int param_1)\n{\n  int iVar1 = 0;\nLAB_a:\n  if (param_1 < 1) goto LAB_b;\n  iVar1 = iVar1 + param_1;\n  param_1 = param_1 + -1;\n  goto LAB_a;\nLAB_b:\n  return iVar1;\n}\n".into(),
+                ("pick", _) => "int FUN_3(int param_1)\n{\n  if (param_1 == 0) return 10;\n  if (param_1 == 1) return 20;\n  if (param_1 == 2) return 30;\n  return 0;\n}\n".into(),
+                ("tail", _) => "int FUN_4(int param_1, int param_2)\n{\n  if (param_1 == 0) goto LAB_1;\n  if (param_2 == 0) goto LAB_1;\n  return g(param_2);\nLAB_1:\n  return -1;\n}\n".into(),
+                ("flat", _) => "int FUN_5(int param_1)\n{\n  return param_1 + 1;\n}\n".into(),
+                ("orphan", _) => return None,
+                ("nomap", _) => "int FUN_7(int param_1)\n{\n  while (param_1 != 0) { param_1 = param_1 - 1; }\n  return param_1;\n}\n".into(),
+                ("garbled", _) => "int a;\nint b;\nint c;\nint d;\n".into(),
+                ("ghost", _) => "int FUN_9(int param_1)\n{\n  return param_1;\n}\n".into(),
+                _ => unreachable!(),
+            })
+        };
+        // `ghost` is selected by the truth but has no definition in the TU
+        let names: Vec<&str> = SRC.iter().map(|(n, _)| *n).chain(["ghost"]).collect();
+        let n = names.len() as u64;
+        // every function: push rbp; mov eax, 1; ret, padded to 16 bytes
+        let mut code = Vec::new();
+        for _ in 0..n {
+            code.extend_from_slice(&[0x55, 0xb8, 1, 0, 0, 0, 0xc3]);
+            code.extend(std::iter::repeat_n(0x90, 9));
+        }
+        let elf = crate::evidence::test_elf(0x10, &code);
+        let tu: String = SRC
+            .iter()
+            .fold("int g(int);\n".to_string(), |a, (_, t)| a + t);
+        std::fs::create_dir_all(root.join("sources/p")).unwrap();
+        std::fs::write(root.join("sources/p/0000.f.c"), &tu).unwrap();
+        for (bi, (compiler, config)) in [("gcc", "O0"), ("clang", "O2")].into_iter().enumerate() {
+            let build = format!("{compiler}-{config}");
+            let dir = root.join(&build);
+            std::fs::create_dir_all(dir.join("binaries")).unwrap();
+            std::fs::write(dir.join("binaries/bin"), &elf).unwrap();
+            let functions: Vec<_> = names
+                .iter()
+                .enumerate()
+                .map(|(k, name)| {
+                    serde_json::json!({
+                        "name": name, "source": "f.c", "address": 0x10 + 16 * k as u64,
+                        "high_pc": null, "selection_key": "", "tu_sha256": "0000",
+                        "source_path": "sources/p/0000.f.c",
+                    })
+                })
+                .collect();
+            let pb = serde_json::json!({
+                "project": "p", "arch": "x86_64", "compiler": compiler, "config": config,
+                "flags": "", "compiler_version": "",
+                "binaries": {"bin": {"sha256": manifest::sha256_bytes(&elf),
+                    "stripped_sha256": "", "strip_tool": "", "functions": functions}},
+            });
+            std::fs::write(dir.join("manifest.json"), serde_json::to_vec(&pb).unwrap()).unwrap();
+            let recs: Vec<Record> = names
+                .iter()
+                .enumerate()
+                .filter_map(|(k, name)| {
+                    let addr = 0x10 + 16 * k as u64;
+                    let code = out(name, bi)?;
+                    // the tool maps lines 3-4 to real instruction starts, except
+                    // for `nomap`, whose evidence maps nothing
+                    let line_mappings = if name == &"nomap" {
+                        Vec::new()
+                    } else {
+                        vec![
+                            crate::evidence::LineMap {
+                                line: 3,
+                                addresses: vec![addr + 1],
+                            },
+                            crate::evidence::LineMap {
+                                line: 4,
+                                addresses: vec![addr + 6],
+                            },
+                        ]
+                    };
+                    Some(Record {
+                        binary: "bin".into(),
+                        function: name.to_string(),
+                        address: addr,
+                        code: Some(code),
+                        error: None,
+                        evidence: Some(crate::evidence::Evidence {
+                            line_mappings,
+                            ..Default::default()
+                        }),
+                    })
+                })
+                .collect();
+            write_records(
+                &root
+                    .join("results/t")
+                    .join(&build)
+                    .join("p/records.jsonl.gz"),
+                &recs,
+            )
+            .unwrap();
+        }
     }
 }

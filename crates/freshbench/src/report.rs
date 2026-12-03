@@ -23,6 +23,10 @@ pub struct Meta {
     pub pins: BTreeMap<String, String>,
     #[serde(default)]
     pub notes: Vec<String>,
+    /// The language of the table's rows. Shown only for a language other than
+    /// C (the headline table), and written to `summary.json` only then.
+    #[serde(default, skip_serializing_if = "crate::language::Language::is_c")]
+    pub language: crate::language::Language,
 }
 
 /// Results that come from other tracks, shown on the same page.
@@ -664,7 +668,7 @@ fn page(title: &str, meta: &Meta, body: &str) -> String {
 <header class=topbar><div class=shell><a class=brand href=\"index.html\"><span class=brand-mark aria-hidden=true>[f]</span>freshbench</a>\
 <nav aria-label=\"Primary\"><a href=\"index.html\">Leaderboard</a><a href=\"#provenance\">Provenance</a><a href=\"#methodology\">Methodology</a></nav>\
 <div class=end><a href=\"https://github.com/fission-systems/freshbench\">GitHub</a><button type=button class=theme-toggle data-theme-toggle hidden>Theme</button></div></div></header>\n\
-<main class=shell><p class=eyebrow>Research benchmark / evaluation results</p><h1>{t}</h1><p class=sub>{corpus}</p>\n\
+<main class=shell><p class=eyebrow>Research benchmark / evaluation results</p><h1>{t}</h1><p class=sub>{corpus}</p>{lang_note}\n\
 <!-- publication-nav -->\n\
 <details class=note id=methodology><summary>What this measures</summary><p> Main: the control-flow graph edit distance (GED) between each decompiled function and its source, \
 over the functions a tool scored, next to its coverage (the share of functions it scored), both graphs built by FreshBench's one CFG builder (<code>&amp;&amp;</code>, <code>||</code> and <code>?:</code> are control flow), \
@@ -686,6 +690,22 @@ print a wrong constant or argument and still score perfect on the CFG (Recovery 
         body = body.replace("<table>", "<div class=table-scroll tabindex=0 role=region aria-label=\"Metric table\"><table>").replace("</table>", "</table></div>"),
         t = esc(title),
         corpus = esc(&meta.corpus),
+        lang_note = lang_note(meta.language),
+    )
+}
+
+/// What a table of a language other than C says about itself: its reference
+/// graph is that language's own, so its numbers are read within the table and
+/// never against another language's (empty for C: the headline table's page
+/// is unchanged).
+fn lang_note(l: crate::language::Language) -> String {
+    if l.is_c() {
+        return String::new();
+    }
+    format!(
+        "<p class=sub>Language: <code>{}</code>. The reference graph is defined for this language; \
+compare tools on the rows of this table, not with another language's.</p>",
+        esc(l.as_str())
     )
 }
 
@@ -1554,6 +1574,7 @@ mod tests {
             row_schema: None,
             status: None,
             function_id: None,
+            language: Default::default(),
         }
     }
 
@@ -1604,6 +1625,29 @@ mod tests {
                 perfect: 0
             }
         );
+    }
+
+    #[test]
+    fn only_a_language_other_than_c_is_named_on_the_page() {
+        let c = Meta {
+            title: "T".into(),
+            ..Default::default()
+        };
+        let cpp = Meta {
+            language: crate::language::Language::Cpp,
+            ..c.clone()
+        };
+        let (pc, pcpp) = (site(&table(), &c, 50, 3), site(&table(), &cpp, 50, 3));
+        let find = |v: &[(String, String)], n: &str| {
+            v.iter()
+                .find(|(k, _)| k == n)
+                .map(|(_, b)| b.clone())
+                .unwrap()
+        };
+        assert!(!find(&pc, "index.html").contains("Language:"));
+        assert!(!find(&pc, "summary.json").contains("\"language\""));
+        assert!(find(&pcpp, "index.html").contains("Language: <code>cpp</code>"));
+        assert!(find(&pcpp, "summary.json").contains("\"language\": \"cpp\""));
     }
 
     #[test]

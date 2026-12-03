@@ -1606,9 +1606,23 @@ fn run() -> Result<ExitCode> {
                 freshbench::sample::refuse_sample_input(d)?;
             }
             let mut table = rows::load_table(&root)?;
+            meta.language = table
+                .values()
+                .flat_map(|per| per.values())
+                .map(|r| r.language)
+                .next()
+                .unwrap_or_default();
             if let Some(c) = &corpus {
                 let before = table.len();
                 let targets = freshbench::dataset::targets(c)?;
+                anyhow::ensure!(
+                    table.is_empty() || meta.language == targets[0].language,
+                    "the result rows are {} but the corpus at {} is {}",
+                    meta.language,
+                    c.display(),
+                    targets[0].language
+                );
+                meta.language = targets[0].language;
                 let known: std::collections::BTreeSet<_> =
                     targets.iter().map(|t| t.key.clone()).collect();
                 let stray = table.keys().filter(|k| !known.contains(*k)).count();

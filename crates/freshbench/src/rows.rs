@@ -230,6 +230,12 @@ pub struct Row {
     /// and join by their name key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub function_id: Option<crate::identity::FunctionIdentity>,
+    /// The language of the source function (`Language`). A C row has no such
+    /// key, so every row written before the key existed is a C row and is
+    /// written back unchanged. A language has its own scorer id and its own
+    /// tables: `load_table` refuses a table of rows of two languages.
+    #[serde(default, skip_serializing_if = "crate::language::Language::is_c")]
+    pub language: crate::language::Language,
 }
 
 /// The row schema this build writes and the newest it reads. Schema 1 adds
@@ -641,6 +647,16 @@ pub fn load_table(root: &Path) -> Result<Table> {
     if scorers.len() > 1 {
         anyhow::bail!("rows from different scorers: {scorers:?}");
     }
+    // one language per table: its graph definition is its own, and a number
+    // averaged over two languages is a number about neither
+    let languages: std::collections::BTreeSet<&str> = t
+        .values()
+        .flat_map(|per| per.values())
+        .map(|r| r.language.as_str())
+        .collect();
+    if languages.len() > 1 {
+        anyhow::bail!("rows from different languages: {languages:?}");
+    }
     // one function has one identity whoever scored it, and one identity is
     // one function: two names for it would count it twice
     let mut claimed: BTreeMap<String, &RowKey> = BTreeMap::new();
@@ -749,6 +765,37 @@ mod tests {
         );
         assert!(split_build("O2").is_err());
         assert!(split_build("aarch64-O2").is_err());
+    }
+
+    #[test]
+    fn a_c_row_has_no_language_key_and_a_cpp_row_does() {
+        let c = native_row();
+        assert!(c.language.is_c());
+        assert!(!serde_json::to_string(&c).unwrap().contains("language"));
+        let mut json = serde_json::to_value(&c).unwrap();
+        json["language"] = "cpp".into();
+        let cpp = parse_row(&json.to_string()).unwrap();
+        assert_eq!(cpp.language, crate::language::Language::Cpp);
+        assert!(serde_json::to_string(&cpp)
+            .unwrap()
+            .contains("\"language\":\"cpp\""));
+    }
+
+    #[test]
+    fn a_table_of_two_languages_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = native_row();
+        let mut cpp = native_row();
+        cpp.key.function = "g".into();
+        cpp.language = crate::language::Language::Cpp;
+        let lines = [&c, &cpp]
+            .iter()
+            .map(|r| serde_json::to_string(r).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(dir.path().join("rows.jsonl"), lines + "\n").unwrap();
+        let err = load_table(dir.path()).unwrap_err().to_string();
+        assert!(err.contains("different languages"), "{err}");
     }
 
     fn native_row() -> Row {

@@ -818,6 +818,10 @@ pub struct PreparedBuild {
     pub flags: String,
     pub compiler_version: String,
     pub binaries: BTreeMap<String, PreparedBinary>,
+    /// The language of the corpus these functions belong to. A C file has no
+    /// such key (`language::Language`).
+    #[serde(default, skip_serializing_if = "crate::language::Language::is_c")]
+    pub language: crate::language::Language,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -906,6 +910,7 @@ pub fn prepare(
             let tu_path: BTreeMap<&String, &PathBuf> =
                 tus.values().flat_map(|m| m.iter()).collect();
             let mut pb = PreparedBuild {
+                language: Default::default(),
                 project: project.into(),
                 arch: arch.clone(),
                 compiler: comp.into(),

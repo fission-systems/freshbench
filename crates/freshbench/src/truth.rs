@@ -77,7 +77,11 @@ pub const HEADER_FILE: &str = "TRUTH.json";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Header {
     pub format: String,
-    /// [`score::SCORER`] of the build that wrote the artifact
+    /// the language of the corpus the artifact is for; a C artifact has no
+    /// such key (`language::Language`)
+    #[serde(default, skip_serializing_if = "crate::language::Language::is_c")]
+    pub language: crate::language::Language,
+    /// [`score::scorer_of`] its language, of the build that wrote the artifact
     pub scorer: String,
     /// [`dataset::METRICS_REV`] of that build
     pub metrics_rev: String,
@@ -502,13 +506,14 @@ impl Store {
             );
         }
         ensure!(
-            header.scorer == score::SCORER,
+            header.scorer == score::scorer_of(header.language),
             "the truth artifact at {} was built by scorer {} but this is {}: rebuild it \
              (`freshbench truth build`), a truth artifact is never read across scorers",
             dir.display(),
             header.scorer,
-            score::SCORER
+            score::scorer_of(header.language)
         );
+        header.language.ensure_supported()?;
         ensure!(
             header.metrics_rev == dataset::METRICS_REV,
             "the truth artifact at {} has metrics revision {} but this is {}",
@@ -601,6 +606,13 @@ impl Store {
     pub fn check(&self, targets: &[Target]) -> Result<()> {
         let mut problems = Vec::new();
         for t in targets {
+            if t.language != self.header.language {
+                problems.push(format!(
+                    "{}: the corpus is {} but the artifact is {}",
+                    t.key, t.language, self.header.language
+                ));
+                continue;
+            }
             let Some(r) = self.records.get(&t.key) else {
                 problems.push(format!("no record for {}", t.key));
                 continue;
@@ -1094,8 +1106,7 @@ fn build_into(root: &Path, dir: &Path, opts: &BuildOptions) -> Result<Header> {
             .par_iter()
             .map(|(sp, ts)| {
                 let sha256 = std::fs::read(root.join(sp)).ok().map(|b| sha256_bytes(&b));
-                let mut truth =
-                    dataset::tu_truth(root, sp, ts.iter().map(|t| t.key.function.as_str()));
+                let mut truth = dataset::tu_truth_of(root, sp, ts);
                 // the Joern graphs of the TU's other functions are not needed
                 let wanted: BTreeSet<&str> = ts.iter().map(|t| t.key.function.as_str()).collect();
                 truth.joern.retain(|k, _| wanted.contains(k.as_str()));
@@ -1123,7 +1134,8 @@ fn build_into(root: &Path, dir: &Path, opts: &BuildOptions) -> Result<Header> {
             .or_default()
             .push(t);
     }
-    let scorer = score::SCORER.to_string();
+    let language = targets.first().map(|t| t.language).unwrap_or_default();
+    let scorer = score::scorer_of(language);
     let metrics_rev = dataset::METRICS_REV.to_string();
     let entries: Vec<Result<PackEntry>> = pool.install(|| {
         by_pack
@@ -1257,6 +1269,7 @@ fn build_into(root: &Path, dir: &Path, opts: &BuildOptions) -> Result<Header> {
         .collect();
     let mut header = Header {
         format: FORMAT.to_string(),
+        language,
         scorer,
         metrics_rev,
         corpus_truth_sha256,
@@ -1309,11 +1322,11 @@ pub fn verify(
             problems.push(format!("digest {} but {pin} is pinned", header.digest));
         }
     }
-    if header.scorer != score::SCORER {
+    if header.scorer != score::scorer_of(header.language) {
         problems.push(format!(
             "built by scorer {}, this is {} (still verified as written)",
             header.scorer,
-            score::SCORER
+            score::scorer_of(header.language)
         ));
     }
     let mut listed: BTreeSet<String> = BTreeSet::new();

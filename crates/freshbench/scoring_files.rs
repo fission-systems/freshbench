@@ -29,6 +29,8 @@ pub const SCORING: &[&str] = &[
     // the identity a row carries and the map from name keys to it
     "identity.rs",
     "joern.rs",
+    // the languages and the match that sends a language to its module
+    "language.rs",
     "manifest.rs",
     "prepare.rs",
     // constants, strings, imported calls and member accesses kept
@@ -39,6 +41,50 @@ pub const SCORING: &[&str] = &[
     "truth.rs",
     "types.rs",
 ];
+
+/// What each language's id hashes besides the core: its own files under
+/// `src/lang/` (paths relative to `src/`). A file under `src/lang/` is in
+/// exactly one of these lists and in neither SCORING nor NON_SCORING, so the
+/// code of one language can never move another language's id, and above all
+/// never the C id. `lang` below is the name in `Language::as_str`.
+pub const LANG_SCORING: &[(&str, &[&str])] = &[
+    ("cpp", &["lang/cpp.rs"]),
+    ("go", &["lang/go.rs"]),
+    ("rust", &["lang/rust.rs"]),
+];
+
+/// Crates a language's reference needs that C does not: their locked versions
+/// (and those of their dependencies) enter that language's id only.
+pub const LANG_SCORING_CRATES: &[(&str, &[&str])] = &[("cpp", &[]), ("go", &[]), ("rust", &[])];
+
+/// The labels of everything the C scorer id hashes, in hash order: SCORING
+/// files, the vendored Joern port, the scoring crates. `build.rs` hashes
+/// exactly these (with their contents), and `tests/scorer_identity.rs`
+/// asserts no language's file or crate is among them.
+pub fn core_labels() -> Vec<String> {
+    let mut v: Vec<String> = SCORING.iter().map(|n| format!("src/{n}")).collect();
+    v.sort();
+    v.push("crates/rust-joern/src".to_string());
+    v.extend(SCORING_CRATES.iter().map(|c| format!("crate/{c}")));
+    v
+}
+
+/// The labels a language adds to the core ones.
+pub fn lang_labels(lang: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    for (l, files) in LANG_SCORING {
+        if *l == lang {
+            v.extend(files.iter().map(|n| format!("src/{n}")));
+        }
+    }
+    for (l, crates) in LANG_SCORING_CRATES {
+        if *l == lang {
+            v.extend(crates.iter().map(|c| format!("crate/{c}")));
+        }
+    }
+    v.sort();
+    v
+}
 
 /// Files that cannot change a score: aggregation and publication policy, the
 /// CLI, telemetry, run bookkeeping. Recompile results are protected by their

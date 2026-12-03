@@ -215,7 +215,7 @@ def load_population(root, manifest):
     return expected, binaries, facts, bases, truth_digest(entries)
 
 
-def validate_rows(rows, expected, registry, count_files=False, identities=None):
+def validate_rows(rows, expected, registry, count_files=False, identities=None, language="c"):
     """Every row is one of the expected targets, whichever way it is keyed.
 
     A row is keyed by its name key (rows before schema 2), by name key and
@@ -226,7 +226,10 @@ def validate_rows(rows, expected, registry, count_files=False, identities=None):
     - one name never carries two identities (all of a name's rows agree on the
       whole identity, a DIE-less one included: the rule `load_table` applies),
       and one identity never two names;
-    - a target is counted once per tool, whichever way its rows are keyed."""
+    - a target is counted once per tool, whichever way its rows are keyed;
+    - every row is of one language, the table's (`language`, C for M1): a C row
+      has no `language` key (`crates/freshbench/src/language.rs`), and a table
+      is never built from the rows of another language."""
     seen = {}
     scorers = set()
     files = 0
@@ -245,6 +248,8 @@ def validate_rows(rows, expected, registry, count_files=False, identities=None):
                 tool = row["tool"]
                 require(tool in registry, f"unknown tool: {tool}")
                 require(not registry[tool].get("llm", False), f"LLM tool in M1 ranking: {tool}")
+                require(row.get("language", "c") == language,
+                        f"row of language {row.get('language', 'c')} in a {language} table: {tool}")
                 if identities is None:
                     # no identities to check against: the name key joins, and a
                     # row has to have one

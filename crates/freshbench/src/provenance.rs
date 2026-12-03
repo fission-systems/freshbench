@@ -140,6 +140,8 @@ pub fn meta(provs: &[Provenance], corpus: &str, notes: &[String]) -> Result<crat
         corpus: corpus.into(),
         pins,
         notes: all_notes,
+        // the report command sets it from the rows
+        language: Default::default(),
     })
 }
 

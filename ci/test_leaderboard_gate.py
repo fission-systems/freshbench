@@ -44,6 +44,20 @@ class LeaderboardGateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "scorer"):
             validate_rows(self.rows, self.keys, self.registry)
 
+    def test_a_table_is_one_language_and_a_c_row_has_no_language_key(self):
+        # the rows written by `write` carry no `language`: they are C rows
+        self.write("a", self.keys)
+        self.write("b", self.keys)
+        self.assertEqual(validate_rows(self.rows, self.keys, self.registry), {"a", "b"})
+        rows = [json.loads(line) for line in (self.rows / "b.jsonl").read_text().splitlines()]
+        rows[0]["language"] = "cpp"
+        (self.rows / "b.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        with self.assertRaisesRegex(ValueError, "row of language cpp in a c table"):
+            validate_rows(self.rows, self.keys, self.registry)
+        # a C++ table takes C++ rows only, so a C row in it is refused the same way
+        with self.assertRaisesRegex(ValueError, "row of language c in a cpp table"):
+            validate_rows(self.rows, self.keys, self.registry, language="cpp")
+
     def test_stray_row(self):
         self.write("a", self.keys)
         self.write("b", self.keys | {("p", "x86_64", "gcc", "O0", "b", "stray")})

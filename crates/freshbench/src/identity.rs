@@ -911,6 +911,7 @@ mod tests {
             ranges: Vec::new(),
         };
         let pb = PreparedBuild {
+            language: Default::default(),
             project: "o__p".into(),
             arch: "x86_64".into(),
             compiler: "gcc".into(),

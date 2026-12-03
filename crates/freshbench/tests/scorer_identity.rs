@@ -46,6 +46,7 @@ fn the_modules_that_compute_a_score_are_scoring() {
         "dataset.rs",
         "rows.rs",
         "prepare.rs",
+        "language.rs",
     ] {
         assert!(SCORING.contains(&m), "{m} computes what a row contains");
     }
@@ -177,4 +178,96 @@ fn dependency_lines_are_those_of_scoring_crates() {
             "object = \"0.39\""
         ]
     );
+}
+
+fn lang_dir_files() -> BTreeSet<String> {
+    std::fs::read_dir(manifest_dir().join("src/lang"))
+        .unwrap()
+        .map(|e| format!("lang/{}", e.unwrap().file_name().into_string().unwrap()))
+        .collect()
+}
+
+#[test]
+fn every_language_file_is_listed_for_exactly_one_language() {
+    let mut listed = Vec::new();
+    for (_, files) in LANG_SCORING {
+        listed.extend(files.iter().map(|f| f.to_string()));
+    }
+    let set: BTreeSet<String> = listed.iter().cloned().collect();
+    assert_eq!(set.len(), listed.len(), "a language file is listed twice");
+    assert_eq!(set, lang_dir_files(), "LANG_SCORING and src/lang disagree");
+}
+
+#[test]
+fn the_languages_of_the_lists_are_the_languages_of_the_crate() {
+    let from_lists: BTreeSet<&str> = LANG_SCORING.iter().map(|(l, _)| *l).collect();
+    let from_crates: BTreeSet<&str> = LANG_SCORING_CRATES.iter().map(|(l, _)| *l).collect();
+    let all: BTreeSet<&str> = freshbench::language::Language::ALL
+        .iter()
+        .filter(|l| !l.is_c())
+        .map(|l| l.as_str())
+        .collect();
+    assert_eq!(from_lists, all, "every language but C has its files");
+    assert_eq!(from_crates, all);
+}
+
+/// The id of C rows hashes `core_labels()` and nothing else (`build.rs`), so
+/// this is the statement that no language's code or dependency is in the C
+/// hash domain: adding or editing anything of a language cannot move the C id.
+#[test]
+fn no_language_module_or_crate_is_in_the_c_hash_domain() {
+    let core = core_labels();
+    assert!(
+        core.iter().all(|l| !l.starts_with("src/lang/")),
+        "a language file is hashed into the C id: {core:?}"
+    );
+    for (lang, files) in LANG_SCORING {
+        for f in files.iter() {
+            assert!(!SCORING.contains(f), "{lang}: {f} is in SCORING");
+            assert!(!NON_SCORING.contains(f), "{lang}: {f} is in NON_SCORING");
+            assert!(
+                !core.contains(&format!("src/{f}")),
+                "{lang}: {f} is in the core labels"
+            );
+        }
+    }
+    for (lang, crates) in LANG_SCORING_CRATES {
+        for c in crates.iter() {
+            assert!(
+                !SCORING_CRATES.contains(c),
+                "{lang}: crate {c} is a core scoring crate"
+            );
+            assert!(!core.contains(&format!("crate/{c}")));
+        }
+    }
+    // and what a language adds is its own and nobody else's
+    for (a, _) in LANG_SCORING {
+        for (b, _) in LANG_SCORING {
+            if a != b {
+                let (la, lb) = (lang_labels(a), lang_labels(b));
+                assert!(
+                    la.iter().all(|x| !lb.contains(x)),
+                    "{a} and {b} share a label"
+                );
+            }
+        }
+        assert!(!lang_labels(a).is_empty());
+    }
+}
+
+/// The real lock: a language's own crates are not in the closure the C id
+/// hashes (the test is vacuous while a language has no crate; it starts to
+/// bite when the first one is added).
+#[test]
+fn the_c_lock_closure_has_no_language_crate() {
+    let lock = std::fs::read_to_string(manifest_dir().join("../../Cargo.lock")).unwrap();
+    let c = lock_closure(&lock, SCORING_CRATES);
+    for (lang, crates) in LANG_SCORING_CRATES {
+        for krate in crates.iter() {
+            assert!(
+                !c.iter().any(|l| l.starts_with(&format!("{krate} "))),
+                "{lang}: {krate} is in the C closure"
+            );
+        }
+    }
 }
