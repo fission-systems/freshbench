@@ -1262,13 +1262,17 @@ pub fn recompile_all(
 ) -> Result<Vec<crate::rows::RecompileLine>> {
     let targets = targets(root)?;
     let code = records(root, tool)?;
+    // a compiler clone is out of recompilation (owner decision 2026-12-03)
+    let clones = compiler_clones(root, &targets)?;
     let ranges: std::sync::Mutex<HashMap<String, std::sync::Arc<HashMap<u64, u64>>>> =
         Default::default();
     let todo: Vec<&Target> = targets
         .iter()
         .filter(|t| {
-            code.get(&t.key)
-                .is_some_and(|(c, _, _)| !c.trim().is_empty())
+            !clones.contains_key(&t.key)
+                && code
+                    .get(&t.key)
+                    .is_some_and(|(c, _, _)| !c.trim().is_empty())
                 && t.binary_path.is_some()
                 && t.address.is_some()
         })
