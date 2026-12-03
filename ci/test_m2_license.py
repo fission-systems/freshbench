@@ -195,6 +195,34 @@ class RiderTest(unittest.TestCase):
         # the file's holder must be the whole slot, not a part of it
         self.assertIsNone(named(TEXT["MIT"].replace(holder, "EXAMPLE AUTHOR, RESALE DISALLOWED, AND EXAMPLE AUTHOR", 1)))
 
+    def test_a_restriction_phrased_like_a_name_is_not_a_name(self):
+        # the final review's riders (probe riders3.py): each place a name is accepted
+        body = TEXT["MIT"].split("\n\n", 1)[1]
+        holder = "THE AUTHORS OR COPYRIGHT HOLDERS"
+
+        def mit(owner, slot):
+            return named(f"Copyright (c) 2026 {owner}\n\n" + body.replace(holder, slot, 1))
+
+        self.assertEqual(mit("Acme Foundation", "ACME FOUNDATION"), "MIT")  # the same shape, a real name
+        for owner, slot in (("Acme Proprietary Confidential", "ACME PROPRIETARY CONFIDENTIAL"),
+                            ("Resale Disallowed, Inc.", "RESALE DISALLOWED, INC."),
+                            ("Acme, 2026 Redistribution Disallowed", "THE AUTHORS"),
+                            ("The Copyleft Collective", "THE AUTHORS"),
+                            ("Foo (resale-disallowed@x.com)", "THE AUTHORS"),
+                            ("Foo <hobby_only@x.com>", "THE AUTHORS")):
+            with self.subTest(owner):
+                self.assertIsNone(mit(owner, slot))
+        for name, text in (("NOTICE", "This product includes software developed by Resale Disallowed (https://x.com).\n"),
+                           ("NOTICE", "Foo Proprietary Confidential Edition\nCopyright 2026 Foo\n"),
+                           ("NOTICE", "Copyright 2026 Foo\n2026 Hobbyists Exclusively\n"),
+                           ("NOTICE", "Copyright 2026 Foo and\nStrictly Confidential Proprietary Code\n"),
+                           ("NOTICE", "Copyright 2026 Foo (resale-disallowed@x.com)\n"),
+                           ("NOTICE", "Copyright 2026 Foo Evaluation Trial Edition\n"),
+                           ("COPYRIGHT", "Copyright 2026 The Copyleft Collective\n")):
+            with self.subTest(text[:40]):
+                self.assertTrue(scan({"LICENSE": TEXT["MIT"], name: text}))
+        self.assertEqual(scan({"LICENSE": TEXT["MIT"], "NOTICE": "Copyright 2026 Foo (jane.doe@x.com)\n"}), [])
+
     def test_a_copyright_line_takes_a_holder_only(self):
         body = TEXT["MIT"].split("\n\n", 1)[1]
         for line in ("Copyright (c) 2026 Foo. A fee of 100 USD per seat applies to companies.",

@@ -201,7 +201,10 @@ FUNCTION_WORDS = re.compile(
     r"forbidden|prohibited|licen[cs]ed|licen[cs]es?|terms?|conditions?|commercial|noncommercial|"
     r"military|fees?|payment|pay|paid|due|sell|sale|under|see|per|copies|copy|distribute|distribution|"
     r"modify|modified|purposes?|any|all|every|publish\w*|source|derivative|works?|agree\w*|grant\w*|"
-    r"warrant\w*|liabl\w*|reserved?)\b")
+    r"warrant\w*|liabl\w*|reserved?|"
+    # restrictions phrased like a proper name ("Acme Proprietary Confidential", "Resale Disallowed, Inc.")
+    r"proprietary|confidential|disallow\w*|exclusiv\w*|copyleft|resale|redistribut\w*|hobby\w*|"
+    r"evaluation|trial)\b", re.I)
 ABBREVIATION = re.compile(r"\b(?:inc|ltd|llc|co|corp|gmbh|ag|bv|plc|pty|jr|sr|dr|st|e\.v|s\.a|[a-z])\.")
 
 
@@ -242,6 +245,10 @@ def holder_ok(h):
     `<>` or `()`, a URL in `()`, a corporate suffix after a comma (`, Inc.`); no other comma, no other
     parenthesis, no spaced dash, no sentence break, no word of FUNCTION_WORDS."""
     h = CORPORATE.sub(" ", h.strip().rstrip("."))
+    # an e-mail address is a name too: its local part, split on `-`, `_` and `.`, holds no such word
+    for local in re.findall(r"([^<>()\s@]+)@[^<>()\s]+", h):
+        if FUNCTION_WORDS.search(" ".join(re.split(r"[-_.+]", local))):
+            return False
     h = re.sub(r"<[^<>\s]+@[^<>\s]+>", " ", h)
     h = re.sub(r"\((?:[^()\s]+@[^()\s]+|[^()\s]*[\w-]\.[a-z]{2,}[^()\s]*)\)", " ", h)
     if not h.strip():
@@ -402,7 +409,8 @@ def block_ok(lines):
 
 
 def slot_ok(v, holders):
-    """A name slot is one of HOLDER_PHRASES or a holder of this file's copyright lines."""
+    """A name slot is one of HOLDER_PHRASES or a holder of this file's copyright lines. The holders
+    passed holder_ok on their copyright lines, so a slot naming one is held to the same rules."""
     v = " ".join(v.split()).rstrip(".").strip()
     if v in HOLDER_PHRASES:
         return True
