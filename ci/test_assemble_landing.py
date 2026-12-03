@@ -20,7 +20,8 @@ class AssembleLanding(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             assemble(ROOT, t)
             out = Path(t)
-            self.assertTrue((out / "theme.css").is_file() and (out / "theme.js").is_file())
+            self.assertTrue(all((out / f).is_file() for f in ("theme.css", "theme.js", "logo.svg")))
+            self.assertIn('<img src="logo.svg" width="24" height="24" alt="">freshbench', (out / "index.html").read_text())
             en = (out / "index.html").read_text()
             self.assertIn('<html lang="en">', en)
             self.assertIn("<h1>Decompiler leaderboard</h1>", en)
@@ -32,6 +33,7 @@ class AssembleLanding(unittest.TestCase):
                 self.assertIn(f'<html lang="{tag}">', page)
                 self.assertIn(f"<h1>{heading}</h1>", page)
                 self.assertIn('href="../theme.css"', page)
+                self.assertIn('src="../logo.svg"', page)
                 self.assertIn('<a href="../index.html" hreflang=en lang=en>English</a>', page)
             for page in (en, (out / "ko" / "index.html").read_text()):
                 self.assertNotIn("{{", page)

@@ -2,7 +2,8 @@
 """Assemble the landing page (site-bootstrap/) into OUTDIR, as pages.yml's bootstrap
 job and the sample-only deploy both need it: OUTDIR/index.html in English and
 OUTDIR/ko/index.html and OUTDIR/zh/index.html in Korean and Chinese (ci/site_i18n.py),
-from site-bootstrap/index.template.html and the strings of site-bootstrap/i18n.json.
+from site-bootstrap/index.template.html and the strings of site-bootstrap/i18n.json,
+with theme.css, theme.js and logo.svg (assets/logo.svg) beside them.
 If the sample section was fetched into OUTDIR/sample first, every language's primary
 nav gets one link to it (to its own language's page, or to the English page, marked
 as English, for a section published before it had translations).
@@ -57,6 +58,7 @@ def assemble(root, out):
         path.write_text(render(template, table, lang, link))
     shutil.copy(root / "crates/freshbench/src/report.css", out / "theme.css")
     shutil.copy(root / "crates/freshbench/src/report-theme.js", out / "theme.js")
+    shutil.copy(root / "assets" / "logo.svg", out / "logo.svg")
 
 
 if __name__ == "__main__":
