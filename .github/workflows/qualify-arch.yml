@@ -69,10 +69,12 @@ jobs:
       - name: pack
         if: always()
         run: |
-          d="$RUNNER_TEMP/q/$SLUG"; sudo chown -R "$(id -u)" "$d" || true
+          # -h: change a link itself, never what a link planted by a build points to
+          d="$RUNNER_TEMP/q/$SLUG"; sudo chown -hR "$(id -u)" "$d" || true
           mkdir -p "$RUNNER_TEMP/up"
           (cd "$d" && tar -czf "$RUNNER_TEMP/up/summary.tgz" status.json *.txt prep/prepare_summary.json precheck/prepare_summary.json 2>/dev/null || true)
-          (cd "$d" && tar -czf "$RUNNER_TEMP/up/buildlogs.tgz" builds/*.log builds/*/build.json 2>/dev/null || true)
+          # logs/ is the script's own; build.json only as a regular file (tar stores a link as a link)
+          (cd "$d" && tar -czf "$RUNNER_TEMP/up/buildlogs.tgz" logs/*.log builds/*/build.json 2>/dev/null || true)
           if grep -q '"result": "qualifies"' "$d/status.json"; then
             tar -C "$d" -cf "$RUNNER_TEMP/up/prep.tar" prep status.json license
           fi

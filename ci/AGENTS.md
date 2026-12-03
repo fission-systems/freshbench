@@ -158,7 +158,10 @@ change is a benchmark change.
 - `ci/qualify_arch.sh` requires `owner/repo@full-sha`; it builds in the pinned cross image with
   no network, applies both O0 gates (at least 300 eligible functions each), then runs
   `freshbench prepare`. `FRESHBENCH_BIN` must be a Linux build used inside the image; do not
-  substitute a host binary.
+  substitute a host binary. Each build container is confined (`--cap-drop ALL`,
+  `no-new-privileges`, memory and process limits) and mounts only its own `builds/<cfg>/`; the
+  script writes its logs to `logs/`, which no container mounts, and copies licence texts as
+  regular files only (`ci/test_qualify_sandbox.py`). Keep any host write out of a mounted dir.
 - `ci/setup_tool.sh` installs one decompiler from the pins and exports `FB_ADAPTER`.
   Adapters must not download or update a tool while a benchmark run is in progress.
 - The `qualify-arch` and `evaluate` workflows are the v2 entry points. Their artifacts are inputs
