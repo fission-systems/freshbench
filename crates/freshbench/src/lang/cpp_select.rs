@@ -52,6 +52,8 @@ pub struct Die {
     pub decl_file: Option<PathBuf>,
     pub decl_line: Option<u32>,
     pub decl_column: Option<u32>,
+    /// the DIE has template parameters (a template instance, or a class of one)
+    pub templated: bool,
     pub artificial: bool,
     pub declaration: bool,
     /// the function's code, when the DIE has some
@@ -158,6 +160,15 @@ pub fn read_dies(data: &[u8]) -> Result<Dies> {
                         cpp: unit_cpp,
                     },
                 );
+                stack.push(usize::MAX);
+                continue;
+            }
+            // `DW_TAG_template_type_parameter` / `..._value_parameter`: the DIE
+            // they are in is an instance of a template
+            if unit_cpp && matches!(tag, 0x2f | 0x30) {
+                if let Some(p) = parent {
+                    out.dies[p].templated = true;
+                }
                 stack.push(usize::MAX);
                 continue;
             }
@@ -285,6 +296,43 @@ impl Dies {
         None
     }
 
+    /// Whether the function is an instance of a template or a member of one:
+    /// a template parameter on the DIE, on the DIE that carries its name, or
+    /// on a class around it.
+    pub fn templated(&self, i: usize) -> bool {
+        if self.dies[i].templated {
+            return true;
+        }
+        let Some((_, holder)) = self.chase(i, |d| d.name.clone()) else {
+            return false;
+        };
+        let mut cur = Some(holder);
+        while let Some(c) = cur {
+            if self.dies[c].templated {
+                return true;
+            }
+            cur = self.dies[c].parent;
+        }
+        false
+    }
+
+    /// A closure type's call operator (a lambda, however the compiler names
+    /// it): `operator()` or the conversion thunk `__invoke` of an *unnamed*
+    /// class or struct. gcc names the closure `{lambda(int)#1}`; clang leaves
+    /// it without a name, so the name alone does not show it.
+    pub fn is_closure_call(&self, i: usize) -> bool {
+        let Some((name, holder)) = self.chase(i, |d| d.name.clone()) else {
+            return false;
+        };
+        if name != "operator()" && name != "__invoke" {
+            return false;
+        }
+        self.dies[holder].parent.is_some_and(|p| {
+            let d = &self.dies[p];
+            matches!(d.tag, TAG_CLASS | TAG_STRUCT | TAG_UNION) && d.name.is_none()
+        })
+    }
+
     /// `ns::Class::name` of a function DIE: the name from its origin chain
     /// and the namespaces and classes around the DIE that carries the name.
     pub fn qualified_name(&self, i: usize) -> Option<String> {
@@ -354,6 +402,10 @@ pub struct Instance {
     pub line: u32,
     /// `DW_AT_decl_column` (0 when the compiler wrote none)
     pub column: u32,
+    /// the DIE that carries the function's name (its declaration, or itself),
+    /// and whether the function is an instance of a template
+    pub holder: u64,
+    pub templated: bool,
     /// the unit's primary source (the TU the compiler read it in)
     pub unit_source: PathBuf,
 }
@@ -425,7 +477,7 @@ pub fn instances(
             count(stats, Out::NoDeclaration.as_str());
             continue;
         };
-        if qualified.contains("lambda") {
+        if qualified.contains("lambda") || d.is_closure_call(i) {
             count(stats, Out::Lambda.as_str());
             continue;
         }
@@ -459,6 +511,10 @@ pub fn instances(
             source: rel,
             line,
             column,
+            holder: d
+                .chase(i, |x| x.name.clone())
+                .map_or(die.offset, |(_, h)| d.dies[h].offset),
+            templated: d.templated(i),
             unit_source: unit.source.clone(),
         });
     }
@@ -510,18 +566,67 @@ fn key_hash(key: &str) -> [u8; 32] {
     Sha256::digest(key.as_bytes()).into()
 }
 
+/// A site that holds more than one function: not a row (see [`choose`]).
+#[derive(Clone, Debug)]
+pub struct AmbiguousSite {
+    /// one of its instances (the one `choose` would have picked)
+    pub example: Instance,
+    /// how many distinct functions the site holds
+    pub functions: usize,
+    pub instances: usize,
+}
+
+/// How many distinct functions the instances of one site are. Instances of
+/// templates are one function (that is what D6 means); the others are the same
+/// function when they are in one binary and one declaration (a constructor's
+/// variants), or have one linkage name (the function linked into two programs,
+/// a `static inline` copied into two units). Two overloads on one line, or the
+/// overloads one macro expansion writes at one line and column, are not.
+fn distinct_functions(v: &[Instance]) -> usize {
+    let nt: Vec<&Instance> = v.iter().filter(|i| !i.templated).collect();
+    let mut parent: Vec<usize> = (0..nt.len()).collect();
+    fn find(p: &mut [usize], x: usize) -> usize {
+        let mut r = x;
+        while p[r] != r {
+            r = p[r];
+        }
+        let mut c = x;
+        while p[c] != r {
+            let n = p[c];
+            p[c] = r;
+            c = n;
+        }
+        r
+    }
+    for a in 0..nt.len() {
+        for b in a + 1..nt.len() {
+            let same_decl = nt[a].binary == nt[b].binary && nt[a].holder == nt[b].holder;
+            if same_decl || nt[a].key() == nt[b].key() {
+                let (x, y) = (find(&mut parent, a), find(&mut parent, b));
+                parent[x] = y;
+            }
+        }
+    }
+    let comps: std::collections::BTreeSet<usize> =
+        (0..nt.len()).map(|i| find(&mut parent, i)).collect();
+    comps.len() + usize::from(v.iter().any(|i| i.templated))
+}
+
 /// The instance of each source function that is the row (RFC D6): of all the
 /// instances of a site in the build (all its binaries), the one with the
 /// smallest sha256 of its own key; equal keys (the same function linked into
 /// two programs) by binary name, then entry address. Returns the chosen ones
-/// ordered by site, and how many instances were not chosen.
-pub fn choose(all: Vec<Instance>) -> (Vec<Instance>, u64) {
+/// ordered by site, how many instances were not chosen, and the sites that
+/// hold more than one distinct function: those are refused whole (an
+/// `ambiguous_site`), never reduced to one of their functions.
+pub fn choose(all: Vec<Instance>) -> (Vec<Instance>, u64, Vec<AmbiguousSite>) {
     let mut by_site: BTreeMap<(String, u32, u32, String), Vec<Instance>> = BTreeMap::new();
     for i in all {
         by_site.entry(i.site()).or_default().push(i);
     }
     let mut dropped = 0u64;
     let mut out = Vec::new();
+    let mut ambiguous = Vec::new();
     for (_, mut v) in by_site {
         v.sort_by(|a, b| {
             (key_hash(a.key()), &a.binary, a.entry, a.die).cmp(&(
@@ -531,10 +636,19 @@ pub fn choose(all: Vec<Instance>) -> (Vec<Instance>, u64) {
                 b.die,
             ))
         });
+        let functions = distinct_functions(&v);
+        if functions > 1 {
+            ambiguous.push(AmbiguousSite {
+                instances: v.len(),
+                functions,
+                example: v.swap_remove(0),
+            });
+            continue;
+        }
         dropped += v.len() as u64 - 1;
         out.push(v.swap_remove(0));
     }
-    (out, dropped)
+    (out, dropped, ambiguous)
 }
 
 /// A selected function with its source truth.
@@ -664,9 +778,19 @@ pub fn select(
         ));
     }
     stats.insert("instances".into(), all.len() as u64);
-    let (chosen, dropped) = choose(all);
+    let (chosen, dropped, ambiguous) = choose(all);
     stats.insert("source_functions".into(), chosen.len() as u64);
     stats.insert("instances_not_chosen".into(), dropped);
+    // a site with more than one function is refused whole, and said so
+    stats.insert("x_ambiguous_site".into(), ambiguous.len() as u64);
+    for a in &ambiguous {
+        refused.push(Refused {
+            source: a.example.source.clone(),
+            line: a.example.line,
+            qualified: a.example.qualified.clone(),
+            reason: format!("x_ambiguous_site:{}_functions", a.functions),
+        });
+    }
     let mut cache: TuCache = HashMap::new();
     let mut out: Vec<Selected> = Vec::new();
     for inst in chosen {
@@ -753,8 +877,15 @@ mod tests {
             source: site.0.into(),
             line: site.1,
             column: 1,
+            holder: 0,
+            templated: false,
             unit_source: PathBuf::from("/w/a.cpp"),
         }
+    }
+
+    fn templ(mut i: Instance) -> Instance {
+        i.templated = true;
+        i
     }
 
     #[test]
@@ -762,14 +893,14 @@ mod tests {
         let site = ("include/t.h", 10, "tmax");
         // a template instantiated for three types, in two programs
         let all = vec![
-            inst("p1", Some("_Z4tmaxIiET_S0_S0_"), "tmax<int>", site),
-            inst("p1", Some("_Z4tmaxIdET_S0_S0_"), "tmax<double>", site),
-            inst("p2", Some("_Z4tmaxIiET_S0_S0_"), "tmax<int>", site),
-            inst("p2", Some("_Z4tmaxIlET_S0_S0_"), "tmax<long>", site),
+            templ(inst("p1", Some("_Z4tmaxIiET_S0_S0_"), "tmax<int>", site)),
+            templ(inst("p1", Some("_Z4tmaxIdET_S0_S0_"), "tmax<double>", site)),
+            templ(inst("p2", Some("_Z4tmaxIiET_S0_S0_"), "tmax<int>", site)),
+            templ(inst("p2", Some("_Z4tmaxIlET_S0_S0_"), "tmax<long>", site)),
             // another source function
             inst("p1", Some("_Z3fooi"), "foo", ("src/a.cpp", 3, "foo")),
         ];
-        let (chosen, dropped) = choose(all.clone());
+        let (chosen, dropped, _) = choose(all.clone());
         assert_eq!(chosen.len(), 2);
         assert_eq!(dropped, 3);
         let t = chosen.iter().find(|c| c.qualified == "tmax").unwrap();
@@ -785,7 +916,7 @@ mod tests {
         assert_eq!(t.linkage.as_deref(), Some(want));
         let mut rev = all;
         rev.reverse();
-        let (again, _) = choose(rev);
+        let (again, _, _) = choose(rev);
         assert_eq!(
             chosen
                 .iter()
@@ -808,7 +939,7 @@ mod tests {
         let a = inst("p", Some("_ZN1A1fEv"), "f", ("src/a.cpp", 5, "A::f"));
         let b = inst("p", Some("_ZN1B1fEv"), "f", ("src/a.cpp", 5, "B::f"));
         let c = inst("p", Some("_ZN1A1fEi"), "f", ("src/a.cpp", 9, "A::f"));
-        let (chosen, dropped) = choose(vec![a, b, c]);
+        let (chosen, dropped, _) = choose(vec![a, b, c]);
         assert_eq!((chosen.len(), dropped), (3, 0));
     }
 
@@ -937,21 +1068,21 @@ mod tests {
         }
         // instances of one declaration are one site, whatever their arguments
         let (a, b) = (
-            inst(
+            templ(inst(
                 "p1",
                 Some("_Z4tmaxIiET_S0_S0_"),
                 "tmax<int>",
                 ("include/t.h", 10, "tmax<int>"),
-            ),
-            inst(
+            )),
+            templ(inst(
                 "p2",
                 Some("_Z4tmaxIdET_S0_S0_"),
                 "tmax<double>",
                 ("include/t.h", 10, "tmax<double>"),
-            ),
+            )),
         );
         assert_eq!(a.site(), b.site());
-        let (chosen, dropped) = choose(vec![a.clone(), b]);
+        let (chosen, dropped, _) = choose(vec![a.clone(), b]);
         assert_eq!((chosen.len(), dropped), (1, 1));
         // two functions on one line are told apart by their column
         let mut c = a.clone();
@@ -977,5 +1108,38 @@ mod tests {
         assert_eq!(entry_of(Some(0x3000), Some(0x2000), &listed), Some(0x3000));
         assert_eq!(entry_of(None, Some(0x2800), &listed), Some(0x2800));
         assert_eq!(entry_of(None, None, &[(5, 5)]), None);
+    }
+
+    #[test]
+    fn distinct_functions_on_one_site_are_refused_whole_and_variants_are_not() {
+        let site = ("src/a.cpp", 7, "ov");
+        let f = |binary: &str, link: &str, holder: u64| {
+            let mut i = inst(binary, Some(link), "ov", site);
+            i.holder = holder;
+            i
+        };
+        // two overloads on one line: two linkage names, two declarations
+        let (chosen, dropped, amb) = choose(vec![f("p", "_Z2ovi", 10), f("p", "_Z2ovl", 20)]);
+        assert_eq!((chosen.len(), dropped, amb.len()), (0, 0, 1));
+        assert_eq!((amb[0].functions, amb[0].instances), (2, 2));
+        // a constructor's variants: two linkage names, one declaration
+        let (chosen, dropped, amb) = choose(vec![f("p", "_ZN1AC1Ev", 10), f("p", "_ZN1AC2Ev", 10)]);
+        assert_eq!((chosen.len(), dropped, amb.len()), (1, 1, 0));
+        // the same function in two programs: one linkage name, two DIEs
+        let (chosen, _, amb) = choose(vec![f("p1", "_Z2ovi", 10), f("p2", "_Z2ovi", 99)]);
+        assert_eq!((chosen.len(), amb.len()), (1, 0));
+        // overloads are still told apart when each is in two programs
+        let (_, _, amb) = choose(vec![
+            f("p1", "_Z2ovi", 10),
+            f("p2", "_Z2ovi", 99),
+            f("p1", "_Z2ovl", 20),
+            f("p2", "_Z2ovl", 98),
+        ]);
+        assert_eq!((amb.len(), amb[0].functions), (1, 2));
+        // a template and a plain function on one site are two functions
+        let mut t = f("p", "_Z2ovIiEvT_", 30);
+        t.templated = true;
+        let (_, _, amb) = choose(vec![f("p", "_Z2ovi", 10), t]);
+        assert_eq!(amb.len(), 1);
     }
 }
