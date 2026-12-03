@@ -1917,9 +1917,8 @@ mod tests {
         });
         let problems = verify(&out, None, None, None).unwrap();
         assert!(
-            problems
-                .iter()
-                .any(|p| p.contains("0 compiler clones, the header says 1")),
+            problems.iter().any(|p| p.starts_with("packs/")
+                && p.ends_with(": 0 compiler clones, the header says 1")),
             "{problems:?}"
         );
         // and a header count without the packs' agreement
