@@ -686,7 +686,7 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         # report of every corpus is ci/corpus_pages.py's `report`)
         self.assertNotIn("sample", (self.ROOT / "ci" / "collect_runs.sh").read_text())
         pages = (self.ROOT / "ci" / "corpus_pages.py").read_text()
-        self.assertNotIn("sample", pages[pages.index("def report("):pages.index("def nav(")])
+        self.assertNotIn("sample", pages[pages.index("def report("):pages.index("def main(")])
         for r in runs:
             if "freshbench report" in r:
                 self.assertNotIn("site/sample", "\n".join(l for l in r.splitlines() if "freshbench report" in l))

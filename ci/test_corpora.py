@@ -22,7 +22,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ci import corpora, corpus_pages
+from ci import corpora, corpus_pages, publication_nav
 from ci.leaderboard_gate import (KEY_FIELDS, load_population, refuse_recompile, reuse_key, truth_facts,
                                  validate_corpus_provenance)
 from ci.sweep_plan import plan, population
@@ -487,10 +487,15 @@ if a[0] == "speed":
     print("speed of " + a[1])
     sys.exit(0)
 out = Path(a[a.index("--out") + 1]); out.mkdir(parents=True, exist_ok=True)
+root = Path(a[a.index("--site-root") + 1]) if "--site-root" in a else out
 corpus = Path(a[a.index("--corpus") + 1])
 rows = sum(len(f["name"] and [1]) for t in corpus.rglob("targets.json")
            for b in json.loads(t.read_text())["binaries"].values() for f in b["functions"])
-(out / "index.html").write_text("<h1>" + str(corpus) + "</h1><!-- publication-nav -->")
+# like `freshbench report`: English at --out, Korean and Chinese mirrored under the site root
+for lang in ("", "ko", "zh"):
+    page = root / lang / out.relative_to(root) / "index.html"
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text("<h1>" + lang + str(corpus) + "</h1><!-- publication-nav -->")
 (out / "summary.json").write_text(json.dumps({{"summary": {{"rows": rows, "tools": ["a", "b"], "distance": [1, 2]}}}}))
 """)
         fb.chmod(0o755)
@@ -514,6 +519,8 @@ rows = sum(len(f["name"] and [1]) for t in corpus.rglob("targets.json")
             mine = [r for r in reports if r[1] == str(work / c.id / "site-src")]
             self.assertEqual([r[r.index("--out") + 1] for r in mine], [str(out), str(out / "dedup")])
             for r in mine:
+                # every report under the one site root: its translations are at ko/<path>, zh/<path>
+                self.assertEqual(r[r.index("--site-root") + 1], str(site))
                 self.assertEqual(r[r.index("--corpus") + 1], str(work / c.id / "corpus-data" / c.id))
                 self.assertEqual(r[r.index("--meta") + 1], str(work / c.id / "meta.json"))
                 self.assertEqual("--no-recompile" in r, c is self.m2)
@@ -526,18 +533,36 @@ rows = sum(len(f["name"] and [1]) for t in corpus.rglob("targets.json")
         self.assertNotIn(data["m2-test"], (site / "index.html").read_text())
         self.assertIn(data["m2-test"], (site / "m2-test" / "index.html").read_text())
         self.assertNotIn(data["m1"], (site / "m2-test" / "index.html").read_text())
-        corpus_pages.inject(site, tables, corpora_dir=self.pins)
+        publication_nav.inject(site, tables=tables, corpora_dir=self.pins)
         root = (site / "index.html").read_text()
         self.assertIn('<nav class="section-nav" aria-label="Corpus"><b>M1</b> · '
-                      '<a href="m2-test/index.html">m2-test</a></nav>', root)
+                      '<a href="m2-test/index.html">m2-test</a></nav>'
+                      '<nav class="section-nav" aria-label="Population"><b>All M1 rows</b>', root)
         self.assertIn('<a href="sample/index.html">Sample set (not a ranking)</a>', root)
         other = (site / "m2-test" / "dedup" / "index.html").read_text()
         self.assertIn('<a href="../../dedup/index.html">M1</a> · <b>m2-test</b>', other)
+        self.assertIn('<a href="../index.html">All m2-test rows</a>', other)
+        self.assertIn('<a href="summary.json">JSON</a>', other)
         # the sample section is M1's: not linked from another corpus's pages
         self.assertNotIn("Sample set", other)
+        # every language: the switcher's label is translated, the corpus labels are not,
+        # and the shared data is the English page's
+        ko = (site / "ko" / "m2-test" / "index.html").read_text()
+        self.assertIn('<nav class="section-nav" aria-label="코퍼스"><a href="../index.html">M1</a> · '
+                      '<b>m2-test</b></nav>', ko)
+        self.assertIn("<b>m2-test 전체 행</b>", ko)
+        self.assertIn('<a href="../../m2-test/summary.json">JSON</a>', ko)
+        zh = (site / "zh" / "dedup" / "index.html").read_text()
+        self.assertIn('<nav class="section-nav" aria-label="语料库"><b>M1</b> · '
+                      '<a href="../m2-test/dedup/index.html">m2-test</a></nav>', zh)
+        self.assertIn('<a href="../index.html">M1 全部行</a>', zh)
+        pages = sorted(site.rglob("index.html"))
+        self.assertEqual(len([p for p in pages if "sample" not in p.parts]), 12)  # 2 corpora x 2 views x 3 languages
         # every relative link of every page resolves
-        for page in site.rglob("index.html"):
-            for href in __import__("re").findall(r'href="([^"]+\.html)"', page.read_text()):
+        for page in pages:
+            for href in __import__("re").findall(r'href="([^"]+\.(?:html|json|md))"', page.read_text()):
+                if href.endswith(".md"):
+                    continue  # speed.md exists once per corpus, written by `report` (checked above)
                 self.assertTrue((page.parent / href).resolve().is_file(), f"{page}: {href}")
 
     def test_a_ranking_short_of_its_corpus_is_refused(self):
@@ -550,23 +575,39 @@ rows = sum(len(f["name"] and [1]) for t in corpus.rglob("targets.json")
             corpus_pages.report(self.base / "site", tables, str(self.fake_freshbench()), work, [],
                                 corpora_dir=self.pins)
 
-    def test_an_m1_only_site_gets_exactly_the_nav_it_had(self):
+    def test_an_m1_only_site_gets_exactly_the_nav_it_had_in_every_language(self):
         tables = self.plan('{"m1": [5]}')
         for sample in (True, False):
             with self.subTest(sample=sample):
-                site = self.base / f"site-{sample}"
-                for page, _, _ in self.OLD_NAV:
-                    (site / page).parent.mkdir(parents=True, exist_ok=True)
-                    (site / page).write_text("a<!-- publication-nav -->b")
-                if sample:
-                    (site / "sample").mkdir()
-                    (site / "sample" / "index.html").write_text("s")
-                corpus_pages.inject(site, tables, corpora_dir=self.pins)
+                sites = []
+                for name in ("tables", "default"):
+                    site = self.base / f"site-{sample}-{name}"
+                    for lang in ("", "ko/", "zh/"):
+                        for view in ("", "dedup/"):
+                            page = site / f"{lang}{view}index.html"
+                            page.parent.mkdir(parents=True, exist_ok=True)
+                            page.write_text("a<!-- publication-nav -->b")
+                    if sample:
+                        (site / "sample").mkdir()
+                        (site / "sample" / "index.html").write_text("s")
+                    sites.append(site)
+                # the tables of an M1-only build, and the call without tables (the committed m1)
+                publication_nav.inject(sites[0], tables=tables, corpora_dir=self.pins)
+                publication_nav.inject(sites[1])
+                for page in sorted(sites[0].rglob("index.html")):
+                    rel = page.relative_to(sites[0])
+                    self.assertEqual(page.read_text(), (sites[1] / rel).read_text(), rel)
+                    self.assertNotIn("aria-label=\"Corpus\"", page.read_text())
                 for page, nav, href in self.OLD_NAV:
                     if sample:
                         nav = nav.replace("</nav>", f' · <a href="{href}">Sample set (not a ranking)</a></nav>')
                     want = "a" + nav.replace("<nav>", '<nav class="section-nav" aria-label="Population">') + "b"
-                    self.assertEqual((site / page).read_text(), want)
+                    self.assertEqual((sites[0] / page).read_text(), want)
+                # the translations as #118 wrote them
+                ko = (sites[0] / "ko" / "index.html").read_text()
+                self.assertIn('aria-label="모집단"><b>M1 전체 행</b>', ko)
+                self.assertIn('<a href="../summary.json">JSON</a>', ko)
+                self.assertIn("M1 全部行", (sites[0] / "zh" / "dedup" / "index.html").read_text())
 
 
 class SweepPlanTest(unittest.TestCase):

@@ -29,10 +29,12 @@ number of one corpus is on another's page, and a table never pools two.
     corpus_pages.py report SITE TABLES --freshbench FB --work DIR --policy ARGS
         `freshbench report` of each table (all rows and the renamed-clone-
         deduplicated view) into SITE/<site_path>, from DIR/<id>/ (what
-        ci/collect_runs.sh left there), and its speed tables.
-    corpus_pages.py nav SITE TABLES
-        the population nav of every report page and, with more than one corpus,
-        the corpus switcher above it, in place of `<!-- publication-nav -->`.
+        ci/collect_runs.sh left there), and its speed tables. Every report is
+        written with `--site-root SITE`: its Korean and Chinese pages are at
+        SITE/ko/<site_path> and SITE/zh/<site_path> (crates/freshbench/src/i18n.rs).
+
+The navigation of the pages (population nav and, with more than one corpus, the
+corpus switcher, in every language) is ci/publication_nav.py SITE TABLES.
 """
 import argparse
 import json
@@ -45,9 +47,6 @@ try:
     from ci import corpora
 except ImportError:  # run as a script: ci/ is the script's directory
     import corpora
-
-MARKER = "<!-- publication-nav -->"
-
 
 def require(condition, message):
     if not condition:
@@ -120,10 +119,11 @@ def report(site, tables, freshbench, work, policy, corpora_dir=corpora.CORPORA, 
         if not meta["recompile"]:
             extra.append("--no-recompile")
         base = [freshbench, "report", str(w / "site-src"), "--meta", str(w / "meta.json")]
-        run([*base[:3], "--out", str(out), *base[3:], *extra], check=True)
+        run([*base[:3], "--out", str(out), "--site-root", str(site), *base[3:], *extra], check=True)
         # DecBench's maintainer asked us to be honest about duplication: every
         # published score also appears with clones removed
-        run([*base[:3], "--out", str(out / "dedup"), *base[3:], *extra, "--dedup-level", "renamed",
+        run([*base[:3], "--out", str(out / "dedup"), "--site-root", str(site), *base[3:], *extra,
+             "--dedup-level", "renamed",
              "--dedup", *(str(pins / d) for d in meta["dedup"])], check=True)
         # policy filtering must not leave an empty or single-tool ranking, and
         # the all-row view is the whole corpus
@@ -137,41 +137,6 @@ def report(site, tables, freshbench, work, policy, corpora_dir=corpora.CORPORA, 
             run([freshbench, "speed", str(w / "dl")], check=True, stdout=f)
         with open(out / "speed.json", "w") as f:
             run([freshbench, "speed", str(w / "dl"), "--json"], check=True, stdout=f)
-
-
-def nav(tables, current, section, sample):
-    """The nav of one report page: `section` is "" (all rows) or "dedup";
-    `sample` is the sample section's path from the site root, or None."""
-    t = next(x for x in tables if x["corpus"] == current)
-    up = "../" * (t["site_path"].count("/") + (section == "dedup"))
-    if section == "":
-        pop = (f'<nav><b>All {t["label"]} rows</b> · <a href="dedup/index.html">Renamed-clone-deduplicated</a>'
-               ' · <a href="summary.json">JSON</a> · <a href="speed.md">Speed</a></nav>')
-    else:
-        pop = (f'<nav><a href="../index.html">All {t["label"]} rows</a> · <b>Renamed-clone-deduplicated</b>'
-               ' · <a href="summary.json">JSON</a></nav>')
-    # a link only: the sample set has its own page and no number of it is on these
-    if sample:
-        pop = pop.replace("</nav>", f' · <a href="{up}{sample}">Sample set (not a ranking)</a></nav>')
-    pop = pop.replace("<nav>", '<nav class="section-nav" aria-label="Population">')
-    if len(tables) < 2:
-        return pop
-    sub = "dedup/" if section else ""
-    links = [f"<b>{x['label']}</b>" if x["corpus"] == current
-             else f'<a href="{up}{x["site_path"]}{sub}index.html">{x["label"]}</a>' for x in tables]
-    return '<nav class="section-nav" aria-label="Corpus">' + " · ".join(links) + "</nav>" + pop
-
-
-def inject(site, tables, corpora_dir=corpora.CORPORA):
-    site = Path(site)
-    for t in tables:
-        meta = corpora.load(t["corpus"], corpora_dir, check_manifest=False)
-        sample = "sample/index.html" if meta.get("sample_section") and (site / "sample/index.html").is_file() else None
-        for section in ("", "dedup"):
-            p = site / t["site_path"] / section / "index.html"
-            html = p.read_text()
-            require(MARKER in html, f"{p} has no {MARKER}")
-            p.write_text(html.replace(MARKER, nav(tables, t["corpus"], section, sample), 1))
 
 
 def main(argv=None):
@@ -189,18 +154,13 @@ def main(argv=None):
     r.add_argument("--freshbench", required=True)
     r.add_argument("--work", type=Path, required=True)
     r.add_argument("--policy", default="", help="the report's policy arguments (--tools ... --now ...)")
-    n = sub.add_parser("nav")
-    n.add_argument("site")
-    n.add_argument("tables", type=Path)
     args = ap.parse_args(argv)
     if args.cmd == "plan":
         published = json.loads(args.published.read_text()) if args.published else None
         print(json.dumps(plan(args.run_list.read_text(), args.dispatch_runs, args.dispatch_corpus, published,
                               args.declared or None), separators=(",", ":")))
-    elif args.cmd == "report":
-        report(args.site, json.loads(args.tables.read_text()), args.freshbench, args.work, shlex.split(args.policy))
     else:
-        inject(args.site, json.loads(args.tables.read_text()))
+        report(args.site, json.loads(args.tables.read_text()), args.freshbench, args.work, shlex.split(args.policy))
 
 
 if __name__ == "__main__":

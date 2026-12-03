@@ -49,7 +49,10 @@ say so and fix the cause.
   deploy's own record (artifact `pages-tables` of the newest pages run whose `deploy` succeeded),
   never from what the live site serves (a CDN 404 or a stale page). A deploy whose history cannot
   be read stops instead of dropping a ranking; a dispatch's `published` input names the live
-  corpora then.
+  corpora then. Every corpus's report is written with `--site-root site` (its Korean and Chinese
+  pages at `ko/<site_path>`, `zh/<site_path>`), and `ci/publication_nav.py SITE TABLES` puts the
+  population nav and, with more than one corpus, the corpus switcher on every page in every
+  language (strings in `site-bootstrap/i18n.json`; a corpus label is never translated).
 - The `plan` job decides what runs. `build` and `deploy` run only when the gate has a run list
   and `deploy` is set. Do not add a path that deploys without the gate in `build`.
 - Keep the publication policy: registered, maintained, non-LLM tools only, with the deduplicated
