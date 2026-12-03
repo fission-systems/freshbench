@@ -1,26 +1,35 @@
 name: tool-ci
 # Dogfood of the reusable tool-CI action (.github/actions/tool-ci, docs/tool-ci.md): the action
 # run the way a decompiler's repository runs it, base then head, on the whole pinned sample set.
-# * Only on pull requests that change the action or what it runs (paths below), not on every PR:
-#   it decompiles the sample twice. It is a test of the action, not a benchmark result.
+# * Only on pull requests that change the action or what it runs or reads (paths below), not on
+#   every PR: it decompiles the sample twice. It is a test of the action, not a benchmark result.
 # * One pinned tool, Fission at FISSION_SHA (ci/pins.env), on both sides: the binary evaluate.yml
 #   and sample.yml cache under `fission-cli-<sha>` on main, restored read-only here, so the job
 #   builds nothing of the tool (on a miss it builds the pin as evaluate.yml does). Both sides run
-#   the same build, so the expected diff is empty and the check passes; a row that moves anyway is
-#   a nondeterminism of the tool or the harness, and the job fails on it, as a caller's would.
+#   the same build (`allow-identical`), so the expected diff is empty and the check passes; a row
+#   that moves anyway is a nondeterminism of the tool or the harness, and the job fails on it, as a
+#   caller's would. The pass/fail wiring itself is tested in ci/test_tool_ci_action.py.
 # * Cost: about 8 minutes (run 47134785731: freshbench build 1.5 min when not cached, corpus
 #   fetch 2 min, each side 2 min 10 s); docs/tool-ci.md#cost.
 # * The comment on the pull request needs pull-requests: write; a fork's pull request gets a
 #   read-only token, and the action then writes the job summary only.
 on:
   pull_request:
+    # the action and everything it runs or reads: the freshbench sources (scorer, CLI, sample),
+    # the pins it checks against and the scripts it calls
     paths:
       - .github/actions/tool-ci/**
       - .github/workflows/tool-ci.yml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/freshbench/**
+      - crates/rust-joern/**
       - ci/fetch_sample_corpus.sh
-      - crates/freshbench/src/sample.rs
-      - crates/freshbench/src/sample_diff.rs
+      - ci/leaderboard_gate.py
+      - ci/retry.sh
+      - ci/tools.json
       - corpus/m1/sample.jsonl
+      - corpus/m1/manifest.jsonl.gz
 permissions: {}
 concurrency:
   group: tool-ci-${{ github.event.pull_request.number }}
@@ -61,3 +70,5 @@ jobs:
           fission-cli: fission-bin/fission_cli
           resource-root: fission-bin/utils
           version: "fission ${{ steps.pin.outputs.sha }} (again)"
+          # one build on both sides on purpose: the action notes it instead of warning
+          allow-identical: "true"

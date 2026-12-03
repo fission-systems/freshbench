@@ -513,16 +513,25 @@ class ToolCiResultsAreNeverPublishedTest(unittest.TestCase):
             with self.subTest(d=d), self.assertRaisesRegex(ValueError, "never published"):
                 refuse_sample(d)
 
-    def test_each_mark_alone_refuses_it(self):
+    def test_the_sample_marker_alone_refuses_it_at_every_level(self):
+        for side in ("base", "head"):
+            (self.art / side / "provenance.json").unlink()
+        for d in (self.art / "head" / "rows", self.art / "base" / "rows", self.art / "diff", self.art, self.dl):
+            with self.subTest(d=d), self.assertRaisesRegex(ValueError, "never published"):
+                refuse_sample(d)
+
+    def test_the_provenance_alone_refuses_it_where_the_gate_reads_provenance(self):
         for side in ("base", "head"):
             (self.art / side / "SAMPLE.json").unlink()
         (self.art / "diff" / "SAMPLE.json").unlink()
-        # the provenance rule alone
-        with self.assertRaisesRegex(ValueError, "never published"):
-            refuse_sample(self.dl)
+        # the gate is given the downloaded artifacts (`--provenance dl`) and searches below them;
+        # a rows directory alone has no provenance beside it to read, which is why both marks are kept
+        for d in (self.art / "head", self.art, self.dl):
+            with self.subTest(d=d), self.assertRaisesRegex(ValueError, "never published"):
+                refuse_sample(d)
         for side in ("base", "head"):
             (self.art / side / "provenance.json").unlink()
-        # and nothing marked is not refused: the marks are what the gate reads
+        # nothing marked is not refused: the marks are what the gate reads
         refuse_sample(self.dl)
 
 

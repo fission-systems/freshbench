@@ -1,12 +1,19 @@
 """The reusable tool-CI action (.github/actions/tool-ci) and its dogfood workflow
 (.github/workflows/tool-ci.yml): pinned, injection-free, the same for every tool.
 
-What the action computes is tested in Rust (`sample_diff`), and that the gate refuses
-its artifact in ci/test_leaderboard_gate.py; this reads the YAML itself.
+What the action computes is tested in Rust (`sample_diff`, `tests/sample_diff_cli.rs`), and
+that the gate refuses its artifact in ci/test_leaderboard_gate.py. This reads the YAML, and
+runs the action's own step scripts (taken from action.yml, with their `env:` resolved the
+way the runner resolves it) against a stub `freshbench` and a stub `gh`, so the pass/fail
+wiring between the steps is tested, not only the diff.
 """
 
 import json
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -84,6 +91,246 @@ class ToolCiActionTest(unittest.TestCase):
         self.assertEqual(job["permissions"], {"contents": "read", "pull-requests": "write"})
         sides = [s["with"]["side"] for s in job["steps"] if s.get("uses") == "./.github/actions/tool-ci"]
         self.assertEqual(sides, ["base", "head"])
+
+
+STUB_FRESHBENCH = r"""#!/usr/bin/env bash
+# stub freshbench: records its arguments and environment, exits as STUB_RC says
+set -eu
+printf '%s\n' "$@" > "$STUB_LOG/args-$2"
+env > "$STUB_LOG/env-$2"
+arg() { local want=$1; shift; while [ $# -gt 0 ]; do if [ "$1" = "$want" ]; then echo "$2"; return; fi; shift; done; }
+case "$2" in
+  run)
+    w=$(arg --work "$@"); t=$(arg --tool "$@")
+    mkdir -p "$w/rows"
+    echo "{\"tool\": \"$t\", \"scorer\": \"stub\"}" > "$w/rows/$t.jsonl"
+    echo '{"sample": true}' > "$w/SAMPLE.json";;
+  diff)
+    rc=${STUB_RC:-0}
+    if [ "$rc" = 2 ]; then exit 2; fi
+    o=$(arg --out "$@"); mkdir -p "$o"
+    printf '<!-- freshbench-sample-diff:t -->\n### stub diff\n' > "$o/diff.md"
+    if [ "$rc" = 0 ]; then p=true; n=0; else p=false; n=3; fi
+    echo "{\"passed\": $p, \"regressed\": $n, \"improved\": 0}" > "$o/diff.json"
+    exit "$rc";;
+esac
+"""
+
+STUB_GH = r"""#!/usr/bin/env bash
+# stub gh: records every call; the listing fails when STUB_GH_LIST_FAIL is set
+printf '%s\n' "$*" >> "$STUB_LOG/gh"
+case "$*" in *--paginate*) if [ -n "${STUB_GH_LIST_FAIL:-}" ]; then exit 1; fi;; esac
+exit 0
+"""
+
+EXPR = re.compile(r"\$\{\{\s*([^}]+?)\s*\}\}")
+
+
+class ActionStepsTest(unittest.TestCase):
+    """The action's steps, run in order as the runner would (minus the cache, the build and the
+    corpus fetch, which need the network), with stubs for freshbench and gh."""
+
+    def setUp(self):
+        self.action = yaml.safe_load(ACTION.read_text())
+        self.steps = self.action["runs"]["steps"]
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.temp = self.tmp / "runner-temp"
+        self.temp.mkdir()
+        self.log = self.tmp / "log"
+        self.log.mkdir()
+        stubs = self.tmp / "stubs"
+        stubs.mkdir()
+        (stubs / "gh").write_text(STUB_GH)
+        (stubs / "gh").chmod(0o755)
+        self.path = f"{stubs}:{os.environ['PATH']}"
+        self.outputs = {}
+        self.summary = self.tmp / "summary.md"
+        self.summary.write_text("")
+        self.event = self.tmp / "event.json"
+        self.pr_from("o/r")
+        self.base_env = {"STUB_LOG": str(self.log), "GITHUB_EVENT_NAME": "pull_request"}
+        # tool binaries of the two sides
+        self.bin_a = self.tmp / "tool-a"
+        self.bin_a.write_text("build a")
+        self.bin_b = self.tmp / "tool-b"
+        self.bin_b.write_text("build b")
+
+    def pr_from(self, repo):
+        self.event.write_text(json.dumps({"pull_request": {"number": 7, "head": {"repo": {"full_name": repo}}}}))
+
+    def step(self, key):
+        return next(s for s in self.steps if s.get("id") == key or s.get("name") == key)
+
+    def resolve(self, value, inputs):
+        def one(m):
+            expr = m.group(1)
+            if expr.startswith("inputs."):
+                name = expr[len("inputs."):]
+                if name in inputs:
+                    return inputs[name]
+                return str(self.action["inputs"][name].get("default", ""))
+            if expr == "runner.temp":
+                return str(self.temp)
+            parts = expr.split(".")
+            if parts[0] == "steps" and parts[2] == "outputs":
+                return self.outputs.get(parts[1], {}).get(parts[3], "")
+            if expr == "github.token":
+                return "the-job-token"
+            raise AssertionError(f"unresolved expression {expr}")
+        return EXPR.sub(one, str(value))
+
+    def run_step(self, key, inputs, extra_env=None):
+        s = self.step(key)
+        out = self.tmp / "output"
+        out.write_text("")
+        env = {
+            "PATH": self.path, "HOME": str(self.tmp), "RUNNER_TEMP": str(self.temp), "RUNNER_OS": "Linux",
+            "GITHUB_ACTION_PATH": str(ACTION.parent), "GITHUB_OUTPUT": str(out),
+            "GITHUB_STEP_SUMMARY": str(self.summary), "GITHUB_EVENT_PATH": str(self.event),
+            "GITHUB_REPOSITORY": "o/r", "GITHUB_ENV": str(self.tmp / "github-env"),
+            "GITHUB_PATH": str(self.tmp / "github-path"), "GITHUB_TOKEN": "the-job-token",
+            **self.base_env,
+        }
+        env.update({k: self.resolve(v, inputs) for k, v in s.get("env", {}).items()})
+        env.update(extra_env or {})
+        script = self.tmp / "step.sh"
+        script.write_text(s["run"])
+        r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+                           env=env, cwd=self.tmp, capture_output=True, text=True, timeout=300)
+        if "id" in s:
+            self.outputs[s["id"]] = dict(l.split("=", 1) for l in out.read_text().splitlines() if "=" in l)
+        return r
+
+    def ok(self, r):
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def side(self, side, tool_binary, **inputs):
+        """setup and run of one side; the build is the stub, as the cache or the build step leaves it"""
+        inputs = {"side": side, "tool": "t", "fission-cli": str(tool_binary), "version": side, **inputs}
+        self.ok(self.run_step("setup", inputs))
+        fb = self.temp / "freshbench-tool-ci" / "bin"
+        if not (fb / "freshbench").exists():
+            fb.mkdir(parents=True)
+            (fb / "freshbench").write_text(STUB_FRESHBENCH)
+            (fb / "freshbench").chmod(0o755)
+            (fb / "source-key").write_text(self.outputs["setup"]["key"] + "\n")
+        self.ok(self.run_step("run", inputs))
+        return inputs
+
+    def head(self, rc, head_binary=None, **inputs):
+        """both sides, then the head's diff, comment and final steps; their results"""
+        self.side("base", self.bin_a, **inputs)
+        inputs = self.side("head", head_binary or self.bin_b, **inputs)
+        extra = {"STUB_RC": str(rc)}
+        diff = self.run_step("diff", inputs, extra)
+        if diff.returncode != 0:
+            return diff, None, None
+        comment = self.run_step("comment on the pull request", inputs, extra)
+        final = self.run_step("fail on regressions", inputs, extra)
+        return diff, comment, final
+
+    def test_passed_regressed_and_refused_reach_the_job_result(self):
+        diff, comment, final = self.head(0)
+        self.ok(diff)
+        self.assertEqual(self.outputs["diff"]["rc"], "0")
+        self.ok(comment)
+        self.ok(final)
+
+    def test_regressions_are_reported_then_fail_the_job(self):
+        diff, comment, final = self.head(1)
+        self.ok(diff)  # the report goes out first
+        self.assertEqual((self.outputs["diff"]["rc"], self.outputs["diff"]["passed"]), ("1", "false"))
+        self.assertIn("stub diff", self.summary.read_text())
+        self.ok(comment)
+        self.assertNotEqual(final.returncode, 0)
+        self.assertIn("3 sample rows regressed", final.stdout)
+
+    def test_a_refused_comparison_fails_at_once(self):
+        diff, comment, _ = self.head(2)
+        self.assertNotEqual(diff.returncode, 0)
+        self.assertIn("refused", diff.stdout)
+        self.assertIsNone(comment)
+
+    def test_the_threshold_reaches_the_diff(self):
+        self.head(0, **{"max-regressions": "3"})
+        args = (self.log / "args-diff").read_text().split("\n")
+        self.assertEqual(args[args.index("--max-regressions") + 1], "3")
+        self.assertEqual(args[2:4], [str(self.temp / "freshbench-tool-ci/base/rows/t.jsonl"),
+                                     str(self.temp / "freshbench-tool-ci/head/rows/t.jsonl")])
+
+    def test_a_same_repository_pull_request_gets_a_comment(self):
+        self.head(1)
+        calls = (self.log / "gh").read_text()
+        self.assertIn("repos/o/r/issues/7/comments -F body=@", calls)
+
+    def test_a_fork_gets_no_comment_and_the_summary_says_why(self):
+        self.pr_from("someone/fork")
+        _, comment, final = self.head(1)
+        self.ok(comment)
+        self.assertFalse((self.log / "gh").exists(), "gh was called for a fork")
+        self.assertIn("from a fork (someone/fork)", self.summary.read_text())
+        self.assertNotEqual(final.returncode, 0)  # the exit code still carries the result
+
+    def test_a_failed_comment_listing_warns_and_the_result_stands(self):
+        self.base_env["STUB_GH_LIST_FAIL"] = "1"
+        _, comment, final = self.head(1)
+        self.ok(comment)
+        self.assertIn("::warning::could not list", comment.stdout)
+        self.assertNotEqual(final.returncode, 0)
+
+    def test_triggers_that_give_a_fork_a_write_token_are_refused(self):
+        for event in ("pull_request_target", "workflow_run"):
+            with self.subTest(event=event):
+                self.base_env["GITHUB_EVENT_NAME"] = event
+                r = self.run_step("setup", {"side": "base", "tool": "t", "fission-cli": str(self.bin_a)})
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(f"refusing {event}", r.stdout)
+
+    def test_the_tool_gets_no_token_and_no_runner_files(self):
+        self.side("base", self.bin_a)
+        env = dict(l.split("=", 1) for l in (self.log / "env-run").read_text().splitlines() if "=" in l)
+        for name in ("GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "GITHUB_TOKEN", "GH_TOKEN"):
+            self.assertNotIn(name, env)
+        prov = json.loads((self.temp / "freshbench-tool-ci/base/provenance.json").read_text())
+        self.assertEqual(prov["sample"], True)
+        self.assertEqual(len(prov["tool_sha256"]), 64)
+
+    def test_one_binary_on_both_sides_warns(self):
+        diff, _, _ = self.head(0, head_binary=self.bin_a)
+        self.ok(diff)
+        self.assertEqual(self.outputs["diff"]["identical"], "true")
+        self.assertIn("::warning::base and head ran the same tool binary", diff.stdout)
+        comment = (self.temp / "freshbench-tool-ci/diff/comment.md").read_text()
+        self.assertTrue(comment.startswith("<!-- freshbench-sample-diff:t -->\n> [!WARNING]\n> **Base and head ran the same tool binary**"), comment)
+        self.assertIn("Base and head ran the same tool binary", self.summary.read_text())
+
+    def test_allow_identical_notes_it_without_a_warning(self):
+        diff, _, _ = self.head(0, head_binary=self.bin_a, **{"allow-identical": "true"})
+        self.ok(diff)
+        self.assertNotIn("::warning::", diff.stdout)
+        self.assertIn("on purpose", (self.temp / "freshbench-tool-ci/diff/comment.md").read_text())
+
+    def test_two_builds_carry_no_note(self):
+        self.head(0)
+        self.assertEqual(self.outputs["diff"]["identical"], "false")
+        comment = (self.temp / "freshbench-tool-ci/diff/comment.md").read_text()
+        self.assertEqual(comment, "<!-- freshbench-sample-diff:t -->\n### stub diff\n")
+
+    def test_the_head_refuses_a_freshbench_swapped_after_the_base_ran(self):
+        self.side("base", self.bin_a)
+        fb = self.temp / "freshbench-tool-ci/bin/freshbench"
+        fb.write_text(fb.read_text() + "# swapped\n")
+        r = self.run_step("setup", {"side": "head", "tool": "t", "fission-cli": str(self.bin_b)})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not the binary the base side ran", r.stdout)
+
+    def test_the_head_refuses_without_a_base_or_with_other_limits(self):
+        r = self.run_step("setup", {"side": "head", "tool": "t", "fission-cli": str(self.bin_b)})
+        self.assertIn("no base run in this job", r.stdout)
+        self.side("base", self.bin_a)
+        r = self.run_step("setup", {"side": "head", "tool": "t", "fission-cli": str(self.bin_b), "jobs": "3"})
+        self.assertIn("other limits", r.stdout)
 
 
 if __name__ == "__main__":

@@ -43,13 +43,20 @@ fetch() {
     echo "$p"
   done
 }
+# check a batch before anything reads it: in the pinned manifest, with its sha256
+verify() {
+  LC_ALL=C sort -u "$1" > "$1.sorted"
+  LC_ALL=C join "$1.sorted" "$work/manifest.txt" > "$1.checked"
+  [ "$(wc -l < "$1.checked")" = "$(wc -l < "$1.sorted")" ] \
+    || { echo "a fetched file is not in the pinned manifest" >&2; exit 1; }
+  awk '{print $2"  "$1}' "$1.checked" | (cd "$DATA" && sha256sum -c --quiet -)
+}
 mkdir -p "$DATA"
-"$FB" sample files "$SAMPLE" | fetch > "$work/fetched.txt"
-"$FB" sample files "$SAMPLE" --corpus "$DATA" | fetch >> "$work/fetched.txt"
-LC_ALL=C sort -u "$work/fetched.txt" > "$work/fetched.sorted"
 gzip -dc "$MANIFEST" | jq -r '"\(.path) \(.sha256)"' | LC_ALL=C sort > "$work/manifest.txt"
-LC_ALL=C join "$work/fetched.sorted" "$work/manifest.txt" > "$work/checked.txt"
-[ "$(wc -l < "$work/checked.txt")" = "$(wc -l < "$work/fetched.sorted")" ] \
-  || { echo "a fetched file is not in the pinned manifest" >&2; exit 1; }
-awk '{print $2"  "$1}' "$work/checked.txt" | (cd "$DATA" && sha256sum -c --quiet -)
-echo "sample corpus: $(wc -l < "$work/checked.txt") files checked against the pinned manifest (revision $REV)"
+# truth and binaries; the source list is derived from the truth, so the truth is checked first
+"$FB" sample files "$SAMPLE" | fetch > "$work/first.txt"
+verify "$work/first.txt"
+"$FB" sample files "$SAMPLE" --corpus "$DATA" | fetch > "$work/second.txt"
+verify "$work/second.txt"
+n=$(cat "$work/first.txt" "$work/second.txt" | LC_ALL=C sort -u | wc -l)
+echo "sample corpus: $n files checked against the pinned manifest (revision $REV)"

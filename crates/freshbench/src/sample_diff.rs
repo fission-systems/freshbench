@@ -219,7 +219,8 @@ fn totals(label: &str, m: &BTreeMap<RowKey, RowSide>, common: &BTreeSet<&RowKey>
 
 /// Text from outside (labels, names, failure texts) goes into Markdown: one
 /// line, nothing that ends a code span or a table cell or opens markup,
-/// bounded.
+/// bounded. The renderer puts every such text inside a code span, where
+/// GitHub makes no mention, issue reference or link of `@x`, `#1` or a URL.
 fn clean(s: &str) -> String {
     s.chars()
         .map(|c| match c {
@@ -464,7 +465,7 @@ pub fn render_markdown(d: &Diff, keep: usize) -> String {
         for r in rows.iter().take(keep) {
             let _ = writeln!(
                 o,
-                "| {} | `{}` ({}/{}) | {} -> {} | {} -> {} | {} |",
+                "| `{}` | `{}` `{}/{}` | `{}` -> `{}` | {} -> {} | `{}` |",
                 clean(&r.build),
                 clean(&r.function),
                 clean(&r.project),
@@ -713,6 +714,27 @@ mod tests {
         let md = render_markdown(&d, 50);
         let line = md.lines().find(|l| l.contains("`f`")).unwrap();
         assert_eq!(line.matches('|').count(), 6, "{line}");
+    }
+
+    /// Adapter stderr ends up in failure texts: it must not ping anyone, link
+    /// an issue or carry a link into the pull request's comment. Outside code
+    /// spans a table line holds only the renderer's own words.
+    #[test]
+    fn external_text_is_only_ever_inside_code_spans() {
+        let mut bad = row("f@x", "no_output", None, None, "s");
+        bad.failure = Some("@octocat see #12 and https://example.com/x".into());
+        bad.key.project = "@org #3".into();
+        let mut base = perfect("f@x");
+        base.key.project = "@org #3".into();
+        let d = diff(&[base], &[bad], ("@a #4", "http://b"), 0).unwrap();
+        let md = render_markdown(&d, 50);
+        for line in md.lines() {
+            let outside: String = line.split('`').step_by(2).collect();
+            for bad in ["@", "#1", "#3", "#4", "http"] {
+                assert!(!outside.contains(bad), "{bad} outside a code span: {line}");
+            }
+        }
+        assert!(md.contains("@octocat see #12"), "{md}");
     }
 
     #[test]
