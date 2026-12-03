@@ -302,6 +302,8 @@ M1 대상 매니페스트만 내려받아 SHA-256 다이제스트를 검증하�
   원시 결과에는 남지만 공개되지 않습니다.
 * LLM 기반 디컴파일러는 순위에 넣지 않습니다. 코퍼스가 공개되어 있어 모델이 이를 보았을 수
   있기 때문입니다.
+  이들을 위한 별도의, 순위에 들어가지 않는 트랙도 검토했으나 보류되었습니다(소유자 결정,
+  2026-12-03): [`docs/rfc-ai-track.md`](docs/rfc-ai-track.md).
 * 코퍼스 전체에 대한 결과는 `report --corpus`를 사용하므로, 분모는 결과 파일들의 합집합이
   아니라 코퍼스입니다.
 * 중복을 제거한 뷰(이름만 바뀐 클론 그룹마다 함수 하나)를 전체 행 뷰 옆에 함께 공개합니다.
@@ -474,7 +476,7 @@ target/release/freshbench speed results/ boundaries/
 | [`corpus/`](corpus/) | 고정된 코퍼스 매니페스트와 다이제스트 |
 | [`selection/`](selection/) | 후보 열거와 프로젝트 목록 |
 | [`ci/`](ci/) | 도구 고정 버전, 도구 레지스트리, 자격 검증 및 게이트 스크립트 |
-| [`docs/`](docs/) | DecBench 호환성 감사, [제안된 RE 도구 완전성 트랙](docs/rfc-re-tool-tracks.md)(RFC, 미구현) |
+| [`docs/`](docs/) | DecBench 호환성 감사, [제안된 RE 도구 완전성 트랙](docs/rfc-re-tool-tracks.md)(RFC, 미구현), [AI 디컴파일러 트랙](docs/rfc-ai-track.md)(RFC, 보류) |
 | [`.github/workflows/`](.github/workflows/) | 테스트, 자격 검증, 평가, Pages |
 | [`assets/`](assets/) | 로고(`logo.svg`) |
 

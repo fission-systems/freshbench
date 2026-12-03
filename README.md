@@ -306,6 +306,8 @@ Publication rules:
   numbers stay in the raw results but are not published.
 * LLM-based decompilers are not ranked. The corpus is public, so a model may have
   seen it.
+  A separate, unranked track for them was considered and deferred (owner decision,
+  2026-12-03): [`docs/rfc-ai-track.md`](docs/rfc-ai-track.md).
 * Results on the whole corpus use `report --corpus`, so the denominator is the
   corpus and not the union of result files.
 * Deduplicated views (one function per renamed-clone group) are published next to
@@ -483,7 +485,7 @@ comparison rescore only the rows whose output changed.
 | [`corpus/`](corpus/) | pinned corpus manifests and digests |
 | [`selection/`](selection/) | candidate enumeration and project lists |
 | [`ci/`](ci/) | tool pins, tool registry, qualification and gate scripts |
-| [`docs/`](docs/) | DecBench compatibility audit; [proposed RE tool-completeness tracks](docs/rfc-re-tool-tracks.md) (RFC, not implemented) |
+| [`docs/`](docs/) | DecBench compatibility audit; [proposed RE tool-completeness tracks](docs/rfc-re-tool-tracks.md) (RFC, not implemented); [AI decompiler track](docs/rfc-ai-track.md) (RFC, deferred) |
 | [`.github/workflows/`](.github/workflows/) | tests, qualification, evaluation, Pages |
 | [`assets/`](assets/) | the logo (`logo.svg`) |
 

@@ -266,6 +266,7 @@ M1 目标都有记录。显式的失败记录或不支持记录都算数；缺�
 * 只发布 [`ci/tools.json`](ci/tools.json) 中、在构建页面时其上游仓库在最近 365 天内有过提交的
   工具。不再维护的工具的数据保留在原始结果中，但不发布。
 * 基于 LLM 的反编译器不参与排名。语料库是公开的，模型可能已经见过它。
+  曾考虑为它们单独设立一个不参与排名的赛道，但已暂缓（所有者决定，2026-12-03）：[`docs/rfc-ai-track.md`](docs/rfc-ai-track.md)。
 * 针对整个语料库的结果使用 `report --corpus`，因此分母是语料库，而不是各结果文件的并集。
 * 去重视图（每个重命名克隆组保留一个函数）与全部记录视图一起发布。
 
@@ -418,7 +419,7 @@ target/release/freshbench speed results/ boundaries/
 | [`corpus/`](corpus/) | 固定的语料库清单和摘要 |
 | [`selection/`](selection/) | 候选项目枚举和项目列表 |
 | [`ci/`](ci/) | 工具版本固定、工具登记表、资格验证和检查脚本 |
-| [`docs/`](docs/) | DecBench 兼容性审计；[提议中的逆向工具完整性赛道](docs/rfc-re-tool-tracks.md)（RFC，尚未实现） |
+| [`docs/`](docs/) | DecBench 兼容性审计；[提议中的逆向工具完整性赛道](docs/rfc-re-tool-tracks.md)（RFC，尚未实现）；[AI 反编译器赛道](docs/rfc-ai-track.md)（RFC，已暂缓） |
 | [`.github/workflows/`](.github/workflows/) | 测试、资格验证、评测、Pages |
 | [`assets/`](assets/) | 标志（`logo.svg`） |
 
