@@ -135,6 +135,9 @@ pub fn prepare_build(inp: &Input, out: &Path) -> Result<Selection> {
     }
     let tus = cpp_select::read_tus(inp.tu_log, inp.ii_dir);
     let mut sel = cpp_select::select(&unstripped, &tus, inp.work_dir, inp.compiler, inp.config)?;
+    // CPP-4: at most ROW_CAP rows per (project, build), before anything else
+    // is read for them
+    cpp_select::cap_rows(&mut sel, inp.project, cpp_select::ROW_CAP);
     joern_report(&mut sel);
     let build = build_name(inp.arch, inp.compiler, inp.config);
     let odir = out.join(&build);
@@ -238,6 +241,7 @@ mod tests {
                 entry: 0x1000,
                 high_pc: None,
                 ranges: vec![],
+                ranges_only: false,
                 name: name.into(),
                 qualified: name.into(),
                 linkage: None,

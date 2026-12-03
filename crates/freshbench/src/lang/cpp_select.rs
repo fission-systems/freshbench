@@ -65,6 +65,9 @@ pub struct Code {
     pub entry: u64,
     pub high_pc: Option<u64>,
     pub ranges: Vec<(u64, u64)>,
+    /// the DIE has no `DW_AT_low_pc`, only `DW_AT_ranges`: a function split
+    /// into a hot and a cold part
+    pub ranges_only: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -276,6 +279,7 @@ pub fn read_dies(data: &[u8]) -> Result<Dies> {
                         entry,
                         high_pc: high,
                         ranges,
+                        ranges_only: low.is_none(),
                     });
                 }
             }
@@ -409,6 +413,9 @@ pub struct Instance {
     pub entry: u64,
     pub high_pc: Option<u64>,
     pub ranges: Vec<(u64, u64)>,
+    /// only `DW_AT_ranges`, no `low_pc`: a function split into a hot and a
+    /// cold part, admitted and indexed in every part (M2-D18)
+    pub ranges_only: bool,
     /// `DW_AT_name`, through the origin chain
     pub name: String,
     pub qualified: String,
@@ -526,6 +533,7 @@ pub fn instances(
             entry: code.entry,
             high_pc: code.high_pc,
             ranges: code.ranges.clone(),
+            ranges_only: code.ranges_only,
             name: d
                 .chase(i, |x| x.name.clone())
                 .map(|(n, _)| n)
@@ -684,6 +692,64 @@ pub fn choose(all: Vec<Instance>) -> (Vec<Instance>, u64, Vec<AmbiguousSite>) {
         out.push(v.swap_remove(0));
     }
     (out, dropped, ambiguous)
+}
+
+/// CPP-4 (`docs/rfc-m2-corpus.md`, owner decision 2026-12-04): at most this
+/// many rows per (project, build). There is no maximum on the eligible
+/// functions; the cap takes the first by [`row_key`].
+pub const ROW_CAP: usize = 150;
+
+/// The key the cap orders the rows of a (project, build) by (CPP-4): sha256
+/// of the source function's key, (project, declaration file, declaration
+/// line, qualified name), the name without the template arguments of the
+/// instance ([`Instance::site`]). It depends on the source only: on no tool,
+/// no address and no binary, so one source function has one key in every
+/// build of a project.
+pub fn row_key(project: &str, inst: &Instance) -> String {
+    let (file, line, _, qualified) = inst.site();
+    crate::manifest::sha256_bytes(
+        format!("freshbench-cpp/{project}/{file}/{line}/{qualified}").as_bytes(),
+    )
+}
+
+/// Keep at most `cap` rows of the selection, the ones with the smallest
+/// [`row_key`] (ties, two functions of one line under one name, by the rest of
+/// the site, then binary and entry), in their order before. Counts the rows
+/// before the cap (`eligible_rows`), those the cap left out (`x_over_cap`),
+/// the rows after it (`rows`), and the split functions among the rows
+/// (`rows_ranges_only`).
+pub fn cap_rows(sel: &mut Selection, project: &str, cap: usize) {
+    let mut order: Vec<(String, (String, u32, u32, String), &str, u64, usize)> = sel
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            (
+                row_key(project, &r.inst),
+                r.inst.site(),
+                r.inst.binary.as_str(),
+                r.inst.entry,
+                i,
+            )
+        })
+        .collect();
+    order.sort();
+    let mut keep: Vec<usize> = order.iter().take(cap).map(|o| o.4).collect();
+    keep.sort_unstable();
+    let eligible = sel.rows.len();
+    let mut rows: Vec<Option<Selected>> = std::mem::take(&mut sel.rows)
+        .into_iter()
+        .map(Some)
+        .collect();
+    sel.rows = keep.into_iter().filter_map(|i| rows[i].take()).collect();
+    sel.stats.insert("eligible_rows".into(), eligible as u64);
+    sel.stats
+        .insert("x_over_cap".into(), (eligible - sel.rows.len()) as u64);
+    sel.stats.insert("rows".into(), sel.rows.len() as u64);
+    sel.stats.insert(
+        "rows_ranges_only".into(),
+        sel.rows.iter().filter(|r| r.inst.ranges_only).count() as u64,
+    );
 }
 
 /// A selected function with its source truth.
@@ -899,6 +965,13 @@ pub fn select(
         }
     }
     stats.insert("rows".into(), out.len() as u64);
+    // a function split into a hot and a cold part is a row like any other
+    // (owner decision 2026-12-03, M2-D18), counted so that it shows, as C's
+    // `prepare` counts it among its eligible functions
+    stats.insert(
+        "ranges_only".into(),
+        out.iter().filter(|s| s.inst.ranges_only).count() as u64,
+    );
     Ok(Selection {
         rows: out,
         stats,
@@ -919,6 +992,7 @@ mod tests {
             entry: 0x1000,
             high_pc: None,
             ranges: vec![],
+            ranges_only: false,
             name: name.into(),
             qualified: site.2.into(),
             linkage: linkage.map(String::from),
@@ -1156,6 +1230,115 @@ mod tests {
         assert_eq!(entry_of(Some(0x3000), Some(0x2000), &listed), Some(0x3000));
         assert_eq!(entry_of(None, Some(0x2800), &listed), Some(0x2800));
         assert_eq!(entry_of(None, None, &[(5, 5)]), None);
+    }
+
+    fn row(i: Instance) -> Selected {
+        Selected {
+            function: i.key().to_string(),
+            inst: i,
+            tu: PathBuf::new(),
+            tu_sha256: String::new(),
+            fingerprint: String::new(),
+            nodes: 2,
+            edges: 1,
+            how: Joined::NameLine,
+        }
+    }
+
+    /// CPP-4: at most `cap` rows of a (project, build), the ones with the
+    /// smallest sha256 of the source function key (project, file, line,
+    /// qualified name), kept in their order; the rest are counted, not lost
+    /// silently. The key is the source's: the project is part of it, the
+    /// binary, address and template arguments are not.
+    #[test]
+    fn the_row_cap_keeps_the_smallest_source_keys() {
+        assert_eq!(ROW_CAP, 150);
+        let rows: Vec<Selected> = (0..10u32)
+            .map(|n| row(inst("b", None, &format!("f{n}"), ("src/a.cpp", n + 1, "x"))))
+            .collect();
+        let quals: Vec<String> = (0..10).map(|n| format!("f{n}")).collect();
+        let mut rows = rows;
+        for (r, q) in rows.iter_mut().zip(&quals) {
+            r.inst.qualified = q.clone();
+        }
+        let mut sel = Selection {
+            rows,
+            ..Default::default()
+        };
+        let mut want: Vec<(String, u32)> = sel
+            .rows
+            .iter()
+            .map(|r| (row_key("p", &r.inst), r.inst.line))
+            .collect();
+        want.sort();
+        let mut want: Vec<u32> = want.iter().take(4).map(|w| w.1).collect();
+        want.sort();
+        // the key is what the cap orders by, not the row's position
+        assert_ne!(want, [1, 2, 3, 4]);
+        cap_rows(&mut sel, "p", 4);
+        let got: Vec<u32> = sel.rows.iter().map(|r| r.inst.line).collect();
+        assert_eq!(got, want);
+        assert_eq!(
+            (
+                sel.stats["eligible_rows"],
+                sel.stats["x_over_cap"],
+                sel.stats["rows"]
+            ),
+            (10, 6, 4)
+        );
+        // under the cap nothing is left out
+        cap_rows(&mut sel, "p", 150);
+        assert_eq!((sel.rows.len() as u64, sel.stats["x_over_cap"]), (4, 0));
+        // the key: the project and the source function, not the instance
+        let a = inst(
+            "b1",
+            Some("_Z3maxIiET_S0_"),
+            "max<int>",
+            ("h.h", 3, "max<int>"),
+        );
+        let b = inst(
+            "b2",
+            Some("_Z3maxIdET_S0_"),
+            "max<double>",
+            ("h.h", 3, "max<double>"),
+        );
+        assert_eq!(row_key("p", &a), row_key("p", &b));
+        assert_ne!(row_key("p", &a), row_key("q", &a));
+    }
+
+    /// M2-D18: a split (`DW_AT_ranges`-only) function is a row and is counted
+    /// (`ranges_only`, as C's `prepare` counts it), and among the rows the
+    /// cap kept (`rows_ranges_only`). `f` of `tests/fixtures/cpp` is one.
+    #[test]
+    fn a_split_function_is_a_row_and_counted() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cpp");
+        let bin = std::fs::read(dir.join("hotcold-x86_64.elf")).unwrap();
+        let d = read_dies(&bin).unwrap();
+        let split: Vec<&Die> = d
+            .dies
+            .iter()
+            .filter(|x| x.code.as_ref().is_some_and(|c| c.ranges_only))
+            .collect();
+        assert_eq!(split.len(), 1, "the fixture has one split function");
+        // the TU as the compiler read it: the source under its line marker
+        let tmp = tempfile::tempdir().unwrap();
+        let ii = tmp.path().join("hotcold.ii");
+        let text = std::fs::read_to_string(dir.join("hotcold.cpp")).unwrap();
+        std::fs::write(&ii, format!("# 1 \"/w/hotcold.cpp\"\n{text}")).unwrap();
+        let tus = BTreeMap::from([(
+            PathBuf::from("/w/hotcold.cpp"),
+            BTreeMap::from([("tu".to_string(), ii)]),
+        )]);
+        let mut sel = select(&[("hotcold".into(), bin)], &tus, "/w", "gcc", "O2").unwrap();
+        let rows: Vec<(&str, bool)> = sel
+            .rows
+            .iter()
+            .map(|r| (r.inst.qualified.as_str(), r.inst.ranges_only))
+            .collect();
+        assert!(rows.contains(&("f", true)), "{rows:?} {:?}", sel.stats);
+        assert_eq!(sel.stats["ranges_only"], 1, "{:?}", sel.stats);
+        cap_rows(&mut sel, "p", ROW_CAP);
+        assert_eq!(sel.stats["rows_ranges_only"], 1);
     }
 
     #[test]
