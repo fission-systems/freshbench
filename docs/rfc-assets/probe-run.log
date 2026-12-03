@@ -1,0 +1,126 @@
+== .text identical with and without --emit-relocs (bytes of .text):
+x86_64 identical     1250
+i686 identical     1394
+aarch64 identical     1260
+armv7 identical      768
+== truth vs objdump audit
+-- x86_64 reloc: objdump-audit edges 26
+  call edges: reloc 26  dwarf-call_site 26  union 26  reloc-only 0  dwarf-only 0
+  DWARF call sites: {'direct': 43, 'indirect': 2, 'tail': 13}
+  address-taken functions: 4 ['add', 'dvd', 'mul', 'sub']
+  code->data xrefs: 10
+  jump tables: 2: classify:9 entries/9 targets; classify2:7 entries/7 targets
+-- i686 reloc: objdump-audit edges 26
+  call edges: reloc 26  dwarf-call_site 26  union 26  reloc-only 0  dwarf-only 0
+  DWARF call sites: {'direct': 41, 'indirect': 2, 'tail': 0}
+  address-taken functions: 4 ['add', 'dvd', 'mul', 'sub']
+  code->data xrefs: 10
+  jump tables: 2: classify:9 entries/9 targets; classify2:7 entries/7 targets
+-- aarch64 reloc: objdump-audit edges 26
+  call edges: reloc 26  dwarf-call_site 26  union 26  reloc-only 0  dwarf-only 0
+  DWARF call sites: {'direct': 43, 'indirect': 3, 'tail': 13}
+  address-taken functions: 4 ['add', 'dvd', 'mul', 'sub']
+  code->data xrefs: 10
+  jump tables: 0: 
+-- armv7 reloc: objdump-audit edges 26
+  call edges: reloc 26  dwarf-call_site 11  union 26  reloc-only 15  dwarf-only 0
+  DWARF call sites: {'direct': 13, 'indirect': 3, 'tail': 16}
+  address-taken functions: 4 ['add', 'dvd', 'mul', 'sub']
+  code->data xrefs: 10
+  jump tables: 0: 
+-- x86_64 static: objdump-audit edges 26
+  call edges: reloc 23  dwarf-call_site 26  union 26  reloc-only 0  dwarf-only 3
+  DWARF call sites: {'direct': 43, 'indirect': 2, 'tail': 13}
+  address-taken functions: 4 ['add', 'dvd', 'mul', 'sub']
+  code->data xrefs: 10
+  jump tables: 2: classify:9 entries/9 targets; classify2:7 entries/7 targets
+-- i686 static: objdump-audit edges 26
+  call edges: reloc 23  dwarf-call_site 26  union 26  reloc-only 0  dwarf-only 3
+  DWARF call sites: {'direct': 41, 'indirect': 2, 'tail': 0}
+  address-taken functions: 4 ['add', 'dvd', 'mul', 'sub']
+  code->data xrefs: 10
+  jump tables: 2: classify:9 entries/9 targets; classify2:7 entries/7 targets
+-- aarch64 static: objdump-audit edges 26
+  call edges: reloc 23  dwarf-call_site 26  union 26  reloc-only 0  dwarf-only 3
+  DWARF call sites: {'direct': 43, 'indirect': 3, 'tail': 13}
+  address-taken functions: 4 ['add', 'dvd', 'mul', 'sub']
+  code->data xrefs: 10
+  jump tables: 0: 
+-- armv7 static: objdump-audit edges 26
+  call edges: reloc 23  dwarf-call_site 11  union 23  reloc-only 12  dwarf-only 0
+  DWARF call sites: {'direct': 13, 'indirect': 3, 'tail': 16}
+  address-taken functions: 4 ['add', 'dvd', 'mul', 'sub']
+  code->data xrefs: 10
+  jump tables: 0: 
+-- x86_64 pie: objdump-audit edges 26
+  call edges: reloc 26  dwarf-call_site 26  union 26  reloc-only 0  dwarf-only 0
+  DWARF call sites: {'direct': 43, 'indirect': 3, 'tail': 14}
+  address-taken functions: 4 ['add', 'dvd', 'mul', 'sub']
+  code->data xrefs: 10
+  jump tables: 2: classify:9 entries/9 targets; classify2:7 entries/7 targets
+-- i686 pie: objdump-audit edges 26
+  call edges: reloc 26  dwarf-call_site 26  union 26  reloc-only 0  dwarf-only 0
+  DWARF call sites: {'direct': 43, 'indirect': 3, 'tail': 0}
+  address-taken functions: 4 ['add', 'dvd', 'mul', 'sub']
+  code->data xrefs: 8
+  jump tables: 0: 
+-- aarch64 pie: objdump-audit edges 26
+  call edges: reloc 26  dwarf-call_site 26  union 26  reloc-only 0  dwarf-only 0
+  DWARF call sites: {'direct': 43, 'indirect': 3, 'tail': 13}
+  address-taken functions: 4 ['add', 'dvd', 'mul', 'sub']
+  code->data xrefs: 10
+  jump tables: 0: 
+-- armv7 pie: objdump-audit edges 26
+  call edges: reloc 26  dwarf-call_site 11  union 26  reloc-only 15  dwarf-only 0
+  DWARF call sites: {'direct': 13, 'indirect': 3, 'tail': 16}
+  address-taken functions: 4 ['add', 'dvd', 'mul', 'sub']
+  code->data xrefs: 9
+  jump tables: 0: 
+-- x86_64 fsec: objdump-audit edges 26
+  call edges: reloc 26  dwarf-call_site 26  union 26  reloc-only 0  dwarf-only 0
+  DWARF call sites: {'direct': 43, 'indirect': 2, 'tail': 13}
+  address-taken functions: 4 ['add', 'dvd', 'mul', 'sub']
+  code->data xrefs: 10
+  jump tables: 2: classify:9 entries/9 targets; classify2:7 entries/7 targets
+-- i686 fsec: objdump-audit edges 26
+  call edges: reloc 26  dwarf-call_site 26  union 26  reloc-only 0  dwarf-only 0
+  DWARF call sites: {'direct': 41, 'indirect': 2, 'tail': 0}
+  address-taken functions: 4 ['add', 'dvd', 'mul', 'sub']
+  code->data xrefs: 10
+  jump tables: 2: classify:9 entries/9 targets; classify2:7 entries/7 targets
+-- aarch64 fsec: objdump-audit edges 26
+  call edges: reloc 26  dwarf-call_site 26  union 26  reloc-only 0  dwarf-only 0
+  DWARF call sites: {'direct': 43, 'indirect': 3, 'tail': 13}
+  address-taken functions: 4 ['add', 'dvd', 'mul', 'sub']
+  code->data xrefs: 10
+  jump tables: 0: 
+-- armv7 fsec: objdump-audit edges 26
+  call edges: reloc 26  dwarf-call_site 11  union 26  reloc-only 15  dwarf-only 0
+  DWARF call sites: {'direct': 13, 'indirect': 3, 'tail': 16}
+  address-taken functions: 4 ['add', 'dvd', 'mul', 'sub']
+  code->data xrefs: 10
+  jump tables: 0: 
+== tools (stripped input)
+-- x86_64
+fission call edges: truth 26  tool 14  matched 12  recall 0.462  precision 0.857  (caller not in a true function: 0)
+fission function->data-object xrefs: truth 10  tool(pairs landing in true function and object) 8  matched 8  recall 0.800  precision 1.000
+r2 call edges: truth 26  tool 17  matched 14  recall 0.538  precision 0.824  (caller not in a true function: 0)
+r2 function->data-object xrefs: truth 10  tool(pairs landing in true function and object) 2  matched 2  recall 0.200  precision 1.000
+-- i686
+fission call edges: truth 26  tool 26  matched 26  recall 1.000  precision 1.000  (caller not in a true function: 0)
+fission function->data-object xrefs: truth 10  tool(pairs landing in true function and object) 8  matched 8  recall 0.800  precision 1.000
+r2 call edges: truth 26  tool 26  matched 23  recall 0.885  precision 0.885  (caller not in a true function: 0)
+r2 function->data-object xrefs: truth 10  tool(pairs landing in true function and object) 1  matched 1  recall 0.100  precision 1.000
+-- aarch64
+fission call edges: truth 26  tool 16  matched 14  recall 0.538  precision 0.875  (caller not in a true function: 0)
+fission function->data-object xrefs: truth 10  tool(pairs landing in true function and object) 4  matched 4  recall 0.400  precision 1.000
+r2 call edges: truth 26  tool 18  matched 15  recall 0.577  precision 0.833  (caller not in a true function: 0)
+r2 function->data-object xrefs: truth 10  tool(pairs landing in true function and object) 0  matched 0  recall 0.000  precision 0.000
+-- armv7
+fission call edges: truth 26  tool 13  matched 11  recall 0.423  precision 0.846  (caller not in a true function: 0)
+fission function->data-object xrefs: truth 10  tool(pairs landing in true function and object) 0  matched 0  recall 0.000  precision 0.000
+r2 call edges: truth 26  tool 15  matched 12  recall 0.462  precision 0.800  (caller not in a true function: 0)
+r2 function->data-object xrefs: truth 10  tool(pairs landing in true function and object) 0  matched 0  recall 0.000  precision 0.000
+== jump tables: r2 case flags per switch vs truth
+x86_64 r2 case flags per jump: {'0x2012db': 4, '0x201307': 9, '0x201398': 7}
+i686 r2 case flags per jump: {'0x401270': 9, '0x40132f': 7}
