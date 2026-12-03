@@ -32,6 +32,10 @@ Resolve conflicts in that order; easy but wrong numbers are not progress.
   extend them; remove them only in a dedicated change.
 - Corpus files and results live on Hugging Face at pinned revisions. Only manifests, hashes and
   documentation are committed here.
+- The README exists in three languages: `README.md` (English, authoritative), `README.ko.md` and
+  `README.zh-CN.md`. A README change is made in all three in the same PR, as a full translation;
+  commands, paths, identifiers, metric and status names stay untranslated.
+  `ci/test_readme_i18n.py` checks that headings, code, links and anchors match.
 
 ## Hard invariants
 ### Evaluation population and failures

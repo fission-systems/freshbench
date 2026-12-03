@@ -386,6 +386,7 @@ pub fn run(a: &RunArgs) -> Result<PathBuf> {
             jobs: n_jobs as u32,
             usage: c.stats.usage,
             reused_from: None,
+            solo_rerun: None,
         };
         timing.push_str(&serde_json::to_string(&line)?);
         timing.push('\n');

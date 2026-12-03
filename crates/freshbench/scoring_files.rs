@@ -5,9 +5,11 @@
 // A change to a SCORING file, to `crates/rust-joern/src`, or to the resolved
 // version of a crate in SCORING_CRATES' closure gives every row a new scorer
 // id, and a published table must then be rescored in full. A change to a
-// NON_SCORING file does not. Every `.rs` file of `src/` is in exactly one of
-// the two lists; build.rs refuses a file in neither, so a new module cannot be
-// left out silently.
+// RECOMPILE file gives every recompile line a new recompile id (which also
+// holds the scorer id), and its side files must be regenerated. A change to a
+// NON_SCORING file does neither. Every `.rs` file of `src/` is in exactly one
+// of the three lists; build.rs refuses a file in none, so a new module cannot
+// be left out silently.
 
 /// Files whose code decides what a row contains: the CFG families, GED, the
 /// evidence checked against DWARF, the ground truth and the row contract.
@@ -91,9 +93,15 @@ pub fn lang_labels(lang: &str) -> Vec<String> {
     v
 }
 
+/// Files whose code decides a recompile result and nothing else: the
+/// recompile metric's definition (`recompile::recompile_id`, the scorer id
+/// plus a hash of these). Outside the scorer id, so a change to the metric
+/// moves its side files only and the rows keep their id; a recompile line
+/// carries the id and `load_table` refuses lines of two ids.
+pub const RECOMPILE: &[&str] = &["recompile.rs"];
+
 /// Files that cannot change a score: aggregation and publication policy, the
-/// CLI, telemetry, run bookkeeping. Recompile results are protected by their
-/// own recorded `code_sha256`, not by the scorer id.
+/// CLI, telemetry, run bookkeeping.
 pub const NON_SCORING: &[&str] = &[
     // runs tools and reads what they print; the failure category of a no-output
     // row (`failure_kind`) moved to taxonomy.rs, which is SCORING
@@ -118,7 +126,6 @@ pub const NON_SCORING: &[&str] = &[
     "provenance.rs",
     // the qualification run of a tool for a language
     "qualify.rs",
-    "recompile.rs",
     "report.rs",
     "reuse.rs",
     "sample.rs",
@@ -307,6 +314,17 @@ pub mod hashing {
         }
         for l in lock_closure(lock, SCORING_CRATES) {
             p.part("locked", l.as_bytes());
+        }
+        p.hex()
+    }
+
+    /// The hash the recompile id adds to the scorer id: the RECOMPILE files.
+    pub fn recompile_hash(src: &Path) -> String {
+        let mut p = Parts(Sha256::new());
+        let mut files: Vec<&str> = RECOMPILE.to_vec();
+        files.sort();
+        for n in files {
+            p.part(&format!("src/{n}"), &read(&src.join(n)));
         }
         p.hex()
     }

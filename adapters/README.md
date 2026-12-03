@@ -18,8 +18,18 @@ these once per binary (and once per function after a failed call):
    "variables": [{"name": "p", "type": "char *", "kind": "arg|stack|register",
                   "arg_index": 0 | null, "stack_offset": -16 | null, "size": 8,
                   "addresses": [4198400]}],
-   "return_type": "int" | null}
+   "return_type": "int" | null, "timed_out": true}
   ```
+
+**`timed_out`** (optional; only with `"code": null`): the function stopped at
+a per-function time limit **this adapter sets for FreshBench** (Ghidra's
+`GHIDRA_FUNCTION_TIMEOUT`, read from `DecompileResults.isTimedOut()`;
+ghidra-rs's `GHIDRA_RS_FUNCTION_TIMEOUT`, from its own clock), taken from the
+tool's structured state, never from its message. FreshBench treats it like a
+call its own clock stopped: a binary with one, run beside other binaries, is
+decompiled again alone before the tool is charged
+(`adapters::needs_solo_rerun`). A timeout the adapter did not configure is not
+marked; it is the tool's answer. The field never changes a row.
 
 **Line mappings are required** (DecBench's native line-mapping contract,
 Noelo-Lab/decbench#129). `line_mappings` say which instructions (ELF virtual

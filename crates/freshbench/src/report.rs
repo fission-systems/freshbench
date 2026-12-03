@@ -102,6 +102,11 @@ pub struct ToolSummary {
     /// of the perfect ones did
     pub parse_recovered: u64,
     pub perfect_parse_recovered: u64,
+    /// scored rows whose Joern CFG rust-joern built after an error inside the
+    /// function (`joern_parse_recovered`), and how many of the Joern-perfect
+    /// ones did
+    pub joern_parse_recovered: u64,
+    pub joern_perfect_parse_recovered: u64,
     /// perfect / scored: the rate on functions the tool printed
     pub perfect_rate_of_scored: f64,
     pub scored: u64,
@@ -123,6 +128,12 @@ pub struct ToolSummary {
     pub locals_coverage: Option<f64>,
     /// perfect on at least one metric family
     pub union_perfect: u64,
+    /// Union over the `branching_rows` only (owner decision 2026-12-03, option
+    /// B): a source without control flow matches any output without control
+    /// flow, so this is Union without those rows. The headline Union is
+    /// unchanged.
+    pub branching_union_perfect: u64,
+    pub branching_union_rate: f64,
     /// rows whose source function has control flow (not `straight-line`),
     /// and the perfect ones among them
     pub branching_rows: u64,
@@ -426,7 +437,14 @@ pub fn summarize(table: &Table, resamples: usize) -> Summary {
                     .or_default() += 1;
             }
             o.joern_perfect += u64::from(st.joern_ged.is_pass());
+            let joern_recovered = r.outcome == Outcome::Scored
+                && r.tags
+                    .iter()
+                    .any(|t| t == crate::dataset::JOERN_PARSE_RECOVERED);
+            o.joern_parse_recovered += u64::from(joern_recovered);
+            o.joern_perfect_parse_recovered += u64::from(joern_recovered && st.joern_ged.is_pass());
             o.union_perfect += u64::from(r.union_perfect());
+            o.branching_union_perfect += u64::from(branching && r.union_perfect());
             o.strict_perfect += u64::from(r.strict_perfect());
             o.cfg_agreement += u64::from(r.cfg_agreement());
             o.no_line_mappings +=
@@ -519,6 +537,11 @@ pub fn summarize(table: &Table, resamples: usize) -> Summary {
         };
         o.branching_perfect_rate = if o.branching_rows > 0 {
             o.branching_perfect as f64 / o.branching_rows as f64
+        } else {
+            0.0
+        };
+        o.branching_union_rate = if o.branching_rows > 0 {
+            o.branching_union_perfect as f64 / o.branching_rows as f64
         } else {
             0.0
         };
@@ -1425,6 +1448,7 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
         tr::LOCALS_COVERAGE.get(l),
         // metric names, never translated
         "Union",
+        tr::UNION_WITH_CONTROL_FLOW.get(l),
         "Intersection",
         tr::BOTH_CFGS.get(l),
         "strict",
@@ -1437,6 +1461,7 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
         tr::UNSCORED.get(l),
         tr::UPPER_ONLY.get(l),
         tr::PARSE_RECOVERED.get(l),
+        tr::JOERN_PARSE_RECOVERED.get(l),
     ] {
         let _ = write!(b, "<th>{h}</th>");
     }
@@ -1452,7 +1477,7 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
         let o = &s.overall[t];
         let _ = write!(
             b,
-            "<tr><td><a href=\"gaps-{f}.html\">{n}</a></td><td>{} <span class=mute>({}/{})</span></td><td>{} <span class=mute>({}/{})</span></td><td>{}-{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            "<tr><td><a href=\"gaps-{f}.html\">{n}</a></td><td>{} <span class=mute>({}/{})</span></td><td>{} <span class=mute>({}/{})</span></td><td>{}-{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{} <span class=mute>({}/{})</span></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
             pct(o.perfect_rate),
             num(o.perfect),
             num(o.rows),
@@ -1465,6 +1490,9 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
             pct(o.types_perfect as f64 / o.rows.max(1) as f64),
             o.locals_coverage.map(pct).unwrap_or_default(),
             pct(o.union_perfect as f64 / o.rows.max(1) as f64),
+            pct(o.branching_union_rate),
+            num(o.branching_union_perfect),
+            num(o.branching_rows),
             pct(o.intersection_perfect as f64 / o.rows.max(1) as f64),
             pct(o.cfg_agreement as f64 / o.rows.max(1) as f64),
             pct(o.strict_perfect as f64 / o.rows.max(1) as f64),
@@ -1490,6 +1518,7 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
             num(o.unscored),
             num(o.upper_bound_only),
             num(o.parse_recovered),
+            num(o.joern_parse_recovered),
             f = esc(&file_safe(t)),
             n = esc(t),
         );
@@ -1524,6 +1553,11 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
     };
     page(title, meta, &b, at, "index.html")
 }
+
+/// The header of the index's Union column over rows with control flow (owner
+/// decision 2026-12-03, option B), in English; the translated pages use
+/// `i18n::report::UNION_WITH_CONTROL_FLOW`, of which this is the English text.
+pub const UNION_WITH_CONTROL_FLOW: &str = tr::UNION_WITH_CONTROL_FLOW.en;
 
 pub fn file_safe(tool: &str) -> String {
     tool.chars()
@@ -2528,6 +2562,55 @@ mod tests {
         assert_eq!(s.by["band"][bands::STRAIGHT_LINE]["a"].perfect, 1);
     }
 
+    /// DecBench #99: a Joern graph rust-joern built after an error inside the
+    /// function is counted, beside tree-sitter's `parse_recovered`, and among
+    /// the Joern-perfect rows; the Joern perfect count itself does not move.
+    #[test]
+    fn joern_parse_recovery_is_counted_like_tree_sitter_recovery() {
+        let mut t = Table::new();
+        for (f, joern, recovered) in [("a", 0.0, true), ("b", 2.0, true), ("c", 0.0, false)] {
+            let mut r = row("p", "x86_64", f, "a", Some(0.0), 4);
+            r.joern_ged = Some(GedScore {
+                value: joern,
+                exact: true,
+                ..Default::default()
+            });
+            if recovered {
+                r.tags.push(crate::dataset::JOERN_PARSE_RECOVERED.into());
+            }
+            t.entry(r.key.clone()).or_default().insert("a".into(), r);
+        }
+        let a = &summarize(&t, 20).overall["a"];
+        assert_eq!(
+            (a.joern_parse_recovered, a.joern_perfect_parse_recovered),
+            (2, 1)
+        );
+        assert_eq!((a.joern_perfect, a.parse_recovered), (2, 0));
+    }
+
+    /// Owner decision 2026-12-03 (DecBench #6, option B): Union over the rows
+    /// whose source has control flow is reported beside the headline Union,
+    /// which still counts every row.
+    #[test]
+    fn union_with_control_flow_leaves_straight_line_rows_out_and_the_headline_alone() {
+        let mut t = Table::new();
+        for r in [
+            row("p", "x86_64", "leaf", "a", Some(0.0), 2), // entry -> exit only
+            row("p", "x86_64", "loop", "a", Some(0.0), 9),
+            row("p", "x86_64", "branch", "a", Some(3.0), 6),
+        ] {
+            t.entry(r.key.clone()).or_default().insert("a".into(), r);
+        }
+        let s = summarize(&t, 20);
+        let a = &s.overall["a"];
+        assert_eq!((a.rows, a.union_perfect), (3, 2));
+        assert_eq!((a.branching_rows, a.branching_union_perfect), (2, 1));
+        assert_eq!(a.branching_union_rate, 0.5);
+        let html = render_index(&s, &Meta::default());
+        assert!(html.contains(&format!("<th>{UNION_WITH_CONTROL_FLOW}</th>")));
+        assert!(html.contains("<span class=mute>(1/2)</span>"), "{html}");
+    }
+
     #[test]
     fn ged_ranges_include_approximate_scores_and_fixed_penalties() {
         let mut t = table();
@@ -2571,6 +2654,23 @@ mod tests {
         let mut t = table();
         let r = row("p1", "x86_64", "f", "c", Some(1.0), 3);
         t.get_mut(&r.key).unwrap().insert("c".into(), r);
+        // rows that fill the Union-with-control-flow and Joern-recovered columns
+        for (f, tool, ged, recovered) in [
+            ("loop", "a", 0.0, true),
+            ("loop", "b<x>", 2.0, false),
+            ("loop", "c", 0.0, true),
+        ] {
+            let mut r = row("p3", "x86_64", f, tool, Some(ged), 9);
+            r.joern_ged = Some(GedScore {
+                value: ged,
+                exact: true,
+                ..Default::default()
+            });
+            if recovered {
+                r.tags.push(crate::dataset::JOERN_PARSE_RECOVERED.into());
+            }
+            t.entry(r.key.clone()).or_default().insert(tool.into(), r);
+        }
         let mut bs = crate::boundaries::Summary::default();
         for (k, f1) in [
             ("a no-unwind", 0.9),
@@ -2664,6 +2764,43 @@ mod tests {
                 assert!(en.contains(&format!("href=\"../ko/dedup/{name}\" hreflang=ko")));
             }
         }
+        // the auxiliary table: as many heads as cells in every row, in every
+        // language, and the two columns #116 added are translated, not dropped
+        let aux = |page: &str| -> (usize, Vec<usize>) {
+            let a = &page[page.find("id=auxiliary").unwrap()..];
+            let a = &a[a.find("<table>").unwrap()..a.find("</table>").unwrap()];
+            let mut rows = a.split("<tr>").skip(1);
+            let heads = rows.next().unwrap().matches("<th>").count();
+            (heads, rows.map(|r| r.matches("<td").count()).collect())
+        };
+        let (heads, rows) = aux(by["dedup/index.html"]);
+        assert_eq!(heads, 22);
+        assert!(
+            rows.len() == 3 && rows.iter().all(|n| *n == heads),
+            "{rows:?}"
+        );
+        for (l, lang) in [
+            (Lang::En, "dedup"),
+            (Lang::Ko, "ko/dedup"),
+            (Lang::Zh, "zh/dedup"),
+        ] {
+            let page = by[format!("{lang}/index.html").as_str()];
+            assert_eq!(aux(page), (heads, rows.clone()), "{lang}");
+            for h in [
+                crate::i18n::report::UNION_WITH_CONTROL_FLOW,
+                crate::i18n::report::JOERN_PARSE_RECOVERED,
+            ] {
+                assert!(
+                    page.contains(&format!("<th>{}</th>", h.get(l))),
+                    "{lang}: {}",
+                    h.key
+                );
+            }
+        }
+        let s = summarize(&t, 20);
+        assert!(
+            s.overall["a"].joern_parse_recovered > 0 && s.overall["a"].branching_union_perfect > 0
+        );
         assert!(by["ko/dedup/index.html"].contains("href=\"../../dedup/summary.json\">JSON</a>"));
         assert!(by["dedup/index.html"].contains("href=\"summary.json\">JSON</a>"));
         // the publication nav is filled in per language by ci/publication_nav.py

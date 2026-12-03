@@ -382,6 +382,9 @@ pub mod report {
         UNSCORED: "unscored", "채점되지 않음", "未评分";
         UPPER_ONLY: "upper bound only", "상한만", "仅有上界";
         PARSE_RECOVERED: "parse recovered", "파싱 오류 복구됨", "解析时经错误恢复";
+        JOERN_PARSE_RECOVERED: "Joern parse recovered", "Joern 파싱 오류 복구됨", "Joern 解析时经错误恢复";
+        // Union stays the metric's name; only the qualifier is translated
+        UNION_WITH_CONTROL_FLOW: "Union with control flow", "Union (제어 흐름 있음)", "Union（含控制流）";
 
         // the main metrics
         MAIN_H: "Main metrics", "주요 지표", "主要指标";

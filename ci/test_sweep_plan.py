@@ -86,11 +86,12 @@ class SweepPlanTest(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         reg = json.loads((root / "ci/tools.json").read_text())
         slices = plan(population(root / "corpus/m1/manifest.jsonl.gz"), reg, ["ComposersDesktop__CDP8"])
-        # 16, and the armv7 runs of revng (sharded) beside the others'
-        self.assertEqual(len(slices), 16 + 4)
+        # 16, and on every arch the runs of revng (sharded) beside the others':
+        # 2 tracks x (ordinary projects, CDP8) each
+        self.assertEqual(len(slices), 16 + 4 * 4)
         self.assertEqual(sum(s["max_parallel"] for s in slices), TOTAL_PARALLEL)
         for s in slices:
-            self.assertLessEqual(len(s["tools"]) * len(s["projects"]) * len(s["builds"]), 256)
+            self.assertLessEqual(len(s["tools"]) * len(s["projects"]) * len(s["builds"]) * len(s["shards"]), 256)
 
     def test_manifests_are_read_only_through_the_checked_fetch(self):
         """sweep.yml (reuse and weights) and sweep-collect take a `sweep-<id>` manifest
@@ -171,13 +172,23 @@ class ShardedToolTest(unittest.TestCase):
         self.assertEqual(w, {"armv7 decompile CDP8 revng": 30.0, "armv7 decompile P revng": 130.0,
                              "armv7 decompile Q kuna": 1.0})
 
-    def test_checked_in_registry_shards_revng_on_armv7_inside_the_matrix_limit(self):
+    def test_checked_in_registry_shards_revng_on_every_arch_inside_the_matrix_limit(self):
+        # owner decision 2026-12-03: rev.ng in 4 shards on every architecture
+        # (armv7 since a3615ac00; x86_64, i686 and aarch64 with the solo rerun)
         root = Path(__file__).resolve().parent.parent
         reg = json.loads((root / "ci/tools.json").read_text())
-        self.assertEqual(reg["revng"]["shards"], {"armv7": 4})
+        self.assertEqual(reg["revng"]["shards"], {"x86_64": 4, "i686": 4, "aarch64": 4, "armv7": 4})
         slices = plan(population(root / "corpus/m1/manifest.jsonl.gz"), reg, ["ComposersDesktop__CDP8"])
         revng = [s for s in slices if s["tools"] == ["revng"]]
-        self.assertEqual({(s["arch"], s["track"]) for s in revng}, {("armv7", "decompile"), ("armv7", "boundaries")})
+        self.assertEqual({(s["arch"], s["track"]) for s in revng},
+                         {(a, t) for a in ("x86_64", "i686", "aarch64", "armv7") for t in ("decompile", "boundaries")})
+        for s in revng:
+            self.assertEqual(s["shards"], ["0of4", "1of4", "2of4", "3of4"])
+        # every other tool runs unsharded, beside the others
+        for s in slices:
+            if s["tools"] != ["revng"]:
+                self.assertNotIn("revng", s["tools"])
+                self.assertEqual(s["shards"], [""])
         for s in slices:
             self.assertLessEqual(len(s["tools"]) * len(s["projects"]) * len(s["builds"]) * len(s["shards"]), 256)
         self.assertEqual(sum(s["max_parallel"] for s in slices), TOTAL_PARALLEL)
