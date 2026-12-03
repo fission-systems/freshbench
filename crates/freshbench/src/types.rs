@@ -5,7 +5,7 @@
 //!
 //! | class | DWARF | decompiler spelling |
 //! |---|---|---|
-//! | `int<N>` | base type, integer encoding, N bytes (signedness dropped) | `char` `short` `int` `long` `uint64_t` `int4` `undefined4` `generic32_t` ... |
+//! | `int<N>` | base type, integer encoding, N bytes (signedness dropped) | `char` `short` `int` `long` `uint64_t` `int4` `undefined4` `generic32_t` `r2sleigh_word_u32` ... |
 //! | `float<N>` | base type, float encoding | `float` `double` `float8` `float64_t` |
 //! | `bool` | boolean encoding | `bool` `_Bool` |
 //! | `ptr` | pointer / reference | a declarator whose outermost part is `*`, `&` or `&&` |
@@ -16,17 +16,33 @@
 //!
 //! Typedefs, `const`, `volatile`, `restrict` and `_Atomic` are looked through.
 //!
-//! One vocabulary serves every tool: C and C++ names (`std::` read through),
-//! `<stdint.h>` and compiler builtins, and the published type systems of
-//! decompilers, whichever tool prints them: Ghidra's (`undefined4`, its C++
-//! decompiler's `int4`, `uint8`, `xunknown8`, `float10`) and rev.ng's
-//! (`generic64_t`, `number32_t`). A placeholder that states only a width
-//! (`undefined8`, `xunknown8`, `generic64_t`) is an integer of that width. A
-//! width that reads as bytes in one dialect and as bits in another (`int8`:
-//! 8 bytes to Ghidra, 1 byte as `int8_t`) is decided by the size the tool
-//! reported for the variable, and is `unknown` without one (a return type
-//! carries no size). Any other name (a tool's own placeholder such as
-//! `fission_agg16`, a typedef or struct tag printed without `struct`, such as
+//! One rule serves every tool; nothing is keyed by tool. A name gets a class
+//! in one of two ways:
+//!
+//! * **Kind vocabulary**: C and C++ names (`std::` read through),
+//!   `<stdint.h>` and compiler builtins, and names that state a kind and a
+//!   width (`int4`, `uint8`, `float10`, `number32_t`, `u64`). A width that
+//!   reads as bytes in one dialect and as bits in another (`int8`: 8 bytes to
+//!   Ghidra, 1 byte as `int8_t`) is decided by the size the tool reported for
+//!   the variable, and is `unknown` without one (a return type carries no
+//!   size).
+//! * **Width-only placeholders** (owner decision 2026-12-03: option A, credit
+//!   every one by one criterion): a name whose only content is a width is an
+//!   integer of that width (a float with the unit letter `f`). The criterion
+//!   (`class_of_width_only`): after an optional trailing `_t`, the last
+//!   `_`-separated part is `<letters><digits>`; a single letter counts only as
+//!   a unit (`u`/`i`/`s`: integer bits, `f`: float bits); no other part, and
+//!   not the letters, is a C type or kind word ([`KIND_WORDS`]); the number is
+//!   bits after `_t` or a unit letter, otherwise bytes. So `undefined8`,
+//!   `xunknown8`, `generic64_t` and `r2sleigh_word_u64` are `int8`;
+//!   `r2sleigh_unread_f64` is `float8`; `off64_t` is `int8` too. A width no C
+//!   scalar has (`undefined6`, `generic512_t`) is `unknown`. Rejected:
+//!   `fission_agg16` (`agg` is a kind), `struct_8`, `pointer_or_number64_t`
+//!   (a pointer or a number is not one class), `st_2440_2` and `__m128` (no
+//!   letters, or a letter that is no unit). Bare `undefined` states no width
+//!   and is `unknown`.
+//!
+//! Any other name (a typedef or struct tag printed without `struct`, such as
 //! `stat` or `time_t`, a qualified C++ name) maps to no class, is `unknown`
 //! and never matches: a bare identifier does not say whether it names a
 //! struct or a scalar typedef, and resolving it would mean the scorer
@@ -141,17 +157,14 @@ enum Unit {
     Either,
 }
 
-/// Width-suffixed names: (stem, suffix after the number, unit, float). Every
-/// entry is a published spelling, never one tool's own placeholder:
-/// C/C++ `<stdint.h>` and GCC/MSVC builtins (`int32_t`, `__int128_t`,
-/// `__int64`, `_Float64`), the kernel/Rust style (`u8`, `i64`), Ghidra's
-/// (`undefined4`; its C++ decompiler's core types `int4`, `uint8`,
-/// `xunknown8`, `float10` and size-only names `unkbyte6`, `unkint3`) and
-/// rev.ng's model (`<kind><bits>_t`: `generic64_t`, `number32_t`,
-/// `pointer_or_number64_t`, `float64_t`).
+/// Kind-bearing width names: (stem, suffix after the number, unit, float).
+/// Each stem states a kind as well as a width: C/C++ `<stdint.h>` and
+/// GCC/MSVC builtins (`int32_t`, `__int128_t`, `__int64`, `_Float64`), the
+/// kernel/Rust style (`u8`, `i64`), Ghidra's C++ decompiler's core and
+/// generic names (`int4`, `uint8`, `float10`, `unkint3`) and rev.ng's
+/// `number<bits>_t` (an integer of either signedness). Names that state only
+/// a width are not listed: [`class_of_width_only`] reads them.
 const WIDTH_NAMES: &[(&str, &str, Unit, bool)] = &[
-    ("pointer_or_number", "_t", Unit::Bits, false),
-    ("generic", "_t", Unit::Bits, false),
     ("number", "_t", Unit::Bits, false),
     ("__uint", "_t", Unit::Bits, false),
     ("__int", "_t", Unit::Bits, false),
@@ -163,9 +176,6 @@ const WIDTH_NAMES: &[(&str, &str, Unit, bool)] = &[
     ("i", "", Unit::Bits, false),
     ("u", "", Unit::Bits, false),
     ("s", "", Unit::Bits, false),
-    ("undefined", "", Unit::Bytes, false),
-    ("xunknown", "", Unit::Bytes, false),
-    ("unkbyte", "", Unit::Bytes, false),
     ("unkuint", "", Unit::Bytes, false),
     ("unkint", "", Unit::Bytes, false),
     ("uint", "", Unit::Either, false),
@@ -173,27 +183,30 @@ const WIDTH_NAMES: &[(&str, &str, Unit, bool)] = &[
     ("float", "", Unit::Either, true),
 ];
 
-/// The class of a width-suffixed name, None when `name` is not one.
-/// Placeholders that state only a width (`undefined8`, `xunknown8`,
-/// `generic64_t`, `pointer_or_number64_t`) are integers of that width, as
-/// `undefined8` always was. A name whose number reads as bytes in one
-/// dialect and as bits in another, both real widths (`int8`, `uint16`,
-/// `float16`), is decided by the tool's own reported `size` (bytes) and is
-/// `unknown` without one.
-fn class_of_width_name(name: &str, size: Option<u32>, dm: DataModel) -> Option<TypeClass> {
-    let ints: &[u32] = &[1, 2, 4, 8, 16];
-    let class = |bytes: u32, float: bool| -> Option<TypeClass> {
-        if float {
-            match bytes {
-                // x87 extended: stored as `long double` is on this target
-                10 => Some(TypeClass::Float(dm.long_double)),
-                2 | 4 | 8 | 12 | 16 => Some(TypeClass::Float(bytes as u8)),
-                _ => None,
-            }
-        } else {
-            ints.contains(&bytes).then_some(TypeClass::Int(bytes as u8))
+/// The class of a scalar of `bytes` bytes, None for a width no C integer
+/// (or float) has.
+fn width_class(bytes: u32, float: bool, dm: DataModel) -> Option<TypeClass> {
+    if float {
+        match bytes {
+            // x87 extended: stored as `long double` is on this target
+            10 => Some(TypeClass::Float(dm.long_double)),
+            2 | 4 | 8 | 12 | 16 => Some(TypeClass::Float(bytes as u8)),
+            _ => None,
         }
-    };
+    } else {
+        [1, 2, 4, 8, 16]
+            .contains(&bytes)
+            .then_some(TypeClass::Int(bytes as u8))
+    }
+}
+
+/// The class of a kind-bearing width name ([`WIDTH_NAMES`]), None when
+/// `name` is not one. A name whose number reads as bytes in one dialect and
+/// as bits in another, both real widths (`int8`, `uint16`, `float16`), is
+/// decided by the tool's own reported `size` (bytes) and is `unknown`
+/// without one.
+fn class_of_width_name(name: &str, size: Option<u32>, dm: DataModel) -> Option<TypeClass> {
+    let class = |bytes: u32, float: bool| width_class(bytes, float, dm);
     for &(stem, suffix, unit, float) in WIDTH_NAMES {
         let Some(digits) = name.strip_prefix(stem).and_then(|r| r.strip_suffix(suffix)) else {
             continue;
@@ -226,6 +239,62 @@ fn class_of_width_name(name: &str, size: Option<u32>, dm: DataModel) -> Option<T
         });
     }
     None
+}
+
+/// Words that state a kind: a name containing one is not width-only.
+pub const KIND_WORDS: &[&str] = &[
+    "int", "uint", "char", "uchar", "short", "ushort", "long", "ulong", "float", "double", "bool",
+    "boolean", "void", "struct", "union", "class", "enum", "ptr", "pointer", "array", "agg",
+    "code", "func", "number", "wchar", "vec",
+];
+
+/// The class of a width-only placeholder (owner decision 2026-12-03, option
+/// A), None when `name` is not one. After an optional trailing `_t`, the
+/// last `_`-separated part must be `<letters><digits>`. A single letter
+/// counts only as a unit (`u`, `i`, `s`: integer; `f`: float; the number in
+/// bits). No other part, and not the letters, may be a kind word
+/// ([`KIND_WORDS`], compared in lower case). The number is bits after `_t`
+/// or a unit letter, otherwise bytes. A width no C scalar has is `unknown`.
+fn class_of_width_only(name: &str, dm: DataModel) -> Option<TypeClass> {
+    let (stem, bits_suffix) = match name.strip_suffix("_t") {
+        Some(s) if !s.is_empty() => (s, true),
+        _ => (name, false),
+    };
+    let mut parts: Vec<&str> = stem.split('_').filter(|p| !p.is_empty()).collect();
+    let last = parts.pop()?;
+    let digits_at = last.find(|c: char| c.is_ascii_digit())?;
+    let (letters, digits) = last.split_at(digits_at);
+    if letters.is_empty()
+        || !letters.bytes().all(|b| b.is_ascii_alphabetic())
+        || !digits.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let unit = matches!(letters, "u" | "i" | "s" | "f");
+    if letters.len() == 1 && !unit {
+        return None;
+    }
+    if !unit {
+        parts.push(letters);
+    }
+    let kind = |w: &str| KIND_WORDS.contains(&w.to_ascii_lowercase().as_str());
+    if parts.iter().any(|p| kind(p)) {
+        return None;
+    }
+    let Ok(n) = digits.parse::<u32>() else {
+        return Some(TypeClass::Unknown);
+    };
+    let float = letters == "f";
+    let bytes = if unit || bits_suffix {
+        (n % 8 == 0).then_some(n / 8)
+    } else {
+        Some(n)
+    };
+    Some(
+        bytes
+            .and_then(|b| width_class(b, float, dm))
+            .unwrap_or(TypeClass::Unknown),
+    )
 }
 
 /// Class of a C type name as decompilers print it (no declarator).
@@ -282,11 +351,14 @@ pub fn class_of_sized_name(name: &str, size: Option<u32>, dm: DataModel) -> Type
     if let Some(c) = class_of_width_name(joined, size, dm) {
         return c;
     }
+    if let Some(c) = class_of_width_only(joined, dm) {
+        return c;
+    }
     let i = |n: u8| TypeClass::Int(n);
     match joined {
         "void" => TypeClass::Void,
         "bool" | "_Bool" | "boolean" => TypeClass::Bool,
-        "char" | "uchar" | "byte" | "undefined" | "BYTE" | "CHAR" | "UCHAR" | "char8_t" => i(1),
+        "char" | "uchar" | "byte" | "BYTE" | "CHAR" | "UCHAR" | "char8_t" => i(1),
         "short" | "short int" | "ushort" | "word" | "WORD" | "wchar16" | "wchar2" | "char16_t" => {
             i(2)
         }
@@ -880,9 +952,9 @@ mod tests {
         assert_eq!(class_of_type_string("undefined8", dm), TypeClass::Int(8));
     }
 
-    /// DecBench #2/#65/#98: one vocabulary for every tool. The same recovery
-    /// spelled in another published type system gets the same class, so no
-    /// tool loses `types` to its spelling.
+    /// DecBench #2/#65/#98: one rule for every tool. The same recovery in
+    /// another tool's spelling gets the same class, so no tool loses `types`
+    /// to its spelling.
     #[test]
     fn every_dialect_of_a_width_gets_one_class() {
         let dm = DataModel::for_arch("x86_64");
@@ -902,7 +974,6 @@ mod tests {
                 "xunknown1",
                 "generic8_t",
                 "number8_t",
-                "pointer_or_number8_t",
                 "u8",
                 "__int8",
             ],
@@ -941,7 +1012,6 @@ mod tests {
                 "undefined8",
                 "xunknown8",
                 "generic64_t",
-                "pointer_or_number64_t",
                 "int64",
                 "__int64",
             ],
@@ -981,17 +1051,55 @@ mod tests {
             ],
             TypeClass::Unknown,
         );
-        // a tool's own placeholder or a bare tag/typedef name is not a class
-        same(
-            &[
-                "fission_agg16",
-                "r2sleigh_word_u64",
-                "stat",
-                "time_t",
-                "ns::T",
-            ],
-            TypeClass::Unknown,
-        );
+        // a bare tag/typedef name or a qualified name is not a class
+        same(&["stat", "time_t", "ns::T"], TypeClass::Unknown);
+    }
+
+    /// Owner decision 2026-12-03, option A: every width-only placeholder is
+    /// credited by one criterion, whichever tool prints it.
+    #[test]
+    fn width_only_placeholders_are_credited_by_one_criterion() {
+        let dm = DataModel::for_arch("x86_64");
+        for (n, want) in [
+            // r2sleigh: a unit letter, the number in bits
+            ("r2sleigh_word_u64", TypeClass::Int(8)),
+            ("r2sleigh_word_u32", TypeClass::Int(4)),
+            ("r2sleigh_word_u16", TypeClass::Int(2)),
+            ("r2sleigh_word_u8", TypeClass::Int(1)),
+            ("r2sleigh_unread_u64", TypeClass::Int(8)),
+            ("r2sleigh_unproven_u64", TypeClass::Int(8)),
+            ("r2sleigh_unread_f64", TypeClass::Float(8)),
+            // Ghidra: bytes; rev.ng: bits after `_t`
+            ("undefined8", TypeClass::Int(8)),
+            ("xunknown4", TypeClass::Int(4)),
+            ("unkbyte16", TypeClass::Int(16)),
+            ("generic16_t", TypeClass::Int(2)),
+            // a libc typedef that is only a width is credited too
+            ("off64_t", TypeClass::Int(8)),
+            ("__off64_t", TypeClass::Int(8)),
+            // width-only, but no C scalar has the width
+            ("undefined6", TypeClass::Unknown),
+            ("generic512_t", TypeClass::Unknown),
+        ] {
+            assert_eq!(class_of_name(n, dm), want, "{n}");
+        }
+        for n in [
+            // no letters before the number
+            "st_2440_2",
+            "struct_8",
+            "struct_123",
+            // a single letter that is no unit
+            "__m128",
+            "q8",
+            // a kind word
+            "fission_agg16",
+            "pointer_or_number64_t",
+            "vec_u32",
+            // no width at all
+            "undefined",
+        ] {
+            assert_eq!(class_of_name(n, dm), TypeClass::Unknown, "{n}");
+        }
     }
 
     /// `int8` is 8 bytes to Ghidra and 1 byte as `int8_t`: only the size the
