@@ -1,8 +1,16 @@
 # RFC: a separate track for AI (LLM / neural) decompilers
 
-Status: **proposal, not implemented.** This RFC changes no scoring code, adapter, registry
-entry or workflow. Owner approval of the Decisions section ([section 12](#12-decisions)) is
-required before anything is built. Repository facts are as of `origin/main` at `0e63c8b`
+Status: **Deferred.** On 2026-12-03 the owner decided D1 = (b): no AI track for now ("Not
+now, (b)"). D2-D15 are not decided; they are moot until D1 is revisited, and their analysis and
+recommendations are kept as written for that time. **Revisit when** either condition holds:
+
+* a second model family becomes registrable under D14 (pinned weights, a published template, an
+  input FreshBench's registered non-LLM tools can produce, and a licence the owner accepts); or
+* a registrable model's declared domain contains post-release rows (functions first published
+  after the model's weights), which M1's sample does not have for LLM4Decompile (section 7.1).
+
+Nothing was implemented. This RFC changes no scoring code, adapter, registry entry or workflow,
+and the existing refusals of `"llm": true` tools stay as they are. Repository facts are as of `origin/main` at `0e63c8b`
 (2026-12-03). Facts about external models were read on 2026-12-03 from Hugging Face model
 cards, the Hugging Face API, arXiv abstract pages, Zenodo records and the GitHub API. A claim
 that was **not** verified is marked "from memory; verify". **Nothing was run**: no model
@@ -819,6 +827,8 @@ What FreshBench takes from it, and what it does not copy:
 
 ## 12. Decisions
 
+Decided 2026-12-03 (owner): **D1 = (b)**. D2-D15: not decided (moot until D1 is revisited).
+
 Each item gives the options, then a recommendation.
 
 **D1. A separate AI track at all, and where it lives.**
@@ -836,7 +846,17 @@ upstream repository has no commit after about 2027-02-12. If the owner wants a t
 more than that, (b) is the honest alternative. A tool counts as AI when a learned model
 produces or rewrites any text it prints for a function.
 
+**Decided 2026-12-03 (owner): (b)**, "Not now, (b)". There is no AI track for now. Revisit when
+a second model family becomes registrable under D14, or when a registrable model's declared
+domain contains post-release rows. Until then the standing rule stays as it is: LLM-based
+decompilers are not ranked or published. `"llm": true` entries are refused by the gate
+(`validate_rows`, `validate_boundaries`), skipped by `sweep_plan.tools_for` and left out by
+`policy::publishable`. The `/sample/` import (`ci/sample_others.py`, `registered_tools`) has no
+such refusal yet. That matters only if an `"llm": true` entry is ever registered, and no
+registration follows from this RFC.
+
 **D2. Which classes first.**
+*Status: not decided (moot until D1 is revisited).*
 * (a) End-to-end (LLM4Decompile-End v1.5) first, then refiners on a registered base tool
   (Ref v2 on Ghidra 12.2). Name/type models (class N) wait for their own metric RFC, and
   hosted models (class H) follow D7.
@@ -847,6 +867,7 @@ produces or rewrites any text it prints for a function.
 FreshBench's registered tools can produce.
 
 **D3. Where an end-to-end model's function range and disassembly come from.**
+*Status: not decided (moot until D1 is revisited).*
 * (a) The boundary-track output of one named, registered, non-LLM tool B, fixed per AI tool
   before results, plus pinned GNU objdump (binutils 2.44-3) over `[start, end)`. The row is
   labelled "on B@version boundaries", and no boundary from B is `no_base_boundary` → `fail`.
@@ -857,6 +878,7 @@ FreshBench's registered tools can produce.
 *Recommend (a)*, with Ghidra list mode as the default B.
 
 **D4. Refiner attribution.**
+*Status: not decided (moot until D1 is revisited).*
 * (a) "M on B@version". B's pinned version is in M's version, and the hash of B's output is in
   M's key (8.5). M reads B's stored output from the run its row was scored on, archived beyond
   the 90-day artifact retention. B's row is shown beside M's. If B failed, M's row is `fail`
@@ -867,6 +889,7 @@ FreshBench's registered tools can produce.
 *Recommend (a).*
 
 **D5. Pinning contract.**
+*Status: not decided (moot until D1 is revisited).*
 * (a) Everything in 6.1, in the version string and the reuse key: the upstream template
   verbatim, the upstream `max_new_tokens`, the model's own context window, greedy decoding.
 * (b) Pin weights and engine only.
@@ -874,6 +897,7 @@ FreshBench's registered tools can produce.
 *Recommend (a).*
 
 **D6. Quantization.**
+*Status: not decided (moot until D1 is revisited).*
 * (a) bf16 where it fits the cap (1.3B); otherwise one fixed 8-bit format, published by recipe
   and sha256. This excludes the 22B Ref model (about 23 GB at 8-bit).
 * (b) 4-bit everywhere. It is cheaper (9.4) but measures the quantizer as much as the model.
@@ -882,6 +906,7 @@ FreshBench's registered tools can produce.
 *Recommend (a).* All cost figures in the summary and in D11 are at (a).
 
 **D7. Hosted APIs and agentic CLIs.**
+*Status: not decided (moot until D1 is revisited).*
 * (a) Exclude them from every table and page.
 * (b) An unranked appendix on `/ai/`, "not reproducible, not comparable". Only after the owner
   reviews the provider's data-handling terms, with anonymized inputs and recorded CLI version,
@@ -894,6 +919,7 @@ not bit-stable either (6.3). Contamination is a weak argument here, because M1 i
 public with its sources and truth (6.6).
 
 **D8. Contamination reporting.**
+*Status: not decided (moot until D1 is revisited).*
 * (a) Per-row first-appearance dates of function bodies (7.3), every metric split into
   post-release and possibly-seen strata, and the recall indicators (7.4).
 * (b) The per-model record of 7.2 as the floor: base, datasets, first upload date, repository
@@ -907,6 +933,7 @@ per-revision preprocessing, a similarity threshold, 20 upstream clones) buys not
 only registrable family. Do (a) when a model's domain contains post-release rows.
 
 **D9. Metrics shown and required pairing.**
+*Status: not decided (moot until D1 is revisited).*
 * (a) GED, Joern GED, strict, recompile, constants and strings recall and precision, and calls
   and member-access recall. Types are omitted with the reason. GED is never shown without
   recompile, strict and constants/strings precision on the same rows. No composite, no Union
@@ -920,6 +947,7 @@ only registrable family. Do (a) when a model's domain contains post-release rows
 *Recommend (a)*, with (d) left for its own RFC. Static only; differential execution stays out.
 
 **D10. Scorer path for outputs without line mappings.**
+*Status: not decided (moot until D1 is revisited).*
 * (a) An `AI_SCORING` axis in `scoring_files.rs` and `build.rs`. One PR carries the
   `dataset.rs` and `score.rs` refactor, the new failure kinds and the `truncated` field in
   `taxonomy.rs` and `rows.rs`. That moves the C id **once**, and it lands before M1's first
@@ -931,6 +959,7 @@ only registrable family. Do (a) when a model's domain contains post-release rows
 *Recommend (a).* The loss of the function-ownership check (8.4) is disclosed on the page.
 
 **D11. Scope of rows.**
+*Status: not decided (moot until D1 is revisited).*
 * (a) x86-64 sample rows (228). The headline is the 77 rows inside the model's declared domain
   (architecture, compiler and optimization from its card: x86-64, GCC, O0-O3). The other 151
   are shown apart as "outside the declared domain". A domain is declared from the card before
@@ -944,6 +973,7 @@ only registrable family. Do (a) when a model's domain contains post-release rows
 the page reports them. (b) is the cheaper fallback (3-9 h).
 
 **D12. Limits and failures.**
+*Status: not decided (moot until D1 is revisited).*
 * (a) AI-track limits declared before any result:
   * 600 s per function;
   * a per-binary limit of (requested functions × 600 s), capped at 270 minutes, with one binary
@@ -962,6 +992,7 @@ the page reports them. (b) is the cheaper fallback (3-9 h).
 *Recommend (a).* The limits are part of the AI table's definition and of its reuse key.
 
 **D13. Where it runs.**
+*Status: not decided (moot until D1 is revisited).*
 * (a) GitHub-hosted 4-vCPU runners, through a manually dispatched workflow, never inside a
   sweep, with `max-parallel` small enough to leave the shared cap of 40 for sweeps.
 * (b) Azure `D4as_v4`, for the calibration only.
@@ -971,6 +1002,7 @@ the page reports them. (b) is the cheaper fallback (3-9 h).
 standing constraint.
 
 **D14. Roster rule for AI tools.**
+*Status: not decided (moot until D1 is revisited).*
 * (a) The same rule as every tool: registered in `ci/tools.json` (with `"llm": true`) and an
   upstream commit in the last 365 days at publication. In addition: weights downloadable at
   the pinned commit, a published prompt template, and licence terms reviewed by the owner
@@ -985,6 +1017,7 @@ upstream commits again. ReSym (2025-04-10) and DeGPT (2024-09-08) fail now. Idio
 family for its whole first life (D1).
 
 **D15. Who writes and reviews the AI adapters.**
+*Status: not decided (moot until D1 is revisited).*
 #95 D15 required that Fission's track adapters be authored or reviewed by someone other than the
 Fission maintainers, and no mechanism has been chosen. Inherited as is, that rule can block a
 project with one maintainer indefinitely. Its conflict-of-interest rationale only partly applies
@@ -1004,6 +1037,8 @@ warranted.
 *Recommend (b).* It replaces a reviewer who may not exist with inputs that anyone can check.
 
 ## 13. Implementation order and what stays out
+
+Deferred with D1 = (b): this order applies only if D1 is revisited.
 
 | step | content | changes scorer ids? |
 |---|---|---|
