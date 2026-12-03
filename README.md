@@ -191,6 +191,10 @@ is wrong.
 | M2 | C++, C | + PE/PDB | + MSVC, MinGW-w64 | | planned |
 | M3 | Rust, Go | | rustc, gc | | planned; no C source CFG, so binary-grounded signals only |
 
+How C++, Rust and Go corpora could be added, with feasibility probes and the decisions the
+owner has to take, is proposed in [`docs/rfc-multilang-corpus.md`](docs/rfc-multilang-corpus.md);
+the M2 and M3 rows above remain the plan until it is decided.
+
 M1 has 20 projects, 285,875 rows (functions per build), and 7,885 distinct source
 functions. Rows overstate distinct functions because projects copy code between
 files; see [how many functions M1 really is](corpus/m1/README.md#how-many-functions-this-really-is).

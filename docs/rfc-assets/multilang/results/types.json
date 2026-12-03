@@ -1,0 +1,72 @@
+{
+ "cpp-O0": {
+  "functions": 208,
+  "type_checkable": 208,
+  "arity_equal": 190,
+  "arity_and_classes_equal": 61,
+  "mean_dwarf_params": 2.13,
+  "mean_fission_args": 2.17,
+  "dwarf_param_classes": {
+   "ptr": 360,
+   "int4": 30,
+   "bool": 21,
+   "int8": 17,
+   "float8": 7,
+   "float4": 6,
+   "int1": 1,
+   "struct": 1
+  },
+  "top_class_mismatches": {
+   "ptr->int8": 145,
+   "bool->int1": 17,
+   "bool->int4": 3,
+   "int8->ptr": 2,
+   "struct->ptr": 1
+  }
+ },
+ "rs-O0": {
+  "functions": 68,
+  "type_checkable": 63,
+  "arity_equal": 46,
+  "arity_and_classes_equal": 23,
+  "mean_dwarf_params": 1.4,
+  "mean_fission_args": 1.69,
+  "dwarf_param_classes": {
+   "ptr": 64,
+   "struct": 20,
+   "int8": 6,
+   "int4": 3,
+   "int1": 2
+  },
+  "top_class_mismatches": {
+   "ptr->int8": 24,
+   "struct->int8": 4
+  }
+ },
+ "go-O0": {
+  "functions": 100,
+  "type_checkable": 100,
+  "arity_equal": 29,
+  "arity_and_classes_equal": 1,
+  "mean_dwarf_params": 2.96,
+  "mean_fission_args": 5.3,
+  "dwarf_param_classes": {
+   "struct": 182,
+   "bool": 54,
+   "int8": 43,
+   "ptr": 8,
+   "float8": 4,
+   "int1": 3,
+   "int2": 1,
+   "int4": 1
+  },
+  "top_class_mismatches": {
+   "struct->ptr": 25,
+   "struct->int8": 14,
+   "bool->ptr": 10,
+   "bool->int8": 2,
+   "int8->ptr": 2,
+   "bool->int4": 2
+  }
+ }
+}

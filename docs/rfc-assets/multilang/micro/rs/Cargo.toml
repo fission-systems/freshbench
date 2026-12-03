@@ -1,0 +1,9 @@
+[package]
+name = "rsmicro"
+version = "0.0.0"
+edition = "2021"
+[profile.dev]
+debug = 2
+[profile.release]
+debug = 2
+strip = "none"
