@@ -1380,6 +1380,7 @@ pub fn verify(
     let mut listed: BTreeSet<String> = BTreeSet::new();
     listed.insert(HEADER_FILE.to_string());
     let mut targets = 0;
+    let mut clones = 0;
     let mut packs = Vec::new();
     for e in &header.packs {
         listed.insert(e.path.clone());
@@ -1407,6 +1408,18 @@ pub fn verify(
         if pack.header.build != e.build || pack.header.project != e.project {
             problems.push(format!("{}: describes another build or project", e.path));
         }
+        let flagged = pack
+            .records
+            .iter()
+            .filter(|r| r.compiler_clone.is_some())
+            .count();
+        if flagged != e.compiler_clones {
+            problems.push(format!(
+                "{}: {flagged} compiler clones, the header says {}",
+                e.path, e.compiler_clones
+            ));
+        }
+        clones += flagged;
         let mut keys = BTreeSet::new();
         for r in &pack.records {
             if !keys.insert(&r.key) {
@@ -1453,6 +1466,12 @@ pub fn verify(
         problems.push(format!(
             "{targets} records, the header says {}",
             header.targets
+        ));
+    }
+    if clones != header.compiler_clones {
+        problems.push(format!(
+            "{clones} compiler clones, the header says {}",
+            header.compiler_clones
         ));
     }
     let mut files = Vec::new();
@@ -1813,6 +1832,113 @@ mod tests {
             .map(|(k, _, _)| k.function)
             .collect();
         assert_eq!(denominator, ["both"]);
+    }
+
+    /// The clone rule reads C and C++ symbols only: a Go function's symbol is
+    /// a dotted name (`main.f`) by the language's own rule, which the same
+    /// table read as C would call a clone. The truth and the scorer's clone
+    /// set both leave it alone.
+    #[test]
+    fn a_dotted_symbol_of_another_language_is_no_compiler_clone() {
+        use crate::identity::fixtures::{elf, Code, Die, Unit};
+        use crate::language::Language;
+        let (bin, offs) = elf(
+            &[Unit {
+                name: "main.go",
+                dies: vec![Die {
+                    label: "f",
+                    name: Some("main.f"),
+                    code: Code::Pc(0x1000, 0x20),
+                    origin: None,
+                }],
+            }],
+            &[("main.f", 0x1000)],
+        );
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("bin"), &bin).unwrap();
+        let syms = crate::identity::function_symbols(&bin).unwrap();
+        assert_eq!(
+            crate::identity::compiler_clone(&syms[&0x1000]),
+            Some("main.f")
+        );
+        let target = |language: Language| Target {
+            key: RowKey {
+                project: "p".into(),
+                arch: "x86_64".into(),
+                compiler: "gcc".into(),
+                config: "O2".into(),
+                binary: "bin".into(),
+                function: "main.f".into(),
+            },
+            address: Some(0x1000),
+            source_path: "main.go".into(),
+            source: "main.go".into(),
+            binary_path: Some("bin".into()),
+            flags: String::new(),
+            binary_sha256: sha256_bytes(&bin),
+            truth_die: Some((offs[0][0].1, 0)),
+            language,
+            line: None,
+            qualified_name: None,
+            linkage_name: None,
+        };
+        let go = target(Language::Go);
+        let bt = binary_truth(d.path(), "bin", &[&go]).unwrap();
+        assert_eq!(bt.per[0].resolved, Resolved::Name);
+        assert_eq!(bt.per[0].compiler_clone, None);
+        assert!(
+            dataset::compiler_clones(d.path(), std::slice::from_ref(&go))
+                .unwrap()
+                .is_empty()
+        );
+        // the same target read as C would be refused: the test can fail
+        let c = target(Language::C);
+        assert_eq!(dataset::compiler_clones(d.path(), &[c]).unwrap().len(), 1);
+    }
+
+    /// `verify` checks the clone counts against the records' flags: a pack
+    /// or header count that disagrees is a problem, also when every hash was
+    /// recomputed around it.
+    #[test]
+    fn verify_checks_the_compiler_clone_counts() {
+        let d = tempfile::tempdir().unwrap();
+        clone_corpus(d.path());
+        let out = d.path().join("art");
+        build(d.path(), &out, &opts()).unwrap();
+        assert_eq!(
+            verify(&out, None, None, None).unwrap(),
+            Vec::<String>::new()
+        );
+        // a record that loses its flag: the pack's count no longer agrees
+        forge(&out, 0, |p| {
+            for r in &mut p.records {
+                r.compiler_clone = None;
+            }
+        });
+        let problems = verify(&out, None, None, None).unwrap();
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("0 compiler clones, the header says 1")),
+            "{problems:?}"
+        );
+        // and a header count without the packs' agreement
+        let mut h = read_header(&out).unwrap();
+        h.packs[0].compiler_clones = 0;
+        h.compiler_clones = 5;
+        h.digest = header_digest(&h).unwrap();
+        std::fs::write(
+            out.join(HEADER_FILE),
+            serde_json::to_vec_pretty(&h).unwrap(),
+        )
+        .unwrap();
+        let problems = verify(&out, None, None, None).unwrap();
+        assert!(
+            problems
+                .iter()
+                .any(|p| p == "0 compiler clones, the header says 5"),
+            "{problems:?}"
+        );
     }
 
     /// A binary that is not the truth's is refused by the plain scorer and

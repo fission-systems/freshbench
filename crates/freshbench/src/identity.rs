@@ -217,16 +217,23 @@ pub fn function_symbols(data: &[u8]) -> Result<std::collections::HashMap<u64, Ve
 /// symbols, and every one of them is a name, a `.` and more. A `.` is part of
 /// no C identifier, and of no Itanium-mangled C++ name except as the clone
 /// suffix the C++ ABI defines for exactly this (`_ZL5scaleii.constprop.0`), so
-/// such a symbol was named by the compiler, never by the source; when no
-/// symbol at the entry is a plain name, the code there is a derived function
-/// and not the source one. A clone of an internal-linkage C++ function has no
+/// such a symbol is not a source function's own name; when no symbol at the
+/// entry is a plain name, the code there is a derived function and not the
+/// source one. A clone of an internal-linkage C++ function has no
 /// `DW_AT_linkage_name` to compare with, so the rule does not compare names.
 /// An entry without a symbol is no evidence and is not a clone. Languages
-/// whose symbols are dotted names (Go's `main.f`) are not for this rule.
+/// whose symbols are dotted names (Go's `main.f`) are not for this rule
+/// ([`clone_rule_applies`]).
 ///
-/// A whole function renamed by link-time optimisation (`.lto_priv.N`,
-/// `.llvm.N`) matches too: the symbol table cannot tell it from a clone, so
-/// it is refused and counted rather than guessed at.
+/// Whole functions with only a dotted symbol match too, and are refused and
+/// counted rather than guessed at; none occurs in the local M1 binaries:
+/// - a function renamed by link-time optimisation (`.lto_priv.N`, `.llvm.N`):
+///   the symbol table cannot tell it from a clone;
+/// - a GNU C nested function (`inner.0`): the compiler names it, but it is
+///   never a target, since a C target is a top-level definition of its TU
+///   (`csyntax::definitions`);
+/// - a function whose source gives it an assembler name with a `.`
+///   (`__asm__("labelled.v2")`): the source, not the compiler, chose the dot.
 pub fn compiler_clone(at_entry: &[String]) -> Option<&str> {
     let derived = |s: &str| {
         s.split_once('.')
@@ -990,6 +997,37 @@ mod tests {
                 (0x401120, "scale.constprop.0".to_string())
             ]
         );
+    }
+
+    /// A Thumb function's symbol is its address with bit 0 set; DWARF and the
+    /// truth use the address. On 32-bit ARM the bit is cleared, so the clone
+    /// at a Thumb entry is found; nowhere else is it (`clones-x86_64.elf` has
+    /// `split.cold` at an odd address).
+    #[test]
+    fn a_thumb_symbol_is_found_at_its_even_address() {
+        use object::write::{Object, StandardSection, Symbol, SymbolSection};
+        use object::{
+            Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolKind, SymbolScope,
+        };
+        let mut o = Object::new(BinaryFormat::Elf, Architecture::Arm, Endianness::Little);
+        let text = o.section_id(StandardSection::Text);
+        o.set_section_data(text, vec![0; 0x100], 4);
+        for (name, value) in [("f.constprop.0", 0x41), ("arm_f", 0x80)] {
+            o.add_symbol(Symbol {
+                name: name.as_bytes().to_vec(),
+                value,
+                size: 4,
+                kind: SymbolKind::Text,
+                scope: SymbolScope::Linkage,
+                weak: false,
+                section: SymbolSection::Section(text),
+                flags: SymbolFlags::None,
+            });
+        }
+        let syms = function_symbols(&o.write().unwrap()).unwrap();
+        assert_eq!(compiler_clone(&syms[&0x40]), Some("f.constprop.0"));
+        assert!(!syms.contains_key(&0x41));
+        assert_eq!(syms[&0x80], ["arm_f"]);
     }
 
     #[test]

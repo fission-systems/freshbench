@@ -231,6 +231,14 @@ fn fbreg(die: &gimli::DebuggingInformationEntry<R<'_>>) -> Option<i64> {
 /// function after it. Its other parts are not indexed: evidence there is not
 /// accepted, the same for every tool. A `low_pc` DIE keeps its key when a
 /// split one has the same entry.
+///
+/// The boundary track's truth (`boundaries::truth`) is built from this map
+/// too: a split function is a project function there, from its entry to the
+/// end of the part that holds it (before, only its symbol made it a
+/// non-project function). The cold part stays a symbol-only, non-project
+/// function where it has a sized symbol. `boundaries.rs` still says
+/// "`[low_pc, high_pc)`": it is part of the harness hash (`reuse::HARNESS`),
+/// so editing it would make every reuse key new.
 pub fn ranges(data: &[u8]) -> Result<HashMap<u64, u64>> {
     let file = object::File::parse(data)?;
     let endian = if file.is_little_endian() {
@@ -616,6 +624,32 @@ fn by_entry(found: Vec<(u64, Signature)>) -> HashMap<u64, Signature> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The boundary track reads [`ranges`]: a split function is the project's
+    /// own there, from its entry to the end of its hot part, like any DWARF
+    /// function (before, only its symbol listed it, as runtime code). The cold
+    /// part keeps its symbol's non-project entry.
+    #[test]
+    fn a_split_function_is_a_project_function_of_the_boundary_truth() {
+        let data = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/clones/clones-x86_64.elf"
+        ))
+        .unwrap();
+        let truth = crate::boundaries::truth(&data).unwrap();
+        let at = |a: u64| truth.iter().find(|f| f.start == a).unwrap();
+        let split = subprograms(&data)
+            .unwrap()
+            .into_iter()
+            .find(|s| s.name.as_deref() == Some("split"))
+            .unwrap();
+        let hot = split.ranges.iter().find(|r| r.0 == split.entry).unwrap();
+        let f = at(split.entry);
+        assert!(f.project, "{f:?}");
+        assert_eq!(f.end, hot.1);
+        let cold = split.ranges.iter().find(|r| r.0 != split.entry).unwrap();
+        assert!(!at(cold.0).project);
+    }
 
     /// Two DIEs at one entry (folded functions, an alias with a DIE of its
     /// own): the address cannot say which a target is, so a disagreement
