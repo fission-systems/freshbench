@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ci.leaderboard_gate import (BINARY_FIELDS, IDENTITY_MAP_FORMAT, KEY_FIELDS, OUR_FAILURES,
                                  TOOL_FAILURES, TRUTH_GAPS, Identities, identity_key,
-                                 load_identity_map, refuse_internal, refuse_sample, reuse_key, truth_digest,
+                                 load_identity_map, refuse_internal, refuse_sample, require_one_sweep, reuse_key, truth_digest,
                                  truth_facts, validate_boundaries,
                                  validate_provenance_present, validate_reuse, validate_rows)
 
@@ -380,10 +380,67 @@ class InternalRunsAreNeverPublishedTest(unittest.TestCase):
         self.refused(self.run)
         self.refused(self.run / "dl")
 
+    def test_it_fails_closed_on_a_provenance_it_cannot_read_or_a_flag_that_is_not_false(self):
+        for text in ("{not json", "", "[]", '{"internal": "false"}', '{"internal": 0}', '{"internal": null}'):
+            (self.art / "provenance.json").write_text(text)
+            with self.subTest(text):
+                self.refused(self.rows)
+        for text in ('{"tool": "a"}', '{"tool": "a", "internal": false}'):
+            (self.art / "provenance.json").write_text(text)
+            refuse_internal(self.rows)
+
     def test_the_gate_runs_it_on_every_input_before_anything_else(self):
         src = (Path(__file__).parent / "leaderboard_gate.py").read_text()
         self.assertIn("refuse_internal(args.rows, *args.boundaries, *args.provenance)", src)
         self.assertLess(src.index("refuse_sample(args.rows"), src.index("refuse_internal(args.rows"))
+
+
+class OneSweepTest(unittest.TestCase):
+    """Every run of a published table belongs to one sweep, none of them internal:
+    the evaluate jobs record both, so an internal Fission run set beside an older
+    sweep's runs is refused by the gate however the run list was made up."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dl = Path(self.tmp.name) / "dl"
+
+    def prov(self, run, name, **doc):
+        d = self.dl / run / name
+        d.mkdir(parents=True)
+        (d / "provenance.json").write_text(json.dumps({"tool": "t", "evaluate_run": run, **doc}))
+
+    def test_one_sweep_passes(self):
+        self.prov("1", "eval-a", sweep="abc-9")
+        self.prov("2", "bound-a", sweep="abc-9")
+        require_one_sweep(self.dl)
+
+    def test_two_sweeps_are_refused(self):
+        self.prov("1", "eval-a", sweep="abc-9")
+        self.prov("2", "eval-b", sweep="def-7")
+        with self.assertRaisesRegex(ValueError, "2 sweeps"):
+            require_one_sweep(self.dl)
+
+    def test_an_internal_run_beside_an_older_sweep_is_refused_even_without_any_marker(self):
+        # what pages dispatched by hand would see: no INTERNAL.json anywhere
+        self.prov("1", "eval-a", sweep="abc-9")
+        self.prov("900", "eval-fission", sweep="fff-8", internal=True)
+        with self.assertRaisesRegex(ValueError, "internal run"):
+            require_one_sweep(self.dl)
+        with self.assertRaisesRegex(ValueError, "never published"):
+            refuse_internal(self.dl)
+
+    def test_a_run_without_a_sweep_or_with_an_unreadable_provenance_is_refused(self):
+        self.prov("1", "eval-a")
+        with self.assertRaisesRegex(ValueError, "no sweep recorded"):
+            require_one_sweep(self.dl)
+        (self.dl / "1" / "eval-a" / "provenance.json").write_text("{bad")
+        with self.assertRaisesRegex(ValueError, "unreadable"):
+            require_one_sweep(self.dl)
+
+    def test_the_gate_calls_it(self):
+        src = (Path(__file__).parent / "leaderboard_gate.py").read_text()
+        self.assertIn("require_one_sweep(*args.provenance)", src)
 
 
 class SampleSectionIsKeptApartTest(unittest.TestCase):

@@ -146,3 +146,68 @@ fn compare_prints_text_and_writes_no_site() {
     assert!(text.contains("| other | carried |"), "{text}");
     assert!(!run.join("index.html").exists());
 }
+
+/// The evaluate jobs of an internal run record it themselves: the artifact the
+/// job uploads says `internal: true` and its sweep, before anything is
+/// assembled, so no later mix of runs can hide it.
+#[test]
+fn a_job_of_an_internal_run_writes_a_provenance_the_report_refuses() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("pins.env"), "V=1\n").unwrap();
+    std::fs::write(
+        d.path().join("tools.json"),
+        r#"{"ghidra":{"repo":"r/r","version":"ghidra {V}"}}"#,
+    )
+    .unwrap();
+    let write = |name: &str, extra: &[&str]| {
+        let art = d.path().join(name);
+        std::fs::create_dir_all(art.join("rows")).unwrap();
+        std::fs::write(art.join("rows/ghidra.jsonl"), "").unwrap();
+        let mut args = vec![
+            "provenance",
+            "write",
+            "--pins",
+            "pins.env",
+            "--registry",
+            "tools.json",
+            "--tool",
+            "ghidra",
+            "--freshbench-commit",
+            "c",
+            "--qualify-run",
+            "1",
+            "--evaluate-run",
+            "2",
+            "--arch",
+            "x86_64",
+            "--project",
+            "p",
+            "--sweep",
+            "abc-9",
+        ];
+        args.extend_from_slice(extra);
+        let out = art.join("provenance.json");
+        args.extend(["--out", out.to_str().unwrap()]);
+        let o = Command::new(env!("CARGO_BIN_EXE_freshbench"))
+            .current_dir(d.path())
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        art
+    };
+    let plain = write("plain", &[]);
+    let internal = write("internal", &["--internal"]);
+    let doc = |p: &Path| -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(p.join("provenance.json")).unwrap()).unwrap()
+    };
+    assert_eq!(doc(&plain)["sweep"], "abc-9");
+    assert!(doc(&plain).get("internal").is_none());
+    assert_eq!(doc(&internal)["internal"], true);
+    let site = d.path().join("site");
+    let o = report(&internal.join("rows"), &site);
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains(NEVER));
+    let o = report(&plain.join("rows"), &site);
+    assert!(!String::from_utf8_lossy(&o.stderr).contains(NEVER));
+}

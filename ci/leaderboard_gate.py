@@ -321,14 +321,27 @@ def refuse_sample(*dirs):
 INTERNAL_MARKER = "INTERNAL.json"
 
 
+def internal_provenance(path):
+    """Whether a provenance.json makes its run internal. Fails closed, the same
+    rule as `freshbench::internal`: a file that does not parse, or an `internal`
+    that is anything but the boolean `false`, counts as internal."""
+    try:
+        doc = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return True
+    if not isinstance(doc, dict):
+        return True
+    return "internal" in doc and doc["internal"] is not False
+
+
 def refuse_internal(*dirs):
     """An internal comparison run (`ci/internal_carry.py`: one tool re-measured,
     the others carried from an earlier sweep) is never published, because its
     table mixes sweeps: the leaderboard takes every tool from one. Refuse any
     result directory that is, holds or sits in a run marked `INTERNAL.json`
     (itself, its parent or grandparent, or anything below it), or whose
-    provenance says `"internal": true` there. The official `report` applies the
-    same rule (`freshbench::internal::refuse_internal_input`)."""
+    provenance says `"internal": true` there (or cannot be read). The official
+    `report` applies the same rule (`freshbench::internal::refuse_internal_input`)."""
     for d in dirs:
         d = Path(d)
         near = [d, d.parent, d.parent.parent]
@@ -338,8 +351,36 @@ def refuse_internal(*dirs):
         for m in marks:
             if not m.is_file():
                 continue
-            if m.name == INTERNAL_MARKER or json.loads(m.read_text()).get("internal"):
+            if m.name == INTERNAL_MARKER or internal_provenance(m):
                 raise ValueError(f"internal comparison runs mix sweeps and are never published: {m}")
+
+
+def require_one_sweep(*dirs):
+    """Every run of a published table belongs to ONE sweep started by
+    `sweep.yml`, none of them an internal run: each job's provenance records the
+    sweep it ran for and whether it was internal. An internal Fission-only run
+    listed beside an older sweep's runs (pages dispatched by hand, or
+    ci/leaderboard_runs.json) is refused here, whatever else they agree on. A
+    provenance without a sweep (a run started by hand, or before sweeps were
+    recorded) cannot be shown to belong to one."""
+    sweeps, problems = {}, []
+    for d in dirs:
+        for prov in sorted(Path(d).rglob("provenance.json")):
+            try:
+                doc = json.loads(prov.read_text())
+            except (OSError, ValueError):
+                problems.append(f"{prov}: unreadable")
+                continue
+            if internal_provenance(prov):
+                problems.append(f"{prov}: an internal run")
+            sweep = doc.get("sweep") if isinstance(doc, dict) else None
+            if not sweep:
+                problems.append(f"{prov}: no sweep recorded")
+            else:
+                sweeps.setdefault(sweep, []).append(str(prov))
+    require(not problems, "the runs are not all of one non-internal sweep: " + "; ".join(problems[:5]))
+    require(len(sweeps) <= 1, f"the runs come from {len(sweeps)} sweeps ({', '.join(sorted(sweeps))}): "
+                              "a table takes every tool from one sweep")
 
 
 def validate_boundaries(dirs, binaries, registry):
@@ -530,6 +571,7 @@ def main():
     registry = json.loads(args.registry.read_text())
     refuse_sample(args.rows, *args.boundaries, *args.provenance)
     refuse_internal(args.rows, *args.boundaries, *args.provenance)
+    require_one_sweep(*args.provenance)
     targets, binaries, facts, bases, digest = load_population(args.corpus, args.manifest)
     identities = Identities(bases)
     if args.identity_map is not None:

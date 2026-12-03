@@ -440,6 +440,12 @@ enum ProvCmd {
         build: String,
         #[arg(long, default_value = "decompile")]
         track: String,
+        /// the sweep that started this run (empty: started by hand)
+        #[arg(long, default_value = "")]
+        sweep: String,
+        /// the run belongs to an internal comparison, never published
+        #[arg(long)]
+        internal: bool,
         #[arg(long)]
         out: PathBuf,
         /// the job's output directory: its reuse records go into provenance.json
@@ -1409,6 +1415,8 @@ fn run() -> Result<ExitCode> {
                 project,
                 build,
                 track,
+                sweep,
+                internal,
                 out,
                 reuse_entries,
             } => {
@@ -1431,6 +1439,8 @@ fn run() -> Result<ExitCode> {
                         build
                     },
                     track,
+                    sweep,
+                    internal,
                     reuse: match &reuse_entries {
                         Some(d) if d.is_dir() => freshbench::reuse::entries_under(d)?,
                         _ => Vec::new(),

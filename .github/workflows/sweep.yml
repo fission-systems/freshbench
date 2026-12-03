@@ -96,7 +96,7 @@ jobs:
               -f reuse_runs="$reuse_runs" \
               -f arch="$(jq -r .arch <<< "$s")" -f track="$(jq -r .track <<< "$s")" \
               -f tools="$(jq -c .tools <<< "$s")" -f projects="$(jq -c .projects <<< "$s")" \
-              -f builds="$(jq -c .builds <<< "$s")"
+              -f builds="$(jq -c .builds <<< "$s")" -f internal="$internal"
             sleep 2
           done
           # the dispatch API returns no run id: list the runs that carry the sweep id

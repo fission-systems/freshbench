@@ -16,6 +16,7 @@ on:
       track: { description: "decompile (given function starts) or boundaries (find the functions; as-built and no-unwind)", default: "decompile" }
       builds: { description: 'JSON list of arch-qualified builds, one job each (gcc-O0, armv7-clang-Os); [""] = every build in one job', default: '[""]' }
       sweep: { description: "set by sweep.yml: the sweep this run belongs to", default: "" }
+      internal: { description: "set by sweep.yml for a run of some tools alone (an internal comparison): recorded in every provenance, never published", default: "false" }
       reuse_runs: { description: "JSON list of earlier evaluate run IDs whose outputs pinned tools may reuse (set by sweep.yml); [] runs every tool", default: "[]" }
 permissions: { contents: read, actions: read }
 jobs:
@@ -322,6 +323,8 @@ jobs:
           PROJECT: ${{ matrix.project }}
           BUILD: ${{ matrix.build }}
           TRACK: ${{ inputs.track }}
+          SWEEP: ${{ inputs.sweep }}
+          INTERNAL: ${{ inputs.internal }}
         run: |
           mkdir -p "$RUNNER_TEMP/up"
           # outputs of a job where the memory cap killed anything are not
@@ -340,7 +343,8 @@ jobs:
           FB="$RUNNER_TEMP/bins/target/release/freshbench"; chmod +x "$FB"
           "$FB" provenance write --pins ci/pins.env --registry ci/tools.json --tool "$TOOL" --fission-sha "$FISSION_SHA_USED" \
             --freshbench-commit "$GITHUB_SHA" --qualify-run "$QUALIFY_RUN" --evaluate-run "$GITHUB_RUN_ID" \
-            --arch "$ARCH" --project "$PROJECT" --build "$BUILD" --track "$TRACK" \
+            --arch "$ARCH" --project "$PROJECT" --build "$BUILD" --track "$TRACK" --sweep "$SWEEP" \
+            $([ "$INTERNAL" = true ] && echo --internal) \
             --reuse-entries "$RUNNER_TEMP/up" --out "$RUNNER_TEMP/up/provenance.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()

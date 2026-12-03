@@ -22,13 +22,25 @@ use crate::rows::Table;
 
 pub const MARKER: &str = "INTERNAL.json";
 
-/// Whether a `provenance.json` says `"internal": true`.
+/// Whether a `provenance.json` makes its run internal. Fails closed: a file
+/// that cannot be read or parsed, or an `internal` that is anything but the
+/// boolean `false`, counts as internal (the gate's Python side is the same
+/// rule); a file that does not exist, or has no `internal`, does not.
 fn says_internal(p: &Path) -> bool {
-    std::fs::read(p)
+    if !p.is_file() {
+        return false;
+    }
+    match std::fs::read(p)
         .ok()
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .and_then(|v| v.get("internal").and_then(|s| s.as_bool()))
-        .unwrap_or(false)
+    {
+        None => true,
+        Some(v) => match v.get("internal") {
+            None => false,
+            Some(serde_json::Value::Bool(false)) => false,
+            Some(_) => true,
+        },
+    }
 }
 
 /// Refuse an input directory that is, holds or sits in an internal run: an
@@ -225,6 +237,12 @@ mod tests {
             (r#"{"tool":"a"}"#, false),
             (r#"{"tool":"a","internal":false}"#, false),
             (r#"{"tool":"a","internal":true}"#, true),
+            // fails closed: unreadable, or anything but the boolean false
+            (r#"{"tool":"a","internal":"false"}"#, true),
+            (r#"{"tool":"a","internal":0}"#, true),
+            (r#"{"tool":"a","internal":null}"#, true),
+            ("{not json", true),
+            ("", true),
         ] {
             std::fs::write(art.join("provenance.json"), text).unwrap();
             assert_eq!(refuse_internal_input(&rows).is_err(), refused, "{text}");
