@@ -268,9 +268,161 @@ pub fn prepare(pilot: &Opened, out: &Path, only: &[String], zstd: &str) -> Resul
     Ok(summary)
 }
 
+/// What [`count`] found in one raw C++ build.
+#[derive(Debug, Serialize)]
+pub struct Count {
+    pub compiler: String,
+    pub config: String,
+    pub arch: String,
+    pub binaries: usize,
+    /// distinct eligible project-owned source functions: the rows `prepare`
+    /// would choose from, before any per-build cap
+    pub rows: u64,
+    /// `cpp_select`'s counts of every step and every reason a function was
+    /// left out
+    pub stats: BTreeMap<String, u64>,
+    /// source functions refused for want of a source reference
+    pub refused: usize,
+}
+
+/// Count the eligible source functions of one raw C++ build directory as a
+/// build job leaves it (`build.json`, `bin/<file>`, `tu_log.jsonl`, `i/`),
+/// with the same `cpp_select::select` that `prepare` runs, so a qualification
+/// gate on this count and the later selection agree on what is eligible
+/// (docs/rfc-m2-corpus.md, CPP-4 item 5). Nothing is written or executed.
+pub fn count(build_dir: &Path) -> Result<Count> {
+    let meta: BuildJson = serde_json::from_slice(
+        &std::fs::read(build_dir.join("build.json"))
+            .with_context(|| format!("read {}/build.json", build_dir.display()))?,
+    )
+    .with_context(|| format!("parse {}/build.json", build_dir.display()))?;
+    let mut binaries: Vec<(String, Vec<u8>)> = Vec::new();
+    for b in &meta.binaries {
+        let p = build_dir.join("bin").join(&b.file);
+        binaries.push((
+            b.file.clone(),
+            std::fs::read(&p).with_context(|| format!("read {}", p.display()))?,
+        ));
+    }
+    binaries.sort();
+    let log = build_dir.join("tu_log.jsonl");
+    let tu_log =
+        std::fs::read_to_string(&log).with_context(|| format!("read {}", log.display()))?;
+    let tus = crate::lang::cpp_select::read_tus(&tu_log, &build_dir.join("i"));
+    let sel = crate::lang::cpp_select::select(
+        &binaries,
+        &tus,
+        &meta.work_dir,
+        &meta.compiler,
+        &meta.config,
+    )?;
+    Ok(Count {
+        arch: meta.arch.clone().unwrap_or_else(|| "x86_64".into()),
+        compiler: meta.compiler,
+        config: meta.config,
+        binaries: binaries.len(),
+        rows: sel.rows.len() as u64,
+        stats: sel.stats,
+        refused: sel.refused.len(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Skips without `clang++` and `ld.lld`; fails instead when
+    /// `FRESHBENCH_REQUIRE_TOOLCHAIN` is set, as CI does.
+    fn toolchain() -> bool {
+        let have = |p: &str| {
+            Command::new(p)
+                .arg("--version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+        };
+        let missing: Vec<&str> = ["clang++", "ld.lld"]
+            .into_iter()
+            .filter(|p| !have(p))
+            .collect();
+        if missing.is_empty() {
+            return true;
+        }
+        assert!(
+            std::env::var_os("FRESHBENCH_REQUIRE_TOOLCHAIN").is_none(),
+            "{missing:?} not found and FRESHBENCH_REQUIRE_TOOLCHAIN is set"
+        );
+        eprintln!("SKIPPED: {missing:?} not found");
+        false
+    }
+
+    /// A raw build as a qualification job leaves it: three project functions
+    /// and one lambda. The count is the selection's rows (the lambda is
+    /// ineligible), and a build whose TUs are missing counts no row, so the
+    /// gate cannot pass on DWARF alone.
+    #[test]
+    fn a_raw_build_counts_the_rows_selection_would_choose_from() {
+        if !toolchain() {
+            return;
+        }
+        let d = tempfile::tempdir().unwrap();
+        let w = std::fs::canonicalize(d.path()).unwrap();
+        let src = "int add(int a, int b)\n{\n  return a + b;\n}\n\
+                   int pick(int a, int b)\n{\n  if (a > b) return a;\n  return b;\n}\n\
+                   int main()\n{\n  auto f = [](int x) { return x * 2; };\n  \
+                   return add(pick(1, 2), f(3));\n}\n";
+        std::fs::write(w.join("m.cpp"), src).unwrap();
+        let b = w.join("build");
+        std::fs::create_dir_all(b.join("bin")).unwrap();
+        std::fs::create_dir_all(b.join("i")).unwrap();
+        let flags = [
+            "--target=x86_64-linux-gnu",
+            "-g",
+            "-grecord-command-line",
+            "-O0",
+            "-ffreestanding",
+            "-fno-builtin",
+            "-fno-exceptions",
+            "-fno-rtti",
+            "-std=gnu++17",
+        ];
+        // absolute source paths, as a CMake build passes them
+        let m = w.join("m.cpp").to_string_lossy().into_owned();
+        for (prog, args) in [
+            ("clang++", [&flags[..], &["-c", &m, "-o", "m.o"]].concat()),
+            (
+                "clang++",
+                [&flags[..], &["-E", &m, "-o", "build/i/m.x.ii"]].concat(),
+            ),
+            ("ld.lld", vec!["-e", "main", "m.o", "-o", "build/bin/m"]),
+        ] {
+            let o = Command::new(prog)
+                .args(&args)
+                .current_dir(&w)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        }
+        let build_json = serde_json::json!({
+            "compiler": "clang", "config": "O0", "flags": "-O0", "arch": "x86_64",
+            "work_dir": w.to_string_lossy(), "binaries": [{"file": "m"}],
+        });
+        std::fs::write(b.join("build.json"), build_json.to_string()).unwrap();
+        let tu = serde_json::json!({
+            "cwd": w.to_string_lossy(), "src": w.join("m.cpp").to_string_lossy(),
+            "i": "/out/b/i/m.x.ii",
+        });
+        std::fs::write(b.join("tu_log.jsonl"), format!("{tu}\n")).unwrap();
+        let c = count(&b).unwrap();
+        assert_eq!((c.compiler.as_str(), c.config.as_str()), ("clang", "O0"));
+        assert_eq!(c.binaries, 1);
+        assert_eq!(c.rows, 3, "{:?}", c.stats);
+        // without the TUs no function has a source reference: no row
+        std::fs::write(b.join("tu_log.jsonl"), "").unwrap();
+        assert_eq!(count(&b).unwrap().rows, 0);
+        // a build directory without build.json is an error, not zero
+        let e = count(&w).unwrap_err().to_string();
+        assert!(e.contains("build.json"), "{e}");
+    }
 
     /// A pilot of one file, with a manifest that lists it.
     fn tiny(dir: &Path) -> String {

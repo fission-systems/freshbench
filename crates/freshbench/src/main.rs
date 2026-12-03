@@ -703,6 +703,14 @@ enum PilotCmd {
         #[arg(long)]
         summary: Option<PathBuf>,
     },
+    /// Count the eligible source functions of one raw C++ build directory
+    /// (`build.json`, `bin/`, `tu_log.jsonl`, `i/`, as a qualification job
+    /// leaves it) with the selection `prepare` runs. Prints JSON; writes
+    /// nothing.
+    Count {
+        /// the build directory
+        build: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2164,6 +2172,7 @@ fn run() -> Result<ExitCode> {
                     std::fs::write(p, serde_json::to_vec_pretty(&s)?)?;
                 }
             }
+            PilotCmd::Count { build } => print_json(&freshbench::pilot::count(&build)?)?,
         },
         Cmd::QualifyLanguage {
             corpus,

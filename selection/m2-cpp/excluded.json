@@ -1,0 +1,88 @@
+{
+ "corpus": "m2-cpp",
+ "snapshot": "2026-12-03T15:33:15Z",
+ "rule": "selection/m2-cpp/rule.json",
+ "window": {
+  "github_language": "C++",
+  "licenses": {
+   "mit": "MIT",
+   "apache-2.0": "Apache-2.0",
+   "bsd-2-clause": "BSD-2-Clause",
+   "bsd-3-clause": "BSD-3-Clause",
+   "isc": "ISC",
+   "zlib": "Zlib",
+   "unlicense": "Unlicense",
+   "0bsd": "0BSD",
+   "bsl-1.0": "BSL-1.0",
+   "mit-0": "MIT-0"
+  },
+  "stars": [
+   50,
+   3000
+  ],
+  "max_size_kb": 204800,
+  "created_on_or_after": "2026-01-01T00:00:00Z",
+  "qualifiers": "fork:false archived:false template:false",
+  "exclude": [
+   "selection/exclude.py",
+   "selection/m1/m1.json"
+  ],
+  "order": "sha256(\"freshbench-v1/\" + full_name.lower())"
+ },
+ "counts": {
+  "search_unique": 1162,
+  "after_rule": 1160,
+  "after_exclude_py": 1153,
+  "after_m1": 1153,
+  "pinned": 1153,
+  "no_default_branch": 0
+ },
+ "count": 9,
+ "repos": [
+  {
+   "full_name": "General-Arcade/sdl2-gamepad-tool",
+   "stage": "exclude.py",
+   "reason": "name:sdl2"
+  },
+  {
+   "full_name": "Osama96gi/FLEX-Download-Manager",
+   "stage": "exclude.py",
+   "reason": "name:flex"
+  },
+  {
+   "full_name": "Stevee87/Arduino-ESP32-Radarproject",
+   "stage": "exclude.py",
+   "reason": "name:arduino"
+  },
+  {
+   "full_name": "Tenaryo/Credis",
+   "stage": "exclude.py",
+   "reason": "name:redis"
+  },
+  {
+   "full_name": "acceleration3/linux-subsystem-windows",
+   "stage": "exclude.py",
+   "reason": "name:linux"
+  },
+  {
+   "full_name": "apache/paimon-cpp",
+   "stage": "exclude.py",
+   "reason": "owner:apache"
+  },
+  {
+   "full_name": "vercel-labs/screen-relay",
+   "stage": "exclude.py",
+   "reason": "name:screen"
+  },
+  {
+   "full_name": "4KVCD/VideoMetricsLab",
+   "stage": "rule",
+   "reason": "size:209069KB"
+  },
+  {
+   "full_name": "jtenniswood/espdesktop",
+   "stage": "rule",
+   "reason": "size:204834KB"
+  }
+ ]
+}

@@ -34,6 +34,23 @@ every verdict is kept in `selection/qualification.jsonl` of the pilot. The maxim
 candidate; the C++ run had no maximum. Tooling bugs that crashed a verdict (not a project) were fixed and the
 affected candidates re-tried in order.
 
+## M2 corpora (`m2-<lang>`)
+
+`selection/m2-cpp/` holds the rule and candidates of `m2-cpp` (docs/rfc-m2-corpus.md, CPP-1 to
+CPP-8, decided 2026-12-04):
+
+- `rule.json` is the rule, fixed before any build: the window, the gates, N = 30 and the stop rule.
+  The scripts read it; do not change it after a verdict exists (a change is a new corpus id).
+- `enumerate_created.py <rule.json> <out-dir>` writes `candidates.json` (ordered, each pinned to its
+  default branch's head commit through the GraphQL API; nothing is cloned), `excluded.json` (every
+  drop with its stage: `rule`, `exclude.py`, `m1`) and `queries.json` (each exact query and its
+  `total_count`). It is `enumerate_lang.py` with `created:>=<cutoff>` instead of `pushed:`, the RFC
+  appendix's qualifiers verbatim, and the rule re-checked on every result, fail closed.
+- `qualification.jsonl` is the verdict of every candidate tried, written by the `decide` job of
+  `qualify-m2-cpp.yml` and committed between windows. The corpus is the first 30 qualifiers in hash
+  order, whichever job finished first; candidates are never skipped (a job that did not finish has
+  no verdict and is in the next window) and never added by hand.
+
 ## Commands
 
 Regenerating candidates requires the GitHub API (`gh`) and network access; do it only when
