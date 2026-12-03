@@ -1,0 +1,4 @@
+C all=13155 permissive_osi(mit/apache/bsd/isc/zlib/unlicense)=4859
+C++ all=18115 permissive_osi(mit/apache/bsd/isc/zlib/unlicense)=8102
+Rust all=16748 permissive_osi(mit/apache/bsd/isc/zlib/unlicense)=11256
+Go all=16930 permissive_osi(mit/apache/bsd/isc/zlib/unlicense)=12755

@@ -1,0 +1,417 @@
+{
+ "cpp-O0": {
+  "dies_with_code": 395,
+  "by_origin": {
+   "project_header": 184,
+   "system_header": 3,
+   "project_cpp": 208
+  },
+  "tombstoned_dropped": 1,
+  "project_dies": 208,
+  "project_decl_sites": 202,
+  "project_sites_with_2plus_dies": 6,
+  "project_dies_at_multi_sites": 12,
+  "project_generic_dies": 0,
+  "project_plain_names_with_2plus_addresses": 25,
+  "project_dies_sharing_plain_name_with_other_addr": 95,
+  "with_linkage": 206,
+  "mangling_all": {
+   "itanium": 392,
+   "none": 3
+  }
+ },
+ "cpp-O2": {
+  "dies_with_code": 269,
+  "by_origin": {
+   "system_header": 1,
+   "project_header": 59,
+   "project_cpp": 209
+  },
+  "tombstoned_dropped": 2,
+  "project_dies": 209,
+  "project_decl_sites": 200,
+  "project_sites_with_2plus_dies": 9,
+  "project_dies_at_multi_sites": 18,
+  "project_generic_dies": 0,
+  "project_plain_names_with_2plus_addresses": 28,
+  "project_dies_sharing_plain_name_with_other_addr": 101,
+  "with_linkage": 209,
+  "mangling_all": {
+   "itanium": 268,
+   "none": 1
+  }
+ },
+ "rs-O0": {
+  "dies_with_code": 867,
+  "by_origin": {
+   "std_or_dependency": 792,
+   "project_src": 75
+  },
+  "tombstoned_dropped": 2177,
+  "project_dies": 75,
+  "project_decl_sites": 75,
+  "project_sites_with_2plus_dies": 0,
+  "project_dies_at_multi_sites": 0,
+  "project_generic_dies": 1,
+  "project_plain_names_with_2plus_addresses": 11,
+  "project_dies_sharing_plain_name_with_other_addr": 35,
+  "with_linkage": 74,
+  "mangling_all": {
+   "none": 12,
+   "other": 8,
+   "rust-legacy-or-itanium-with-hash": 847
+  }
+ },
+ "rs-O3": {
+  "dies_with_code": 575,
+  "by_origin": {
+   "std_or_dependency": 548,
+   "project_src": 27
+  },
+  "tombstoned_dropped": 2150,
+  "project_dies": 27,
+  "project_decl_sites": 27,
+  "project_sites_with_2plus_dies": 0,
+  "project_dies_at_multi_sites": 0,
+  "project_generic_dies": 1,
+  "project_plain_names_with_2plus_addresses": 4,
+  "project_dies_sharing_plain_name_with_other_addr": 11,
+  "with_linkage": 26,
+  "mangling_all": {
+   "none": 12,
+   "other": 8,
+   "rust-legacy-or-itanium-with-hash": 555
+  }
+ },
+ "go-O0": {
+  "dies_with_code": 3488,
+  "by_origin": {
+   "go_std_or_runtime": 3382,
+   "project_pkg": 106
+  },
+  "tombstoned_dropped": 0,
+  "project_dies": 106,
+  "project_decl_sites": 104,
+  "project_sites_with_2plus_dies": 0,
+  "project_dies_at_multi_sites": 0,
+  "project_generic_dies": 0,
+  "project_plain_names_with_2plus_addresses": 0,
+  "project_dies_sharing_plain_name_with_other_addr": 0,
+  "with_linkage": 0,
+  "mangling_all": {
+   "none": 3488
+  }
+ },
+ "go-def": {
+  "dies_with_code": 2297,
+  "by_origin": {
+   "go_std_or_runtime": 2220,
+   "project_pkg": 77
+  },
+  "tombstoned_dropped": 0,
+  "project_dies": 77,
+  "project_decl_sites": 74,
+  "project_sites_with_2plus_dies": 0,
+  "project_dies_at_multi_sites": 0,
+  "project_generic_dies": 0,
+  "project_plain_names_with_2plus_addresses": 0,
+  "project_dies_sharing_plain_name_with_other_addr": 0,
+  "with_linkage": 0,
+  "mangling_all": {
+   "none": 2297
+  }
+ },
+ "cpp_c_parser_on_tu": {
+  "definitions_found_by_csyntax": 87,
+  "error_nodes": 1361,
+  "file": "work/tx2-O0.ii",
+  "function_definition_nodes_in_tree": 375,
+  "missing_nodes": 149,
+  "names_defined_twice": 28,
+  "qualified": 0,
+  "root_has_error": true,
+  "sample_names": [
+   "Accept",
+   "Attribute",
+   "BoolAttribute",
+   "BoolText",
+   "Clear",
+   "ClearError",
+   "CloseElement",
+   "DeepCopy",
+   "DeleteAttribute",
+   "DeleteChild",
+   "DeleteChildren",
+   "DeleteNode"
+  ]
+ },
+ "cpp_rust_joern_cpp_mode": {
+  "functions": 869,
+  "distinct_names": 632,
+  "distinct_fullnames": 848,
+  "fullnames_defined_twice": 21,
+  "c_mode_functions": 363,
+  "dwarf_primary": 208,
+  "joern_name_unique": 107,
+  "joern_name_ambiguous": 101,
+  "joern_name_absent": 0
+ },
+ "cpp_tree_sitter_cpp": {
+  "function_definitions": 204,
+  "with_error_nodes": 0,
+  "functions_containing": {
+   "condition_clause": 99,
+   "delete_expression": 3,
+   "new_expression": 5
+  },
+  "file_error_nodes": 1
+ },
+ "micro_grammar_divergence": [
+  {
+   "c_grammar_nodes_edges": [
+    4,
+    4
+   ],
+   "case": "control_plain_if",
+   "cpp_grammar_nodes_edges": [
+    4,
+    4
+   ]
+  },
+  {
+   "c_grammar_nodes_edges": [
+    5,
+    6
+   ],
+   "case": "short_circuit_if",
+   "cpp_grammar_nodes_edges": [
+    6,
+    7
+   ]
+  },
+  {
+   "c_grammar_nodes_edges": [
+    4,
+    4
+   ],
+   "case": "if_with_init_decl",
+   "cpp_grammar_nodes_edges": [
+    4,
+    4
+   ]
+  },
+  {
+   "c_grammar_nodes_edges": [
+    2,
+    1
+   ],
+   "case": "range_for",
+   "cpp_grammar_nodes_edges": [
+    2,
+    1
+   ]
+  },
+  {
+   "c_grammar_nodes_edges": [
+    2,
+    1
+   ],
+   "case": "try_catch",
+   "cpp_grammar_nodes_edges": [
+    2,
+    1
+   ]
+  },
+  {
+   "c_grammar_nodes_edges": [
+    4,
+    4
+   ],
+   "case": "throw",
+   "cpp_grammar_nodes_edges": [
+    4,
+    4
+   ]
+  },
+  {
+   "c_grammar_nodes_edges": [
+    2,
+    1
+   ],
+   "case": "lambda_with_branch",
+   "cpp_grammar_nodes_edges": [
+    2,
+    1
+   ]
+  },
+  {
+   "c_grammar_nodes_edges": [
+    5,
+    6
+   ],
+   "case": "while_cond_decl",
+   "cpp_grammar_nodes_edges": [
+    5,
+    6
+   ]
+  }
+ ],
+ "cpp_c_only_scorer_outcomes_O0": null,
+ "ged_cpp-O0": {
+  "rows": 208,
+  "status": {
+   "scored": 208
+  },
+  "scored": 208,
+  "mean": 3.7,
+  "median": 0.0,
+  "perfect": 135,
+  "exact": 195,
+  "mean_src_nodes": 5.3,
+  "mean_out_nodes": 5.7,
+  "mean_normalised": 0.168
+ },
+ "ged_cpp-O2": {
+  "rows": 209,
+  "status": {
+   "scored": 209
+  },
+  "scored": 209,
+  "mean": 20.39,
+  "median": 8,
+  "perfect": 65,
+  "exact": 190,
+  "mean_src_nodes": 5.5,
+  "mean_out_nodes": 11.4,
+  "mean_normalised": 2.593
+ },
+ "ged_rs-O0": {
+  "rows": 68,
+  "status": {
+   "scored": 68
+  },
+  "scored": 68,
+  "mean": 18.34,
+  "median": 6.0,
+  "perfect": 21,
+  "exact": 49,
+  "mean_src_nodes": 10.1,
+  "mean_out_nodes": 10.1,
+  "mean_normalised": 0.809
+ },
+ "ged_rs-O3": {
+  "rows": 24,
+  "status": {
+   "scored": 24
+  },
+  "scored": 24,
+  "mean": 68.12,
+  "median": 47.0,
+  "perfect": 3,
+  "exact": 11,
+  "mean_src_nodes": 18.3,
+  "mean_out_nodes": 33.5,
+  "mean_normalised": 2.084
+ },
+ "ged_go-O0": {
+  "rows": 101,
+  "status": {
+   "no_output": 1,
+   "scored": 100
+  },
+  "scored": 100,
+  "mean": 96.87,
+  "median": 46.0,
+  "perfect": 5,
+  "exact": 55,
+  "mean_src_nodes": 16.6,
+  "mean_out_nodes": 45.8,
+  "mean_normalised": 2.934
+ },
+ "ged_go-def": {
+  "rows": 72,
+  "status": {
+   "no_output": 2,
+   "scored": 69,
+   "output_has_no_single_function": 1
+  },
+  "scored": 69,
+  "mean": 111.83,
+  "median": 78,
+  "perfect": 1,
+  "exact": 28,
+  "mean_src_nodes": 19.6,
+  "mean_out_nodes": 53.3,
+  "mean_normalised": 3.319
+ },
+ "gostrip_go-O0.sw": {
+  "has_debug_info": false,
+  "has_symtab": false,
+  "pclntab_funcs": 3490
+ },
+ "gostrip_go-def.sw": {
+  "has_debug_info": false,
+  "has_symtab": false,
+  "pclntab_funcs": 2299
+ },
+ "mir_O0": {
+  "mir_file": "work/semver-O0.mir",
+  "source_fn_items_with_body": 92,
+  "matched_to_mir_body": 80,
+  "unmatched": 12,
+  "mir_bodies_total": 132,
+  "mir_closure_bodies": 8,
+  "mir_toplevel_not_matched_to_source": 44,
+  "matched_blocks_total": 1074,
+  "matched_cleanup_blocks": 28,
+  "matched_assert_terminators": 35,
+  "normalised_median_blocks_per_decision_plus1": 1.37,
+  "normalised_p90": 2.33,
+  "normalised_within_1_of_decisions_plus1": 38,
+  "median_blocks_per_source_decision_plus1": 3.0,
+  "p90": 5.5,
+  "fns_with_zero_source_decisions": 35,
+  "of_those_mir_blocks_gt1": 31
+ },
+ "mir_O3": {
+  "mir_file": "work/semver-O3.mir",
+  "source_fn_items_with_body": 92,
+  "matched_to_mir_body": 80,
+  "unmatched": 12,
+  "mir_bodies_total": 132,
+  "mir_closure_bodies": 8,
+  "mir_toplevel_not_matched_to_source": 44,
+  "matched_blocks_total": 1115,
+  "matched_cleanup_blocks": 21,
+  "matched_assert_terminators": 0,
+  "normalised_median_blocks_per_decision_plus1": 2.0,
+  "normalised_p90": 3.0,
+  "normalised_within_1_of_decisions_plus1": 34,
+  "median_blocks_per_source_decision_plus1": 2.5,
+  "p90": 4.33,
+  "fns_with_zero_source_decisions": 35,
+  "of_those_mir_blocks_gt1": 29
+ },
+ "go_source": {
+  "files": 1,
+  "parse_errors": 0,
+  "funcs": 133,
+  "decl": 111,
+  "funclit": 22,
+  "defer": 0,
+  "go_stmt": 0,
+  "select": 0,
+  "panic": 0,
+  "recover": 0,
+  "goto": 6,
+  "range_loops": 8
+ },
+ "rust_source": {
+  "fn_items": 92,
+  "with_body": 92,
+  "with_try_op": 14,
+  "with_closures": 4,
+  "with_panic_macros": 1,
+  "with_match": 13
+ }
+}

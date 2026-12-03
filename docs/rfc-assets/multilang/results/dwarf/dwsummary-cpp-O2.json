@@ -1,0 +1,70 @@
+{
+ "closure_like_names": 0,
+ "decl_sites": 238,
+ "decl_sites_with_2plus_dies": 17,
+ "dies_at_such_sites": 48,
+ "dies_sharing_an_entry": 0,
+ "distinct_plain_names": 153,
+ "distinct_qualified_names": 198,
+ "dropped_not_in_text_section_gc_tombstones": 2,
+ "file": "work/cpp-O2",
+ "lang_codes": {
+  "0x21": 269
+ },
+ "linkage_names_with_2plus_addresses": [
+  3,
+  6
+ ],
+ "m1_style_name_resolution": {
+  "Name": 269
+ },
+ "mangling": {
+  "itanium": 268,
+  "none": 1
+ },
+ "no_decl_site": 0,
+ "no_name": 0,
+ "out_of_line_instances_of_an_abstract_die": 117,
+ "plain_names_with_2plus_addresses": [
+  43,
+  159
+ ],
+ "qualified_names_with_2plus_addresses": [
+  41,
+  112
+ ],
+ "sha256": "1e25338a1d9c4b968d10e5b5fe55f0ebae02aa57430504b47ff6ca2a39a582eb",
+ "subprogram_dies_with_ranges_total": 271,
+ "subprograms_with_code": 269,
+ "top_sites_by_copies": [
+  {
+   "copies": 8,
+   "qual": "tinyxml2::MemPoolT<104>::~MemPoolT",
+   "site": "tinyxml2/tinyxml2.h:343"
+  },
+  {
+   "copies": 4,
+   "qual": "tinyxml2::MemPoolT<120>::SetTracked",
+   "site": "tinyxml2/tinyxml2.h:411"
+  },
+  {
+   "copies": 4,
+   "qual": "tinyxml2::MemPoolT<120>::Free",
+   "site": "tinyxml2/tinyxml2.h:393"
+  },
+  {
+   "copies": 4,
+   "qual": "tinyxml2::MemPoolT<80>::Alloc",
+   "site": "tinyxml2/tinyxml2.h:367"
+  },
+  {
+   "copies": 4,
+   "qual": "tinyxml2::MemPoolT<120>::ItemSize",
+   "site": "tinyxml2/tinyxml2.h:360"
+  }
+ ],
+ "unique_identity_keys": 269,
+ "units": 2,
+ "with_linkage_name": 268,
+ "with_template_or_generic_params": 1
+}

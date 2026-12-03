@@ -1,0 +1,25 @@
+{
+ "returncode": 0,
+ "stderr_tail": "",
+ "requested": 568,
+ "returned": 568,
+ "with_code": 568,
+ "keys_of_first_item": [
+  "address",
+  "call_mapping_source",
+  "code",
+  "declared_callees",
+  "engine_used",
+  "fallback_reason",
+  "fell_back",
+  "frame",
+  "globals",
+  "line_mapping_source",
+  "line_mappings",
+  "name",
+  "preview_build_stats",
+  "preview_hint_stats",
+  "size",
+  "variables"
+ ]
+}

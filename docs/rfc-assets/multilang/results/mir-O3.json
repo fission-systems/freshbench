@@ -1,0 +1,57 @@
+{
+ "mir_file": "work/semver-O3.mir",
+ "source_fn_items_with_body": 92,
+ "matched_to_mir_body": 80,
+ "unmatched": 12,
+ "mir_bodies_total": 132,
+ "mir_closure_bodies": 8,
+ "mir_toplevel_not_matched_to_source": 44,
+ "mir_only_examples": [
+  "error::<impl at src/error.rs:19:16: 19:21>::clone",
+  "error::<impl at src/error.rs:19:23: 19:25>::assert_receiver_is_total_eq",
+  "error::<impl at src/error.rs:19:27: 19:36>::eq",
+  "<impl at src/lib.rs:157:10: 157:15>::clone"
+ ],
+ "matched_blocks_total": 1115,
+ "matched_cleanup_blocks": 21,
+ "matched_assert_terminators": 0,
+ "normalised_median_blocks_per_decision_plus1": 2.0,
+ "normalised_p90": 3.0,
+ "normalised_within_1_of_decisions_plus1": 34,
+ "median_blocks_per_source_decision_plus1": 2.5,
+ "p90": 4.33,
+ "fns_with_zero_source_decisions": 35,
+ "of_those_mir_blocks_gt1": 29,
+ "unmatched_examples": [
+  [
+   "serde.rs",
+   "serialize",
+   6
+  ],
+  [
+   "serde.rs",
+   "serialize",
+   15
+  ],
+  [
+   "serde.rs",
+   "serialize",
+   24
+  ],
+  [
+   "serde.rs",
+   "deserialize",
+   33
+  ],
+  [
+   "serde.rs",
+   "expecting",
+   40
+  ],
+  [
+   "serde.rs",
+   "visit_str",
+   40
+  ]
+ ]
+}

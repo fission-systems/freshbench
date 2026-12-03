@@ -759,6 +759,8 @@ land.)
 
 ## 13. Decisions requested
 
+Accepted 2026-12-03 (owner): all recommendations.
+
 Each item: options, recommendation. Numbered for reference in review.
 
 **D1. Which tracks first.**
@@ -836,6 +838,8 @@ byte-identical (8.3). (b) Put them in `SCORING` (every row id changes). *Recomme
 **D15. Fission adapter review.**
 Require that the Fission track adapters are authored or reviewed by a person other than the
 Fission maintainer(s) (6.5). *Recommend yes.*
+Accepted recommendation: the Fission track adapters are authored or reviewed by someone other than
+the maintainer. (No mechanism has been chosen by the owner.)
 
 ## Appendix A: files
 

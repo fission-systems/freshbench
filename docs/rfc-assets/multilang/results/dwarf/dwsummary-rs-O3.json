@@ -1,0 +1,71 @@
+{
+ "closure_like_names": 86,
+ "decl_sites": 359,
+ "decl_sites_with_2plus_dies": 40,
+ "dies_at_such_sites": 249,
+ "dies_sharing_an_entry": 0,
+ "distinct_plain_names": 451,
+ "distinct_qualified_names": 528,
+ "dropped_not_in_text_section_gc_tombstones": 2150,
+ "file": "work/rs-O3",
+ "lang_codes": {
+  "0x1c": 575
+ },
+ "linkage_names_with_2plus_addresses": [
+  22,
+  61
+ ],
+ "m1_style_name_resolution": {
+  "Name": 575
+ },
+ "mangling": {
+  "none": 12,
+  "other": 8,
+  "rust-legacy-or-itanium-with-hash": 555
+ },
+ "no_decl_site": 7,
+ "no_name": 0,
+ "out_of_line_instances_of_an_abstract_die": 92,
+ "plain_names_with_2plus_addresses": [
+  48,
+  172
+ ],
+ "qualified_names_with_2plus_addresses": [
+  26,
+  73
+ ],
+ "sha256": "91a4c1a92af93ec6a38449277078f3f46051eb6ddaf4f9d8361e84625a0854d1",
+ "subprogram_dies_with_ranges_total": 2725,
+ "subprograms_with_code": 575,
+ "top_sites_by_copies": [
+  {
+   "copies": 98,
+   "qual": "core::ptr::drop_in_place<alloc::collections::btree::map::{impl#34}::drop::DropGuard<u64, core::result::Result<alloc::sync::Arc<gimli::read::abbrev::Abbreviations, alloc::alloc::Global>, gimli::read::Error>, alloc::alloc::Global>>",
+   "site": "library/core/src/ptr/mod.rs:523"
+  },
+  {
+   "copies": 14,
+   "qual": "alloc::raw_vec::RawVec<addr2line::LineSequence, alloc::alloc::Global>::grow_one<addr2line::LineSequence, alloc::alloc::Global>",
+   "site": "library/alloc/src/raw_vec.rs:341"
+  },
+  {
+   "copies": 12,
+   "qual": "core::ops::function::FnOnce::call_once<std::sys::backtrace::_print_fmt::{closure_env#0}, (&mut core::fmt::Formatter, std::backtrace_rs::types::BytesOrWideString)>",
+   "site": "library/core/src/ops/function.rs:250"
+  },
+  {
+   "copies": 8,
+   "qual": "core::fmt::{impl#74}::fmt<()>",
+   "site": "library/core/src/fmt/mod.rs:2643"
+  },
+  {
+   "copies": 6,
+   "qual": "core::slice::sort::shared::smallsort::insertion_sort_shift_left<addr2line::function::InlinedFunctionAddress, alloc::slice::{impl#0}::sort_by::{closure_env#0}<addr2line::function::InlinedFunctionAddress, addr2line::function::{impl#1}::parse::{closure_env#0}<gimli::read::endian_slice::EndianSlice<gimli::endianity::LittleEndian>>>>",
+   "site": "library/core/src/slice/sort/shared/smallsort.rs:580"
+  }
+ ],
+ "unique_identity_keys": 575,
+ "units": 308,
+ "with_linkage_name": 563,
+ "with_template_or_generic_params": 318
+}
