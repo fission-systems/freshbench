@@ -23,10 +23,11 @@ to take as long as the median earlier job of its tool, or of all tools.
 
 A tool whose registry entry has `"shards": {"<arch>": N}` runs on that
 architecture as N jobs per (project, build) job, each holding one shard of the
-binaries (`freshbench decompile --shard KofN`), in a run of its own. rev.ng on
-armv7 needs more than the job's 290 minutes for one project, and a function
-the job's deadline cuts off is FreshBench's failure, not the tool's: sharding
-makes the work fit the job instead of making the job fail.
+binaries (`freshbench decompile --shard KofN`), in a run of its own. rev.ng
+needs more than the job's 290 minutes for one project (on armv7 alone, and on
+every arch once a binary that timed out beside others is run again alone), and
+a function the job's deadline cuts off is FreshBench's failure, not the
+tool's: sharding makes the work fit the job instead of making the job fail.
 
 The population comes from the pinned M1 manifest (its truth files are
 `truth/<build>/<project>/targets.json`), never from a hand-kept list.
