@@ -271,3 +271,51 @@ fn the_c_lock_closure_has_no_language_crate() {
         }
     }
 }
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let dst = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_tree(&e.path(), &dst);
+        } else {
+            std::fs::copy(e.path(), dst).unwrap();
+        }
+    }
+}
+
+/// RFC 8.4.3, the real one: the C id is recomputed by the code `build.rs`
+/// runs (`hashing::core_hash`) on a copy of the tree. A throwaway file under
+/// `src/lang/` and an edit of a language's own file do not move it; an edit
+/// of a shared file does; and the language's own hash moves with its file and
+/// with no other language's.
+#[test]
+fn a_file_under_lang_does_not_move_the_c_id() {
+    let d = tempfile::tempdir().unwrap();
+    let (src, joern) = (d.path().join("src"), d.path().join("joern"));
+    copy_tree(&manifest_dir().join("src"), &src);
+    copy_tree(&manifest_dir().join("../rust-joern/src"), &joern);
+    let m = std::fs::read_to_string(manifest_dir().join("Cargo.toml")).unwrap();
+    let l = std::fs::read_to_string(manifest_dir().join("../../Cargo.lock")).unwrap();
+    let core = |s: &std::path::Path| hashing::core_hash(s, &joern, &m, &l);
+    let base = core(&src);
+    // what this build was compiled with is what the code computes
+    assert_eq!(base, env!("FRESHBENCH_SCORER_SRC"));
+    let (cpp, go) = (
+        hashing::lang_hash("cpp", &src, &m, &l),
+        hashing::lang_hash("go", &src, &m, &l),
+    );
+    std::fs::write(src.join("lang/zz_throwaway.rs"), "pub fn x() {}\n").unwrap();
+    let mut cpp_rs = std::fs::read_to_string(src.join("lang/cpp.rs")).unwrap();
+    cpp_rs.push_str("\n// an edit of the cpp module\n");
+    std::fs::write(src.join("lang/cpp.rs"), cpp_rs).unwrap();
+    assert_eq!(core(&src), base, "a language file moved the C id");
+    assert_ne!(hashing::lang_hash("cpp", &src, &m, &l), cpp);
+    assert_eq!(hashing::lang_hash("go", &src, &m, &l), go);
+    // the control: a shared file does move it
+    let mut cs = std::fs::read_to_string(src.join("csyntax.rs")).unwrap();
+    cs.push_str("\n// an edit of a shared file\n");
+    std::fs::write(src.join("csyntax.rs"), cs).unwrap();
+    assert_ne!(core(&src), base);
+}

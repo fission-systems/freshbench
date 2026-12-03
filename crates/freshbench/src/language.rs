@@ -63,6 +63,20 @@ impl Language {
         self.is_c()
     }
 
+    /// Whether the types metric is defined for a function with this DWARF
+    /// signature (RFC D15). C and C++ keep the current definition. Rust and Go
+    /// decide in their own module (aggregates flattened by the ABI): the hook
+    /// is here so that adding that rule is a change under `src/lang/` and
+    /// never a second move of the C scorer id. A signature the language says
+    /// is not applicable has no types score, never a perfect one.
+    pub fn types_applicable(self, sig: &crate::types::Signature) -> bool {
+        match self {
+            Language::C | Language::Cpp => true,
+            Language::Go => crate::lang::go::types_applicable(sig),
+            Language::Rust => crate::lang::rust::types_applicable(sig),
+        }
+    }
+
     /// Whether this build can build a source reference for the language. C is
     /// the built-in path; the others are modules of `crate::lang`.
     pub fn supported(self) -> bool {

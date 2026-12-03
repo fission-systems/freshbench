@@ -1015,6 +1015,8 @@ fn score_tu(
                 _ => None,
             },
         };
+        // the language decides whether the types metric applies (D15)
+        let signature = signature.filter(|s| t.language.types_applicable(s));
         let key_span = profile::span(Stage::CacheKey);
         let truth_id = signature
             .as_ref()
