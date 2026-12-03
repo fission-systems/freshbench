@@ -18,6 +18,7 @@ Root `AGENTS.md` applies. This crate is the v2 scorer and CLI; its output is the
 | `adapters.rs`, `boundaries.rs`, `callsites.rs`, `speed.rs`, `sweep.rs` | Tool execution and secondary tracks |
 | `export.rs` | The typed analysis export a tool prints beside its function list (RE tracks: call graph, jump tables, xrefs, disasm), its reader and `standing`; not a scorer, not a harness file |
 | `report.rs`, `bands.rs`, `headroom.rs`, `taxonomy.rs`, `policy.rs` | Aggregation and publication policy |
+| `language.rs`, `lang/` | The source language of a corpus (`Language`: `c`, `cpp`, `go`, `rust`) and each language's own source reference. C is the built-in path (`csyntax.rs`, `cfg.rs`); `lang/<language>.rs` is that language's builder and is outside the C scorer id |
 | `profile.rs` | `FRESHBENCH_PROFILE` span log (own file, never rows); see `docs/performance-baseline.md` |
 | `main.rs` | CLI surface; keep commands, flags and help text consistent with behaviour |
 
@@ -41,6 +42,21 @@ Root `AGENTS.md` applies. This crate is the v2 scorer and CLI; its output is the
   keeps the id, so failed shards of a sweep can be rerun and joined. Recompile side files are
   protected by their recorded `code_sha256`, not by `SCORER`, so regenerate them after changing
   `recompile.rs`.
+- Languages (`language.rs`, `docs/rfc-multilang-corpus.md`): a corpus, its truth artifact and its
+  rows have one language; C is the default and is never written, so a C row, a C `targets.json`
+  and a C truth header carry no `language` key and are written back byte for byte.
+  `score::scorer_of(lang)` is the core id for C and `<core>.<lang>+<hash of that language's files
+  and crates>` for another. A file of `src/lang/` is in exactly one language's list in
+  `LANG_SCORING` (`scoring_files.rs`), never in SCORING or NON_SCORING, so a language's code
+  cannot move the C id; `tests/scorer_identity.rs` fails if it does. Do not add a `match` on
+  `Language` in a shared file for a new language: `Language` already lists them all and the
+  dispatch calls `lang::<language>::...`. `load_table` refuses a table of two languages, and
+  `dataset::targets` refuses a corpus whose language this build has no source reference for
+  (`Language::supported`), so a language is never scored by guessing.
+- `tests/golden/c_rows.jsonl` pins C rows: `dataset::tests::c_rows_are_byte_identical_to_the_golden_ones`
+  scores a fixed corpus and compares the serialized rows with the scorer id masked. It was written
+  by the commit before the language seam (`FRESHBENCH_WRITE_GOLDEN=<path>`); regenerate it only on
+  a change that is meant to change C rows, and say so.
 - Keep output deterministic: sorted keys, fixed float formatting, no timestamps. Behaviour must
   not depend on `--jobs` or Rayon scheduling.
 - Keep v1 rows readable, but never mix v1 and v2 numbers in one table. Preserve the row JSON

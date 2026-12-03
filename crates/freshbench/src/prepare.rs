@@ -799,6 +799,20 @@ pub struct SelectedFunction {
     /// has no list. Absent from older truth.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ranges: Vec<(u64, u64)>,
+    /// The 1-based line of the function's declaration in `source`
+    /// (`DW_AT_decl_line`). A language whose names do not name a function in a
+    /// file (C++: overloads, methods, templates) joins DWARF to source by
+    /// (file, line) and records it here. Absent for C.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// The function's name as the language spells it (`ns::Class::method`) and
+    /// the toolchain's own name for it (the Itanium linkage name), kept
+    /// verbatim as attributes of the row, never demangled and never a join key
+    /// beside the DIE. Absent for C.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualified_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linkage_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -818,6 +832,10 @@ pub struct PreparedBuild {
     pub flags: String,
     pub compiler_version: String,
     pub binaries: BTreeMap<String, PreparedBinary>,
+    /// The language of the corpus these functions belong to. A C file has no
+    /// such key (`language::Language`).
+    #[serde(default, skip_serializing_if = "crate::language::Language::is_c")]
+    pub language: crate::language::Language,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -906,6 +924,7 @@ pub fn prepare(
             let tu_path: BTreeMap<&String, &PathBuf> =
                 tus.values().flat_map(|m| m.iter()).collect();
             let mut pb = PreparedBuild {
+                language: Default::default(),
                 project: project.into(),
                 arch: arch.clone(),
                 compiler: comp.into(),
@@ -965,6 +984,9 @@ pub fn prepare(
                         die_offset: Some(c.die_offset),
                         cu_offset: Some(c.cu_offset),
                         ranges: c.ranges.clone(),
+                        line: None,
+                        qualified_name: None,
+                        linkage_name: None,
                     });
                 }
                 pb.binaries.insert(

@@ -245,7 +245,7 @@ pub fn run(a: &RunArgs) -> Result<PathBuf> {
         git: git(&a.repo),
         // the budget is part of the metric: a run resumed or compared under
         // another budget is rescored or refused like a new scorer
-        scorer: crate::score::scorer_id(a.budget),
+        scorer: crate::score::scorer_id(crate::corpus::language(&a.root)?, a.budget),
         budget: a.budget,
         builds: a.builds.clone(),
         only: a.only.clone(),

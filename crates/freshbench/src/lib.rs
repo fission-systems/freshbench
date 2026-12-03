@@ -25,6 +25,14 @@ pub mod identity;
 pub mod internal;
 pub mod intervals;
 pub mod joern;
+/// The per-language source references (`language.rs`). Their code is outside
+/// the C scorer id: see `scoring_files.rs`.
+pub mod lang {
+    pub mod cpp;
+    pub mod go;
+    pub mod rust;
+}
+pub mod language;
 pub mod manifest;
 pub mod policy;
 pub mod prepare;

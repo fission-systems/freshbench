@@ -24,6 +24,8 @@ pub const SCORING: &[&str] = &[
     // the identity a row carries and the map from name keys to it
     "identity.rs",
     "joern.rs",
+    // the languages and the match that sends a language to its module
+    "language.rs",
     "manifest.rs",
     "prepare.rs",
     // constants, strings, imported calls and member accesses kept
@@ -34,6 +36,50 @@ pub const SCORING: &[&str] = &[
     "truth.rs",
     "types.rs",
 ];
+
+/// What each language's id hashes besides the core: its own files under
+/// `src/lang/` (paths relative to `src/`). A file under `src/lang/` is in
+/// exactly one of these lists and in neither SCORING nor NON_SCORING, so the
+/// code of one language can never move another language's id, and above all
+/// never the C id. `lang` below is the name in `Language::as_str`.
+pub const LANG_SCORING: &[(&str, &[&str])] = &[
+    ("cpp", &["lang/cpp.rs"]),
+    ("go", &["lang/go.rs"]),
+    ("rust", &["lang/rust.rs"]),
+];
+
+/// Crates a language's reference needs that C does not: their locked versions
+/// (and those of their dependencies) enter that language's id only.
+pub const LANG_SCORING_CRATES: &[(&str, &[&str])] = &[("cpp", &[]), ("go", &[]), ("rust", &[])];
+
+/// The labels of everything the C scorer id hashes, in hash order: SCORING
+/// files, the vendored Joern port, the scoring crates. `build.rs` hashes
+/// exactly these (with their contents), and `tests/scorer_identity.rs`
+/// asserts no language's file or crate is among them.
+pub fn core_labels() -> Vec<String> {
+    let mut v: Vec<String> = SCORING.iter().map(|n| format!("src/{n}")).collect();
+    v.sort();
+    v.push("crates/rust-joern/src".to_string());
+    v.extend(SCORING_CRATES.iter().map(|c| format!("crate/{c}")));
+    v
+}
+
+/// The labels a language adds to the core ones.
+pub fn lang_labels(lang: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    for (l, files) in LANG_SCORING {
+        if *l == lang {
+            v.extend(files.iter().map(|n| format!("src/{n}")));
+        }
+    }
+    for (l, crates) in LANG_SCORING_CRATES {
+        if *l == lang {
+            v.extend(crates.iter().map(|c| format!("crate/{c}")));
+        }
+    }
+    v.sort();
+    v
+}
 
 /// Files that cannot change a score: aggregation and publication policy, the
 /// CLI, telemetry, run bookkeeping. Recompile results are protected by their
@@ -166,4 +212,111 @@ pub fn scoring_dependency_lines(manifest: &str, roots: &[&str]) -> Vec<String> {
     }
     out.sort();
     out
+}
+
+/// What the scorer ids hash, in one place, so `build.rs` and the tests run the
+/// same code (`tests/scorer_identity.rs` recomputes ids on a copy of the tree).
+#[allow(dead_code)]
+pub mod hashing {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::path::{Path, PathBuf};
+
+    pub fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        let mut es: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        es.sort();
+        for p in es {
+            if p.is_dir() {
+                rs_files(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+
+    pub fn read(f: &Path) -> Vec<u8> {
+        // line endings normalized so a Windows checkout hashes the same
+        std::fs::read(f)
+            .unwrap_or_else(|e| panic!("read {}: {e}", f.display()))
+            .into_iter()
+            .filter(|&b| b != b'\r')
+            .collect()
+    }
+
+    pub fn text(f: &Path) -> String {
+        String::from_utf8(read(f)).unwrap_or_else(|e| panic!("{}: {e}", f.display()))
+    }
+
+    struct Parts(Sha256);
+
+    impl Parts {
+        fn part(&mut self, label: &str, bytes: &[u8]) {
+            self.0.update(label.as_bytes());
+            self.0.update([0]);
+            self.0.update(bytes);
+            self.0.update([0]);
+        }
+
+        fn hex(self) -> String {
+            self.0.finalize()[..8]
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        }
+    }
+
+    /// The hash of the C id: the SCORING files of `src`, the vendored Joern
+    /// port's sources, the manifest lines and lock entries of the scoring
+    /// crates. Nothing of `src/lang/` is read.
+    pub fn core_hash(src: &Path, joern: &Path, manifest: &str, lock: &str) -> String {
+        let mut p = Parts(Sha256::new());
+        let mut scoring: Vec<&str> = SCORING.to_vec();
+        scoring.sort();
+        for n in scoring {
+            p.part(&format!("src/{n}"), &read(&src.join(n)));
+        }
+        let mut files = Vec::new();
+        rs_files(joern, &mut files);
+        files.sort();
+        for f in &files {
+            let rel = f.strip_prefix(joern).unwrap();
+            p.part(&format!("rust-joern/{}", rel.display()), &read(f));
+        }
+        for l in scoring_dependency_lines(manifest, SCORING_CRATES) {
+            p.part("dependency", l.as_bytes());
+        }
+        for l in lock_closure(lock, SCORING_CRATES) {
+            p.part("locked", l.as_bytes());
+        }
+        p.hex()
+    }
+
+    /// The hash a language adds: its own files and crates, nothing else's.
+    pub fn lang_hash(lang: &str, src: &Path, manifest: &str, lock: &str) -> String {
+        let mut p = Parts(Sha256::new());
+        for (l, files) in LANG_SCORING {
+            if *l == lang {
+                let mut files: Vec<&str> = files.to_vec();
+                files.sort();
+                for n in files {
+                    p.part(&format!("src/{n}"), &read(&src.join(n)));
+                }
+            }
+        }
+        let crates: Vec<&str> = LANG_SCORING_CRATES
+            .iter()
+            .filter(|(l, _)| *l == lang)
+            .flat_map(|(_, c)| c.iter().copied())
+            .collect();
+        for l in scoring_dependency_lines(manifest, &crates) {
+            p.part("dependency", l.as_bytes());
+        }
+        for l in lock_closure(lock, &crates) {
+            p.part("locked", l.as_bytes());
+        }
+        p.hex()
+    }
 }

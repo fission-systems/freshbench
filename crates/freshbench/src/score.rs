@@ -5,6 +5,7 @@ use serde::Serialize;
 use crate::cfg;
 use crate::csyntax::{self, Features};
 use crate::ged;
+use crate::language::Language;
 use crate::manifest::sha256_bytes;
 use crate::rows::GedScore;
 use crate::taxonomy;
@@ -18,12 +19,26 @@ pub const SCORER: &str = concat!(
     env!("FRESHBENCH_SCORER_SRC")
 );
 
-/// The scorer identity a row carries: [`SCORER`] and the GED search budget.
-/// The budget decides which distances are exact and how tight an upper bound
-/// is, so rows scored under two budgets are two metric definitions and
-/// `load_table` must not put them in one table.
-pub fn scorer_id(budget: u64) -> String {
-    format!("{SCORER} ged-budget={budget}")
+/// The scorer id of rows of `lang`. C is [`SCORER`] itself, so the C id reads
+/// only the core files and a language's code never moves it. Another language
+/// is the core id, the language and a hash of that language's own files and
+/// crates (`build.rs`): `<core>.cpp+<lang hash>`. A change to a shared file
+/// moves every id; a change to one language's files moves that id only.
+pub fn scorer_of(lang: Language) -> String {
+    match lang {
+        Language::C => SCORER.to_string(),
+        Language::Cpp => format!("{SCORER}.cpp+{}", env!("FRESHBENCH_SCORER_LANG_CPP")),
+        Language::Go => format!("{SCORER}.go+{}", env!("FRESHBENCH_SCORER_LANG_GO")),
+        Language::Rust => format!("{SCORER}.rust+{}", env!("FRESHBENCH_SCORER_LANG_RUST")),
+    }
+}
+
+/// The scorer identity a row carries: [`scorer_of`] its language and the GED
+/// search budget. The budget decides which distances are exact and how tight
+/// an upper bound is, so rows scored under two budgets are two metric
+/// definitions and `load_table` must not put them in one table.
+pub fn scorer_id(lang: Language, budget: u64) -> String {
+    format!("{} ged-budget={budget}", scorer_of(lang))
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -112,6 +127,19 @@ mod tests {
             score(TU, "garbage ;;", "f").unwrap_err(),
             Unscored::OutputHasNoFunction
         );
+    }
+
+    #[test]
+    fn a_language_id_extends_the_core_id_and_c_is_the_core_id() {
+        assert_eq!(scorer_of(Language::C), SCORER);
+        assert_eq!(scorer_id(Language::C, 7), format!("{SCORER} ged-budget=7"));
+        let mut seen = std::collections::BTreeSet::new();
+        seen.insert(scorer_of(Language::C));
+        for l in [Language::Cpp, Language::Go, Language::Rust] {
+            let id = scorer_of(l);
+            assert!(id.starts_with(&format!("{SCORER}.{}+", l.as_str())), "{id}");
+            assert!(seen.insert(id), "two languages share an id");
+        }
     }
 
     #[test]

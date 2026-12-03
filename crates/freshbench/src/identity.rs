@@ -909,8 +909,12 @@ mod tests {
             die_offset: None,
             cu_offset: None,
             ranges: Vec::new(),
+            line: None,
+            qualified_name: None,
+            linkage_name: None,
         };
         let pb = PreparedBuild {
+            language: Default::default(),
             project: "o__p".into(),
             arch: "x86_64".into(),
             compiler: "gcc".into(),

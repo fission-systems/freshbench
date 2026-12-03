@@ -909,6 +909,7 @@ pub fn meta(s: &Sample, tool_note: &str, extra: Vec<String>) -> crate::report::M
         corpus: format!("M1 sample set (dataset {})", s.header.corpus_revision),
         pins: BTreeMap::new(),
         notes,
+        language: Default::default(),
     }
 }
 
@@ -1551,6 +1552,9 @@ mod tests {
                     die_offset: None,
                     cu_offset: None,
                     ranges: Vec::new(),
+                    line: None,
+                    qualified_name: None,
+                    linkage_name: None,
                 };
                 std::fs::create_dir_all(dir.join(format!("sources/{arch}/{p}"))).unwrap();
                 std::fs::write(dir.join(&tu), text).unwrap();
@@ -1569,6 +1573,7 @@ mod tests {
                     })
                     .collect();
                 let pb = PreparedBuild {
+                    language: Default::default(),
                     project: p.to_string(),
                     arch: arch.to_string(),
                     compiler: compiler.into(),

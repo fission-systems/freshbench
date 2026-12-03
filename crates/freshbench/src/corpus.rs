@@ -96,6 +96,26 @@ pub fn units(root: &Path) -> Result<Vec<Unit>> {
     Ok(out)
 }
 
+/// The language of the corpus at `root`: every unit has the same one, and a
+/// corpus that mixes two is refused (a corpus is one language, one scorer).
+pub fn language(root: &Path) -> Result<crate::language::Language> {
+    let units = units(root)?;
+    let Some(first) = units.first().map(|u| u.targets.language) else {
+        return Ok(crate::language::Language::C);
+    };
+    if let Some(u) = units.iter().find(|u| u.targets.language != first) {
+        bail!(
+            "{} mixes languages: {}/{} is {} and the first unit is {}",
+            root.display(),
+            u.build,
+            u.targets.project,
+            u.targets.language,
+            first
+        );
+    }
+    Ok(first)
+}
+
 /// Copy `src` to `dst` unless an identical file is already there; a different
 /// file at `dst` is an error (two inputs disagree about one corpus path).
 fn place(src: &Path, dst: &Path) -> Result<bool> {
@@ -206,8 +226,12 @@ mod tests {
                 die_offset: None,
                 cu_offset: None,
                 ranges: Vec::new(),
+                line: None,
+                qualified_name: None,
+                linkage_name: None,
             };
             let pb = PreparedBuild {
+                language: Default::default(),
                 project: "o__p".into(),
                 arch: arch.into(),
                 compiler: compiler.into(),
@@ -234,6 +258,20 @@ mod tests {
         }
         std::fs::create_dir_all(dir.join("sources/o__p")).unwrap();
         std::fs::write(dir.join("sources/o__p/abcd.main.c"), tu_text).unwrap();
+    }
+
+    #[test]
+    fn a_corpus_has_one_language() {
+        let d = tempfile::tempdir().unwrap();
+        prepared_tree(d.path(), "x86_64", "int f(void){return 1;}");
+        assert_eq!(language(d.path()).unwrap(), crate::language::Language::C);
+        // one unit is another language: the corpus is refused, not averaged
+        let p = d.path().join("clang-O2/manifest.json");
+        let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        v["language"] = "cpp".into();
+        std::fs::write(&p, serde_json::to_vec(&v).unwrap()).unwrap();
+        let err = language(d.path()).unwrap_err().to_string();
+        assert!(err.contains("mixes languages"), "{err}");
     }
 
     #[test]
