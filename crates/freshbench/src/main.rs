@@ -1774,7 +1774,8 @@ fn run() -> Result<ExitCode> {
                 // is an internal comparison, never a leaderboard
                 freshbench::internal::refuse_internal_input(d)?;
             }
-            let mut table = rows::load_table(&root)?;
+            // compiler clones are in no metric (owner decision 2026-12-03)
+            let (mut table, mut clones) = rows::load_table_and_clones(&root)?;
             meta.language = table
                 .values()
                 .flat_map(|per| per.values())
@@ -1803,6 +1804,7 @@ fn run() -> Result<ExitCode> {
                 if let Some(dir) = &truth {
                     let store = freshbench::truth::Store::open(dir, &[], truth_digest.as_deref())?;
                     store.check(&targets)?;
+                    clones.extend(store.compiler_clones(&targets).into_keys());
                     anyhow::ensure!(
                         store.len() == targets.len(),
                         "the truth artifact has {} records for the corpus's {} functions",
@@ -1825,9 +1827,7 @@ fn run() -> Result<ExitCode> {
                     }
                     freshbench::rows::install_corpus_truth(truth_rows);
                 }
-                for t in targets {
-                    table.entry(t.key).or_default();
-                }
+                freshbench::report::add_corpus_targets(&mut table, &targets, &clones);
                 meta.notes.push(format!(
                     "denominator: the corpus's {} selected functions ({} had no result from any tool{})",
                     table.len(),
@@ -1837,6 +1837,12 @@ fn run() -> Result<ExitCode> {
                     } else {
                         ""
                     }
+                ));
+            }
+            if !clones.is_empty() {
+                meta.notes.push(format!(
+                    "{} functions are compiler clones (`compiler_clone`): the code at their entry is not the source function, so they are in no metric and no denominator, for every tool",
+                    clones.len()
                 ));
             }
             let all = table.len();

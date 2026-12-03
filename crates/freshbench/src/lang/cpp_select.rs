@@ -84,6 +84,9 @@ pub struct Dies {
     pub units: BTreeMap<u64, UnitInfo>,
     /// executable sections: [start, end)
     pub exec: Vec<(u64, u64)>,
+    /// the symbol table's function names by address
+    /// (`identity::function_symbols`)
+    pub symbols: HashMap<u64, Vec<String>>,
 }
 
 const TAG_NAMESPACE: u16 = gimli::DW_TAG_namespace.0;
@@ -121,6 +124,7 @@ pub fn read_dies(data: &[u8]) -> Result<Dies> {
     let dwarf = owned.borrow(|s| EndianSlice::new(s, endian));
     let mut out = Dies {
         exec,
+        symbols: crate::identity::function_symbols(data)?,
         ..Default::default()
     };
     let mut headers = dwarf.units();
@@ -376,6 +380,9 @@ pub enum Out {
     OutsideProject,
     /// under an excluded directory (vendor, third_party, tests, examples, ...)
     ExcludedDir,
+    /// the code at the entry is a compiler clone of the function (`.constprop`,
+    /// `.isra`, `.part`: `identity::compiler_clone`), not the function as written
+    CompilerClone,
 }
 
 impl Out {
@@ -388,6 +395,7 @@ impl Out {
             Out::Lambda => "x_lambda",
             Out::OutsideProject => "x_outside_project",
             Out::ExcludedDir => "x_excluded_dir",
+            Out::CompilerClone => "x_compiler_clone",
         }
     }
 }
@@ -502,6 +510,14 @@ pub fn instances(
             count(stats, Out::ExcludedDir.as_str());
             continue;
         }
+        // a clone shares the function's name, linkage name and declaration, so
+        // it would be one more instance of the site, and the one with the
+        // lower address won when the function itself was also emitted
+        let at_entry = d.symbols.get(&code.entry).map(Vec::as_slice).unwrap_or(&[]);
+        if crate::identity::compiler_clone(at_entry).is_some() {
+            count(stats, Out::CompilerClone.as_str());
+            continue;
+        }
         count(stats, "candidates");
         out.push(Instance {
             binary: binary.to_string(),
@@ -566,8 +582,7 @@ pub fn strip_template_args(q: &str) -> String {
 /// into hot and cold parts lists the hot one first, which is not the lowest
 /// address, so the sorted ranges are not where the entry is.
 pub fn entry_of(low: Option<u64>, entry_pc: Option<u64>, listed: &[(u64, u64)]) -> Option<u64> {
-    low.or(entry_pc)
-        .or_else(|| listed.iter().find(|(a, b)| a < b).map(|(a, _)| *a))
+    crate::dwarf::entry_of(low, entry_pc, listed)
 }
 
 fn key_hash(key: &str) -> [u8; 32] {

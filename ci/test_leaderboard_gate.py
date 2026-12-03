@@ -193,6 +193,25 @@ class RecompileGateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "build image"):
             self.check()
 
+    def test_a_compiler_clone_has_no_line_and_the_table_is_accepted(self):
+        # owner decision 2026-12-03: a compiler clone is in no metric, so
+        # `recompile_all` writes no line for it; its rows stay (the gate's
+        # completeness) and carry the truth-gap tag for every tool
+        clone = max(self.keys)
+        for tool in ("a", "b"):
+            (self.rows / f"{tool}.jsonl").write_text("".join(
+                json.dumps(dict(zip(KEY_FIELDS, k), tool=tool, scorer="core+1 ged-budget=9",
+                                **({"outcome": "unscored", "tags": ["compiler_clone"]} if k == clone
+                                   else {"outcome": "scored"}))) + "\n" for k in sorted(self.keys)))
+        others = self.keys - {clone}
+        keys, self.keys = self.keys, others
+        self.side()
+        self.side(name="b", tool="b")
+        self.keys = keys
+        self.assertEqual(validate_rows(self.rows, self.keys, self.registry), {"a", "b"})
+        self.assertEqual(self.check(), 2 * len(others))
+        self.assertIn("compiler_clone", TRUTH_GAPS)
+
     def test_a_line_of_another_target_or_tool_is_refused(self):
         self.side(function="stray")
         with self.assertRaisesRegex(ValueError, "unexpected target"):
@@ -1047,6 +1066,8 @@ class OurFailuresTest(unittest.TestCase):
         classes = [set(OUR_FAILURES), TRUTH_GAPS, TOOL_FAILURES]
         self.assertEqual(sum(map(len, classes)), len(set().union(*classes)), "a tag in two classes")
         self.assertEqual(unscored_tags(self.DATASET.read_text()), set().union(*classes))
+        # a compiler clone at the entry is the truth's gap, never the tool's
+        self.assertEqual(TRUTH_GAPS, {"source_missing", "compiler_clone"})
 
     def test_a_new_tag_is_noticed(self):
         src = self.DATASET.read_text()

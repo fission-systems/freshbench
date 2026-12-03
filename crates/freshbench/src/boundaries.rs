@@ -7,7 +7,9 @@
 //!
 //! Ground truth, per binary: every `STT_FUNC` symbol with a size whose start
 //! lies in an executable section that has bytes in the file, and every DWARF
-//! subprogram with a `[low_pc, high_pc)` range there. Addresses with the same
+//! subprogram with code there (`dwarf::ranges`: `[low_pc, high_pc)`, or for a
+//! function split into hot and cold parts, its entry to the end of the part
+//! that holds it). Addresses with the same
 //! start are one function (aliases); DWARF's end wins over the symbol size.
 //! Functions with DWARF are the project's own (`project`); the rest are
 //! runtime and linker code (`_start`, `frame_dummy`, ...), counted separately
