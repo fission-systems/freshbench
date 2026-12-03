@@ -86,10 +86,9 @@ jobs:
           git init -q rsrc && ci/retry.sh git -C rsrc fetch -q --depth 1 "$R2SLEIGH_REPO" "$R2SLEIGH_SHA" && git -C rsrc checkout -q FETCH_HEAD
           # the toolchain r2sleigh pins in its rust-toolchain.toml
           (cd rsrc && rustup show active-toolchain || "$GITHUB_WORKSPACE/ci/retry.sh" rustup toolchain install)
-          (cd rsrc && cargo build --release --locked -p r2s --features sleigh)
-          mkdir -p r2sleigh-bin && cp rsrc/target/release/r2s r2sleigh-bin/
-          # its reuse key names these inputs, not the bytes of r2s (not reproducible)
-          ci/r2sleigh_build_info.sh rsrc r2sleigh-bin/build-info.txt
+          # builds r2s and writes its build-info: its reuse key names the build's
+          # inputs, not the bytes of r2s (not reproducible)
+          ci/r2sleigh_build.sh rsrc r2sleigh-bin
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: r2c
         if: contains(inputs.tools, 'r2dec')

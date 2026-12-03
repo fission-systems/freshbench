@@ -9,6 +9,6 @@ bin="$1"
 source "$(dirname "$0")/pins.env"
 info="$bin/build-info.txt"
 [ -s "$info" ] || { echo "r2sleigh_env: no $info (rebuild r2sleigh)" >&2; exit 1; }
-grep -qx "r2sleigh source $R2SLEIGH_REPO@$R2SLEIGH_SHA" "$info" \
+grep -qxF "r2sleigh source $R2SLEIGH_REPO@$R2SLEIGH_SHA" "$info" \
   || { echo "r2sleigh_env: $info is not for $R2SLEIGH_SHA" >&2; exit 1; }
 cat "$info"

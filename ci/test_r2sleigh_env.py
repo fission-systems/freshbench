@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 INFO = ROOT / "ci" / "r2sleigh_build_info.sh"
+BUILD = ROOT / "ci" / "r2sleigh_build.sh"
 ENV = ROOT / "ci" / "r2sleigh_env.sh"
 
 
@@ -36,7 +37,8 @@ class R2sleighEnvTest(unittest.TestCase):
         out = self.root / name / "bin"
         out.mkdir()
         (out / "r2s").write_bytes(binary_bytes)
-        subprocess.run([str(INFO), str(src), str(out / "build-info.txt")], check=True, env=env)
+        subprocess.run([str(INFO), str(src), str(out / "build-info.txt"), "cargo build --release --locked -p r2s --features sleigh"],
+                       check=True, env=env)
         return out
 
     def env_of(self, out):
@@ -76,12 +78,56 @@ class R2sleighEnvTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("no ", r.stderr)
 
+    def test_the_recorded_build_command_is_the_one_that_ran(self):
+        """ci/r2sleigh_build.sh runs and records one array: with a fake cargo that logs
+        its arguments, the build line is exactly them, and changing the features
+        in the script changes both."""
+        env = self.toolchain()
+        log = self.root / "cargo.log"
+        cargo = Path(env["PATH"].split(":")[0]) / "cargo"
+        cargo.write_text(f"#!/bin/sh\nif [ \"$1\" = build ]; then echo \"$@\" >> {log}; mkdir -p target/release; echo r2s > target/release/r2s; else echo 'cargo 1.100.0'; fi\n")
+        cargo.chmod(0o755)
+
+        def build(script, name):
+            src = self.root / name / "rsrc"
+            src.mkdir(parents=True)
+            (src / "Cargo.lock").write_text("lock")
+            out = self.root / name / "bin"
+            subprocess.run([str(script), str(src), str(out)], check=True, env=env)
+            return out, self.env_of(out).stdout
+
+        out, text = build(BUILD, "a")
+        ran = log.read_text().splitlines()[-1]
+        self.assertIn(f"build cargo {ran}\n", text)
+        self.assertIn("--features sleigh", ran)
+        self.assertTrue((out / "r2s").is_file())
+        # the same script with other features: the build and its record both change
+        other = self.root / "other.sh"
+        other.write_text(BUILD.read_text().replace("--features sleigh", "--features sleigh,extra")
+                         .replace('"$(dirname "$0")/r2sleigh_build_info.sh"', f'"{ROOT}/ci/r2sleigh_build_info.sh"'))
+        other.chmod(0o755)
+        _, text2 = build(other, "b")
+        self.assertIn("--features sleigh,extra", log.read_text().splitlines()[-1])
+        self.assertIn("build cargo build --release --locked -p r2s --features sleigh,extra", text2)
+        self.assertNotEqual(text, text2)
+
+    def test_the_repository_url_is_matched_as_a_fixed_string(self):
+        # `.` in the URL must not match any character
+        env = self.toolchain()
+        out = self.build("d", b"x", env)
+        text = (out / "build-info.txt").read_text()
+        (out / "build-info.txt").write_text(text.replace("radareorg/r2sleigh", "radareorgXr2sleigh").replace("github.com", "githubXcom"))
+        r = self.env_of(out)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not for", r.stderr)
+
     def test_setup_tool_records_the_build_inputs_and_not_the_binary_hash(self):
         text = (ROOT / "ci" / "setup_tool.sh").read_text()
         self.assertIn('r2sleigh) "$here/ci/r2sleigh_env.sh" "$r"', text)
         self.assertNotIn('sha256sum "$r/r2s"', text)
         wf = (ROOT / ".github" / "workflows" / "evaluate.yml").read_text()
-        self.assertIn("ci/r2sleigh_build_info.sh rsrc r2sleigh-bin/build-info.txt", wf)
+        self.assertIn("ci/r2sleigh_build.sh rsrc r2sleigh-bin", wf)
+        self.assertNotIn("cargo build --release --locked -p r2s", wf)
 
 
 if __name__ == "__main__":

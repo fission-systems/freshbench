@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# ci/r2sleigh_build_info.sh SRC_DIR OUT_FILE : what r2s was built from, for its
-# reuse key. Run in the build job after `cargo build` of r2sleigh.
+# ci/r2sleigh_build_info.sh SRC_DIR OUT_FILE BUILD_COMMAND : what r2s was built
+# from, for its reuse key. ci/r2sleigh_build.sh runs it after the build, with
+# the very command it ran.
 #
 # The key used to hold the SHA-256 of the built `r2s`. That build is not
 # bit-reproducible: ten different binaries from one commit in one sweep
@@ -11,11 +12,11 @@
 # inputs instead: the pinned source commit, Cargo.lock, the build command, and
 # the Rust and C++ toolchains the build used.
 set -euo pipefail
-src="$1"; out="$2"
+src="$1"; out="$2"; build="${3:?the build command that was run}"
 source "$(dirname "$0")/pins.env"
 {
   echo "r2sleigh source $R2SLEIGH_REPO@$R2SLEIGH_SHA"
-  echo "build cargo build --release --locked -p r2s --features sleigh"
+  echo "build $build"
   echo "lock sha256:$(sha256sum "$src/Cargo.lock" | cut -d' ' -f1)"
   (cd "$src" && echo "rustc $(rustc -V)" && echo "cargo $(cargo -V)")
   echo "c++ $(c++ --version | head -1)"
