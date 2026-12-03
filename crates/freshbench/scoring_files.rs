@@ -43,14 +43,15 @@ pub const SCORING: &[&str] = &[
 /// code of one language can never move another language's id, and above all
 /// never the C id. `lang` below is the name in `Language::as_str`.
 pub const LANG_SCORING: &[(&str, &[&str])] = &[
-    ("cpp", &["lang/cpp.rs"]),
+    ("cpp", &["lang/cpp.rs", "lang/cpp_cfg.rs", "lang/cpp_select.rs", "lang/cpp_syntax.rs"]),
     ("go", &["lang/go.rs"]),
     ("rust", &["lang/rust.rs"]),
 ];
 
 /// Crates a language's reference needs that C does not: their locked versions
 /// (and those of their dependencies) enter that language's id only.
-pub const LANG_SCORING_CRATES: &[(&str, &[&str])] = &[("cpp", &[]), ("go", &[]), ("rust", &[])];
+pub const LANG_SCORING_CRATES: &[(&str, &[&str])] =
+    &[("cpp", &["tree-sitter-cpp"]), ("go", &[]), ("rust", &[])];
 
 /// The labels of everything the C scorer id hashes, in hash order: SCORING
 /// files, the vendored Joern port, the scoring crates. `build.rs` hashes
