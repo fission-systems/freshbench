@@ -171,18 +171,49 @@ fn decbench_105_constant_true_loops_are_one_shape() {
     assert_eq!(graph(src, "w"), graph(src, "d"));
 }
 
-/// #112: `restrict` and `_Atomic` do not hide the type under them.
+/// #112: `restrict`, `volatile` and `_Atomic` do not hide the type under
+/// them. Exercised on the path production scores: the tool's reported type
+/// strings (`types::compare_evidence`), never the output's C text.
 #[test]
 fn decbench_112_qualifiers_are_read_through() {
-    let src =
-        "int f(const char *restrict p, _Atomic int n, volatile long *const q) { return 0; }\n";
-    let tree = csyntax::parse(src).unwrap();
-    let defs = csyntax::definitions(&tree, src);
-    let sig = types::from_source(defs["f"].unwrap(), src, DataModel::for_arch("x86_64"));
-    assert_eq!(
-        sig.params,
-        [TypeClass::Ptr, TypeClass::Int(4), TypeClass::Ptr]
-    );
+    use freshbench::evidence::{Evidence, Variable};
+    let dm = DataModel::for_arch("x86_64");
+    let truth = types::Signature {
+        params: vec![
+            TypeClass::Ptr,
+            TypeClass::Int(4),
+            TypeClass::Ptr,
+            TypeClass::Ptr,
+            TypeClass::Ptr,
+        ],
+        ..Default::default()
+    };
+    let reported = [
+        "const char *restrict",
+        "_Atomic int",
+        "volatile long *const",
+        "char *__restrict",
+        "int *volatile",
+    ];
+    let ev = Evidence {
+        variables: reported
+            .iter()
+            .enumerate()
+            .map(|(i, t)| Variable {
+                name: format!("p{i}"),
+                type_name: t.to_string(),
+                arg_index: Some(i as u32),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    for (t, want) in reported.iter().zip(&truth.params) {
+        assert_eq!(&types::class_of_type_string(t, dm), want, "{t}");
+    }
+    let s = types::compare_evidence(&truth, &ev, dm);
+    assert!(s.perfect, "{s:?}");
+    assert_eq!(s.params_right, 5);
 }
 
 /// #119 / #101: two functions with one name are never silently merged; the
