@@ -35,6 +35,10 @@ change is a benchmark change.
   other tools (marker `INTERNAL.json`, `"internal": true` in every provenance) and `freshbench internal compare`
   prints the comparison for maintainers. That mixes sweeps, so the publication gate, the official `report`,
   `provenance meta` and `speed` refuse any such run (`freshbench::internal`). Never put it on the site.
+- **Collection volume**: `ci/collect_runs.sh` (gate and pages) fetches artifacts with `ci/fetch_artifacts.py`,
+  which leaves out `records.jsonl.gz` (83% of an evaluate artifact; only the sample section reads it).
+  Do not go back to `gh run download` there: a sweep's whole collection then runs into the account's
+  egress limit (HTTP 503).
 - **Concurrency**: one setting, sweep.yml's `total_parallel` (default `TOTAL_PARALLEL` = 40 in
   `ci/sweep_plan.py`), caps the evaluate jobs of a whole sweep, so other repositories of the
   organization keep ~20 of its 60 job slots.
