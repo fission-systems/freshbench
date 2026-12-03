@@ -646,7 +646,7 @@ pub fn list_functions_measured(
                 let Some(a) = it.get("address").and_then(|a| a.as_str()) else {
                     continue;
                 };
-                let start = hex(a)?;
+                let start = hex(a).context("fission_cli output is not JSON (bad address)")?;
                 let size = it.get("size").and_then(|x| x.as_u64()).unwrap_or(0);
                 found.push((start, (size > 0).then(|| start + size)));
             }
@@ -682,39 +682,85 @@ pub fn list_functions_measured(
                 if line.trim().is_empty() {
                     continue;
                 }
-                let l: Line = serde_json::from_str(line)?;
-                found.push((hex(&l.start)?, l.end.as_deref().map(hex).transpose()?));
+                // a line that does not parse is output the harness cannot read:
+                // never the tool's result, never reused
+                let unreadable = |e: &dyn std::fmt::Display| {
+                    anyhow::anyhow!("adapter output is not JSON (function list): {e}")
+                };
+                let l: Line = serde_json::from_str(line).map_err(|e| unreadable(&e))?;
+                found.push((
+                    hex(&l.start).map_err(|e| unreadable(&e))?,
+                    l.end
+                        .as_deref()
+                        .map(hex)
+                        .transpose()
+                        .map_err(|e| unreadable(&e))?,
+                ));
             }
             Ok((found, usage))
         }
     }
 }
 
-/// Why a function has no code, from the error text this module and the
-/// adapters write: `timeout`, `crash` (the tool exited non-zero), `missing`
-/// (the tool returned nothing for the address), `adapter` (unreadable
-/// output) or `tool_error` (the tool reported an error for the function).
-/// Whether a tool call died of SIGKILL, which under the job's memory cap
-/// (`ci/capped.sh`, `prefer_as_oom_victim`) is the kernel killing the tool at
-/// the cap: nothing else sends it a SIGKILL (a timeout has its own text).
+/// Whether a tool call died of SIGKILL, the form the kernel's kill at the job's
+/// memory cap takes (`ci/capped.sh`; the tool's processes are the only ones it
+/// may kill): `exit status -9` from an adapter that reports its child's
+/// return code, or `signal: 9 (SIGKILL)` from a process FreshBench ran. The
+/// bare word "Killed" is not enough (a function or a message can carry it), and
+/// `-9` must not be the start of `-90`. A timeout has its own text, which
+/// [`failure_kind`] checks first. The job's own count of kills
+/// (`$RUNNER_TEMP/oom-kills`) is per job, not per call: not a signal here.
 pub fn is_oom_kill(error: &str) -> bool {
-    error.contains("exit status -9") || error.contains("signal: 9") || error.contains("Killed")
+    let exit9 = error.match_indices("exit status -9").any(|(i, m)| {
+        !error[i + m.len()..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_digit())
+    });
+    exit9 || error.contains("signal: 9 (SIGKILL)")
 }
 
+/// Why a function has no code, from the error text this module and the
+/// adapters write: `timeout`, `missing` (the tool returned nothing for the
+/// address), `adapter` (unreadable output), `oom` (the tool was killed at the
+/// memory cap), `crash` (the tool exited non-zero) or `tool_error` (the tool
+/// reported an error for the function). Unreadable output outranks a kill: a
+/// text that is both is the harness's, not the tool's.
 pub fn failure_kind(error: &str) -> &'static str {
     if error.contains("timeout after") {
         "timeout"
-    } else if is_oom_kill(error) {
-        "oom"
     } else if error.contains("missing from output") {
         "missing"
     } else if error.contains("adapter wrote no output") || error.contains("output is not JSON") {
         "adapter"
+    } else if is_oom_kill(error) {
+        "oom"
     } else if error.starts_with("adapter failed") || error.starts_with("fission_cli failed") {
         "crash"
     } else {
         "tool_error"
     }
+}
+
+/// [`list_functions_measured`] within a job's deadline: the call's limit is
+/// `asked`, or less when the job ends sooner, and a call the deadline cut
+/// short that ran into it carries the job's text, not a tool timeout.
+pub fn list_functions_within(
+    tool: &Tool,
+    binary: &Path,
+    asked: Duration,
+    job: Option<(std::time::Instant, Duration)>,
+) -> Result<(Found, Usage)> {
+    let limit = within_job(asked, job).map_err(anyhow::Error::msg)?;
+    list_functions_measured(tool, binary, limit).map_err(|e| match job {
+        Some((_, len)) if limit < asked && failure_kind(&format!("{e:#}")) == "timeout" => {
+            anyhow::anyhow!(
+                "timeout after {}s: the job's time budget is spent",
+                len.as_secs()
+            )
+        }
+        _ => e,
+    })
 }
 
 /// Variables that turn on error reporting in FreshBench (`FRESHBENCH_SENTRY`),
@@ -1060,6 +1106,119 @@ else echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":nul
         assert!(own.contains("timeout after"), "{own}");
         assert!(!own.contains("job's time budget"), "{own}");
         assert_eq!(failure_kind(&own), "timeout");
+    }
+
+    /// The words that make a call "killed at the memory cap" are the signal's
+    /// own, nothing a message can merely contain, and the harness's own
+    /// failures outrank them.
+    #[test]
+    fn only_a_sigkill_is_an_oom_kill() {
+        for yes in [
+            "adapter failed: revng project init failed: exit status -9",
+            "adapter failed: exit status -9\n",
+            "adapter failed: signal: 9 (SIGKILL)",
+        ] {
+            assert!(is_oom_kill(yes), "{yes}");
+            assert_eq!(failure_kind(yes), "oom", "{yes}");
+        }
+        for no in [
+            "adapter failed: Killed",
+            "tool_error: function Killed_Bill has no body",
+            "adapter failed: the process was Killed by the user",
+            "adapter failed: exit status -90",
+            "adapter failed: exit status -1",
+            "adapter failed: signal: 11 (SIGSEGV)",
+            "adapter failed: timeout after 300s",
+        ] {
+            assert!(!is_oom_kill(no), "{no}");
+            assert_ne!(failure_kind(no), "oom", "{no}");
+        }
+        // unreadable output outranks a kill in the same text, and a timeout outranks both
+        assert_eq!(
+            failure_kind("adapter wrote no output: exit status -9"),
+            "adapter"
+        );
+        assert_eq!(
+            failure_kind("output is not JSON, signal: 9 (SIGKILL)"),
+            "adapter"
+        );
+        assert_eq!(failure_kind("timeout after 5s exit status -9"), "timeout");
+    }
+
+    /// A function list the harness cannot read (a malformed line, a bad
+    /// address) is unreadable output, never the tool's result.
+    #[cfg(unix)]
+    #[test]
+    fn a_malformed_function_list_is_unreadable_output() {
+        let d = tempfile::tempdir().unwrap();
+        let me = std::env::current_exe().unwrap();
+        let tool_with = |lines: &str| {
+            let script = d.path().join("run");
+            // the adapter's list mode: write the lines to the --out file
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = --out ] && out=$2; shift; done\ncat > \"$out\" <<'EOF'\n{lines}EOF\n"
+                ),
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            Tool::Script {
+                name: "t".into(),
+                command: vec![script.to_string_lossy().into_owned()],
+            }
+        };
+        let list =
+            |lines: &str| list_functions_measured(&tool_with(lines), &me, Duration::from_secs(20));
+        let good = list("{\"start\":\"0x10\",\"end\":\"0x20\"}\n").unwrap().0;
+        assert_eq!(good, vec![(0x10, Some(0x20))]);
+        for bad in [
+            "{not json\n",
+            "{\"start\":\"zz\"}\n",
+            "{\"start\":\"0x10\",\"end\":\"qq\"}\n",
+        ] {
+            let e = format!("{:#}", list(bad).unwrap_err());
+            assert_eq!(failure_kind(&e), "adapter", "{bad}: {e}");
+            assert!(!crate::reuse::listing_reusable(Some(&e), 1), "{bad}: {e}");
+        }
+    }
+
+    /// The boundary track's deadline rewrite lives in `list_functions_within`
+    /// (the `boundaries` command calls it): a listing the deadline cut short is
+    /// the job's failure; one stopped by the tool's own limit is the tool's.
+    #[cfg(unix)]
+    #[test]
+    fn a_listing_stopped_by_the_deadline_is_told_from_one_stopped_by_the_tools_limit() {
+        let d = tempfile::tempdir().unwrap();
+        let script = d.path().join("run");
+        std::fs::write(&script, "#!/bin/sh\nsleep 30\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let me = std::env::current_exe().unwrap();
+        let tool = Tool::Script {
+            name: "slow".into(),
+            command: vec![script.to_string_lossy().into_owned()],
+        };
+        let job = |ms: u64| {
+            Some((
+                std::time::Instant::now() + Duration::from_millis(ms),
+                Duration::from_millis(ms),
+            ))
+        };
+        // the deadline (0.6 s) comes long before the tool's limit (60 s)
+        let cut = list_functions_within(&tool, &me, Duration::from_secs(60), job(600)).unwrap_err();
+        let cut = format!("{cut:#}");
+        assert!(cut.contains("the job's time budget is spent"), "{cut}");
+        // the tool's limit (1 s) comes before the deadline (10 min)
+        let own =
+            list_functions_within(&tool, &me, Duration::from_secs(1), job(600_000)).unwrap_err();
+        let own = format!("{own:#}");
+        assert_eq!(failure_kind(&own), "timeout", "{own}");
+        assert!(!own.contains("job's time budget"), "{own}");
+        // without a deadline nothing is rewritten
+        let none = list_functions_within(&tool, &me, Duration::from_secs(1), None).unwrap_err();
+        assert!(!format!("{none:#}").contains("job's time budget"));
     }
 
     #[test]

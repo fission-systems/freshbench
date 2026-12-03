@@ -30,10 +30,12 @@ change is a benchmark change.
   registry entry has `"decompile": false` (no evidence to score) runs in the boundary track only; one with `"sweep": false` is left out of sweeps. Manifold has
   it: rustc needs ~14 GB for its crate, and on a 16 GB runner the build is killed (with 16 GB of
   swap, the runner was lost after 50 minutes).
-- **Memory-cap kills and reuse**: in a job that ran several binaries at once, a kill at the cap makes the whole
-  job's outputs unreusable; in a J=1 job (rev.ng on armv7) the kill is the tool's result for that binary and
-  stays reusable, including a binary killed on every function. A boundary listing's failure (crash, stall, kill,
-  its own timeout) or empty list is reused with its text; the job deadline's cut and an unreadable output never are.
+- **Memory-cap kills and reuse**: decided per binary in `reuse.rs` (`reusable`, `listing_reusable`), not per job.
+  A kill at the cap (`exit status -9` / `signal: 9 (SIGKILL)`) is the tool's result only for a binary that ran
+  alone (J=1, rev.ng on armv7); beside other binaries it is never reused. A binary on which every function hit
+  the tool's own time limit or was so killed is a finished result and is reused; the job deadline's cut and
+  unreadable output never are. A boundary listing's failure (crash, stall, its own timeout) or empty list is
+  reused with its text.
 - **Collection volume**: `ci/collect_runs.sh` (gate and pages) fetches artifacts with `ci/fetch_artifacts.py`,
   which leaves out `records.jsonl.gz` (83% of an evaluate artifact; only the sample section reads it).
   Do not go back to `gh run download` there: a sweep's whole collection then runs into the account's
