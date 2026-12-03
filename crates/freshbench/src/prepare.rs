@@ -6,7 +6,8 @@
 //!   partly inlined functions count) in a binary of the build, or one with
 //!   only `DW_AT_ranges` (a function split into a hot and a cold part, entered
 //!   at its first listed range: owner decision 2026-12-03; before, it was
-//!   dropped before any counter); "`low_pc`" below is that entry;
+//!   dropped before any counter, and M1's pinned truth was selected that way
+//!   and does not change); "`low_pc`" below is that entry;
 //! * its compile unit is C and its `DW_AT_producer` shows the pinned compiler
 //!   and optimization (the wrapper really ran);
 //! * `low_pc` lies in an executable section that has bytes in the file (a
