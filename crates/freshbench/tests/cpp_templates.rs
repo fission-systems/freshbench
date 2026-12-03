@@ -15,6 +15,24 @@ fn have(p: &str) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
+/// Skips (and says so) without `clang++` and `ld.lld`; fails instead when
+/// `FRESHBENCH_REQUIRE_TOOLCHAIN` is set, as CI does.
+fn toolchain() -> bool {
+    let missing: Vec<&str> = ["clang++", "ld.lld"]
+        .into_iter()
+        .filter(|p| !have(p))
+        .collect();
+    if missing.is_empty() {
+        return true;
+    }
+    assert!(
+        std::env::var_os("FRESHBENCH_REQUIRE_TOOLCHAIN").is_none(),
+        "{missing:?} not found and FRESHBENCH_REQUIRE_TOOLCHAIN is set"
+    );
+    eprintln!("SKIPPED: {missing:?} not found (set FRESHBENCH_REQUIRE_TOOLCHAIN to fail instead)");
+    false
+}
+
 fn run(dir: &Path, prog: &str, args: &[&str]) {
     let o = Command::new(prog)
         .args(args)
@@ -30,7 +48,7 @@ fn run(dir: &Path, prog: &str, args: &[&str]) {
 
 #[test]
 fn two_instantiations_are_one_row_and_the_entry_is_the_one_dwarf_rs_reads() {
-    if !have("clang++") || !have("ld.lld") {
+    if !toolchain() {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();

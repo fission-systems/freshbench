@@ -11,6 +11,10 @@ jobs:
   rust:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # the C++ and language-hook tests compile small freestanding probes with
+    # clang and ld.lld; with this set they fail instead of skipping without them
+    env:
+      FRESHBENCH_REQUIRE_TOOLCHAIN: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -33,6 +37,12 @@ jobs:
           sudo apt-get install -y -q "$RUNNER_TEMP/radare2.deb"
           r2 -v | head -1
       - run: python -m unittest ci.test_leaderboard_gate ci.test_sweep_plan ci.test_free_model_draft ci.test_profile_summary ci.test_sample_others ci.test_fetch_sample_section ci.test_sample_sweep ci.test_sample_only_guard ci.test_assemble_landing ci.test_workflow_entrypoints ci.test_radare2_adapter ci.test_lang_pilot
+      # clang++ and ld.lld for the probe tests (compiled and linked, never run)
+      - name: clang and lld
+        run: |
+          sudo apt-get install -y -q clang lld
+          clang++ --version | head -1
+          ld.lld --version | head -1
       - run: cargo fmt -p freshbench --check
       - run: cargo clippy --locked -p freshbench --all-targets -- -D warnings
       - run: cargo test --locked -p freshbench
