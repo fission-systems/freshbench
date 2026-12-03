@@ -383,6 +383,39 @@ def require_one_sweep(*dirs):
                               "a table takes every tool from one sweep")
 
 
+def verify_sweep_runs(prov_dirs, manifests):
+    """Each job's `evaluate_run` is one of the runs its sweep started: it is
+    listed in the `runs` of the sweep's manifest (artifact `sweep-<id>`,
+    uploaded by the sweep.yml run). `sweep` and `internal` are free inputs of
+    evaluate.yml, so a provenance alone proves nothing: a Fission-only run
+    dispatched by hand with `sweep=<a public sweep's id>` records that sweep and
+    `internal: false`. Fails closed: no manifest, an unreadable one, an internal
+    one, or a run it does not list is a refusal."""
+    manifests = Path(manifests)
+    cache, problems = {}, []
+    for d in prov_dirs:
+        for prov in sorted(Path(d).rglob("provenance.json")):
+            doc = json.loads(prov.read_text())
+            sweep, run = doc.get("sweep"), str(doc.get("evaluate_run"))
+            if sweep not in cache:
+                f = manifests / f"sweep-{sweep}" / "sweep.json"
+                try:
+                    m = json.loads(f.read_text())
+                    cache[sweep] = (m, None) if isinstance(m, dict) and isinstance(m.get("runs"), list) \
+                        else (None, f"{f}: no list of runs")
+                except (OSError, ValueError) as e:
+                    cache[sweep] = (None, f"no readable manifest for sweep {sweep} ({type(e).__name__})")
+            m, why = cache[sweep]
+            if why:
+                problems.append(why)
+            elif m.get("internal") not in (None, False):
+                problems.append(f"sweep {sweep} is an internal run")
+            elif run not in {str(r) for r in m["runs"]}:
+                problems.append(f"{prov}: run {run} is not one of sweep {sweep}'s runs")
+    require(not problems, "runs that cannot be shown to belong to their sweep: "
+            + "; ".join(sorted(set(problems))[:5]))
+
+
 def validate_boundaries(dirs, binaries, registry):
     """Every tool with boundary rows has one for every M1 binary in both
     variants. A binary without a row is not counted as found or missed by
@@ -564,6 +597,8 @@ def main():
                         help="directories holding the boundary track's boundaries/*.jsonl")
     parser.add_argument("--provenance", type=Path, nargs="*", default=[],
                         help="directories holding the jobs' provenance.json")
+    parser.add_argument("--sweep-manifests", type=Path, required=True,
+                        help="directory with sweep-<id>/sweep.json of every sweep the runs name")
     args = parser.parse_args()
     meta = json.loads(args.meta.read_text())
     require(meta["pins"]["corpus build (qualify-arch run)"] == QUALIFY_RUN,
@@ -572,6 +607,7 @@ def main():
     refuse_sample(args.rows, *args.boundaries, *args.provenance)
     refuse_internal(args.rows, *args.boundaries, *args.provenance)
     require_one_sweep(*args.provenance)
+    verify_sweep_runs(args.provenance, args.sweep_manifests)
     targets, binaries, facts, bases, digest = load_population(args.corpus, args.manifest)
     identities = Identities(bases)
     if args.identity_map is not None:

@@ -36,7 +36,9 @@ change is a benchmark change.
   prints the comparison for maintainers. That mixes sweeps, so the publication gate, the official `report`,
   `provenance meta` and `speed` refuse any such run (`freshbench::internal`). Never put it on the site. Every evaluate job records its `sweep` and `internal` in its provenance, and the gate
   requires all runs of a table to be one non-internal sweep (`require_one_sweep`), so an internal run listed
-  beside an older sweep's runs is refused without any marker; a manual evaluate run (no sweep) cannot be published.
+  beside an older sweep's runs is refused without any marker; a manual evaluate run (no sweep) cannot be published. `sweep` and `internal` are free inputs of evaluate.yml, so the gate
+  also checks (`verify_sweep_runs`) that each job's evaluate run is listed in the `runs` of its sweep's `sweep-<id>` manifest
+  (fetched by `ci/collect_runs.sh`); a missing or unreadable manifest refuses.
 - **Shards**: a tool entry with `"shards": {"<arch>": N}` (revng on armv7: 4) runs that arch in N jobs per
   (project, build) job, each holding the binaries whose hash of build/project/binary falls in its shard
   (`freshbench decompile|boundaries|rescore --shard KofN`). It is for a tool whose work does not fit the

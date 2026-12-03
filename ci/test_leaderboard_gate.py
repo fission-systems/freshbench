@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ci.leaderboard_gate import (BINARY_FIELDS, IDENTITY_MAP_FORMAT, KEY_FIELDS, OUR_FAILURES,
                                  TOOL_FAILURES, TRUTH_GAPS, Identities, identity_key,
-                                 load_identity_map, refuse_internal, refuse_sample, require_one_sweep, reuse_key, truth_digest,
+                                 load_identity_map, refuse_internal, refuse_sample, require_one_sweep, verify_sweep_runs, reuse_key, truth_digest,
                                  truth_facts, validate_boundaries,
                                  validate_provenance_present, validate_reuse, validate_rows)
 
@@ -441,6 +441,69 @@ class OneSweepTest(unittest.TestCase):
     def test_the_gate_calls_it(self):
         src = (Path(__file__).parent / "leaderboard_gate.py").read_text()
         self.assertIn("require_one_sweep(*args.provenance)", src)
+        self.assertIn("verify_sweep_runs(args.provenance, args.sweep_manifests)", src)
+
+
+class SweepManifestTest(unittest.TestCase):
+    """`sweep` and `internal` are free inputs of evaluate.yml; the sweep's own
+    manifest says which runs it started."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.dl, self.man = self.root / "dl", self.root / "man"
+
+    def prov(self, run, name="eval-a", sweep="abc123def-77", **doc):
+        d = self.dl / str(run) / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "provenance.json").write_text(json.dumps({"tool": "t", "evaluate_run": str(run), "sweep": sweep, **doc}))
+
+    def manifest(self, sweep="abc123def-77", **doc):
+        d = self.man / f"sweep-{sweep}"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "sweep.json").write_text(json.dumps({"id": sweep, "runs": [101, 102], **doc}))
+
+    def refused(self, pattern):
+        with self.assertRaisesRegex(ValueError, pattern):
+            verify_sweep_runs([self.dl], self.man)
+
+    def test_runs_listed_in_their_sweep_pass(self):
+        self.prov(101)
+        self.prov(102, "bound-a")
+        self.manifest()
+        verify_sweep_runs([self.dl], self.man)
+
+    def test_a_forged_sweep_id_is_refused(self):
+        # a Fission-only run dispatched by hand under a real sweep's id: it records that sweep
+        # and internal=false, and passes require_one_sweep beside the sweep's other runs
+        self.prov(101)
+        self.prov(999, "eval-fission")
+        self.manifest()
+        require_one_sweep(self.dl)
+        self.refused("run 999 is not one of sweep abc123def-77's runs")
+
+    def test_a_missing_or_unreadable_manifest_fails_closed(self):
+        self.prov(101)
+        self.refused("no readable manifest")
+        d = self.man / "sweep-abc123def-77"
+        d.mkdir(parents=True)
+        (d / "sweep.json").write_text("{bad")
+        self.refused("no readable manifest")
+        (d / "sweep.json").write_text(json.dumps({"id": "x"}))
+        self.refused("no list of runs")
+
+    def test_a_manifest_of_an_internal_run_is_refused(self):
+        self.prov(101)
+        self.manifest(internal=True)
+        self.refused("internal run")
+
+    def test_an_evaluate_rerun_of_a_listed_run_is_still_that_run(self):
+        # sweep-collect reruns failed jobs: same run id, another attempt
+        self.prov(101)
+        self.prov(101, "eval-b")
+        self.manifest()
+        verify_sweep_runs([self.dl], self.man)
 
 
 class SampleSectionIsKeptApartTest(unittest.TestCase):
