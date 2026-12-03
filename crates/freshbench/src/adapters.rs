@@ -1092,6 +1092,48 @@ else echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":nul
         assert_eq!(failure_kind("timeout after 5s exit status -9"), "timeout");
     }
 
+    /// A real adapter process prints function lines and track lines in one
+    /// file: the harness reads both from the one call, a track line it cannot
+    /// read costs that track only, and a tool that prints a plain list exports
+    /// nothing.
+    #[cfg(unix)]
+    #[test]
+    fn list_mode_carries_the_export_beside_the_functions() {
+        let d = tempfile::tempdir().unwrap();
+        let me = std::env::current_exe().unwrap();
+        let run = |lines: &str| {
+            let script = d.path().join("run");
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = --out ] && out=$2; shift; done\ncat > \"$out\" <<'EOF'\n{lines}EOF\n"
+                ),
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let tool = Tool::Script {
+                name: "t".into(),
+                command: vec![script.to_string_lossy().into_owned()],
+            };
+            list_functions_export(&tool, &me, Duration::from_secs(20))
+        };
+        let (found, export, _) = run(concat!(
+            "{\"start\":\"0x10\",\"end\":\"0x20\",\"kind\":\"function\"}\n",
+            "{\"track\":\"xrefs\",\"refs\":[{\"from\":\"0x11\",\"to\":\"0x90\",\"kind\":\"data\"}]}\n",
+            "{\"track\":\"callgraph\",\"edges\":[{\"site\":\"0x12\"}]}\n",
+        ))
+        .unwrap();
+        assert_eq!(found, vec![(0x10, Some(0x20))]);
+        assert_eq!(export.xrefs.unwrap().refs.len(), 1);
+        assert!(export.callgraph.is_none() && export.errors.contains_key("callgraph"));
+        assert_eq!(export.functions.len(), 1);
+        // the list-only readers see the same functions
+        let (found, export, _) = run("{\"start\":\"0x10\",\"end\":null}\n").unwrap();
+        assert_eq!(found, vec![(0x10, None)]);
+        assert!(export.is_empty());
+    }
+
     /// A function list the harness cannot read (a malformed line, a bad
     /// address) is unreadable output, never the tool's result.
     #[cfg(unix)]
