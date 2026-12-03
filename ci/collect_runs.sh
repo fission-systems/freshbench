@@ -19,8 +19,13 @@ runs="$1"; fb="$2"
 jq -e 'type == "array" and length > 0 and all(.[]; tostring | test("^[0-9]+$"))' <<< "$runs" >/dev/null
 
 mkdir -p site-src/rows
+# Everything the gate, the speed tables and the report read, but not the
+# decompiled text (results/**/records.jsonl.gz): 83% of an evaluate artifact's
+# bytes, read by nothing here. Collecting a whole sweep this way moves about a sixth of the bytes
+# that `gh run download` did, which is what ran into the account's egress limit.
 for id in $(jq -r '.[]' <<< "$runs"); do
-  gh run download "$id" -R "$GITHUB_REPOSITORY" -p 'eval-*' -p 'bound-*' -D "dl/$id"
+  python ci/fetch_artifacts.py --repo "$GITHUB_REPOSITORY" --run "$id" --out "dl/$id" \
+    --pattern 'eval-*' --pattern 'bound-*' --skip '*records.jsonl.gz'
 done
 find dl -path '*/rows/*.jsonl' | sort | while read -r f; do
   cp "$f" "site-src/rows/$(echo "$f" | tr '/' '_')"
