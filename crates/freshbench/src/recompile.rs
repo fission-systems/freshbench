@@ -3,8 +3,16 @@
 //! For one function:
 //! 1. The output is compiled **exactly as the decompiler printed it**, with the
 //!    build's own compiler, target and optimization flags plus one fixed set of
-//!    permissive C flags (`-c -w -fpermissive -std=gnu17 -fno-builtin`), the same
-//!    for every tool. Nothing is added to or rewritten in the text: no prelude of
+//!    C flags (`-c -w -std=gnu17 -fno-builtin` and [`permissive_flags`]), the
+//!    same for every tool. The permissive flags are each compiler's spelling of
+//!    one rule: GCC's `-fpermissive` turns its C permerrors (implicit
+//!    declarations and int, int/pointer and pointer/pointer conversions, a
+//!    `return` that does not match its function) into warnings; Clang ignores
+//!    `-fpermissive` and gets the `-Wno-error=` of the same diagnostics, so a
+//!    text compiles under both compilers or under neither. The one exception:
+//!    GCC's `-Wdeclaration-missing-parameter-type` (a prototype `void k(a);`)
+//!    has no Clang flag, and Clang refuses that prototype whatever the flags.
+//!    Nothing is added to or rewritten in the text: no prelude of
 //!    pseudo-types, no declarations injected from compiler diagnostics, no
 //!    repair loop. A decompiler whose output needs a type or declaration it
 //!    did not print does not compile, and that is the measurement: such
@@ -21,14 +29,36 @@
 //!
 //! Scores: `compiles`, `similarity` (1 - edit distance / longer length, over
 //! normalized instructions) and `exact` (identical sequences). A function that
-//! does not compile has no similarity. This is recompilation equivalence of
-//! code shape, not of meaning.
+//! does not compile has no similarity; its `error` is the compiler's first
+//! diagnostic with no directory in it ([`first_diagnostic`]), so two runs
+//! write the same bytes. This is recompilation equivalence of code shape, not
+//! of meaning.
+//!
+//! A result is bound to what produced it: the metric's definition
+//! ([`recompile_id`]) and the compiler and disassembler that ran
+//! ([`identify`]). A toolchain that cannot rebuild a row's build the way the
+//! corpus built it does not score the row ([`ToolchainSource::for_build`]).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
+
+/// The recompile metric's definition: the C scorer id (in which `csyntax`
+/// finds the function, `dataset` the targets and `dwarf` their ranges) and a
+/// hash of the RECOMPILE files of `scoring_files.rs` (`build.rs`). A change to
+/// either gives every recompile line a new id; `load_table` refuses a table
+/// whose lines do not share one, or whose id names another scorer than its
+/// rows. The toolchain is not in it: that is a fact of the run ([`identify`]),
+/// recorded on every line.
+pub fn recompile_id() -> String {
+    format!(
+        "{}.recompile+{}",
+        crate::score::SCORER,
+        env!("FRESHBENCH_RECOMPILE_SRC")
+    )
+}
 
 #[derive(Clone, Debug)]
 pub struct Toolchain {
@@ -41,6 +71,168 @@ pub struct Toolchain {
     pub objdump: PathBuf,
     /// x86_64, i686, aarch64 or armv7 (disassembly syntax)
     pub arch: String,
+    /// the compiler family, `gcc` or `clang`: the spelling of the permissive
+    /// flags it gets ([`permissive_flags`])
+    pub compiler: String,
+    /// the arguments after `cc[0]` that make it print its identity
+    pub version_args: Vec<String>,
+}
+
+/// One rule, two spellings: what makes the compiler accept the C that GCC's
+/// `-fpermissive` accepts. GCC 14 and later make these diagnostics errors in
+/// C99 and later, and `-fpermissive` makes them warnings again; Clang makes
+/// them errors by default, ignores `-fpermissive`, and takes `-Wno-error=` of
+/// each. `return-type` and `incompatible-pointer-types` are the groups that
+/// hold Clang's `return-mismatch` and `incompatible-function-pointer-types`,
+/// and exist in every Clang. None: a compiler this file has no rule for.
+pub fn permissive_flags(compiler: &str) -> Option<&'static [&'static str]> {
+    match compiler {
+        "gcc" => Some(&["-fpermissive"]),
+        "clang" => Some(&[
+            "-Wno-error=implicit-function-declaration",
+            "-Wno-error=implicit-int",
+            "-Wno-error=int-conversion",
+            "-Wno-error=incompatible-pointer-types",
+            "-Wno-error=return-type",
+        ]),
+        _ => None,
+    }
+}
+
+/// Where the compilers come from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToolchainSource {
+    /// the build image's `fbcc-<compiler>` wrappers: the compiler, target and
+    /// base flags that built the corpus
+    Image,
+    /// an LLVM bin directory (`clang`, `llvm-objdump`) for local checks: it
+    /// rebuilds x86-64 Clang builds only
+    Llvm(PathBuf),
+}
+
+/// The architectures the build image's `fbcc` wrapper builds for (`build/fbcc.py`).
+const IMAGE_ARCHES: [&str; 4] = ["x86_64", "i686", "aarch64", "armv7"];
+
+impl ToolchainSource {
+    /// The toolchain that rebuilds the build (arch, compiler) with its `flags`
+    /// the way the corpus was built, or why this source cannot. A row it
+    /// cannot rebuild is not measured; it is never compiled with another
+    /// compiler or for another target.
+    pub fn for_build(&self, arch: &str, compiler: &str, flags: &str) -> Result<Toolchain, String> {
+        match self {
+            ToolchainSource::Image => {
+                if permissive_flags(compiler).is_none() || !IMAGE_ARCHES.contains(&arch) {
+                    return Err(format!(
+                        "the build image has no {arch} {compiler} compiler wrapper"
+                    ));
+                }
+                Ok(image_toolchain(arch, compiler, flags))
+            }
+            ToolchainSource::Llvm(dir) => {
+                if arch != "x86_64" || compiler != "clang" {
+                    return Err(format!(
+                        "a local LLVM toolchain rebuilds x86_64 clang builds only, not {arch} {compiler}"
+                    ));
+                }
+                Ok(Toolchain {
+                    cc: vec![
+                        dir.join("clang").display().to_string(),
+                        "--target=x86_64-linux-gnu".into(),
+                    ],
+                    env: vec![],
+                    flags: flags.split_whitespace().map(str::to_string).collect(),
+                    objdump: dir.join("llvm-objdump"),
+                    arch: arch.into(),
+                    compiler: compiler.into(),
+                    version_args: vec!["--version".into()],
+                })
+            }
+        }
+    }
+}
+
+/// The first line of `program args`'s standard output that `keep` accepts.
+fn version_line(
+    program: &Path,
+    args: &[String],
+    env: &[(String, String)],
+    keep: impl Fn(&str) -> bool,
+) -> Result<String> {
+    let o = Command::new(program)
+        .args(args)
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .output()
+        .with_context(|| format!("run {}", program.display()))?;
+    if !o.status.success() {
+        bail!("{} {} failed", program.display(), args.join(" "));
+    }
+    String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && keep(l))
+        .map(str::to_string)
+        .with_context(|| format!("{} printed no version", program.display()))
+}
+
+/// What compiles and disassembles: `<compiler command>: <its version line>;
+/// objdump: <llvm-objdump's version line>`. The command is the program's file
+/// name and its target arguments, never a directory, so one toolchain reads
+/// the same on every machine; `fbcc-*` is the build image's wrapper.
+pub fn identify(tc: &Toolchain) -> Result<String> {
+    let cc = Path::new(&tc.cc[0]);
+    let version = version_line(cc, &tc.version_args, &tc.env, |_| true)?;
+    // llvm-objdump prints a banner line before the one with the version
+    let objdump = version_line(&tc.objdump, &["--version".into()], &[], |l| {
+        l.contains("version")
+    })?;
+    let mut command = vec![cc
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()];
+    command.extend(tc.cc[1..].iter().cloned());
+    Ok(format!(
+        "{}: {version}; objdump: {objdump}",
+        command.join(" ")
+    ))
+}
+
+/// The compiler's first diagnostic as a deterministic line: the first line
+/// that is an error (`<file>:<line>:<col>: error: ...`, or a driver's
+/// `<program>: error: ...`) with every directory removed. The file becomes
+/// its name, and any of `dirs` (where the output was compiled) is cut out of
+/// the message. A line that only contains the word (`f.c: In function
+/// 'error_exit':`, `2 errors generated.`) is not a diagnostic. At most 300
+/// characters; "compile failed" when there is none.
+pub fn first_diagnostic(stderr: &str, dirs: &[&str]) -> String {
+    for line in stderr.lines() {
+        let Some(at) = [": error: ", ": fatal error: "]
+            .iter()
+            .filter_map(|m| line.find(m))
+            .min()
+        else {
+            continue;
+        };
+        let location = &line[..at];
+        let mut message = line[at + 2..].to_string();
+        for d in dirs.iter().filter(|d| !d.is_empty()) {
+            message = message.replace(&format!("{d}/"), "").replace(*d, "");
+        }
+        // `<file>:<line>:<col>`, `<file>:<line>` or a driver's program name
+        let mut parts: Vec<&str> = location.rsplitn(3, ':').collect();
+        parts.reverse();
+        let numeric = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+        let (file, position) = match parts.as_slice() {
+            [f, l, c] if numeric(l) && numeric(c) => (*f, format!(":{l}:{c}")),
+            [f, l] if numeric(l) => (*f, format!(":{l}")),
+            _ => (location, String::new()),
+        };
+        let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+        return format!("{name}{position}: {message}")
+            .chars()
+            .take(300)
+            .collect();
+    }
+    "compile failed".into()
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -57,13 +249,12 @@ pub struct RecompileScore {
 fn compile(tc: &Toolchain, src: &Path, obj: &Path) -> Result<(bool, String)> {
     let mut c = Command::new(&tc.cc[0]);
     c.envs(tc.env.iter().map(|(k, v)| (k, v)));
-    c.args(&tc.cc[1..]).args(&tc.flags).args([
-        "-c",
-        "-w",
-        "-fpermissive",
-        "-std=gnu17",
-        "-fno-builtin",
-    ]);
+    let permissive = permissive_flags(&tc.compiler)
+        .with_context(|| format!("no permissive flags for the compiler {}", tc.compiler))?;
+    c.args(&tc.cc[1..])
+        .args(&tc.flags)
+        .args(["-c", "-w", "-std=gnu17", "-fno-builtin"])
+        .args(permissive);
     c.arg(src).arg("-o").arg(obj);
     let o = c.output().with_context(|| format!("run {}", tc.cc[0]))?;
     Ok((
@@ -404,14 +595,15 @@ pub fn score(
     match compile(tc, &src, &obj) {
         Ok((true, _)) => r.compiles = true,
         Ok((false, err)) => {
-            r.error = Some(
-                err.lines()
-                    .find(|l| l.contains("error"))
-                    .unwrap_or("compile failed")
-                    .chars()
-                    .take(300)
-                    .collect(),
-            );
+            // the temporary directory, as given and as the compiler may print
+            // it (macOS: /var is /private/var)
+            let given = dir.path().display().to_string();
+            let real = dir
+                .path()
+                .canonicalize()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            r.error = Some(first_diagnostic(&err, &[&real, &given]));
             return r;
         }
         Err(e) => {
@@ -471,6 +663,9 @@ pub fn image_toolchain(arch: &str, compiler: &str, flags: &str) -> Toolchain {
         flags: vec![],
         objdump: PathBuf::from("/opt/llvm/bin/llvm-objdump"),
         arch: arch.to_string(),
+        compiler: compiler.to_string(),
+        // the wrapper prints the real compiler's first version line and its target
+        version_args: vec!["--fb-version".into()],
     }
 }
 
@@ -615,6 +810,8 @@ mod tests {
             flags: vec!["-O2".into()],
             objdump: llvm.join("llvm-objdump"),
             arch: "x86_64".into(),
+            compiler: "clang".into(),
+            version_args: vec!["--version".into()],
         };
         let d = tempfile::tempdir().unwrap();
         // the "original": compile a source function to an object, use it as the binary
@@ -714,6 +911,8 @@ mod tests {
                 flags: vec!["-O1".into(), "-fPIC".into()],
                 objdump: llvm.join("llvm-objdump"),
                 arch: arch.into(),
+                compiler: "clang".into(),
+                version_args: vec!["--version".into()],
             };
             let d = tempfile::tempdir().unwrap();
             let (c, o) = (d.path().join("o.c"), d.path().join("o.o"));
@@ -738,5 +937,103 @@ mod tests {
             assert!(wrong.compiles && !wrong.exact, "{arch}: {wrong:?}");
             assert!(wrong.similarity.unwrap() < 1.0, "{arch}: {wrong:?}");
         }
+    }
+
+    /// The first candidate whose `--version` `is` accepts; with
+    /// `FRESHBENCH_REQUIRE_TOOLCHAIN` set (CI) none fails the test instead of
+    /// skipping it.
+    fn find(what: &str, candidates: &[&str], is: impl Fn(&str) -> bool) -> Option<String> {
+        let found = candidates.iter().find(|c| {
+            Command::new(c)
+                .arg("--version")
+                .output()
+                .is_ok_and(|o| o.status.success() && is(&String::from_utf8_lossy(&o.stdout)))
+        });
+        if found.is_none() {
+            assert!(
+                std::env::var_os("FRESHBENCH_REQUIRE_TOOLCHAIN").is_none(),
+                "no {what} found and FRESHBENCH_REQUIRE_TOOLCHAIN is set"
+            );
+            eprintln!("SKIPPED: no {what} (set FRESHBENCH_REQUIRE_TOOLCHAIN to fail instead)");
+        }
+        found.map(|c| c.to_string())
+    }
+
+    fn clang() -> Option<Toolchain> {
+        let cc = find(
+            "clang",
+            &[
+                "/opt/llvm/bin/clang",
+                "/opt/homebrew/opt/llvm/bin/clang",
+                "/usr/lib/llvm-18/bin/clang",
+                "clang",
+            ],
+            |v| v.contains("clang"),
+        )?;
+        Some(Toolchain {
+            cc: vec![cc, "--target=x86_64-linux-gnu".into()],
+            env: vec![],
+            flags: vec!["-O2".into()],
+            objdump: PathBuf::from("llvm-objdump"),
+            arch: "x86_64".into(),
+            compiler: "clang".into(),
+            version_args: vec!["--version".into()],
+        })
+    }
+
+    #[test]
+    fn the_first_diagnostic_has_no_directory_and_skips_lines_that_only_say_error() {
+        let run = |dir: &str| {
+            format!(
+                "{dir}/f.c: In function 'error_exit':\n\
+                 {dir}/f.c:3:9: error: implicit declaration of function 'k' [-Wimplicit-function-declaration]\n\
+                 {dir}/f.c:4:2: error: second one\n\
+                 2 errors generated.\n"
+            )
+        };
+        let a = first_diagnostic(&run("/tmp/.tmpAbC123"), &["/tmp/.tmpAbC123"]);
+        let b = first_diagnostic(
+            &run("/private/var/folders/x/.tmpZz9"),
+            &["/var/folders/x/.tmpZz9"],
+        );
+        assert_eq!(a, b);
+        assert_eq!(
+            a,
+            "f.c:3:9: error: implicit declaration of function 'k' [-Wimplicit-function-declaration]"
+        );
+        // a driver's error, and one that names the directory in its message
+        assert_eq!(
+            first_diagnostic("/opt/llvm/bin/clang: error: no input files\n", &[]),
+            "clang: error: no input files"
+        );
+        assert_eq!(
+            first_diagnostic(
+                "f.c:1:10: fatal error: '/tmp/.tmpQ/x.h' file not found\n",
+                &["/tmp/.tmpQ"]
+            ),
+            "f.c:1:10: fatal error: 'x.h' file not found"
+        );
+        assert_eq!(first_diagnostic("", &[]), "compile failed");
+    }
+
+    /// The identity names the program and its target, never its directory.
+    #[test]
+    fn the_toolchain_identity_has_no_directory() {
+        let Some(mut tc) = clang() else { return };
+        let Some(objdump) = [
+            "/opt/llvm/bin/llvm-objdump",
+            "/opt/homebrew/opt/llvm/bin/llvm-objdump",
+            "/usr/lib/llvm-18/bin/llvm-objdump",
+        ]
+        .iter()
+        .find(|p| Path::new(p).exists()) else {
+            return;
+        };
+        tc.objdump = PathBuf::from(objdump);
+        let id = identify(&tc).unwrap();
+        assert!(id.starts_with("clang --target=x86_64-linux-gnu: "), "{id}");
+        assert!(id.contains("; objdump: ") && id.contains("version"), "{id}");
+        assert!(!id.contains("/opt/") && !id.contains("/usr/"), "{id}");
+        assert_eq!(id, identify(&tc).unwrap());
     }
 }

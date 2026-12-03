@@ -303,6 +303,77 @@ def validate_rows(rows, expected, registry, count_files=False, identities=None, 
     return files if count_files else set(seen)
 
 
+# What `freshbench recompile` writes beside the rows (crates/freshbench/src/rows.rs
+# `RecompileLine`): the recompile id is `<scorer>.recompile+<hash>`
+# (`recompile::recompile_id`), and the toolchain of a line measured with the
+# build image's compilers starts with their wrapper's name (`recompile::identify`).
+RECOMPILE_ID_SEPARATOR = ".recompile+"
+IMAGE_TOOLCHAIN_PREFIX = "fbcc-"
+
+
+def table_scorer(rows):
+    """The scorer of the first row under `rows` (`validate_rows` requires one
+    for the whole table), without its GED budget: the scorer id a recompile id
+    is made of."""
+    for file in sorted(rows.glob("*.jsonl")):
+        if file.name.endswith(".recompile.jsonl"):
+            continue
+        with file.open() as source:
+            for line in source:
+                if line.strip():
+                    return json.loads(line)["scorer"].split(" ")[0]
+    return None
+
+
+def validate_recompile(rows, expected, registry):
+    """Every recompile side file beside the rows (`*.recompile.jsonl`) is of
+    this table and of one measurement (DecBench #69, #127): `load_table`'s rule,
+    plus what a published table needs.
+    - every line names an M1 target and a registered, non-LLM tool, and the
+      output text it compiled (`code_sha256`);
+    - every line carries a recompile id; the table has one, made by the rows'
+      scorer, so a result of an older metric definition is never mixed in;
+    - every line was measured, by the build image's compiler wrapper, and a
+      build (arch, compiler) has one toolchain: a local LLVM run, or a line
+      whose toolchain could not rebuild its build, is never published.
+    Returns the number of lines."""
+    scorer = table_scorer(rows)
+    ids, toolchains, n = set(), {}, 0
+    for file in sorted(rows.glob("*.recompile.jsonl")):
+        with file.open() as source:
+            for i, line in enumerate(source, 1):
+                if not line.strip():
+                    continue
+                n += 1
+                at = f"{file}:{i}"
+                rec = json.loads(line)
+                key = tuple(rec.get(f) for f in KEY_FIELDS)
+                require(key in expected, f"{at}: recompile line of an unexpected target {key}")
+                tool = rec.get("tool")
+                require(tool in registry and not registry[tool].get("llm", False),
+                        f"{at}: recompile line of an unregistered or LLM tool: {tool}")
+                require(bool(rec.get("code_sha256")), f"{at}: recompile line without its output's hash")
+                rid = rec.get("recompile_id")
+                require(bool(rid), f"{at}: recompile line without a recompile id")
+                ids.add(rid)
+                require(rec.get("not_measured") is None and rec.get("recompile") is not None,
+                        f"{at}: recompile line that was not measured: {rec.get('not_measured')}")
+                toolchain = rec.get("toolchain") or ""
+                require(toolchain.startswith(IMAGE_TOOLCHAIN_PREFIX),
+                        f"{at}: recompile line not measured by the build image's compilers: {toolchain!r}")
+                build = (rec["arch"], rec["compiler"])
+                require(toolchains.setdefault(build, toolchain) == toolchain,
+                        f"recompile lines of two toolchains for the {build[0]} {build[1]} build: "
+                        f"{toolchains[build]!r} and {toolchain!r}")
+    require(len(ids) <= 1, f"recompile lines of different recompile definitions: {sorted(ids)}")
+    for rid in ids:
+        require(rid.rsplit(RECOMPILE_ID_SEPARATOR, 1)[0] == scorer and RECOMPILE_ID_SEPARATOR in rid,
+                f"recompile lines of {rid} beside rows of the scorer {scorer}")
+    if n:
+        print(f"recompile: {n} lines, one definition, toolchains {sorted(set(toolchains.values()))}")
+    return n
+
+
 # what `adapters::within_job` writes on a call the job's deadline cut off
 JOB_BUDGET_TEXT = "the job's time budget is spent"
 SAMPLE_MARKER = "SAMPLE.json"
@@ -630,6 +701,7 @@ def main():
         identities.with_map(load_identity_map(args.identity_map, targets, digest))
     row_files = validate_rows(args.rows, targets, registry, count_files=True,
                               identities=identities)
+    validate_recompile(args.rows, targets, registry)
     validate_boundaries(args.boundaries, binaries, registry)
     validate_provenance_present(args.provenance, row_files)
     validate_reuse(args.provenance, facts, registry)

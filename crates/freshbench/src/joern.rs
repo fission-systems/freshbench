@@ -64,8 +64,21 @@ pub fn source_cfgs(tu: &str) -> BTreeMap<String, Option<Graph>> {
     out
 }
 
+/// The Joern CFG of the function a decompiler printed, and how it was parsed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OutputCfg {
+    pub graph: Graph,
+    /// rust-joern reported an error inside the function (a syntax error it
+    /// recovered from, or a construct it could not lower) and built the graph
+    /// all the same: the graph may be of a partly misread body. The Joern
+    /// counterpart of tree-sitter's recovery (`dataset::PARSE_RECOVERED`).
+    pub recovered: bool,
+}
+
 /// Joern CFG of the function a decompiler printed: the one named `name`, else the only one.
-pub fn output_cfg(text: &str, name: &str) -> Option<Graph> {
+/// rust-joern parses leniently (not `strict`, as the source side does) and its
+/// error diagnostics within the function's lines set `recovered`.
+pub fn output_cfg(text: &str, name: &str) -> Option<OutputCfg> {
     // parsed exactly as printed: no keyword rewriting or other dialect fixups
     // (the FreshBench CFG does none either)
     let a = rust_joern::analyze(text, "output.c", &options(false)).ok()?;
@@ -92,7 +105,14 @@ pub fn output_cfg(text: &str, name: &str) -> Option<Graph> {
         ([], [only]) => *only,
         _ => return None,
     };
-    Some(to_graph(&f.cfg))
+    let recovered = a
+        .diagnostics
+        .iter()
+        .any(|d| d.severity == "error" && (f.start_line..=f.end_line).contains(&(d.line as i64)));
+    Some(OutputCfg {
+        graph: to_graph(&f.cfg),
+        recovered,
+    })
 }
 
 #[cfg(test)]
@@ -106,7 +126,8 @@ mod tests {
                    void sub_4108a4(long *p)\n{\n    if (!p) {\n        return;\n    }\n    free(p);\n}\n";
         let g = output_cfg(out, "align_effect_destroy").expect("the only definition");
         assert_eq!(g, output_cfg(out, "sub_4108a4").unwrap());
-        assert!(g.nodes() > 2);
+        assert!(g.graph.nodes() > 2);
+        assert!(!g.recovered);
     }
 
     #[test]
@@ -130,13 +151,40 @@ mod tests {
         assert_eq!((sg.nodes(), sg.edges.len()), (3, 2));
         // the same shape printed with other names: 0
         let same = output_cfg("int FUN_00401000(int param_1, int param_2)\n{\n  if (param_1 && param_2) return g(param_1);\n  return 0;\n}\n", "f")
-            .expect("output");
+            .expect("output")
+            .graph;
         assert_eq!(crate::ged::distance(&sg, &same).value, 0);
         // Joern's CFG depends on how the condition is written: `x != 0 && y != 0`
         // is split into two condition blocks, `a && b` is not
         let split = output_cfg("int FUN_00401000(int param_1, int param_2)\n{\n  if (param_1 != 0 && param_2 != 0) {\n    return g(param_1);\n  }\n  return 0;\n}\n", "f")
-            .expect("output");
+            .expect("output")
+            .graph;
         assert!(crate::ged::distance(&sg, &split).value > 0);
         assert!(output_cfg("garbage ;;", "f").is_none());
+    }
+
+    /// DecBench #99 (rust-joern's `strict` parse moved GED a lot): the output
+    /// is parsed leniently and rust-joern's error diagnostics were dropped, so
+    /// a graph built around a construct it cannot lower (here a computed goto
+    /// through an expression) was scored like any other. An error inside the
+    /// function is now recorded; one in another function of the output is not
+    /// this function's.
+    #[test]
+    fn errors_inside_the_function_are_reported_and_elsewhere_not() {
+        let clean = "int f(int a)\n{\n  if (a) return 1;\n  return 0;\n}\n";
+        let goto = "int f(int a)\n{\n  if (a) goto *(a + 8);\n  return 0;\n}\n";
+        let c = output_cfg(clean, "f").expect("clean");
+        assert!(!c.recovered);
+        let g = output_cfg(goto, "f").expect("rust-joern builds a graph all the same");
+        assert!(g.recovered, "{g:?}");
+        let elsewhere = format!("{}{clean}", goto.replace("int f(", "int g("));
+        let e = output_cfg(&elsewhere, "f").expect("f beside g");
+        assert!(!e.recovered, "an error in g is not f's");
+        assert_eq!(e.graph, c.graph);
+        // what rust-joern recovers from without a diagnostic (Joern's own
+        // CDT-style problem statements) is part of the Joern graph's
+        // definition and is not flagged: nothing reports it
+        let silent = "int f(int a)\n{\n  if (a) return 1;\n  x = = 3;\n  return 0;\n}\n";
+        assert!(!output_cfg(silent, "f").unwrap().recovered);
     }
 }

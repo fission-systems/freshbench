@@ -101,6 +101,11 @@ pub struct ToolSummary {
     /// of the perfect ones did
     pub parse_recovered: u64,
     pub perfect_parse_recovered: u64,
+    /// scored rows whose Joern CFG rust-joern built after an error inside the
+    /// function (`joern_parse_recovered`), and how many of the Joern-perfect
+    /// ones did
+    pub joern_parse_recovered: u64,
+    pub joern_perfect_parse_recovered: u64,
     /// perfect / scored: the rate on functions the tool printed
     pub perfect_rate_of_scored: f64,
     pub scored: u64,
@@ -425,6 +430,12 @@ pub fn summarize(table: &Table, resamples: usize) -> Summary {
                     .or_default() += 1;
             }
             o.joern_perfect += u64::from(st.joern_ged.is_pass());
+            let joern_recovered = r.outcome == Outcome::Scored
+                && r.tags
+                    .iter()
+                    .any(|t| t == crate::dataset::JOERN_PARSE_RECOVERED);
+            o.joern_parse_recovered += u64::from(joern_recovered);
+            o.joern_perfect_parse_recovered += u64::from(joern_recovered && st.joern_ged.is_pass());
             o.union_perfect += u64::from(r.union_perfect());
             o.strict_perfect += u64::from(r.strict_perfect());
             o.cfg_agreement += u64::from(r.cfg_agreement());
@@ -1314,7 +1325,7 @@ with one function per clone group, under <code>dedup/</code>). A tool's rate is 
         num(s.common_rows)
     );
     b += "<table><tr><th>tool</th><th>perfect (FreshBench CFG)</th><th>with control flow</th><th>95% interval</th><th>perfect (Joern CFG)</th><th>types perfect</th><th>locals coverage</th><th>Union</th><th>Intersection</th><th>both CFGs</th><th>strict</th>\
-<th>recompiles</th><th>byte match</th><th>median normalized GED</th><th>GED on common rows</th><th>no output</th><th>missing</th><th>unscored</th><th>upper bound only</th><th>parse recovered</th></tr>";
+<th>recompiles</th><th>byte match</th><th>median normalized GED</th><th>GED on common rows</th><th>no output</th><th>missing</th><th>unscored</th><th>upper bound only</th><th>parse recovered</th><th>Joern parse recovered</th></tr>";
     let mut order: Vec<&String> = s.tools.iter().collect();
     order.sort_by(|a, b| {
         s.overall[*b]
@@ -1326,7 +1337,7 @@ with one function per clone group, under <code>dedup/</code>). A tool's rate is 
         let o = &s.overall[t];
         let _ = write!(
             b,
-            "<tr><td><a href=\"gaps-{f}.html\">{n}</a></td><td>{} <span class=mute>({}/{})</span></td><td>{} <span class=mute>({}/{})</span></td><td>{}-{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            "<tr><td><a href=\"gaps-{f}.html\">{n}</a></td><td>{} <span class=mute>({}/{})</span></td><td>{} <span class=mute>({}/{})</span></td><td>{}-{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
             pct(o.perfect_rate),
             num(o.perfect),
             num(o.rows),
@@ -1364,6 +1375,7 @@ with one function per clone group, under <code>dedup/</code>). A tool's rate is 
             num(o.unscored),
             num(o.upper_bound_only),
             num(o.parse_recovered),
+            num(o.joern_parse_recovered),
             f = esc(&file_safe(t)),
             n = esc(t),
         );
@@ -2235,6 +2247,32 @@ mod tests {
         assert_eq!((a.branching_rows, a.branching_perfect), (1, 0));
         assert_eq!(a.branching_perfect_rate, 0.0);
         assert_eq!(s.by["band"][bands::STRAIGHT_LINE]["a"].perfect, 1);
+    }
+
+    /// DecBench #99: a Joern graph rust-joern built after an error inside the
+    /// function is counted, beside tree-sitter's `parse_recovered`, and among
+    /// the Joern-perfect rows; the Joern perfect count itself does not move.
+    #[test]
+    fn joern_parse_recovery_is_counted_like_tree_sitter_recovery() {
+        let mut t = Table::new();
+        for (f, joern, recovered) in [("a", 0.0, true), ("b", 2.0, true), ("c", 0.0, false)] {
+            let mut r = row("p", "x86_64", f, "a", Some(0.0), 4);
+            r.joern_ged = Some(GedScore {
+                value: joern,
+                exact: true,
+                ..Default::default()
+            });
+            if recovered {
+                r.tags.push(crate::dataset::JOERN_PARSE_RECOVERED.into());
+            }
+            t.entry(r.key.clone()).or_default().insert("a".into(), r);
+        }
+        let a = &summarize(&t, 20).overall["a"];
+        assert_eq!(
+            (a.joern_parse_recovered, a.joern_perfect_parse_recovered),
+            (2, 1)
+        );
+        assert_eq!((a.joern_perfect, a.parse_recovered), (2, 0));
     }
 
     #[test]
