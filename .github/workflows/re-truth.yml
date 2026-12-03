@@ -10,7 +10,7 @@ name: re-truth
 on:
   workflow_dispatch:
     inputs:
-      revision: { description: "dataset revision of sjkim1127/freshbench-v2 (the one corpus/m1/README.md pins)", required: true }
+      revision: { description: "dataset revision of sjkim1127/freshbench-v2 (the one corpus/m1/corpus.json pins)", required: true }
       projects: { description: "JSON list of project slugs (owner__repo); empty: all of selection/m1/m1.json", default: "" }
       arches: { description: "JSON list of arches", default: '["x86_64","i686","aarch64","armv7"]' }
       max_parallel: { description: "concurrent jobs (at most 40)", default: "40" }
@@ -32,13 +32,15 @@ jobs:
           RT_ARCHES: ${{ inputs.arches }}
           RT_PARALLEL: ${{ inputs.max_parallel }}
         run: |
+          RT_PINNED=$(python3 ci/corpora.py field m1 revision)
+          export RT_PINNED
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os, re, sys
           rev = os.environ["RT_REVISION"]
           if not re.fullmatch(r"[0-9a-f]{40}", rev):
               sys.exit("revision must be a 40-hex commit")
-          if rev not in open("corpus/m1/README.md").read():
-              sys.exit("revision is not the one corpus/m1/README.md pins")
+          if rev != os.environ["RT_PINNED"]:
+              sys.exit("revision is not the one corpus/m1/corpus.json pins")
           par = int(os.environ["RT_PARALLEL"])
           if not 1 <= par <= 40:
               sys.exit("max_parallel must be 1..40")

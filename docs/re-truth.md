@@ -30,6 +30,8 @@ gh workflow run re-truth.yml --repo fission-systems/freshbench --ref main \
   -f revision=15b6f2c52c379cf9361f22edaa75886602e5e1ff
 ```
 
+(the revision must be the one `corpus/m1/corpus.json` pins: `python3 ci/corpora.py field m1 revision`)
+
 (`projects` and `arches` narrow it; by default it is 20 projects x 4 architectures = 80 rebuild
 jobs, plus a plan, a build of `freshbench` and a report job.) Each job runs
 [`ci/re_truth_rebuild.sh`](../ci/re_truth_rebuild.sh): the clone, image, docker arguments and
