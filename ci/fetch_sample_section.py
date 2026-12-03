@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch the published sample section (`sample-site`, written by sample.yml).
 
-    fetch_sample_section.py OUTDIR
+    fetch_sample_section.py [--current] OUTDIR
 
 pages.yml calls this so every official deploy carries the section (a Pages
 deploy replaces the whole site). Leaves OUTDIR (index.html, results.json,
@@ -15,6 +15,9 @@ the event and the head repository are all checked), and the artifact is taken
 from the newest such run that has one. If that artifact does not download or is
 not exactly the three plain files, nothing is published: an older section is
 never substituted for a newer one that failed.
+
+`--current` (the sample-only deploy in sample.yml's own run): the section this
+run uploaded, found by the run id, checked the same way; exit 1 without one.
 """
 import json
 import os
@@ -72,6 +75,27 @@ def fetch(repo, out, get, download):
     return None
 
 
+def fetch_current(repo, run_id, out, get, download):
+    """The section of the run in progress (the publishing job of sample.yml itself):
+    exactly what this run produced, never an older section. The run is checked like
+    any other, except that it has not concluded yet."""
+    run = get([f"repos/{repo}/actions/runs/{run_id}"])
+    if not accept_run({**run, "conclusion": "success"}, repo) or run.get("status") != "in_progress":
+        return None
+    if not has_artifact(get([f"repos/{repo}/actions/runs/{run_id}/artifacts?name={ARTIFACT}"]).get("artifacts", [])):
+        return None
+    tmp = tempfile.mkdtemp()
+    try:
+        if download(run_id, repo, tmp) and valid_files(tmp):
+            shutil.rmtree(out, ignore_errors=True)
+            Path(out).parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(tmp, out)
+            return run_id
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return None
+
+
 def gh_get(args):
     return json.loads(subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True).stdout)
 
@@ -82,17 +106,25 @@ def gh_download(run_id, repo, dest):
 
 
 def main(argv):
+    current = "--current" in argv
+    argv = [a for a in argv if a != "--current"]
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
         return 2
     repo = os.environ["GITHUB_REPOSITORY"]
     try:
-        run = fetch(repo, argv[1], gh_get, gh_download)
+        if current:  # the sample-only deploy: this run's own section
+            run = fetch_current(repo, os.environ["GITHUB_RUN_ID"], argv[1], gh_get, gh_download)
+            if not run:
+                print("no sample section of this run to deploy")
+                return 1
+        else:
+            run = fetch(repo, argv[1], gh_get, gh_download)
     except (subprocess.CalledProcessError, ValueError) as e:
         print(f"could not look for a sample section: {e}")
         run = None
     print(f"sample section of run {run} copied to {argv[1]}" if run else "no sample section to publish")
-    return 0
+    return 0 if run or not current else 1
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ci.fetch_sample_section import FILES, accept_run, fetch, valid_files
+from ci.fetch_sample_section import FILES, accept_run, fetch, fetch_current, valid_files
 
 REPO = "fission-systems/freshbench"
 
@@ -125,6 +125,39 @@ class Fetch(unittest.TestCase):
         self.assertIsNone(got)
         got, _ = self.run_fetch([], {})
         self.assertIsNone(got)
+
+
+class FetchCurrent(unittest.TestCase):
+    """The sample-only deploy takes this run's own section, found by run id."""
+
+    ART = [{"name": "sample-site", "expired": False}]
+
+    def go(self, run_fields=None, arts=None, files=FILES):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "site" / "sample"
+            r = {**run(42, conclusion=None), "status": "in_progress", **(run_fields or {})}
+
+            def get(args):
+                return {"artifacts": self.ART if arts is None else arts} if "/artifacts" in args[0] else r
+
+            def download(rid, repo, dest):
+                write(dest, files)
+                return True
+            return fetch_current(REPO, 42, out, get, download), out.exists()
+
+    def test_the_runs_own_section_is_taken(self):
+        self.assertEqual(self.go(), (42, True))
+
+    def test_a_run_that_is_not_sample_yml_on_main_in_progress_is_refused(self):
+        for bad in ({"head_repository": {"full_name": "evil/fork"}}, {"head_branch": "x"},
+                    {"path": ".github/workflows/test.yml"}, {"event": "pull_request"},
+                    {"status": "completed"}, {"status": "queued"}):
+            self.assertEqual(self.go(bad), (None, False), bad)
+
+    def test_no_artifact_or_a_bad_file_set_gives_nothing(self):
+        self.assertEqual(self.go(arts=[]), (None, False))
+        self.assertEqual(self.go(arts=[{"name": "sample-site", "expired": True}]), (None, False))
+        self.assertEqual(self.go(files=FILES | {"x.js"}), (None, False))
 
 
 if __name__ == "__main__":

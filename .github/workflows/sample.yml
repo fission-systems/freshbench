@@ -7,13 +7,21 @@ name: sample
 #   no schedule, and no input that names code, a ref or a path.
 # * Fission is built from the pin in ci/pins.env, the way evaluate.yml does
 #   (same cache key, same build); the freshbench binary is built from this
-#   commit. The other tools are not run: their outputs come from the sweep's
+#   commit. The other tools are not run: their outputs come from a sweep's
 #   eval-* artifacts (`sample run --others`) and are rescored by this scorer.
+#   `sweep=latest`: the newest sweep whose evaluate runs all succeeded. If there is
+#   none, or the artifacts cannot be downloaded (HTTP 503 egress limit included),
+#   Fission runs alone and the page says why. `sweep=<id>` uses only that sweep's
+#   successful runs and the page is labelled PARTIAL with the missing arch/track
+#   runs. Never a silent fallback to another sweep (ci/sample_sweep.py).
 # * The result is uploaded as `sample-preview` (always) and, when `publish` is
-#   set, as `sample-site`. This workflow never deploys and never dispatches
-#   pages.yml: the section appears with the next official deploy, because every
-#   pages.yml build copies the newest `sample-site` of a successful sample.yml run
-#   on main into /sample/ (ci/fetch_sample_section.py) without touching the ranking.
+#   set, as `sample-site`. This workflow never dispatches pages.yml. The section
+#   appears (a) with the next official deploy: every pages.yml build copies the newest
+#   `sample-site` of a successful sample.yml run on main into /sample/
+#   (ci/fetch_sample_section.py) without touching the ranking, or (b) at once,
+#   while no official leaderboard has ever been deployed: the `deploy` job
+#   (sample-deploy.yml) publishes the landing page plus /sample/ behind guards that
+#   refuse once an official deploy exists or is on its way.
 # * Load: one job (about an hour at most). It uses its own concurrency group, so it neither queues behind
 #   nor blocks sweep.yml, evaluate.yml or sweep-collect.yml; the sweep's own cap
 #   (total_parallel 40 of the organization's 60 jobs) leaves it room.
@@ -56,53 +64,18 @@ jobs:
           git init -q fsrc && ci/retry.sh git -C fsrc fetch -q --depth 1 "$FISSION_REPO" "$FISSION_SHA" && git -C fsrc checkout -q FETCH_HEAD
           (cd fsrc && cargo build -p fission-cli --release --locked)
           mkdir -p fission-bin && cp fsrc/target/release/fission_cli fission-bin/ && cp -r fsrc/utils fission-bin/utils
-      - name: the sweep the other tools' outputs come from
+      # ci/sample_sweep.py: the newest sweep whose evaluate runs all succeeded (or the
+      # explicit one, partial runs labelled); on no sweep or any download failure
+      # (HTTP 503 egress limit included) it gives status "none" and Fission runs alone.
+      - name: other tools' outputs from a sweep
         env:
           WANT: "${{ inputs.sweep }}"
         run: |
           set -euo pipefail
-          R="$GITHUB_REPOSITORY"
-          if [ "$WANT" = latest ]; then
-            ids=$(gh api "repos/$R/git/matching-refs/tags/sweep/" --jq '.[].ref | ltrimstr("refs/tags/sweep/")' \
-              | { grep -E '^[0-9a-f]{9}-[0-9]+$' || true; } | sort -t- -k2 -rn)
-          else
-            [[ "$WANT" =~ ^[0-9a-f]{9}-[0-9]+$ ]] || { echo "sweep: latest or a sweep id" >&2; exit 1; }
-            ids="$WANT"
-          fi
-          found=""
-          for id in $ids; do
-            rm -rf prev
-            gh run download "${id#*-}" -R "$R" -n "sweep-$id" -D prev 2>/dev/null || continue
-            ok=true
-            for r in $(jq -r '.runs[]' prev/sweep.json); do
-              [[ "$r" =~ ^[0-9]+$ ]] || { echo "bad run id in the manifest of sweep $id" >&2; exit 1; }
-              [ "$(gh api "repos/$R/actions/runs/$r" --jq '.conclusion // "running"')" = success ] || { ok=false; break; }
-            done
-            if $ok; then found="$id"; break; fi
-            echo "sweep $id: not every evaluate run succeeded"
-          done
-          [ -n "$found" ] || { echo "no sweep with all evaluate runs successful" >&2; exit 1; }
-          echo "sweep $found"
-          echo "SWEEP_ID=$found" >> "$GITHUB_ENV"
-          jq -c .runs prev/sweep.json > sweep-runs.json
-      # Only the artifacts of the sample's projects and architectures, of registered tools
-      - name: other tools' outputs from the sweep
-        run: |
-          set -euo pipefail
-          R="$GITHUB_REPOSITORY"
-          : > arts.jsonl
-          for r in $(jq -r '.[]' sweep-runs.json); do
-            gh api --paginate "repos/$R/actions/runs/$r/artifacts?per_page=100" \
-              --jq ".artifacts[] | select(.expired | not) | select(.name | startswith(\"eval-\")) | {run: $r, name: .name}" >> arts.jsonl
-          done
-          jq -s . arts.jsonl > arts.json
-          python3 ci/sample_others.py corpus/m1/sample.jsonl ci/tools.json < arts.json > wanted.tsv
-          wc -l wanted.tsv
-          [ -s wanted.tsv ] || { echo "the sweep's artifacts have no output for the sample" >&2; exit 1; }
-          while IFS=$'\t' read -r run name; do
-            ci/retry.sh gh run download "$run" -R "$R" -n "$name" -D "sweep/$name"
-          done < wanted.tsv
-          du -sh sweep
+          python3 ci/sample_sweep.py "$WANT" --sample corpus/m1/sample.jsonl --registry ci/tools.json \
+            --out sweep --status others-status.json
+          cat others-status.json
+          if [ "$(jq -r .status others-status.json)" = none ]; then rm -rf sweep; fi
       # the pinned corpus revision; every file is checked against the pinned manifest
       - name: the sample's corpus files
         run: |
@@ -129,9 +102,11 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x target/release/freshbench fission-bin/fission_cli
+          others=()
+          if [ -d sweep ]; then others=(--others sweep/); fi
           target/release/freshbench sample run data/m1 --sample corpus/m1/sample.jsonl --work sample-run \
             --tool fission --fission-cli "$PWD/fission-bin/fission_cli" --resource-root "$PWD/fission-bin/utils" \
-            --jobs 2 --others sweep/
+            --jobs 2 "${others[@]}"
       - name: last upstream commit of every registered tool
         run: |
           echo '{}' > last.json
@@ -153,9 +128,9 @@ jobs:
             d=$(gh api "repos/$R/actions/runs/$r" --jq '.created_at[0:10]')
             dates=$(jq -c --arg r "$r" --arg d "$d" '.[$r]=$d' <<< "$dates")
           done
-          jq -n --arg run "$GITHUB_RUN_ID" --arg date "$(date -u +%F)" --arg commit "$GITHUB_SHA" --arg sweep "$SWEEP_ID" \
+          jq -n --arg run "$GITHUB_RUN_ID" --arg date "$(date -u +%F)" --arg commit "$GITHUB_SHA" --slurpfile others others-status.json \
             --arg fission "fission $FISSION_SHA_USED" --argjson dates "$dates" \
-            '{run_id: $run, run_date: $date, freshbench_commit: $commit, sweep: $sweep, rerun: {fission: {version: $fission}}, evaluate_run_dates: $dates}' \
+            '{run_id: $run, run_date: $date, freshbench_commit: $commit, sweep: $others[0].sweep, rerun: {fission: {version: $fission}}, evaluate_run_dates: $dates, others: ($others[0] | {status, reason, missing, skipped})}' \
             > sample-run/info.json
           target/release/freshbench sample site sample-run --sample corpus/m1/sample.jsonl --info sample-run/info.json --out sample-site \
             --tools ci/tools.json --last-commits last.json --now "$(date -u +%F)"
@@ -168,6 +143,7 @@ jobs:
             sample-run/rows
             sample-run/report
             sample-run/others.json
+            others-status.json
             sample-run/info.json
           retention-days: 90
           if-no-files-found: error
@@ -175,3 +151,9 @@ jobs:
       - if: inputs.publish
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: sample-site, path: sample-site, retention-days: 90, if-no-files-found: error }
+  # Only while no official leaderboard has ever been deployed (guarded, see the file).
+  deploy:
+    needs: run
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    permissions: { contents: read, actions: read, pages: write, id-token: write }
+    uses: ./.github/workflows/sample-deploy.yml

@@ -1,0 +1,88 @@
+name: sample-deploy
+# Deploys the landing page plus /sample/ while NO official leaderboard has ever
+# been deployed (today the live site is the landing page; no sweep has passed
+# the gate). Called only by sample.yml, after its `run` job published a
+# `sample-site` artifact (publish=true, dispatched on main). Not triggerable
+# otherwise: no push, pull_request, dispatch or schedule.
+#
+# It must never replace an official site, hide a queued one or deploy stale data:
+# * ci/sample_only_guard.py refuses when the live summary.json exists, when any
+#   pages.yml run ever deployed, or when any pages.yml or sweep-collect.yml run
+#   is queued, in progress, waiting, requested or pending. It runs in `build`
+#   (so nothing is built for a refused deploy) and again in `deploy`,
+#   immediately before the deploy step. Every later step is `if: ...ok == 'true'`,
+#   and `ok` is only ever set by a passing guard (default deny).
+# * The section is this run's own artifact (fetch_sample_section.py --current,
+#   found by run id and checked like any section), never the newest of older runs.
+# * Own concurrency group `sample-deploy`, never `pages`: a pending run of this
+#   workflow can therefore never cancel a pending official pages.yml run (a new
+#   run in a group cancels the older *pending* one of that group), and official
+#   runs cannot cancel ours. Pages itself serialises the final deployments.
+# Residual window: the few seconds between the second guard and the Pages deploy
+# call. An official deploy would have to start and also finish its deploy job
+# inside it, which needs a whole pages.yml build; and any later official deploy
+# replaces this site and carries /sample/ along (ci/fetch_sample_section.py).
+# Once an official leaderboard was deployed the guard refuses, permanently.
+on:
+  workflow_call:
+permissions: {}
+concurrency: { group: sample-deploy, cancel-in-progress: false }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: { contents: read, actions: read, pages: read }
+    outputs:
+      ok: "${{ steps.guard.outputs.ok }}"
+      base_url: "${{ steps.pages.outputs.base_url }}"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - id: pages
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
+      - id: guard
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          BASE_URL: "${{ steps.pages.outputs.base_url }}"
+        run: |
+          set -uo pipefail
+          test -n "$BASE_URL"
+          python3 ci/sample_only_guard.py "$BASE_URL" | tee guard.txt; rc=${PIPESTATUS[0]}
+          if [ "$rc" = 0 ]; then echo "ok=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" = 3 ]; then cat guard.txt >> "$GITHUB_STEP_SUMMARY"
+          else exit "$rc"; fi
+      - name: this run's sample section
+        if: steps.guard.outputs.ok == 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: python3 ci/fetch_sample_section.py --current sample-site/sample
+      - name: landing page and section
+        if: steps.guard.outputs.ok == 'true'
+        run: python3 ci/assemble_landing.py sample-site
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+        if: steps.guard.outputs.ok == 'true'
+        with: { path: sample-site }
+  deploy:
+    needs: build
+    if: needs.build.outputs.ok == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: { contents: read, actions: read, pages: write, id-token: write }
+    environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      # the same check again, immediately before the deploy
+      - id: guard
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          BASE_URL: "${{ needs.build.outputs.base_url }}"
+        run: |
+          set -uo pipefail
+          test -n "$BASE_URL"
+          python3 ci/sample_only_guard.py "$BASE_URL" | tee guard.txt; rc=${PIPESTATUS[0]}
+          if [ "$rc" = 0 ]; then echo "ok=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" = 3 ]; then cat guard.txt >> "$GITHUB_STEP_SUMMARY"
+          else exit "$rc"; fi
+      - id: d
+        if: steps.guard.outputs.ok == 'true'
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

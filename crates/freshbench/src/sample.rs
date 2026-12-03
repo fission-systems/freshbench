@@ -1006,6 +1006,28 @@ pub struct SiteInfo {
     /// output (the date of the output), by run id
     #[serde(default)]
     pub evaluate_run_dates: BTreeMap<String, String>,
+    /// how the other tools' outputs were (not) obtained
+    #[serde(default)]
+    pub others: OthersStatus,
+}
+
+/// What `ci/sample_sweep.py` found for the other tools' outputs.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OthersStatus {
+    /// "complete" (every run of the sweep succeeded), "partial" (an explicit
+    /// sweep with failed runs: only its successful runs were used) or "none"
+    /// (nothing usable, or the download failed); empty when not stated
+    #[serde(default)]
+    pub status: String,
+    /// why there are none, or what was skipped
+    #[serde(default)]
+    pub reason: String,
+    /// arch/track runs of a partial sweep that did not succeed
+    #[serde(default)]
+    pub missing: Vec<String>,
+    /// newer sweeps passed over because not every run succeeded
+    #[serde(default)]
+    pub skipped: Vec<String>,
 }
 
 /// "Sample set (m1-sample-v1: 910 rows, 786 distinct functions, 48 builds) — not a ranking"
@@ -1083,6 +1105,18 @@ pub fn site(
         };
         origins.insert(t.as_str(), origin);
     }
+    match info.others.status.as_str() {
+        "" | "complete" | "partial" | "none" => {}
+        x => bail!("unknown status of the other tools' outputs: {x}"),
+    }
+    anyhow::ensure!(
+        info.others.status != "none" || others.is_empty(),
+        "the site info says no other tool's outputs were available, but some were imported"
+    );
+    anyhow::ensure!(
+        !matches!(info.others.status.as_str(), "complete" | "partial") || !others.is_empty(),
+        "the site info says outputs of a sweep were imported, but none were"
+    );
     let label = banner(s);
     let mut b = String::new();
     let _ = write!(
@@ -1107,6 +1141,32 @@ Tools are listed alphabetically, not by score. \
             num(left_out as u64),
             num(s.rows.len() as u64),
             num(table.len() as u64)
+        );
+    }
+    if info.others.status == "partial" {
+        let _ = writeln!(
+            b,
+            "<div class=note><p><b>PARTIAL sweep.</b> The sweep the other tools' outputs come from ({}) is incomplete: only its successful evaluate runs were used. Not used (architecture and track): {}.</p></div>",
+            esc(info.sweep.as_deref().unwrap_or("-")),
+            if info.others.missing.is_empty() {
+                "-".to_string()
+            } else {
+                esc(&info.others.missing.join("; "))
+            }
+        );
+    }
+    if info.others.status == "none" {
+        let _ = writeln!(
+            b,
+            "<div class=note><p><b>No other tools' outputs were available</b> for this run: {}. This section shows only the tools run on the sample.</p></div>",
+            esc(if info.others.reason.is_empty() { "no reason recorded" } else { &info.others.reason })
+        );
+    }
+    if !info.others.skipped.is_empty() {
+        let _ = writeln!(
+            b,
+            "<p class=mute>Newer sweeps passed over: {}.</p>",
+            esc(&info.others.skipped.join("; "))
         );
     }
     for n in policy_notes {
@@ -1212,6 +1272,17 @@ the run's own provenance.json says when a job took an output from an earlier run
         .collect();
     if rescored.is_empty() {
         b += "<p class=mute>No sweep outputs were imported in this publication.</p>";
+        if info.others.status == "none" {
+            let _ = write!(
+                b,
+                "<p class=mute>Why: {}.</p>",
+                esc(if info.others.reason.is_empty() {
+                    "no reason recorded"
+                } else {
+                    &info.others.reason
+                })
+            );
+        }
     } else {
         b += table_head;
         for t in &rescored {
@@ -1945,6 +2016,7 @@ mod tests {
             )]
             .into(),
             evaluate_run_dates: [("111".to_string(), "2026-11-20".to_string())].into(),
+            others: OthersStatus::default(),
         }
     }
 
@@ -2051,5 +2123,85 @@ mod tests {
         refuse_sample_input(&prov).unwrap();
         std::fs::write(prov.join("provenance.json"), "{\"sample\":true}").unwrap();
         assert!(refuse_sample_input(&prov).is_err());
+    }
+
+    fn html_of(files: &BTreeMap<String, Vec<u8>>) -> String {
+        let html = String::from_utf8(files["index.html"].clone()).unwrap();
+        html.split("</style>")
+            .nth(1)
+            .unwrap()
+            .split("<script>")
+            .next()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn a_fission_only_page_says_plainly_why_there_are_no_other_tools() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha"], 6);
+        let mut i = info();
+        i.sweep = None;
+        i.evaluate_run_dates.clear();
+        i.others = OthersStatus {
+            status: "none".into(),
+            reason:
+                "fetching the sweep's outputs failed: HTTP 503 Egress is over the account limit"
+                    .into(),
+            ..Default::default()
+        };
+        let files = site(&table, 0, &[], &s, &BTreeMap::new(), &i).unwrap();
+        let body = html_of(&files);
+        assert!(
+            body.contains("No other tools&#39;")
+                || body.contains("No other tools' outputs were available")
+        );
+        assert!(body.contains("Egress is over the account limit"));
+        assert!(body.contains("only the tools run on the sample"));
+        assert!(body.contains("No sweep outputs were imported"));
+        assert!(body.contains("id=rerun") && body.contains("<td>alpha</td>"));
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        assert_eq!(json["info"]["others"]["status"], "none");
+        assert_eq!(json["tools"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_partial_sweep_is_labelled_with_the_missing_runs() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha", "zulu"], 6);
+        let others: BTreeMap<_, _> = [("zulu".to_string(), imported("1.2.3"))].into();
+        let mut i = info();
+        i.others = OthersStatus {
+            status: "partial".into(),
+            missing: vec![
+                "armv7 decompile (run 7, failure)".into(),
+                "armv7 boundaries (run 8, cancelled)".into(),
+            ],
+            ..Default::default()
+        };
+        let body = html_of(&site(&table, 0, &[], &s, &others, &i).unwrap());
+        assert!(body.contains("PARTIAL sweep"));
+        assert!(body.contains("armv7 decompile (run 7, failure)"));
+        assert!(body.contains("armv7 boundaries (run 8, cancelled)"));
+        assert!(body.contains("abcdef012-555"));
+        // a complete sweep carries no such label
+        i.others.status = "complete".into();
+        i.others.missing.clear();
+        assert!(!html_of(&site(&table, 0, &[], &s, &others, &i).unwrap()).contains("PARTIAL sweep"));
+    }
+
+    #[test]
+    fn the_status_of_the_other_tools_must_agree_with_what_was_imported() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha", "zulu"], 4);
+        let others: BTreeMap<_, _> = [("zulu".to_string(), imported("1"))].into();
+        let mut i = info();
+        i.others.status = "none".into();
+        assert!(site(&table, 0, &[], &s, &others, &i).is_err());
+        let table = section_table(&s, &["alpha"], 4);
+        i.others.status = "complete".into();
+        assert!(site(&table, 0, &[], &s, &BTreeMap::new(), &i).is_err());
+        i.others.status = "bogus".into();
+        assert!(site(&table, 0, &[], &s, &BTreeMap::new(), &i).is_err());
     }
 }

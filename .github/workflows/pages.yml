@@ -72,9 +72,9 @@ jobs:
           test -n "$BASE_URL"
           # A previous successful ranking deployment is sufficient reason to
           # skip even if the public CDN is temporarily returning a 404.
-          runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/runs?event=workflow_dispatch&status=success&per_page=100" --jq '.workflow_runs[].id')
+          runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/runs?status=success&per_page=100" --jq '.workflow_runs[].id')
           for id in $runs; do
-            deployed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | select(.name == "deploy" and .conclusion == "success") | .id')
+            deployed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100&filter=all" --jq '.jobs[] | select(.name == "deploy" and .conclusion == "success") | .id')
             if [ -n "$deployed" ]; then
               echo "Verified ranking deployment exists; refusing to replace it."
               echo "publish=false" >> "$GITHUB_OUTPUT"
@@ -87,13 +87,14 @@ jobs:
             200) echo "Existing summary; refusing to overwrite it."; echo "publish=false" >> "$GITHUB_OUTPUT" ;;
             *) echo "Cannot safely determine published state (HTTP $status)" >&2; exit 1 ;;
           esac
+      # the landing page keeps carrying the sample section, as every official deploy does
+      - name: sample section, if one was published
+        if: steps.guard.outputs.publish == 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: python3 ci/fetch_sample_section.py bootstrap-site/sample
       - name: assemble landing page
         if: steps.guard.outputs.publish == 'true'
-        run: |
-          mkdir -p bootstrap-site
-          cp site-bootstrap/index.html bootstrap-site/index.html
-          cp crates/freshbench/src/report.css bootstrap-site/theme.css
-          cp crates/freshbench/src/report-theme.js bootstrap-site/theme.js
+        run: python3 ci/assemble_landing.py bootstrap-site
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         if: steps.guard.outputs.publish == 'true'
         with: { path: bootstrap-site }

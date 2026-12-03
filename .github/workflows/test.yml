@@ -22,7 +22,7 @@ jobs:
           key: cargo-${{ hashFiles('Cargo.lock') }}
       # PyYAML: the workflow-structure tests parse the workflows
       - run: python -m pip install -q pyyaml==6.0.3
-      - run: python -m unittest ci.test_leaderboard_gate ci.test_sweep_plan ci.test_free_model_draft ci.test_profile_summary ci.test_sample_others ci.test_fetch_sample_section
+      - run: python -m unittest ci.test_leaderboard_gate ci.test_sweep_plan ci.test_free_model_draft ci.test_profile_summary ci.test_sample_others ci.test_fetch_sample_section ci.test_sample_sweep ci.test_sample_only_guard ci.test_assemble_landing
       - run: cargo fmt -p freshbench --check
       - run: cargo clippy --locked -p freshbench --all-targets -- -D warnings
       - run: cargo test --locked -p freshbench

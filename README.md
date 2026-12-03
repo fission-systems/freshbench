@@ -368,13 +368,27 @@ number on M1.
 
   It is produced by the manually dispatched [sample](../../actions/workflows/sample.yml) workflow
   (`sample run` and `sample site`; no schedule, no pull-request trigger), which uploads the
-  `sample-preview` artifact and, with `publish`, `sample-site`. It never deploys and never dispatches
-  `pages.yml`: the section appears with the **next official deploy** (a sweep's publication, or any
-  `pages.yml` run). Every `pages.yml` build, after the gate, copies the `sample-site` of the newest
-  successful `sample.yml` run on main into `site/sample/` (`ci/fetch_sample_section.py`; the run's workflow
-  file, branch, event and head repository are checked and the artifact must be exactly `index.html`,
-  `results.json` and `SAMPLE.json`), because a Pages deploy replaces the whole site. A section older
-  than its artifact's 90 days drops out of the next deploy.
+  `sample-preview` artifact and, with `publish`, `sample-site`; it never dispatches `pages.yml`. The section
+  reaches the site in one of two ways:
+  1. *With any official deploy.* Every `pages.yml` build (and its landing-page bootstrap), after the gate,
+     copies the `sample-site` of the newest successful `sample.yml` run on main into `site/sample/`
+     (`ci/fetch_sample_section.py`; workflow file, branch, event and head repository are checked and the
+     artifact must be exactly `index.html`, `results.json` and `SAMPLE.json`), because a Pages deploy replaces the whole site.
+  2. *Before any official deploy.* While no official leaderboard has ever been deployed, a publishing run
+     also deploys the landing page plus `/sample/` itself (`sample-deploy.yml`, called by `sample.yml`).
+     It refuses, and does nothing, when the live `summary.json` exists, when any `pages.yml` run has ever
+     had a successful `deploy` job, or when any `pages.yml` or `sweep-collect.yml` run is queued, in
+     progress, waiting, requested or pending (`ci/sample_only_guard.py`, checked in `build` and again immediately
+     before the deploy step; fails closed). It uses its own concurrency group, so it cannot cancel a queued
+     official run, and it deploys exactly its own run's section, never an older one. After the first sweep is
+     published it refuses permanently and the section rides with official deploys. The residual window is the
+     few seconds between its last check and the Pages call.
+
+  The other tools' outputs (`ci/sample_sweep.py`): `sweep=latest` takes the newest sweep whose evaluate runs
+  all succeeded. If there is none, or the artifacts cannot be downloaded (e.g. HTTP 503 egress limit), Fission
+  runs alone and the page says plainly why. `sweep=<id>` uses only that sweep's successful runs and is
+  labelled PARTIAL with the missing arch/track runs; there is never a silent fallback to another sweep.
+  A section older than its artifact's 90 days drops out of the next official deploy.
   Locally: `freshbench sample site sample-run --info info.json --out DIR`.
 * **A regression gate for your tool** (optional, no baseline is checked in, since one
   would pin a tool version): `sample baseline sample-run/rows/<tool>.jsonl --out base.json`
