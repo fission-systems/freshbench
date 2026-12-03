@@ -43,7 +43,16 @@ pub const SCORING: &[&str] = &[
 /// code of one language can never move another language's id, and above all
 /// never the C id. `lang` below is the name in `Language::as_str`.
 pub const LANG_SCORING: &[(&str, &[&str])] = &[
-    ("cpp", &["lang/cpp.rs", "lang/cpp_cfg.rs", "lang/cpp_select.rs", "lang/cpp_syntax.rs"]),
+    (
+        "cpp",
+        &[
+            "lang/cpp.rs",
+            "lang/cpp_cfg.rs",
+            "lang/cpp_prepare.rs",
+            "lang/cpp_select.rs",
+            "lang/cpp_syntax.rs",
+        ],
+    ),
     ("go", &["lang/go.rs"]),
     ("rust", &["lang/rust.rs"]),
 ];
@@ -99,9 +108,14 @@ pub const NON_SCORING: &[&str] = &[
     "intervals.rs",
     "lib.rs",
     "main.rs",
+    // the pilot corpora's reading, manifest check and assembly; what is a row is
+    // decided in lang/
+    "pilot.rs",
     "policy.rs",
     "profile.rs",
     "provenance.rs",
+    // the qualification run of a tool for a language
+    "qualify.rs",
     "recompile.rs",
     "report.rs",
     "reuse.rs",

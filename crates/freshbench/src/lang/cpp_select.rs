@@ -235,8 +235,20 @@ pub fn read_dies(data: &[u8]) -> Result<Dies> {
                         listed.push((r.begin, r.end));
                     }
                 }
+                // the entry address as `dwarf::subprograms` reads it: low_pc,
+                // else entry_pc, else the first range *listed* (a function split
+                // into hot and cold parts lists the hot one first, which is not
+                // the lowest address)
+                let entry_pc = match die.attr_value(gimli::DW_AT_entry_pc) {
+                    Some(v @ AttributeValue::Addr(_))
+                    | Some(v @ AttributeValue::DebugAddrIndex(_)) => {
+                        u.attr_address(v).ok().flatten()
+                    }
+                    _ => None,
+                };
+                let first = listed.iter().find(|(a, b)| a < b).map(|(a, _)| *a);
                 let ranges = crate::dwarf::normalize_ranges(listed);
-                if let Some(entry) = low.or_else(|| ranges.first().map(|r| r.0)) {
+                if let Some(entry) = low.or(entry_pc).or(first) {
                     rec.code = Some(Code {
                         entry,
                         high_pc: high,
@@ -552,7 +564,7 @@ fn read_function(
 }
 
 /// A source function that is not a row, and why.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Refused {
     pub source: String,
     pub line: u32,

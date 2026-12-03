@@ -79,16 +79,10 @@ impl Track {
     }
 }
 
-/// A source language of a corpus (`docs/rfc-multilang-corpus.md`). A tool
-/// that does not list `languages` in `ci/tools.json` takes part in C only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Language {
-    C,
-    Cpp,
-    Rust,
-    Go,
-}
+/// A source language of a corpus (`docs/rfc-multilang-corpus.md`): the one
+/// `language::Language`. A tool that does not list `languages` in
+/// `ci/tools.json` takes part in C only.
+pub use crate::language::Language;
 
 /// `languages` of a registry entry that has none.
 pub fn default_languages() -> Vec<Language> {

@@ -96,3 +96,64 @@ fn the_pilot_selects_and_builds_a_graph_for_every_row() {
     }
     println!("TOTAL {total:?}");
 }
+
+/// The whole path on the real pilot: verify against the pinned manifest,
+/// prepare, read the corpus back, build the truth artifact and verify it, and
+/// count what scoring would have: every target has a source graph, and how
+/// many have a Joern graph. Needs `FRESHBENCH_PILOT_DIR` (the `pilot-cpp/`
+/// directory of the dataset), `FRESHBENCH_PILOT_PIN` (sha256 of its
+/// uncompressed manifest) and `zstd`.
+#[test]
+fn the_pilot_prepares_as_a_corpus_and_its_truth_artifact_verifies() {
+    let (Some(dir), Some(pin)) = (
+        std::env::var_os("FRESHBENCH_PILOT_DIR").map(PathBuf::from),
+        std::env::var("FRESHBENCH_PILOT_PIN").ok(),
+    ) else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let corpus = work.path().join("corpus");
+    let opened = freshbench::pilot::open(&dir, &pin).unwrap();
+    let summary = freshbench::pilot::prepare(&opened, &corpus, &[], "zstd").unwrap();
+    let rows = summary.total["rows"];
+    let targets = freshbench::dataset::targets(&corpus).unwrap();
+    assert_eq!(targets.len() as u64, rows);
+    assert!(targets
+        .iter()
+        .all(|t| t.language == freshbench::language::Language::Cpp));
+    assert_eq!(
+        freshbench::corpus::language(&corpus).unwrap(),
+        freshbench::language::Language::Cpp
+    );
+    // the truth artifact: built, verified on its own and against the corpus
+    let out = work.path().join("truth");
+    let h = freshbench::truth::build(
+        &corpus,
+        &out,
+        &freshbench::truth::BuildOptions {
+            builds: &[],
+            manifest: None,
+            jobs: 0,
+        },
+    )
+    .unwrap();
+    assert_eq!(h.targets as u64, rows);
+    let problems = freshbench::truth::verify(&out, None, Some(&corpus), Some(&h.digest)).unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    let store = freshbench::truth::Store::open(&out, &[], Some(&h.digest)).unwrap();
+    let truth = store.corpus_truth();
+    assert_eq!(truth.len() as u64, rows);
+    let joern = targets
+        .iter()
+        .filter(|t| {
+            store
+                .record(&t.key)
+                .is_some_and(|r| r.joern_graph.is_some())
+        })
+        .count();
+    println!(
+        "PILOT rows {rows}, truth records {}, with a Joern graph {joern}, summary {:?}",
+        truth.len(),
+        summary.total
+    );
+}
