@@ -547,17 +547,18 @@ with a measured calibration (20 functions, one runner, one model) before any sam
 ## 11. Precedent: DecBench's LLM decompilers
 
 DecBench (`Noelo-Lab/decbench`), whose metric design FreshBench follows, ran LLM decompilers in
-2026. Read on 2026-12-03 from the pull requests and issues below (text, plus the diff of #25
-for the pinning details); quoted numbers are theirs and were not reproduced.
+2026. Read on 2026-12-03 from the pull requests and issues below (text, plus the diff of PR 25
+for the pinning details); quoted numbers are theirs and were not reproduced. References of the
+form `DB#N` in this section are DecBench's own pull requests and issues, not FreshBench's.
 
 | item | what DecBench did |
 |---|---|
-| tools (#25, #29) | Codex CLI (`gpt-5.6-sol`), Claude Code (`claude-opus-4-8`), Kimi Code CLI (`kimi-code/k3`) driven as "manual decompilers": one agent call per function, one shared prompt that bans decompilers and allows `objdump`, `readelf`, `nm`, `strings`, `xxd`, `file`, `size`, `c++filt`. The agent received the whole stripped binary, the function's address and a short disassembly hint, and could run those tools and a compiler. |
-| pinning | The model name is part of the version label and the CLI's `--version` is recorded (#29: "kimi-code/k3 (0.29.0)"). Not pinned: the container installs `@openai/codex @anthropic-ai/claude-code` without versions on a tag-pinned `node:22-bookworm-slim`; authentication is the host's login; #29's smoke test found the reasoning effort ("thinkingEffort: high") inherited from the host's config; the hosted weights cannot be pinned. Limits: 900 s per function, at most 8 functions per binary. |
-| scope and placement | Run on the 250-function sample set only, for cost (#25). Shown **only on the sample-set view, in the same table as the conventional decompilers** (`sample_set_only`), where #25 reported Codex leading ("Union 54 %"; "only backend with perfect recompiles"). |
-| anonymization (#26, #27) | The first Codex run saw the binary's real file name and the agents used `strings` to identify the program, "letting an LLM recall the original source from memory". All of it was discarded and both agents were re-run with the binary as `target.bin`, the function as `sub_<addr>`, and the agents' decompiler skills removed; traces were kept for audit. Results after the redo: Codex 243/250 covered, byte match 51.3 %; Claude Code 240/250, 47.0 %. |
-| cost and time (#32) | For about 250 functions: Claude Code mean 206 s per function (median 108 s), 14.0 h in all, about $0.78 per function, about $191; Codex mean 159 s (median 135 s), 10.8 h, about $0.68 per function, about $167. Kimi's single-function smoke test: 71 s. |
-| bias (#43, open) | Reported concern: every DecBench project is in LLM training data. The maintainer's investigation found a Claude Code trace that named the target as bzip2's `fallbackSort`, with its version, after three `objdump` calls and nothing else, and a commenter showed output identical to the source "including the comments and all variable names". Mitigations discussed: strip and anonymize (done), encrypted strings, asking the model whether it recognises the target, giving only the isolated function's disassembly instead of the whole binary, and **separate leaderboards** for LLM and non-LLM tools. |
+| tools (DB#25, DB#29) | Codex CLI (`gpt-5.6-sol`), Claude Code (`claude-opus-4-8`), Kimi Code CLI (`kimi-code/k3`) driven as "manual decompilers": one agent call per function, one shared prompt that bans decompilers and allows `objdump`, `readelf`, `nm`, `strings`, `xxd`, `file`, `size`, `c++filt`. The agent received the whole stripped binary, the function's address and a short disassembly hint, and could run those tools and a compiler. |
+| pinning | The model name is part of the version label and the CLI's `--version` is recorded (DB#29: "kimi-code/k3 (0.29.0)"). Not pinned: the container installs `@openai/codex @anthropic-ai/claude-code` without versions on a tag-pinned `node:22-bookworm-slim`; authentication is the host's login; DB#29's smoke test found the reasoning effort ("thinkingEffort: high") inherited from the host's config; the hosted weights cannot be pinned. Limits: 900 s per function, at most 8 functions per binary. |
+| scope and placement | Run on the 250-function sample set only, for cost (DB#25). Shown **only on the sample-set view, in the same table as the conventional decompilers** (`sample_set_only`), where DB#25 reported Codex leading ("Union 54 %"; "only backend with perfect recompiles"). |
+| anonymization (DB#26, DB#27) | The first Codex run saw the binary's real file name and the agents used `strings` to identify the program, "letting an LLM recall the original source from memory". All of it was discarded and both agents were re-run with the binary as `target.bin`, the function as `sub_<addr>`, and the agents' decompiler skills removed; traces were kept for audit. Results after the redo: Codex 243/250 covered, byte match 51.3 %; Claude Code 240/250, 47.0 %. |
+| cost and time (DB#32) | For about 250 functions: Claude Code mean 206 s per function (median 108 s), 14.0 h in all, about $0.78 per function, about $191; Codex mean 159 s (median 135 s), 10.8 h, about $0.68 per function, about $167. Kimi's single-function smoke test: 71 s. |
+| bias (DB#43, open) | Reported concern: every DecBench project is in LLM training data. The maintainer's investigation found a Claude Code trace that named the target as bzip2's `fallbackSort`, with its version, after three `objdump` calls and nothing else, and a commenter showed output identical to the source "including the comments and all variable names". Mitigations discussed: strip and anonymize (done), encrypted strings, asking the model whether it recognises the target, giving only the isolated function's disassembly instead of the whole binary, and **separate leaderboards** for LLM and non-LLM tools. |
 
 What FreshBench takes from it, and what it does not copy:
 
@@ -568,7 +569,7 @@ What FreshBench takes from it, and what it does not copy:
   sample view (FreshBench uses a separate page, section 10); unversioned CLIs and host-inherited
   settings (section 6); a Union headline (8.2); counting a hosted, unpinned run as a version of a
   tool.
-* **Extrapolated from #32 (arithmetic, not a quote):** at $0.68-0.78 and 159-206 s per
+* **Extrapolated from DB#32 (arithmetic, not a quote):** at $0.68-0.78 and 159-206 s per
   function, the 910-row sample set would be about $620-710 and 40-52 agent-hours per model; the
   full C set at 214,650 rows about $146,000-167,000.
 
@@ -625,7 +626,7 @@ inputs, recorded CLI version, settings and cost, and never in a table with pinne
 Treat like pinned models.
 *Recommend (a)* now; (b) only on a later, explicit owner decision per provider. Sending the
 corpus to a provider risks making it training data (6.6), and a hosted run cannot be rerun.
-DecBench's own maintainer called the bias problem hard to quantify and left the issue open (#43).
+DecBench's own maintainer called the bias problem hard to quantify and left the issue open (DecBench issue 43).
 
 **D8. Contamination reporting.**
 (a) Per-model record (7.2), per-row first-appearance date of the function body (7.3), every metric
