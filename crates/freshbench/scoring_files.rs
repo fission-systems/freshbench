@@ -214,3 +214,110 @@ pub fn scoring_dependency_lines(manifest: &str, roots: &[&str]) -> Vec<String> {
     out.sort();
     out
 }
+
+/// What the scorer ids hash, in one place, so `build.rs` and the tests run the
+/// same code (`tests/scorer_identity.rs` recomputes ids on a copy of the tree).
+#[allow(dead_code)]
+pub mod hashing {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::path::{Path, PathBuf};
+
+    pub fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        let mut es: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        es.sort();
+        for p in es {
+            if p.is_dir() {
+                rs_files(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+
+    pub fn read(f: &Path) -> Vec<u8> {
+        // line endings normalized so a Windows checkout hashes the same
+        std::fs::read(f)
+            .unwrap_or_else(|e| panic!("read {}: {e}", f.display()))
+            .into_iter()
+            .filter(|&b| b != b'\r')
+            .collect()
+    }
+
+    pub fn text(f: &Path) -> String {
+        String::from_utf8(read(f)).unwrap_or_else(|e| panic!("{}: {e}", f.display()))
+    }
+
+    struct Parts(Sha256);
+
+    impl Parts {
+        fn part(&mut self, label: &str, bytes: &[u8]) {
+            self.0.update(label.as_bytes());
+            self.0.update([0]);
+            self.0.update(bytes);
+            self.0.update([0]);
+        }
+
+        fn hex(self) -> String {
+            self.0.finalize()[..8]
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        }
+    }
+
+    /// The hash of the C id: the SCORING files of `src`, the vendored Joern
+    /// port's sources, the manifest lines and lock entries of the scoring
+    /// crates. Nothing of `src/lang/` is read.
+    pub fn core_hash(src: &Path, joern: &Path, manifest: &str, lock: &str) -> String {
+        let mut p = Parts(Sha256::new());
+        let mut scoring: Vec<&str> = SCORING.to_vec();
+        scoring.sort();
+        for n in scoring {
+            p.part(&format!("src/{n}"), &read(&src.join(n)));
+        }
+        let mut files = Vec::new();
+        rs_files(joern, &mut files);
+        files.sort();
+        for f in &files {
+            let rel = f.strip_prefix(joern).unwrap();
+            p.part(&format!("rust-joern/{}", rel.display()), &read(f));
+        }
+        for l in scoring_dependency_lines(manifest, SCORING_CRATES) {
+            p.part("dependency", l.as_bytes());
+        }
+        for l in lock_closure(lock, SCORING_CRATES) {
+            p.part("locked", l.as_bytes());
+        }
+        p.hex()
+    }
+
+    /// The hash a language adds: its own files and crates, nothing else's.
+    pub fn lang_hash(lang: &str, src: &Path, manifest: &str, lock: &str) -> String {
+        let mut p = Parts(Sha256::new());
+        for (l, files) in LANG_SCORING {
+            if *l == lang {
+                let mut files: Vec<&str> = files.to_vec();
+                files.sort();
+                for n in files {
+                    p.part(&format!("src/{n}"), &read(&src.join(n)));
+                }
+            }
+        }
+        let crates: Vec<&str> = LANG_SCORING_CRATES
+            .iter()
+            .filter(|(l, _)| *l == lang)
+            .flat_map(|(_, c)| c.iter().copied())
+            .collect();
+        for l in scoring_dependency_lines(manifest, &crates) {
+            p.part("dependency", l.as_bytes());
+        }
+        for l in lock_closure(lock, &crates) {
+            p.part("locked", l.as_bytes());
+        }
+        p.hex()
+    }
+}

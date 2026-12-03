@@ -8,44 +8,16 @@
 //! the scoring crates and their dependencies. Every `.rs` file of `src/` must
 //! be in that file's SCORING or NON_SCORING list; this script fails otherwise.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
 
 include!("scoring_files.rs");
-
-fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let mut es: Vec<_> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
-    es.sort();
-    for p in es {
-        if p.is_dir() {
-            rs_files(&p, out);
-        } else if p.extension().is_some_and(|x| x == "rs") {
-            out.push(p);
-        }
-    }
-}
-
-fn read(f: &Path) -> Vec<u8> {
-    // line endings normalized so a Windows checkout hashes the same
-    std::fs::read(f)
-        .unwrap_or_else(|e| panic!("read {}: {e}", f.display()))
-        .into_iter()
-        .filter(|&b| b != b'\r')
-        .collect()
-}
-
-fn text(f: &Path) -> String {
-    String::from_utf8(read(f)).unwrap_or_else(|e| panic!("{}: {e}", f.display()))
-}
+use hashing::{read, rs_files, text};
 
 fn main() {
     let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let src = here.join("src");
-
     // every module is classified: a file of `src/lang/` in exactly one
     // language's list, any other in exactly one of SCORING and NON_SCORING
     let mut all = Vec::new();
@@ -89,84 +61,33 @@ fn main() {
         );
     }
 
-    let mut h = Sha256::new();
-    let mut part = |label: &str, bytes: &[u8]| {
-        h.update(label.as_bytes());
-        h.update([0]);
-        h.update(bytes);
-        h.update([0]);
-    };
-    let mut scoring: Vec<&str> = SCORING.to_vec();
-    scoring.sort();
-    for n in scoring {
-        let f = src.join(n);
-        println!("cargo:rerun-if-changed={}", f.display());
-        part(&format!("src/{n}"), &read(&f));
-    }
     let joern = here.join("../rust-joern/src");
-    let mut files = Vec::new();
-    rs_files(&joern, &mut files);
-    files.sort();
-    for f in &files {
-        println!("cargo:rerun-if-changed={}", f.display());
-        let rel = f.strip_prefix(&joern).unwrap();
-        part(&format!("rust-joern/{}", rel.display()), &read(f));
-    }
     let manifest = here.join("Cargo.toml");
     let lock = here.join("../../Cargo.lock");
+    let mut files = Vec::new();
+    rs_files(&joern, &mut files);
+    for f in SCORING.iter().map(|n| src.join(n)).chain(files).chain(
+        LANG_SCORING
+            .iter()
+            .flat_map(|(_, f)| f.iter().map(|n| src.join(n))),
+    ) {
+        println!("cargo:rerun-if-changed={}", f.display());
+    }
     println!("cargo:rerun-if-changed={}", manifest.display());
     println!("cargo:rerun-if-changed={}", lock.display());
-    for l in scoring_dependency_lines(&text(&manifest), SCORING_CRATES) {
-        part("dependency", l.as_bytes());
-    }
-    for l in lock_closure(&text(&lock), SCORING_CRATES) {
-        part("locked", l.as_bytes());
-    }
     println!("cargo:rerun-if-changed={}", src.display());
     println!("cargo:rerun-if-changed={}", joern.display());
     println!("cargo:rerun-if-changed=scoring_files.rs");
-    let hex: String = h.finalize()[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let (m, l) = (text(&manifest), text(&lock));
+    let hex = hashing::core_hash(&src, &joern, &m, &l);
     println!("cargo:rustc-env=FRESHBENCH_SCORER_SRC={hex}");
-
     // one more hash per language: its own files and crates, and nothing of
-    // another language's. The language's scorer id is the core id plus this
-    // (`score::scorer_of`); the core id never reads it.
-    for (lang, files) in LANG_SCORING {
-        let mut h = Sha256::new();
-        let mut part = |label: &str, bytes: &[u8]| {
-            h.update(label.as_bytes());
-            h.update([0]);
-            h.update(bytes);
-            h.update([0]);
-        };
-        let mut files: Vec<&str> = files.to_vec();
-        files.sort();
-        for n in files {
-            let f = src.join(n);
-            println!("cargo:rerun-if-changed={}", f.display());
-            part(&format!("src/{n}"), &read(&f));
-        }
-        let crates: Vec<&str> = LANG_SCORING_CRATES
-            .iter()
-            .filter(|(l, _)| l == lang)
-            .flat_map(|(_, c)| c.iter().copied())
-            .collect();
-        for l in scoring_dependency_lines(&text(&manifest), &crates) {
-            part("dependency", l.as_bytes());
-        }
-        for l in lock_closure(&text(&lock), &crates) {
-            part("locked", l.as_bytes());
-        }
-        let hex: String = h.finalize()[..8]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+    // another language's (`score::scorer_of`); the core id never reads it
+    for (lang, _) in LANG_SCORING {
         println!(
-            "cargo:rustc-env=FRESHBENCH_SCORER_LANG_{}={hex}",
-            lang.to_uppercase()
+            "cargo:rustc-env=FRESHBENCH_SCORER_LANG_{}={}",
+            lang.to_uppercase(),
+            hashing::lang_hash(lang, &src, &m, &l)
         );
     }
 
