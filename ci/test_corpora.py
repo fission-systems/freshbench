@@ -273,9 +273,10 @@ class ReservedIdsTest(unittest.TestCase):
 
     def test_the_set_is_derived_and_holds_the_sections(self):
         reserved = corpora.reserved_ids()
-        self.assertTrue({"ko", "zh", "dedup", "sample"} <= set(reserved), reserved)
+        self.assertTrue({"ko", "zh", "dedup", "sample", "tracks"} <= set(reserved), reserved)
         from ci import site_i18n
-        self.assertEqual({d for _, d, _, _ in site_i18n.LANGS if d} | {site_i18n.DEDUP, site_i18n.SAMPLE}
+        self.assertEqual({d for _, d, _, _ in site_i18n.LANGS if d}
+                         | {site_i18n.DEDUP, site_i18n.SAMPLE, site_i18n.TRACKS}
                          | set(site_i18n.LANDING_FILES) | set(site_i18n.SPEED_FILES), set(reserved))
         # the committed corpora and an ordinary id are not among them
         for cid in corpora.available() + ["m2-cpp", "foo-dedup"]:
@@ -631,6 +632,36 @@ for lang in ("", "ko", "zh"):
             self.assertIn(f"<b>{all_rows}</b> · <a href=\"dedup/index.html\">{dedup}</a>", main, code)
             # the dedup page: a link back to all rows, its own view in bold
             self.assertIn(f"<a href=\"../index.html\">{all_rows}</a> · <b>{dedup}</b>", view, code)
+
+    def test_the_re_tool_tracks_tab_links_only_a_corpus_to_its_own_tracks(self):
+        foo = Corpus(self.base, "foo", salt="t")
+        foo.write_meta(qualify_run="4322")
+        tables = self.plan('{"m1": [5], "foo": [6]}')
+        for with_foo in (False, True):
+            with self.subTest(with_foo=with_foo):
+                site = self.base / f"site-tracks-{with_foo}"
+                for lang in ("", "ko/", "zh/"):
+                    for path in ("", "dedup/", "foo/", "foo/dedup/"):
+                        page = site / f"{lang}{path}index.html"
+                        page.parent.mkdir(parents=True, exist_ok=True)
+                        page.write_text("<!-- publication-nav -->")
+                    # `report --tracks` on M1 (site path ""): /tracks/, a reserved root name
+                    for path in ("tracks/",) + (("foo/tracks/",) if with_foo else ()):
+                        (site / f"{lang}{path}").mkdir(parents=True)
+                        (site / f"{lang}{path}index.html").write_text("t")
+                publication_nav.inject(site, tables=tables, corpora_dir=self.pins)
+                for lang in ("", "ko/", "zh/"):
+                    self.assertIn('<a href="tracks/index.html">', (site / f"{lang}index.html").read_text())
+                    self.assertIn('<a href="../tracks/index.html">', (site / f"{lang}dedup/index.html").read_text())
+                    foo_main = (site / f"{lang}foo/index.html").read_text()
+                    foo_view = (site / f"{lang}foo/dedup/index.html").read_text()
+                    if with_foo:
+                        # its own tracks, never M1's
+                        self.assertIn('<a href="../foo/tracks/index.html">', foo_main)
+                        self.assertIn('<a href="../../foo/tracks/index.html">', foo_view)
+                        self.assertNotIn('href="../tracks/', foo_main)
+                    else:
+                        self.assertNotIn("tracks", foo_main + foo_view, lang)
 
     def test_an_m1_only_site_gets_exactly_the_nav_it_had_in_every_language(self):
         tables = self.plan('{"m1": [5]}')

@@ -30,6 +30,9 @@ CODES = [code for code, _, _, _ in LANGS]
 DEDUP = "dedup"
 # the sample section (sample.yml, ci/fetch_sample_section.py), at the site root
 SAMPLE = "sample"
+# the RE tool tracks of a corpus (`freshbench report --tracks`, crates/freshbench/src/r5.rs
+# `site`): `<site_path>tracks/`, so M1's are at the site root
+TRACKS = "tracks"
 # what ci/assemble_landing.py puts beside the landing page: name at the site
 # root -> its source in the repository
 LANDING_FILES = {"index.html": "site-bootstrap/index.template.html",
@@ -45,6 +48,7 @@ def site_root_names():
     names = {d: f"{code} language mirror" for code, d, _, _ in LANGS if d}
     names[DEDUP] = "renamed-clone-deduplicated view"
     names[SAMPLE] = "sample section"
+    names[TRACKS] = "RE tool tracks section"
     names.update({f: "landing page file" for f in LANDING_FILES})
     names.update({f: "speed table" for f in SPEED_FILES})
     return names

@@ -787,6 +787,24 @@ pub fn section_page(title: &str, body: &str) -> String {
 
 /// [`section_page`] in the language of `at`, for page `index.html`.
 pub fn section_page_at(title: &str, body: &str, at: &Place) -> String {
+    section_page_named(
+        title,
+        body,
+        at,
+        sm::NAV.get(at.lang),
+        sm::FOOTER.get(at.lang),
+    )
+}
+
+/// [`section_page_at`] for any section: `section` names it in the nav and
+/// `footer` closes the page (both already in the page's language).
+pub fn section_page_named(
+    title: &str,
+    body: &str,
+    at: &Place,
+    section: &str,
+    footer: &str,
+) -> String {
     let l = at.lang;
     format!(
         "<!doctype html>\n<html lang={lang}><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">\
@@ -804,8 +822,6 @@ pub fn section_page_at(title: &str, body: &str, at: &Place) -> String {
         theme = theme_button(l),
         primary = common::PRIMARY.get(l),
         leaderboard = common::LEADERBOARD.get(l),
-        section = sm::NAV.get(l),
-        footer = sm::FOOTER.get(l),
     )
 }
 
