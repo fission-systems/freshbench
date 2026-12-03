@@ -1,5 +1,6 @@
 //! Type ground truth from DWARF: every function's return class, parameter
-//! classes (in order) and local variable classes, keyed by `low_pc`.
+//! classes (in order) and local variable classes, keyed by the function's
+//! entry (`low_pc`, or the entry of a function with only `DW_AT_ranges`).
 //!
 //! Locals are `DW_TAG_variable` entries in the function (lexical blocks
 //! included, inlined subroutines excluded) that have a location that is not a
@@ -219,7 +220,23 @@ fn fbreg(die: &gimli::DebuggingInformationEntry<R<'_>>) -> Option<i64> {
     (i == b.len()).then_some(v)
 }
 
-/// low_pc -> high_pc of every subprogram that has both.
+/// entry -> end of the indexed range, for every subprogram with code: what
+/// the instruction-start index of a function covers (`evidence::starts_in`).
+///
+/// A DIE with `low_pc` and `high_pc` is `[low_pc, high_pc)`, as before. A
+/// function split into a hot and a cold part has `DW_AT_ranges` and no
+/// `low_pc`: it is keyed by its entry as [`subprograms`] reads it and ends
+/// where the part that holds the entry ends. Without that it had no end here,
+/// and its index ran from the entry to the end of the section, through every
+/// function after it. Its other parts are not indexed: evidence there is not
+/// accepted, the same for every tool. A `low_pc` DIE keeps its key when a
+/// split one has the same entry.
+///
+/// The boundary track's truth (`boundaries::truth`) is built from this map
+/// too: a split function is a project function there, from its entry to the
+/// end of the part that holds it (before, only its symbol made it a
+/// non-project function). The cold part stays a symbol-only, non-project
+/// function where it has a sized symbol.
 pub fn ranges(data: &[u8]) -> Result<HashMap<u64, u64>> {
     let file = object::File::parse(data)?;
     let endian = if file.is_little_endian() {
@@ -236,6 +253,7 @@ pub fn ranges(data: &[u8]) -> Result<HashMap<u64, u64>> {
     let owned = gimli::DwarfSections::load(load)?;
     let dwarf = owned.borrow(|s| EndianSlice::new(s, endian));
     let mut out = HashMap::new();
+    let mut split = Vec::new();
     let mut units = dwarf.units();
     while let Some(header) = units.next()? {
         let unit = dwarf.unit(header)?;
@@ -246,6 +264,12 @@ pub fn ranges(data: &[u8]) -> Result<HashMap<u64, u64>> {
                 continue;
             }
             let Some(lv) = die.attr_value(gimli::DW_AT_low_pc) else {
+                // no low_pc: a function with only a range list (hot/cold)
+                if let Some(c) = code_of(&dwarf, &unit, die)? {
+                    if let Some(end) = c.entry_part_end() {
+                        split.push((c.entry, end));
+                    }
+                }
                 continue;
             };
             let Ok(Some(low)) = u.attr_address(lv) else {
@@ -261,7 +285,78 @@ pub fn ranges(data: &[u8]) -> Result<HashMap<u64, u64>> {
             }
         }
     }
+    for (entry, end) in split {
+        out.entry(entry).or_insert(end);
+    }
     Ok(out)
+}
+
+/// The entry address of a function: `low_pc`, else `DW_AT_entry_pc`, else
+/// the first non-empty range *listed* (DWARF 5, 2.18). A function split into
+/// hot and cold parts lists the hot one first, which is not the lowest
+/// address, so the sorted ranges are not where the entry is.
+pub fn entry_of(low: Option<u64>, entry_pc: Option<u64>, listed: &[(u64, u64)]) -> Option<u64> {
+    low.or(entry_pc)
+        .or_else(|| listed.iter().find(|(a, b)| a < b).map(|(a, _)| *a))
+}
+
+/// Where a subprogram DIE's code is.
+struct DieCode {
+    /// `DW_AT_low_pc`, when the DIE has one
+    low_pc: Option<u64>,
+    /// `low_pc`; else `DW_AT_entry_pc` as an address; else the first address
+    /// of the first range listed (DWARF 5, 2.18): a split function lists its
+    /// hot part first, which need not be its lowest address
+    entry: u64,
+    /// the ranges as listed
+    listed: Vec<(u64, u64)>,
+}
+
+impl DieCode {
+    /// The end of the listed range that holds the entry.
+    fn entry_part_end(&self) -> Option<u64> {
+        normalize_ranges(self.listed.clone())
+            .into_iter()
+            .find(|(a, b)| *a <= self.entry && self.entry < *b)
+            .map(|(_, b)| b)
+    }
+}
+
+/// The code of a subprogram DIE: None when it has neither `DW_AT_low_pc` nor
+/// `DW_AT_ranges`, or no address to enter it at.
+fn code_of<'a>(
+    dwarf: &gimli::Dwarf<R<'a>>,
+    unit: &gimli::Unit<R<'a>>,
+    die: &gimli::DebuggingInformationEntry<R<'a>>,
+) -> gimli::Result<Option<DieCode>> {
+    let has_low = die.attr_value(gimli::DW_AT_low_pc).is_some();
+    if !has_low && die.attr_value(gimli::DW_AT_ranges).is_none() {
+        return Ok(None);
+    }
+    let u = unit.unit_ref(dwarf);
+    let mut listed = Vec::new();
+    let mut it = dwarf.die_ranges(unit, die)?;
+    while let Some(r) = it.next()? {
+        listed.push((r.begin, r.end));
+    }
+    let low_pc = match die.attr_value(gimli::DW_AT_low_pc) {
+        Some(v) => u.attr_address(v).ok().flatten(),
+        None => None,
+    };
+    let entry_pc = match die.attr_value(gimli::DW_AT_entry_pc) {
+        Some(v @ AttributeValue::Addr(_)) | Some(v @ AttributeValue::DebugAddrIndex(_)) => {
+            u.attr_address(v).ok().flatten()
+        }
+        _ => None,
+    };
+    let Some(entry) = entry_of(low_pc, entry_pc, &listed) else {
+        return Ok(None);
+    };
+    Ok(Some(DieCode {
+        low_pc,
+        entry,
+        listed,
+    }))
 }
 
 /// A subprogram DIE that has code: where it is and what it is called.
@@ -399,28 +494,11 @@ pub fn subprograms(data: &[u8]) -> Result<Vec<Subprogram>> {
             if die.tag() != gimli::DW_TAG_subprogram {
                 continue;
             }
-            let has_low = die.attr_value(gimli::DW_AT_low_pc).is_some();
-            if !has_low && die.attr_value(gimli::DW_AT_ranges).is_none() {
-                continue;
-            }
-            let mut listed = Vec::new();
-            let mut it = dwarf.die_ranges(unit, die)?;
-            while let Some(r) = it.next()? {
-                listed.push((r.begin, r.end));
-            }
-            let low_pc = match die.attr_value(gimli::DW_AT_low_pc) {
-                Some(v) => u.attr_address(v).ok().flatten(),
-                None => None,
-            };
-            let entry_pc = match die.attr_value(gimli::DW_AT_entry_pc) {
-                Some(v @ AttributeValue::Addr(_)) | Some(v @ AttributeValue::DebugAddrIndex(_)) => {
-                    u.attr_address(v).ok().flatten()
-                }
-                _ => None,
-            };
-            let Some(entry) = low_pc
-                .or(entry_pc)
-                .or_else(|| listed.iter().find(|(a, b)| a < b).map(|(a, _)| *a))
+            let Some(DieCode {
+                low_pc,
+                entry,
+                listed,
+            }) = code_of(&dwarf, unit, die)?
             else {
                 continue;
             };
@@ -453,7 +531,15 @@ pub fn subprograms(data: &[u8]) -> Result<Vec<Subprogram>> {
     Ok(out)
 }
 
-/// low_pc -> signature for every subprogram with a low_pc in the binary.
+/// entry -> signature, for every subprogram with code in the binary.
+///
+/// The key is the entry as [`subprograms`] reads it, so a function split into
+/// a hot and a cold part (`DW_AT_ranges`, no `low_pc`) has its signature like
+/// any other. Several DIEs can have one entry (identical code folding, an
+/// alias with a DIE of its own); when their signatures differ the entry has
+/// none, because the address cannot say which one a target is. Before, the
+/// last DIE in `.debug_info` won, and a target could be scored against
+/// another function's types.
 pub fn signatures(data: &[u8]) -> Result<HashMap<u64, Signature>> {
     let file = object::File::parse(data)?;
     let endian = if file.is_little_endian() {
@@ -478,46 +564,141 @@ pub fn signatures(data: &[u8]) -> Result<HashMap<u64, Signature>> {
         dwarf: &dwarf,
         units: all,
     };
-    let mut out = HashMap::new();
+    let mut found = Vec::new();
     for (ui, unit) in cx.units.iter().enumerate() {
-        let u = unit.unit_ref(&dwarf);
         let mut subprograms = Vec::new();
         let mut cursor = unit.entries();
         while let Some(die) = cursor.next_dfs()? {
             if die.tag() != gimli::DW_TAG_subprogram {
                 continue;
             }
-            if let Some(v) = die.attr_value(gimli::DW_AT_low_pc) {
-                if let Ok(Some(low)) = u.attr_address(v) {
-                    subprograms.push((low, die.offset()));
-                }
+            if let Some(c) = code_of(&dwarf, unit, die)? {
+                subprograms.push((c.entry, die.offset()));
             }
         }
-        for (low, off) in subprograms {
+        for (entry, off) in subprograms {
             let ret = cx.class_of_type(cx.entry_type(ui, off), 0);
             let (mut params, mut locals, mut slots) = (Vec::new(), Vec::new(), Vec::new());
             let mut tree = unit.entries_tree(Some(off))?;
             cx.collect(ui, tree.root()?, true, &mut params, &mut locals, &mut slots)?;
             locals.sort();
             slots.sort();
-            out.insert(
-                low,
+            found.push((
+                entry,
                 Signature {
                     ret: Some(ret),
                     params,
                     locals,
                     local_slots: slots,
                 },
-            );
+            ));
         }
     }
-    Ok(out)
+    Ok(by_entry(found))
+}
+
+/// One signature per entry: the DIEs' own when they agree, none when two DIEs
+/// at one entry disagree.
+fn by_entry(found: Vec<(u64, Signature)>) -> HashMap<u64, Signature> {
+    let mut out: HashMap<u64, Signature> = HashMap::new();
+    let mut ambiguous = std::collections::HashSet::new();
+    for (entry, sig) in found {
+        match out.get(&entry) {
+            Some(have) if *have != sig => {
+                ambiguous.insert(entry);
+            }
+            Some(_) => {}
+            None => {
+                out.insert(entry, sig);
+            }
+        }
+    }
+    for e in ambiguous {
+        out.remove(&e);
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
-    #[cfg(target_os = "linux")]
     use super::*;
+
+    /// The boundary track reads [`ranges`]: a split function is the project's
+    /// own there, from its entry to the end of its hot part, like any DWARF
+    /// function (before, only its symbol listed it, as runtime code). The cold
+    /// part keeps its symbol's non-project entry.
+    #[test]
+    fn a_split_function_is_a_project_function_of_the_boundary_truth() {
+        let data = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/clones/clones-x86_64.elf"
+        ))
+        .unwrap();
+        let truth = crate::boundaries::truth(&data).unwrap();
+        let at = |a: u64| truth.iter().find(|f| f.start == a).unwrap();
+        let split = subprograms(&data)
+            .unwrap()
+            .into_iter()
+            .find(|s| s.name.as_deref() == Some("split"))
+            .unwrap();
+        let hot = split.ranges.iter().find(|r| r.0 == split.entry).unwrap();
+        let f = at(split.entry);
+        assert!(f.project, "{f:?}");
+        assert_eq!(f.end, hot.1);
+        let cold = split.ranges.iter().find(|r| r.0 != split.entry).unwrap();
+        assert!(!at(cold.0).project);
+    }
+
+    /// Two DIEs at one entry (folded functions, an alias with a DIE of its
+    /// own): the address cannot say which a target is, so a disagreement
+    /// leaves the entry without a signature instead of the last DIE's.
+    #[test]
+    fn an_entry_whose_dies_disagree_has_no_signature() {
+        let sig = |ret: TypeClass| Signature {
+            ret: Some(ret),
+            ..Default::default()
+        };
+        let m = by_entry(vec![
+            (0x10, sig(TypeClass::Int(8))),
+            (0x10, sig(TypeClass::Ptr)),
+            (0x20, sig(TypeClass::Int(4))),
+            (0x20, sig(TypeClass::Int(4))),
+            (0x30, sig(TypeClass::Void)),
+        ]);
+        assert_eq!(m.get(&0x10), None);
+        assert_eq!(m.get(&0x20), Some(&sig(TypeClass::Int(4))));
+        assert_eq!(m.get(&0x30), Some(&sig(TypeClass::Void)));
+    }
+
+    /// `split` of `tests/fixtures/clones` is a real gcc hot/cold split: one DIE
+    /// with `DW_AT_ranges` and no `low_pc`. Its types and its instruction
+    /// index are keyed by its entry like any function's, and the index ends
+    /// with the part that holds the entry, not at the end of the section.
+    #[test]
+    fn a_split_function_has_a_signature_and_a_bounded_index() {
+        let data = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/clones/clones-x86_64.elf"
+        ))
+        .unwrap();
+        let split = subprograms(&data)
+            .unwrap()
+            .into_iter()
+            .find(|s| s.name.as_deref() == Some("split"))
+            .unwrap();
+        assert_eq!(split.low_pc, None);
+        assert_eq!(split.ranges.len(), 2);
+        let hot = *split
+            .ranges
+            .iter()
+            .find(|(a, _)| *a == split.entry)
+            .expect("a part starts at the entry");
+        assert_eq!(ranges(&data).unwrap().get(&split.entry), Some(&hot.1));
+        let sig = signatures(&data).unwrap();
+        let sig = sig.get(&split.entry).expect("a signature at the entry");
+        assert_eq!(sig.ret, Some(TypeClass::Int(4)));
+        assert_eq!(sig.params, [TypeClass::Int(4), TypeClass::Int(4)]);
+    }
 
     /// Linux only: compile a small function with cc -g and read its signature back.
     #[cfg(target_os = "linux")]
