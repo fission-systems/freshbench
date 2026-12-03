@@ -81,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           FB=target/release/freshbench
-          REV=$(python3 -c 'from ci.leaderboard_gate import REVISION; print(REVISION)')
+          REV=$(python3 ci/corpora.py field m1 revision)
           jq -e --arg rev "$REV" '.sample_set.corpus_revision == $rev' <(head -1 corpus/m1/sample.jsonl) >/dev/null
           fetch() {
             while read -r p; do

@@ -8,6 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       qualify_run: { description: "qualify-arch run id holding qual-<slug>-<arch> artifacts", required: true }
+      corpus: { description: "the corpus (corpus/<id>/, ci/corpora.py) the qualify run built; recorded in every provenance and checked by the publication gate", default: "m1" }
       projects: { description: "JSON list of slugs (owner__repo)", required: true }
       arch: { description: "x86_64 | i686 | aarch64 | armv7", required: true }
       tools: { description: "JSON list", default: '["fission","ghidra","angr","kuna","borer","unlace"]' }
@@ -338,6 +339,7 @@ jobs:
           TRACK: ${{ inputs.track }}
           SWEEP: ${{ inputs.sweep }}
           INTERNAL: ${{ inputs.internal }}
+          CORPUS: ${{ inputs.corpus }}
         run: |
           mkdir -p "$RUNNER_TEMP/up"
           # Whether a binary's output is offered for reuse after a kill at the
@@ -359,6 +361,7 @@ jobs:
           "$FB" provenance write --pins ci/pins.env --registry ci/tools.json --tool "$TOOL" --fission-sha "$FISSION_SHA_USED" \
             --freshbench-commit "$GITHUB_SHA" --qualify-run "$QUALIFY_RUN" --evaluate-run "$GITHUB_RUN_ID" \
             --arch "$ARCH" --project "$PROJECT" --build "$BUILD" --track "$TRACK" --sweep "$SWEEP" \
+            --corpus-id "$CORPUS" --corpus-manifest-sha256 "$(python3 ci/corpora.py field "$CORPUS" manifest_sha256)" \
             $([ "$INTERNAL" = true ] && echo --internal) \
             --reuse-entries "$RUNNER_TEMP/up" --out "$RUNNER_TEMP/up/provenance.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -1,9 +1,13 @@
 name: pages
 # Landing page: bootstrapped once, when its files change on main.
-# Ranking: built from the evaluate runs listed in ci/leaderboard_runs.json (on
-# push to main) or given to a manual dispatch. The publication gate
+# Rankings: one per corpus (corpus/<id>/corpus.json, ci/corpora.py), each at its
+# own path (M1 at the root, another corpus at /<id>/), built from the evaluate
+# runs listed for it in ci/leaderboard_runs.json (on push to main) or given to a
+# manual dispatch for one corpus (ci/corpus_pages.py plan). Corpora are never
+# pooled. A deploy replaces the whole site, so a published corpus with no runs
+# here is rebuilt from the runs its page records. Each corpus's publication gate
 # (ci/leaderboard_gate.py) must pass before anything is deployed; a failing gate
-# leaves the published ranking unchanged.
+# leaves the published rankings unchanged.
 # Needs Settings -> Pages -> Source: GitHub Actions.
 on:
   push:
@@ -11,7 +15,8 @@ on:
     paths: ['site-bootstrap/**', 'crates/freshbench/src/report.css', 'crates/freshbench/src/report-theme.js', 'ci/leaderboard_runs.json']
   workflow_dispatch:
     inputs:
-      evaluate_runs: { description: "JSON list of completed evaluate run IDs; [] for landing page only", default: "[]" }
+      evaluate_runs: { description: "JSON list of completed evaluate run IDs of one corpus; [] for landing page only", default: "[]" }
+      corpus: { description: "the corpus of evaluate_runs (corpus/<id>/); the run list's other corpora are built beside it", default: "m1" }
       deploy: { description: "Publish to GitHub Pages (false = downloadable preview)", type: boolean, default: false }
 # pages/id-token write only on the two jobs that deploy (bootstrap, deploy)
 permissions: { contents: read, actions: read }
@@ -19,8 +24,10 @@ concurrency: { group: pages, cancel-in-progress: false }
 jobs:
   plan:
     runs-on: ubuntu-24.04
+    # pages: read for the published site's address (a deploy keeps its other corpora)
+    permissions: { contents: read, actions: read, pages: read }
     outputs:
-      runs: ${{ steps.p.outputs.runs }}
+      tables: ${{ steps.p.outputs.tables }}
       deploy: ${{ steps.p.outputs.deploy }}
       bootstrap: ${{ steps.p.outputs.bootstrap }}
     steps:
@@ -30,13 +37,15 @@ jobs:
         env:
           EVENT: "${{ github.event_name }}"
           DISPATCH_RUNS: "${{ inputs.evaluate_runs }}"
+          DISPATCH_CORPUS: "${{ inputs.corpus }}"
           DISPATCH_DEPLOY: "${{ inputs.deploy }}"
+          GH_TOKEN: "${{ github.token }}"
           BEFORE: "${{ github.event.before }}"
           SHA: "${{ github.sha }}"
         run: |
           set -euo pipefail
           if [ "$EVENT" = push ]; then
-            runs=$(jq -c . ci/leaderboard_runs.json)
+            dispatch=()
             deploy=true
             if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then base=HEAD~1; else base=$BEFORE; fi
             if git diff --name-only "$base" "$SHA" -- site-bootstrap crates/freshbench/src/report.css crates/freshbench/src/report-theme.js | grep -q .; then
@@ -45,11 +54,18 @@ jobs:
               bootstrap=false
             fi
           else
-            runs="${DISPATCH_RUNS:-[]}"
+            dispatch=(--dispatch-runs "${DISPATCH_RUNS:-[]}" --dispatch-corpus "${DISPATCH_CORPUS:-m1}")
             deploy="${DISPATCH_DEPLOY:-false}"
             bootstrap=false
           fi
-          echo "runs=$runs" >> "$GITHUB_OUTPUT"
+          tables=$(python3 ci/corpus_pages.py plan --run-list ci/leaderboard_runs.json "${dispatch[@]}")
+          # a deploy replaces the whole site: the corpora published now are kept
+          if [ "$deploy" = true ] && [ "$tables" != '[]' ]; then
+            site_url=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .html_url)
+            tables=$(python3 ci/corpus_pages.py plan --run-list ci/leaderboard_runs.json "${dispatch[@]}" --live "$site_url")
+          fi
+          echo "$tables" | jq .
+          echo "tables=$tables" >> "$GITHUB_OUTPUT"
           echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
           echo "bootstrap=$bootstrap" >> "$GITHUB_OUTPUT"
   bootstrap:
@@ -114,7 +130,7 @@ jobs:
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
   build:
     needs: plan
-    if: needs.plan.outputs.runs != '[]' && needs.plan.outputs.runs != ''
+    if: needs.plan.outputs.tables != '[]' && needs.plan.outputs.tables != ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -125,11 +141,19 @@ jobs:
             target
           key: cargo-release-${{ hashFiles('Cargo.lock') }}
       - run: cargo build --release --locked -p freshbench
-      - name: collect rows, truth and provenance; publication gate
+      - name: collect rows, truth and provenance; publication gate of every corpus
         env:
           GH_TOKEN: "${{ github.token }}"
-          EVALUATE_RUNS: "${{ needs.plan.outputs.runs }}"
-        run: ci/collect_runs.sh "$EVALUATE_RUNS" target/release/freshbench
+          TABLES: "${{ needs.plan.outputs.tables }}"
+        run: |
+          set -euo pipefail
+          # each corpus in its own directory, gated on its own: a table never pools two
+          for t in $(jq -c '.[]' <<< "$TABLES"); do
+            id=$(jq -r .corpus <<< "$t")
+            mkdir -p "work/$id"
+            (cd "work/$id" && "$GITHUB_WORKSPACE/ci/collect_runs.sh" "$(jq -c .runs <<< "$t")" \
+              "$GITHUB_WORKSPACE/target/release/freshbench" "$id")
+          done
       - name: last upstream commit of every registered tool
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
@@ -142,41 +166,24 @@ jobs:
           cat last.json
       # The sample section (sample.yml) is carried into every deploy: a Pages deploy
       # replaces the whole site. It is fetched here, after the gate, straight into
-      # site/sample/ (never dl/ or site-src/, the gate's and the report's inputs).
+      # site/sample/ (never work/, the gate's and the report's inputs).
       - name: sample section, if one was published
         env: { GH_TOKEN: "${{ github.token }}" }
         run: python3 ci/fetch_sample_section.py site/sample
-      - name: report, all rows and one function per renamed-clone group
+      - name: report of every corpus, all rows and one function per renamed-clone group
+        env:
+          TABLES: "${{ needs.plan.outputs.tables }}"
         run: |
-          POLICY="--tools ci/tools.json --last-commits last.json --now $(date -u +%F)"
-          EXTRA="--corpus corpus-data/m1 --boundaries dl --speed dl $POLICY"
-          target/release/freshbench report site-src --out site --meta meta.json $EXTRA
-          # DecBench's maintainer asked us to be honest about duplication: every
-          # published score also appears with clones removed
-          target/release/freshbench report site-src --out site/dedup --meta meta.json $EXTRA \
-            --dedup-level renamed --dedup corpus/m1/duplicates-x86_64.json corpus/m1/duplicates-i686.json \
-            corpus/m1/duplicates-aarch64.json corpus/m1/duplicates-armv7.json
-          # Policy filtering must not leave an empty or single-tool ranking.
-          jq -e '.summary.rows == 285875 and (.summary.tools | length) >= 2 and (.summary.distance | length) >= 2' site/summary.json >/dev/null
-          jq -e '(.summary.tools | length) >= 2 and (.summary.distance | length) >= 2' site/dedup/summary.json >/dev/null
-          # Link both populations without depending on an absolute site URL.
-          python - <<'PY'
-          from pathlib import Path
-          # a link only: the sample set has its own page and no number of it is on these
-          sample = Path("site/sample/index.html").is_file()
-          for filename, nav, href in [
-              ("site/index.html", '<nav><b>All M1 rows</b> · <a href="dedup/index.html">Renamed-clone-deduplicated</a> · <a href="summary.json">JSON</a> · <a href="speed.md">Speed</a></nav>', "sample/index.html"),
-              ("site/dedup/index.html", '<nav><a href="../index.html">All M1 rows</a> · <b>Renamed-clone-deduplicated</b> · <a href="summary.json">JSON</a></nav>', "../sample/index.html"),
-          ]:
-              if sample:
-                  nav = nav.replace("</nav>", f' · <a href="{href}">Sample set (not a ranking)</a></nav>')
-              p = Path(filename)
-              p.write_text(p.read_text().replace("<!-- publication-nav -->", nav.replace("<nav>", '<nav class="section-nav" aria-label="Population">'), 1))
-          PY
-
-          # what each tool cost: CPU and wall time and memory per binary and per function
-          target/release/freshbench speed dl > site/speed.md
-          target/release/freshbench speed dl --json > site/speed.json
+          set -euo pipefail
+          echo "$TABLES" > tables.json
+          # each corpus at its own path (its corpus.json's site_path), with its own
+          # population check, deduplicated view, speed tables and runs.json; a
+          # corpus without a recompile column (`"recompile": false`) has none
+          python3 ci/corpus_pages.py report site tables.json --freshbench target/release/freshbench \
+            --work work --policy "--tools ci/tools.json --last-commits last.json --now $(date -u +%F)"
+          # Link the populations (and, with more than one corpus, the corpora)
+          # without depending on an absolute site URL.
+          python3 ci/corpus_pages.py nav site tables.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: leaderboard-preview, path: site, if-no-files-found: error }
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1

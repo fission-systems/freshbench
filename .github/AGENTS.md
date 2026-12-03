@@ -40,9 +40,13 @@ say so and fix the cause.
 
 - Pages are built from `evaluate`/`boundaries` artifacts and each run's own `provenance.json`.
   Use the run's pins, not the current `ci/pins.env`, for page metadata.
-- The ranking deploys automatically on a push to `main` that changes `ci/leaderboard_runs.json`.
-  That file is the publication input: review its diff like a publication decision, and make sure
-  each listed run is a completed `evaluate` run of the pinned M1 corpus.
+- The rankings deploy automatically on a push to `main` that changes `ci/leaderboard_runs.json`.
+  That file is the publication input, one list of runs per corpus id (`{"m1": [...]}`; a bare list
+  is M1's): review its diff like a publication decision, and make sure each listed run is a
+  completed `evaluate` run of the corpus it is listed under. Each corpus is its own ranking at its
+  `corpus.json`'s `site_path` (M1 at the root); corpora are never pooled (`ci/corpus_pages.py`).
+  A deploy replaces the whole site, so a corpus published now is rebuilt from the `runs.json` its
+  page records, and a deploy that cannot find them stops instead of dropping it.
 - The `plan` job decides what runs. `build` and `deploy` run only when the gate has a run list
   and `deploy` is set. Do not add a path that deploys without the gate in `build`.
 - Keep the publication policy: registered, maintained, non-LLM tools only, with the deduplicated

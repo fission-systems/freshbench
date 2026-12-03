@@ -377,7 +377,7 @@ class IdentityGateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "format"):
             load_identity_map(self.map_file(format="other/2"), self.keys)
         part = {k: self.mapped(k) for k in (self.f, self.g)}
-        with self.assertRaisesRegex(ValueError, "not of the M1 targets"):
+        with self.assertRaisesRegex(ValueError, "not of the corpus's targets"):
             load_identity_map(self.map_file(part), self.keys)
         nodie = {k: dict(self.mapped(k), **({} if k != self.f else {"die_offset": None}))
                  for k in self.keys}
@@ -674,7 +674,7 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         steps = self.load("pages.yml")["jobs"]["build"]["steps"]
         runs = [s.get("run", "") for s in steps]
         index = lambda needle: next(i for i, r in enumerate(runs) if needle in r)
-        gate, fetch, report = index("ci/collect_runs.sh"), index("fetch_sample_section"), index("freshbench report site-src --out site")
+        gate, fetch, report = index("ci/collect_runs.sh"), index("fetch_sample_section"), index("ci/corpus_pages.py report")
         self.assertLess(gate, fetch)
         self.assertLess(fetch, report)
         # the fetch writes into site/sample/ and nowhere else
@@ -682,8 +682,11 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         for r in runs:
             if "fetch_sample_section" not in r:
                 self.assertNotIn("site/sample", r.replace("Path(\"site/sample/index.html\")", ""))
-        # the gate's and the report's inputs never name the section
+        # the gate's and the report's inputs never name the section (the
+        # report of every corpus is ci/corpus_pages.py's `report`)
         self.assertNotIn("sample", (self.ROOT / "ci" / "collect_runs.sh").read_text())
+        pages = (self.ROOT / "ci" / "corpus_pages.py").read_text()
+        self.assertNotIn("sample", pages[pages.index("def report("):pages.index("def nav(")])
         for r in runs:
             if "freshbench report" in r:
                 self.assertNotIn("site/sample", "\n".join(l for l in r.splitlines() if "freshbench report" in l))
@@ -927,7 +930,7 @@ class ReuseGateTest(unittest.TestCase):
         for change, pattern in [
             ({"tool": "angr"}, "another tool"), ({"tool_version": "ghidra 2"}, "another tool version"),
             ({"track": "boundaries"}, "another track"), ({"project": "q"}, "another project"),
-            ({"binary": "c"}, "not an M1 binary"), ({"stripped_sha256": "x"}, "another binary file"),
+            ({"binary": "c"}, "not a binary of the corpus"), ({"stripped_sha256": "x"}, "another binary file"),
             ({"requests_sha256": "x"}, "other requested functions"),
         ]:
             with self.subTest(change=change):

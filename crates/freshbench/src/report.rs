@@ -36,6 +36,11 @@ pub struct Extras {
     pub boundaries: Option<crate::boundaries::Summary>,
     /// what each tool cost (`timing.jsonl`, boundary rows)
     pub speed: Option<crate::speed::Summary>,
+    /// the corpus publishes no recompile column (its `corpus.json` says
+    /// `"recompile": false`, owner decision M2-D20): the columns are left out
+    /// of the page, not shown empty
+    #[serde(skip)]
+    pub no_recompile: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
@@ -1345,18 +1350,26 @@ pub fn render_index_with(s: &Summary, meta: &Meta, x: &Extras) -> String {
     b += &render_main(s, x);
     let _ = write!(
         b,
-        "<h2 id=auxiliary>Auxiliary metrics</h2><p class=mute>Perfect rates on each metric family, including recompilation (byte match). \
+        "<h2 id=auxiliary>Auxiliary metrics</h2><p class=mute>Perfect rates on each metric family{}. \
 They are kept for comparison with other benchmarks and to show where a tool is exact; the ranking above does not use them. {} rows, one per (function, build): the same source function appears once per architecture, \
 compiler and level, and some functions are copies of others, so rows are not distinct functions (published pages also show every table \
 with one function per clone group, under <code>dedup/</code>). A tool's rate is over all rows (no output and a missing result count as not perfect). \
 95% interval from resampling projects. {} rows were scored by every tool; GED totals are over those.</p>",
+        if x.no_recompile {
+            ""
+        } else {
+            ", including recompilation (byte match)"
+        },
         num(s.rows),
         num(s.common_rows)
     );
     b += "<table><tr><th>tool</th><th>perfect (FreshBench CFG)</th><th>with control flow</th><th>95% interval</th><th>perfect (Joern CFG)</th><th>types perfect</th><th>locals coverage</th><th>Union</th><th>";
     b += UNION_WITH_CONTROL_FLOW;
-    b += "</th><th>Intersection</th><th>both CFGs</th><th>strict</th>\
-<th>recompiles</th><th>byte match</th><th>median normalized GED</th><th>GED on common rows</th><th>no output</th><th>missing</th><th>unscored</th><th>upper bound only</th><th>parse recovered</th><th>Joern parse recovered</th></tr>";
+    b += "</th><th>Intersection</th><th>both CFGs</th><th>strict</th>";
+    if !x.no_recompile {
+        b += "<th>recompiles</th><th>byte match</th>";
+    }
+    b += "<th>median normalized GED</th><th>GED on common rows</th><th>no output</th><th>missing</th><th>unscored</th><th>upper bound only</th><th>parse recovered</th><th>Joern parse recovered</th></tr>";
     let mut order: Vec<&String> = s.tools.iter().collect();
     order.sort_by(|a, b| {
         s.overall[*b]
@@ -1368,7 +1381,7 @@ with one function per clone group, under <code>dedup/</code>). A tool's rate is 
         let o = &s.overall[t];
         let _ = write!(
             b,
-            "<tr><td><a href=\"gaps-{f}.html\">{n}</a></td><td>{} <span class=mute>({}/{})</span></td><td>{} <span class=mute>({}/{})</span></td><td>{}-{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{} <span class=mute>({}/{})</span></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            "<tr><td><a href=\"gaps-{f}.html\">{n}</a></td><td>{} <span class=mute>({}/{})</span></td><td>{} <span class=mute>({}/{})</span></td><td>{}-{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{} <span class=mute>({}/{})</span></td><td>{}</td><td>{}</td><td>{}</td>{}<td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
             pct(o.perfect_rate),
             num(o.perfect),
             num(o.rows),
@@ -1387,20 +1400,18 @@ with one function per clone group, under <code>dedup/</code>). A tool's rate is 
             pct(o.intersection_perfect as f64 / o.rows.max(1) as f64),
             pct(o.cfg_agreement as f64 / o.rows.max(1) as f64),
             pct(o.strict_perfect as f64 / o.rows.max(1) as f64),
-            if o.recompile_rows > 0 {
+            if x.no_recompile {
+                String::new()
+            } else if o.recompile_rows > 0 {
                 format!(
-                    "{} ({}/{})",
+                    "<td>{} ({}/{})</td><td>{}</td>",
                     pct(o.recompile_compiles as f64 / o.recompile_rows as f64),
                     num(o.recompile_compiles),
-                    num(o.recompile_rows)
+                    num(o.recompile_rows),
+                    pct(o.recompile_exact as f64 / o.recompile_rows as f64)
                 )
             } else {
-                "-".into()
-            },
-            if o.recompile_rows > 0 {
-                pct(o.recompile_exact as f64 / o.recompile_rows as f64)
-            } else {
-                "-".into()
+                "<td>-</td><td>-</td>".into()
             },
             o.median_normalized_ged.map(|m| format!("{m:.3}")).unwrap_or_default(),
             num(o.ged_on_common_rows as u64),
@@ -2101,6 +2112,7 @@ mod tests {
         let x = Extras {
             boundaries: Some(bs),
             speed: None,
+            no_recompile: false,
         };
         let html = render_boundaries(&x);
         let row = |t: &str| {
@@ -2146,6 +2158,7 @@ mod tests {
         let x = Extras {
             speed: Some(sp),
             boundaries: None,
+            no_recompile: false,
         };
         let svg = render_pareto(&s, &x);
         let filled = |t: &str| {
@@ -2160,6 +2173,7 @@ mod tests {
         let one = Extras {
             speed: x.speed.clone(),
             boundaries: None,
+            no_recompile: false,
         };
         s.tools.truncate(1);
         assert!(render_pareto(&s, &one).is_empty());
@@ -2335,6 +2349,36 @@ mod tests {
         let html = render_index(&s, &Meta::default());
         assert!(html.contains(&format!("<th>{UNION_WITH_CONTROL_FLOW}</th>")));
         assert!(html.contains("<span class=mute>(1/2)</span>"), "{html}");
+    }
+
+    /// Owner decision M2-D20: a corpus without a recompile column
+    /// (`"recompile": false`) gets a page without it, every other page keeps it
+    /// as it was, and header and rows stay aligned either way.
+    #[test]
+    fn a_corpus_without_recompile_has_no_recompile_columns() {
+        let s = summarize(&table(), 20);
+        let cols = |html: &str| {
+            let t = &html[html.find("<h2 id=auxiliary>").unwrap()..];
+            let t = &t[..t.find("</table>").unwrap()];
+            let rows: Vec<&str> = t.split("<tr>").skip(1).collect();
+            let head = rows[0].matches("<th>").count();
+            for r in &rows[1..] {
+                assert_eq!(r.matches("<td>").count(), head, "{r}");
+            }
+            head
+        };
+        let with = render_index(&s, &Meta::default());
+        assert!(with.contains("<th>recompiles</th><th>byte match</th>"));
+        assert!(with.contains("including recompilation (byte match)"));
+        let x = Extras {
+            no_recompile: true,
+            ..Default::default()
+        };
+        let without = render_index_with(&s, &Meta::default(), &x);
+        assert!(!without.contains("<th>recompiles</th>"));
+        assert!(!without.contains("<th>byte match</th>"));
+        assert!(!without.contains("including recompilation"));
+        assert_eq!(cols(&with), cols(&without) + 2);
     }
 
     #[test]

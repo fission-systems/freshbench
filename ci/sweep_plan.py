@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""The evaluate dispatches of one full M1 sweep.
+"""The evaluate dispatches of one full sweep of one corpus (`--corpus`, default m1).
 
-A sweep runs every registered tool over every M1 target in both tracks. It is
+A sweep runs every registered tool over every target of one frozen corpus in
+both tracks; two corpora are never swept together. It is
 split the way the manual reruns were: per architecture and track, one
 dispatch for the ordinary projects (every build in one job each) and one for
 each large project, whose builds get a job each. A tool whose registry entry
@@ -29,15 +30,22 @@ every arch once a binary that timed out beside others is run again alone), and
 a function the job's deadline cuts off is FreshBench's failure, not the
 tool's: sharding makes the work fit the job instead of making the job fail.
 
-The population comes from the pinned M1 manifest (its truth files are
-`truth/<build>/<project>/targets.json`), never from a hand-kept list.
+The population comes from the corpus's pinned manifest (its truth files are
+`truth/<build>/<project>/targets.json`), never from a hand-kept list, and the
+architectures and the default split from its `corpus.json` (ci/corpora.py).
 """
 import argparse
 import gzip
 import json
 from pathlib import Path
 
-ARCHES = ("x86_64", "i686", "aarch64", "armv7")
+try:
+    from ci import corpora
+except ImportError:  # run as a script: ci/ is the script's directory
+    import corpora
+
+# every architecture a build name can carry, in M1's order (M1 sweeps all four)
+ARCHES = corpora.ARCH_NAMES
 TRACKS = ("decompile", "boundaries")
 # concurrent evaluate jobs of a whole sweep: the organization runs 60 at once,
 # and the rest stay free for other repositories' CI
@@ -153,10 +161,14 @@ def weighted_share(slices, total, work):
     return slices
 
 
-def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None, only_tools=None):
-    """The dispatches: one dict of evaluate inputs each. `only_tools` restricts
-    the sweep to those registered tools: an internal run, never a publishable
-    sweep (sweep.yml tags it `internal/<id>`)."""
+def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None, only_tools=None, arches=ARCHES):
+    """The dispatches: one dict of evaluate inputs each, over the corpus's
+    `arches` (each must have targets, and no other may). `only_tools`
+    restricts the sweep to those registered tools: an internal run, never a
+    publishable sweep (sweep.yml tags it `internal/<id>`)."""
+    extra = sorted(set(pop) - set(arches))
+    if extra:
+        raise ValueError(f"targets for architectures the corpus does not have: {extra}")
     if only_tools is not None:
         unknown_tools = sorted(set(only_tools) - set(registry))
         if unknown_tools or not only_tools:
@@ -166,10 +178,10 @@ def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None, only_tools=No
     if unknown:
         raise ValueError(f"split projects not in the corpus: {unknown}")
     slices = []
-    for arch in ARCHES:
+    for arch in arches:
         projects = pop.get(arch)
         if not projects:
-            raise ValueError(f"no M1 targets for {arch}")
+            raise ValueError(f"no targets for {arch}")
         for track in TRACKS:
             all_tools = tools_for(registry, track)
             if not all_tools:
@@ -211,10 +223,12 @@ def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None, only_tools=No
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--manifest", type=Path, default=Path("corpus/m1/manifest.jsonl.gz"))
+    ap.add_argument("--corpus", default=corpora.LEGACY,
+                    help="the corpus to sweep (corpus/<id>/): its manifest, arches and split")
+    ap.add_argument("--corpora", type=Path, default=corpora.CORPORA, help="the directory holding corpus/<id>/")
     ap.add_argument("--registry", type=Path, default=Path("ci/tools.json"))
-    ap.add_argument("--split", default='["ComposersDesktop__CDP8"]',
-                    help="JSON list of projects that get one job per build")
+    ap.add_argument("--split", default="",
+                    help="JSON list of projects that get one job per build (default: the corpus's)")
     ap.add_argument("--total-parallel", type=int, default=TOTAL_PARALLEL,
                     help="concurrent evaluate jobs of the whole sweep")
     ap.add_argument("--tools", default="",
@@ -222,15 +236,18 @@ def main():
     ap.add_argument("--weights", type=Path,
                     help="an earlier sweep's job minutes (ci/sweep_weights.py)")
     args = ap.parse_args()
+    corpus = corpora.load(args.corpus, args.corpora)
+    manifest = corpora.directory(args.corpus, args.corpora) / "manifest.jsonl.gz"
     registry = json.loads(args.registry.read_text())
-    split = json.loads(args.split)
+    split = json.loads(args.split) if args.split else corpus["split"]
     if not isinstance(split, list) or not all(isinstance(p, str) for p in split):
         raise SystemExit("--split must be a JSON list of project names")
     weights = json.loads(args.weights.read_text()) if args.weights else None
     only = json.loads(args.tools) if args.tools else None
     if only is not None and not (isinstance(only, list) and all(isinstance(t, str) for t in only)):
         raise SystemExit("--tools must be a JSON list of tool names")
-    print(json.dumps(plan(population(args.manifest), registry, split, args.total_parallel, weights, only)))
+    print(json.dumps(plan(population(manifest), registry, split, args.total_parallel, weights, only,
+                          arches=tuple(corpus["arches"]))))
 
 
 if __name__ == "__main__":

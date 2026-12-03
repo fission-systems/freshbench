@@ -349,6 +349,11 @@ enum Cmd {
         now: Option<String>,
         #[arg(long, default_value_t = 365)]
         max_idle_days: i64,
+        /// the corpus publishes no recompile column (`"recompile": false` in its
+        /// corpus.json, owner decision M2-D20): the page has none, and a
+        /// recompile result or side file among the rows is refused
+        #[arg(long)]
+        no_recompile: bool,
     },
     /// DWARF type ground truth (return, parameter and local classes) of a function.
     Signature {
@@ -497,6 +502,13 @@ enum ProvCmd {
         /// the run belongs to an internal comparison, never published
         #[arg(long)]
         internal: bool,
+        /// the corpus the job ran on (`corpus/<id>/`); empty: not recorded,
+        /// which the publication gate reads as M1
+        #[arg(long, default_value = "")]
+        corpus_id: String,
+        /// sha256 of that corpus's uncompressed manifest (its `corpus.json`'s `manifest_sha256`)
+        #[arg(long, default_value = "", requires = "corpus_id")]
+        corpus_manifest_sha256: String,
         #[arg(long)]
         out: PathBuf,
         /// the job's output directory: its reuse records go into provenance.json
@@ -1616,9 +1628,15 @@ fn run() -> Result<ExitCode> {
                 track,
                 sweep,
                 internal,
+                corpus_id,
+                corpus_manifest_sha256,
                 out,
                 reuse_entries,
             } => {
+                anyhow::ensure!(
+                    corpus_id.is_empty() == corpus_manifest_sha256.is_empty(),
+                    "--corpus-id and --corpus-manifest-sha256 go together"
+                );
                 use freshbench::provenance as pv;
                 let pins = pv::read_pins(&read(&pins)?);
                 let registry: std::collections::BTreeMap<String, freshbench::policy::ToolInfo> =
@@ -1638,6 +1656,8 @@ fn run() -> Result<ExitCode> {
                         build
                     },
                     track,
+                    corpus: corpus_id,
+                    corpus_manifest_sha256,
                     sweep,
                     internal,
                     reuse: match &reuse_entries {
@@ -1761,7 +1781,21 @@ fn run() -> Result<ExitCode> {
             last_commits,
             now,
             max_idle_days,
+            no_recompile,
         } => {
+            if no_recompile {
+                let mut side = Vec::new();
+                rows::walk_sorted(&root, &mut |p| {
+                    if p.to_string_lossy().ends_with(".recompile.jsonl") {
+                        side.push(p.to_path_buf())
+                    }
+                })?;
+                anyhow::ensure!(
+                    side.is_empty(),
+                    "--no-recompile: recompile side files among the rows: {}",
+                    side[0].display()
+                );
+            }
             let mut meta: freshbench::report::Meta = match meta {
                 Some(p) => serde_json::from_str(&read(&p)?)?,
                 None => Default::default(),
@@ -1919,9 +1953,17 @@ fn run() -> Result<ExitCode> {
             );
             brows.retain(|r| in_table.contains(&r.tool));
             meta.notes.extend(boundary_notes);
+            anyhow::ensure!(
+                !no_recompile
+                    || table
+                        .values()
+                        .all(|per| per.values().all(|r| r.recompile.is_none())),
+                "--no-recompile: rows carry recompile results"
+            );
             let extras = freshbench::report::Extras {
                 boundaries: (!brows.is_empty()).then(|| freshbench::boundaries::summarize(&brows)),
                 speed: (!trows.is_empty()).then(|| freshbench::speed::summarize(&trows)),
+                no_recompile,
             };
             std::fs::create_dir_all(&out)?;
             let files = freshbench::report::site_with(&table, &meta, resamples, keep, &extras);

@@ -1,0 +1,589 @@
+"""The corpus dimension (RFC M2, CPP-9): tables of several frozen corpora are
+swept, gated and published side by side and never pooled.
+
+- M1 is the corpus `m1`, and its pinned metadata says what the gate used to
+  hard-code (285,875 targets in 960 truth files of 48 builds);
+- a second corpus is gated by its own manifest and metadata, added as files;
+- a table that mixes corpora, or whose jobs ran on another corpus than its run
+  list names, is refused;
+- a corpus without a recompile column refuses recompile side files;
+- the site gets one ranking per corpus at the corpus's own path;
+- the sweep plan takes a corpus.
+
+Run from the repository root: python -m unittest ci.test_corpora
+"""
+import gzip
+import hashlib
+import itertools
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from ci import corpora, corpus_pages
+from ci.leaderboard_gate import (KEY_FIELDS, load_population, refuse_recompile, reuse_key, truth_facts,
+                                 validate_corpus_provenance)
+from ci.sweep_plan import plan, population
+
+ROOT = Path(__file__).resolve().parent.parent
+GATE = ROOT / "ci" / "leaderboard_gate.py"
+SWEEP_PLAN = ROOT / "ci" / "sweep_plan.py"
+
+
+def build_name(arch, compiler, config):
+    return f"{compiler}-{config}" if arch == "x86_64" else f"{arch}-{compiler}-{config}"
+
+
+class Corpus:
+    """A synthetic frozen corpus: `corpus/<id>/` (metadata, manifest, dedup
+    files) under `pins`, and its downloaded truth under `data`."""
+
+    def __init__(self, base, cid, language="c", arches=("x86_64",), compilers=("gcc",), configs=("O0", "O2"),
+                 projects=("p",), functions=("f", "g"), recompile=True, site_path=None, salt=""):
+        self.id, self.language, self.projects = cid, language, tuple(projects)
+        self.pins = Path(base) / "corpora"
+        self.dir = self.pins / cid
+        self.data = Path(base) / "data" / cid
+        self.dir.mkdir(parents=True)
+        entries, self.keys = [], set()
+        for arch, compiler, config, project in itertools.product(arches, compilers, configs, projects):
+            build = build_name(arch, compiler, config)
+            funcs = [{"name": f, "address": 0x1000 + 0x10 * i, "high_pc": 0x1008 + 0x10 * i}
+                     for i, f in enumerate(functions)]
+            unit = {"project": project, "arch": arch, "compiler": compiler, "config": config,
+                    "binaries": {"bin": {"sha256": hashlib.sha256(f"{salt}{build}{project}".encode()).hexdigest(),
+                                         "stripped_sha256": hashlib.sha256(f"s{salt}{build}".encode()).hexdigest(),
+                                         "functions": funcs}}}
+            if language != "c":
+                unit["language"] = language
+            rel = f"truth/{build}/{project}/targets.json"
+            data = json.dumps(unit).encode()
+            (self.data / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.data / rel).write_bytes(data)
+            entries.append({"path": rel, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
+                            "kind": "ground_truth", "project": project, "arch": arch, "compiler": compiler,
+                            "config": config})
+            self.keys |= {(project, arch, compiler, config, "bin", f) for f in functions}
+        text = "".join(json.dumps(e) + "\n" for e in entries).encode()
+        with gzip.open(self.dir / "manifest.jsonl.gz", "wb") as f:
+            f.write(text)
+        dedup = [f"duplicates-{a}.json" for a in arches]
+        for d in dedup:
+            (self.dir / d).write_text("{}")
+        self.meta = {
+            "id": cid, "label": cid.upper() if cid == "m1" else cid, "language": language,
+            "dataset": "example/dataset", "subtree": cid, "revision": "r" * 40,
+            "qualify_run": "1234", "manifest_sha256": hashlib.sha256(text).hexdigest(),
+            "arches": list(arches), "compilers": list(compilers), "configs": list(configs),
+            "projects": len(projects), "truth_files": len(entries), "targets": len(self.keys),
+            "recompile": recompile, "site_path": f"{cid}/" if site_path is None else site_path,
+            "split": [], "dedup": dedup,
+        }
+        self.write_meta()
+
+    def write_meta(self, **changes):
+        self.meta.update(changes)
+        (self.dir / "corpus.json").write_text(json.dumps(self.meta, indent=2))
+        return self.meta
+
+
+class Table:
+    """The inputs of one gate run over a corpus: two tools' rows, their jobs'
+    provenance, the sweep's manifest and the page metadata."""
+
+    def __init__(self, base, corpus, prov_corpus="same", tools=("fission", "angr")):
+        self.base, self.corpus = Path(base), corpus
+        self.dl = self.base / "dl"
+        self.rows = self.base / "site-src" / "rows"
+        self.rows.mkdir(parents=True)
+        self.registry = self.base / "tools.json"
+        self.registry.write_text(json.dumps({t: {} for t in tools}))
+        self.sweeps = self.base / "sweep-manifests"
+        runs = []
+        for i, tool in enumerate(tools):
+            run = str(100 + i)
+            runs.append(run)
+            for project in corpus.projects:
+                self.job(tool, run, prov_corpus, project=project)
+        (self.sweeps / "sweep-abcdef012-1").mkdir(parents=True)
+        (self.sweeps / "sweep-abcdef012-1" / "sweep.json").write_text(json.dumps({"runs": runs}))
+        self.meta = self.base / "meta.json"
+        self.meta.write_text(json.dumps({"pins": {"corpus build (qualify-arch run)": corpus.meta["qualify_run"]}}))
+
+    def job(self, tool, run, prov_corpus, project):
+        c = self.corpus
+        job = self.dl / run / f"eval-{project}-{tool}"
+        (job / "rows").mkdir(parents=True)
+        rows = [dict(zip(KEY_FIELDS, k), tool=tool, scorer="s", outcome="no_output", tags=[],
+                     **({"language": c.language} if c.language != "c" else {}))
+                for k in sorted(k for k in c.keys if k[0] == project)]
+        text = "".join(json.dumps(r) + "\n" for r in rows)
+        (job / "rows" / f"{tool}.jsonl").write_text(text)
+        (self.rows / f"{run}_{project}_{tool}.jsonl").write_text(text)
+        prov = {"tool": tool, "tool_version": f"{tool} 1", "qualify_run": c.meta["qualify_run"],
+                "evaluate_run": run, "project": project, "track": "decompile", "sweep": "abcdef012-1"}
+        if prov_corpus == "same":
+            prov.update(corpus=c.id, corpus_manifest_sha256=c.meta["manifest_sha256"])
+        elif prov_corpus is not None:  # (corpus id, manifest sha) of another corpus
+            prov.update(corpus=prov_corpus[0], corpus_manifest_sha256=prov_corpus[1])
+        if tool != "fission":
+            prov["reuse"] = self.reuse_entries(tool, project)
+        (job / "provenance.json").write_text(json.dumps(prov))
+
+    def reuse_entries(self, tool, project):
+        out = []
+        for rel in sorted((self.corpus.data / "truth").rglob("targets.json")):
+            unit = json.loads(rel.read_text())
+            if unit["project"] != project:
+                continue
+            for binary, record in unit["binaries"].items():
+                facts = truth_facts(unit, record)
+                parts = {"tool": tool, "tool_version": f"{tool} 1", "track": "decompile", "project": project,
+                         "build": rel.parent.parent.name, "binary": binary,
+                         "stripped_sha256": facts["stripped_sha256"], "requests_sha256": facts["requests_sha256"],
+                         "adapter_sha256": "a", "harness_sha256": "h"}
+                out.append({"key": reuse_key(parts), "parts": parts})
+        return out
+
+    def gate(self, corpus_id=None, corpus=None):
+        c = corpus or self.corpus
+        return subprocess.run(
+            [sys.executable, str(GATE), "--corpora", str(c.pins), "--corpus-id", corpus_id or c.id,
+             "--corpus", str(c.data), "--manifest", str(c.dir / "manifest.jsonl.gz"),
+             "--rows", str(self.rows), "--meta", str(self.meta), "--registry", str(self.registry),
+             "--boundaries", str(self.dl), "--provenance", str(self.dl), "--sweep-manifests", str(self.sweeps)],
+            capture_output=True, text=True)
+
+
+class M1MetadataTest(unittest.TestCase):
+    """The committed M1 metadata says what the gate used to hard-code."""
+
+    def test_m1_pins_the_former_constants_and_its_committed_manifest(self):
+        m1 = corpora.load("m1")  # checks the committed manifest is the pinned one
+        self.assertEqual((m1["revision"], m1["qualify_run"], m1["targets"], m1["truth_files"]),
+                         ("15b6f2c52c379cf9361f22edaa75886602e5e1ff", "45460924446", 285875, 960))
+        self.assertEqual((m1["language"], m1["site_path"], m1["recompile"], m1["label"]), ("c", "", True, "M1"))
+        # the README pins the same manifest digest and revision
+        readme = (ROOT / "corpus" / "m1" / "README.md").read_text()
+        self.assertIn(m1["manifest_sha256"], readme)
+        self.assertIn(m1["revision"], readme)
+        # every truth file of the manifest is one of the metadata's 48 builds, all present, 20 projects each
+        with gzip.open(ROOT / "corpus" / "m1" / "manifest.jsonl.gz", "rt") as f:
+            truth = [e for e in map(json.loads, f) if e["path"].startswith("truth/")
+                     and e["path"].endswith("/targets.json")]
+        self.assertEqual(len(truth), m1["truth_files"])
+        builds = {(e["arch"], e["compiler"], e["config"]) for e in truth}
+        self.assertEqual(builds, set(itertools.product(m1["arches"], m1["compilers"], m1["configs"])))
+        self.assertEqual(len(builds), 48)
+        self.assertEqual(len({e["project"] for e in truth}), m1["projects"])
+        # the sweep's old defaults: M1's arch order and split
+        self.assertEqual(tuple(m1["arches"]), ("x86_64", "i686", "aarch64", "armv7"))
+        self.assertEqual(m1["split"], ["ComposersDesktop__CDP8"])
+
+    def test_every_committed_corpus_loads_and_the_run_list_parses(self):
+        self.assertIn("m1", corpora.available())
+        for cid in corpora.available():
+            corpora.load(cid)
+        runs = corpora.load_run_list((ROOT / "ci" / "leaderboard_runs.json").read_text())
+        self.assertTrue(set(runs) <= set(corpora.available()))
+        corpora.site_paths(runs)
+
+
+class MetadataAndRunListTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.m1 = Corpus(self.tmp.name, "m1", site_path="")
+        self.m2 = Corpus(self.tmp.name, "m2-test", language="cpp", recompile=False)
+        self.pins = self.m1.pins
+
+    def test_metadata_is_checked(self):
+        corpora.load("m2-test", self.pins)
+        for change, why in (({"id": "m2-other"}, "directory's name"), ({"site_path": "elsewhere/"}, "site_path"),
+                            ({"manifest_sha256": "0" * 64}, "is not the manifest"), ({"targets": True}, "targets"),
+                            ({"language": "fortran"}, "unknown language"), ({"surprise": 1}, "unknown fields"),
+                            ({"arches": ["sparc"]}, "unknown arch"), ({"dedup": ["missing.json"]}, "dedup")):
+            with self.subTest(change=change):
+                saved = dict(self.m2.meta)
+                self.m2.write_meta(**change)
+                with self.assertRaisesRegex(ValueError, why):
+                    corpora.load("m2-test", self.pins)
+                self.m2.meta = saved
+                self.m2.write_meta()
+        del self.m2.meta["recompile"]
+        self.m2.write_meta()
+        with self.assertRaisesRegex(ValueError, "no recompile"):
+            corpora.load("m2-test", self.pins)
+        with self.assertRaisesRegex(ValueError, "not a corpus id"):
+            corpora.load("../m1", self.pins)
+
+    def test_the_run_list_is_one_list_per_corpus_and_a_bare_list_is_m1s(self):
+        load = lambda text: corpora.load_run_list(text, self.pins)  # noqa: E731
+        self.assertEqual(load("[]"), {"m1": []})
+        self.assertEqual(load("[1, 2]"), {"m1": ["1", "2"]})
+        self.assertEqual(load('{"m1": [1], "m2-test": ["2"]}'), {"m1": ["1"], "m2-test": ["2"]})
+        for text, why in (('{"m1": [1], "m1": [2]}', "twice"), ('{"m3": [1]}', "unknown corpus"),
+                          ('{"m1": [1], "m2-test": [1]}', "of one corpus"), ('{"m1": ["x"]}', "not a run ID"),
+                          ('{"m1": [true]}', "not a run ID"), ('{"m1": [1, 1]}', "listed twice"),
+                          ('{"m1": 1}', "not a list")):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, why):
+                load(text)
+
+    def test_two_corpora_never_share_a_page(self):
+        self.m2.write_meta(site_path="")
+        with self.assertRaisesRegex(ValueError, "both publish at /"):
+            corpora.site_paths(["m1", "m2-test"], self.pins)
+
+
+class GateTest(unittest.TestCase):
+    """The gate reads the population of the table's corpus from its pinned
+    files and refuses a table of another or of two corpora."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.m1 = Corpus(self.base, "m1", site_path="", arches=("x86_64", "aarch64"), configs=("O0", "O2", "Os"))
+        self.m2 = Corpus(self.base, "m2-test", language="cpp", recompile=False, arches=("x86_64", "aarch64"),
+                         compilers=("gcc", "clang"), configs=("O0",), projects=("q",),
+                         functions=("h", "i", "j"), salt="2")
+
+    def table(self, corpus, name, **kw):
+        return Table(self.base / name, corpus, **kw)
+
+    def passes(self, run):
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout
+
+    def refuses(self, run, why):
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        self.assertRegex(run.stderr, why)
+
+    def test_a_second_corpus_is_gated_by_its_own_manifest(self):
+        out = self.passes(self.table(self.m2, "t").gate())
+        self.assertIn("m2-test publication gate passed: " + "r" * 40, out)
+        self.assertIn(f"/{len(self.m2.keys)} rows (0 missing)", out)
+        # its own counts, not M1's: a population that disagrees with them is refused
+        for change, why in (({"targets": len(self.m2.keys) + 1}, "unexpected m2-test row count"),
+                            ({"truth_files": 3}, "expected 3 m2-test truth files"),
+                            ({"projects": 2}, "expected 2 m2-test projects"),
+                            ({"configs": ["O0", "O2"]}, "of its 8 builds"),
+                            ({"compilers": ["gcc"]}, "is not one of corpus m2-test's"),
+                            ({"language": "c"}, "a cpp unit in the c corpus")):
+            with self.subTest(change=change):
+                saved = dict(self.m2.meta)
+                self.m2.write_meta(**change)
+                with self.assertRaisesRegex(ValueError, why):
+                    load_population(self.m2.data, self.m2.dir / "manifest.jsonl.gz", self.m2.meta)
+                self.m2.meta = saved
+                self.m2.write_meta()
+
+    def test_m1_accepts_legacy_and_new_provenance_and_refuses_as_before(self):
+        # jobs from before corpora record none: they are M1's
+        self.passes(self.table(self.m1, "legacy", prov_corpus=None).gate())
+        out = self.passes(self.table(self.m1, "new").gate())
+        self.assertIn("M1 publication gate passed", out)
+        # an incomplete tool is refused as before
+        t = self.table(self.m1, "short")
+        rows = sorted(t.rows.glob("*_angr.jsonl"))[0]
+        rows.write_text("".join(rows.read_text().splitlines(keepends=True)[1:]))
+        self.refuses(t.gate(), "incomplete result sets: angr")
+
+    def test_a_run_list_entry_whose_corpus_disagrees_with_its_rows_is_refused(self):
+        # m2-test's runs listed under m1: their jobs say m2-test
+        t = self.table(self.m2, "listed-as-m1")
+        self.refuses(t.gate(corpus=self.m1), "runs of corpus m2-test listed for corpus m1")
+        # even when every job claims m1, the rows are not M1's targets
+        t = self.table(self.m2, "claims-m1", prov_corpus=("m1", self.m1.meta["manifest_sha256"]))
+        t.meta.write_text(json.dumps({"pins": {"corpus build (qualify-arch run)": "1234"}}))
+        self.refuses(t.gate(corpus=self.m1), "unexpected target|row of language cpp")
+        # and a job that names m2-test with another corpus's manifest is refused
+        t = self.table(self.m2, "other-manifest", prov_corpus=("m2-test", self.m1.meta["manifest_sha256"]))
+        self.refuses(t.gate(), "corpus manifest .* is not m2-test's")
+
+    def test_a_table_that_mixes_corpora_is_refused(self):
+        t = self.table(self.m1, "mixed")
+        # a third tool's job ran on m2-test
+        t.job("ghidra", "102", ("m2-test", self.m2.meta["manifest_sha256"]), "p")
+        sweep = t.sweeps / "sweep-abcdef012-1" / "sweep.json"
+        sweep.write_text(json.dumps({"runs": ["100", "101", "102"]}))
+        t.registry.write_text(json.dumps({"fission": {}, "angr": {}, "ghidra": {}}))
+        self.refuses(t.gate(), "a table mixes corpora")
+        with self.assertRaisesRegex(ValueError, "a table mixes corpora"):
+            validate_corpus_provenance([t.dl], self.m1.meta)
+        # a provenance with a manifest and no corpus is not M1's either
+        prov = next(t.dl.rglob("provenance.json"))
+        doc = json.loads(prov.read_text())
+        doc.pop("corpus")
+        prov.write_text(json.dumps(doc))
+        with self.assertRaisesRegex(ValueError, "a manifest without its corpus"):
+            validate_corpus_provenance([t.dl], self.m1.meta)
+
+    def test_a_job_of_another_qualify_run_is_refused(self):
+        t = self.table(self.m2, "qual")
+        prov = next(t.dl.rglob("provenance.json"))
+        doc = json.loads(prov.read_text())
+        doc["qualify_run"] = "999"
+        prov.write_text(json.dumps(doc))
+        self.refuses(t.gate(), "qualify-arch run 999 is not m2-test's 1234")
+
+    def test_a_corpus_without_recompile_refuses_side_files_and_m1_keeps_them(self):
+        t = self.table(self.m2, "rc")
+        (t.rows / "100_q_fission.recompile.jsonl").write_text("")
+        self.refuses(t.gate(), "m2-test publishes no recompile column")
+        with self.assertRaisesRegex(ValueError, "no recompile column"):
+            refuse_recompile(t.rows, self.m2.meta)
+        # M1 has its column: an (empty) side file is read as before
+        t = self.table(self.m1, "rc1")
+        (t.rows / "100_p_fission.recompile.jsonl").write_text("")
+        refuse_recompile(t.rows, self.m1.meta)
+        self.passes(t.gate())
+
+
+class PagesTest(unittest.TestCase):
+    """One ranking per corpus, at the corpus's own path."""
+
+    OLD_NAV = [  # pages.yml's inline nav before corpora, for the M1-only site
+        ("index.html", '<nav><b>All M1 rows</b> · <a href="dedup/index.html">Renamed-clone-deduplicated</a> · '
+                       '<a href="summary.json">JSON</a> · <a href="speed.md">Speed</a></nav>', "sample/index.html"),
+        ("dedup/index.html", '<nav><a href="../index.html">All M1 rows</a> · <b>Renamed-clone-deduplicated</b> · '
+                             '<a href="summary.json">JSON</a></nav>', "../sample/index.html"),
+    ]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.m1 = Corpus(self.base, "m1", site_path="")
+        self.m1.write_meta(sample_section=True)  # as the committed M1's
+        self.m2 = Corpus(self.base, "m2-test", language="cpp", recompile=False)
+        self.pins = self.m1.pins
+        self.runs = self.base / "runs.json"
+
+    def plan(self, run_list, **kw):
+        self.runs.write_text(run_list)
+        return corpus_pages.plan(self.runs.read_text(), corpora_dir=self.pins, **kw)
+
+    def test_the_tables_are_one_per_corpus_root_first(self):
+        self.assertEqual(self.plan('{"m1": []}'), [])
+        self.assertEqual(self.plan("[]"), [])
+        self.assertEqual(self.plan('{"m1": [5]}'), [{"corpus": "m1", "label": "M1", "site_path": "", "runs": ["5"]}])
+        got = self.plan('{"m2-test": [7], "m1": [5]}')
+        self.assertEqual([(t["corpus"], t["site_path"], t["runs"]) for t in got],
+                         [("m1", "", ["5"]), ("m2-test", "m2-test/", ["7"])])
+        # a dispatch builds its corpus's runs beside the run list's other corpora
+        got = self.plan('{"m1": [5]}', dispatch_runs="[8]", dispatch_corpus="m2-test")
+        self.assertEqual([(t["corpus"], t["runs"]) for t in got], [("m1", ["5"]), ("m2-test", ["8"])])
+        got = self.plan('{"m1": [5]}', dispatch_runs="[9]", dispatch_corpus="m1")
+        self.assertEqual([(t["corpus"], t["runs"]) for t in got], [("m1", ["9"])])
+        self.assertEqual(self.plan('{"m1": [5]}', dispatch_runs="[]", dispatch_corpus="m1"), [])
+        with self.assertRaisesRegex(ValueError, "of one corpus"):
+            self.plan('{"m1": [5]}', dispatch_runs="[5]", dispatch_corpus="m2-test")
+        with self.assertRaisesRegex(ValueError, "no corpus"):
+            self.plan("[]", dispatch_runs="[5]", dispatch_corpus="m9")
+
+    def test_a_deploy_keeps_the_published_corpora_or_stops(self):
+        site = {}
+        get = lambda url: site.get(url, (404, ""))  # noqa: E731
+        live = "https://example.test/fb"
+        # nothing published: the dispatched corpus alone
+        self.assertEqual(len(self.plan("[]", dispatch_runs="[8]", dispatch_corpus="m2-test", live=live, get=get)), 1)
+        # M1 published with its runs: rebuilt beside the new corpus
+        site[f"{live}/summary.json"] = (200, "{}")
+        site[f"{live}/runs.json"] = (200, json.dumps({"corpus": "m1", "runs": ["5"]}))
+        got = self.plan("[]", dispatch_runs="[8]", dispatch_corpus="m2-test", live=live, get=get)
+        self.assertEqual([(t["corpus"], t["runs"]) for t in got], [("m1", ["5"]), ("m2-test", ["8"])])
+        # published without a record of its runs (before corpora): the deploy stops, nothing is dropped
+        del site[f"{live}/runs.json"]
+        with self.assertRaisesRegex(ValueError, "would remove it"):
+            self.plan("[]", dispatch_runs="[8]", dispatch_corpus="m2-test", live=live, get=get)
+        # unless the run list names its runs
+        got = self.plan('{"m1": [5]}', dispatch_runs="[8]", dispatch_corpus="m2-test", live=live, get=get)
+        self.assertEqual(len(got), 2)
+        site[f"{live}/runs.json"] = (200, json.dumps({"corpus": "m2-test", "runs": ["5"]}))
+        with self.assertRaisesRegex(ValueError, "not the run list of m1"):
+            self.plan("[]", dispatch_runs="[8]", dispatch_corpus="m2-test", live=live, get=get)
+        site[f"{live}/summary.json"] = (503, "")
+        with self.assertRaisesRegex(ValueError, "cannot tell"):
+            self.plan("[]", dispatch_runs="[8]", dispatch_corpus="m2-test", live=live, get=get)
+
+    def fake_freshbench(self):
+        """A stand-in for `freshbench`: records its arguments, writes a page
+        with the nav marker and a summary of the rows of its --corpus."""
+        fb = self.base / "fb"
+        fb.write_text(f"""#!{sys.executable}
+import json, sys
+from pathlib import Path
+a = sys.argv[1:]
+with open({str(self.base / 'calls')!r}, "a") as f:
+    f.write(json.dumps(a) + "\\n")
+if a[0] == "speed":
+    print("speed of " + a[1])
+    sys.exit(0)
+out = Path(a[a.index("--out") + 1]); out.mkdir(parents=True, exist_ok=True)
+corpus = Path(a[a.index("--corpus") + 1])
+rows = sum(len(f["name"] and [1]) for t in corpus.rglob("targets.json")
+           for b in json.loads(t.read_text())["binaries"].values() for f in b["functions"])
+(out / "index.html").write_text("<h1>" + str(corpus) + "</h1><!-- publication-nav -->")
+(out / "summary.json").write_text(json.dumps({{"summary": {{"rows": rows, "tools": ["a", "b"], "distance": [1, 2]}}}}))
+""")
+        fb.chmod(0o755)
+        return fb
+
+    def test_each_corpus_is_reported_at_its_own_path_with_a_switcher(self):
+        tables = self.plan('{"m1": [5], "m2-test": [7]}')
+        work = self.base / "work"
+        for c in (self.m1, self.m2):  # what ci/collect_runs.sh leaves
+            (work / c.id / "corpus-data").mkdir(parents=True)
+            (work / c.id / "corpus-data" / c.id).symlink_to(c.data)
+        site = self.base / "site"
+        (site / "sample").mkdir(parents=True)
+        (site / "sample" / "index.html").write_text("sample")
+        corpus_pages.report(site, tables, str(self.fake_freshbench()), work, ["--now", "2026-12-04"],
+                            corpora_dir=self.pins)
+        calls = [json.loads(l) for l in (self.base / "calls").read_text().splitlines()]
+        reports = [c for c in calls if c[0] == "report"]
+        self.assertEqual(len(reports), 4)
+        for c, out in ((self.m1, site), (self.m2, site / "m2-test")):
+            mine = [r for r in reports if r[1] == str(work / c.id / "site-src")]
+            self.assertEqual([r[r.index("--out") + 1] for r in mine], [str(out), str(out / "dedup")])
+            for r in mine:
+                self.assertEqual(r[r.index("--corpus") + 1], str(work / c.id / "corpus-data" / c.id))
+                self.assertEqual(r[r.index("--meta") + 1], str(work / c.id / "meta.json"))
+                self.assertEqual("--no-recompile" in r, c is self.m2)
+            dedup = mine[1][mine[1].index("--dedup") + 1:]
+            self.assertEqual(dedup, [str(c.dir / d) for d in c.meta["dedup"]])
+            self.assertEqual(json.loads((out / "runs.json").read_text())["corpus"], c.id)
+            self.assertEqual((out / "speed.md").read_text(), f"speed of {work / c.id / 'dl'}\n")
+        # nothing of one corpus on the other's page
+        data = {c.id: str(work / c.id / "corpus-data" / c.id) for c in (self.m1, self.m2)}
+        self.assertIn(data["m1"], (site / "index.html").read_text())
+        self.assertNotIn(data["m2-test"], (site / "index.html").read_text())
+        self.assertIn(data["m2-test"], (site / "m2-test" / "index.html").read_text())
+        self.assertNotIn(data["m1"], (site / "m2-test" / "index.html").read_text())
+        corpus_pages.inject(site, tables, corpora_dir=self.pins)
+        root = (site / "index.html").read_text()
+        self.assertIn('<nav class="section-nav" aria-label="Corpus"><b>M1</b> · '
+                      '<a href="m2-test/index.html">m2-test</a></nav>', root)
+        self.assertIn('<a href="sample/index.html">Sample set (not a ranking)</a>', root)
+        other = (site / "m2-test" / "dedup" / "index.html").read_text()
+        self.assertIn('<a href="../../dedup/index.html">M1</a> · <b>m2-test</b>', other)
+        # the sample section is M1's: not linked from another corpus's pages
+        self.assertNotIn("Sample set", other)
+        # every relative link of every page resolves
+        for page in site.rglob("index.html"):
+            for href in __import__("re").findall(r'href="([^"]+\.html)"', page.read_text()):
+                self.assertTrue((page.parent / href).resolve().is_file(), f"{page}: {href}")
+
+    def test_a_ranking_short_of_its_corpus_is_refused(self):
+        tables = self.plan('{"m2-test": [7]}')
+        work = self.base / "work"
+        (work / "m2-test" / "corpus-data").mkdir(parents=True)
+        (work / "m2-test" / "corpus-data" / "m2-test").symlink_to(self.m2.data)
+        self.m2.write_meta(targets=self.m2.meta["targets"] + 1)
+        with self.assertRaisesRegex(ValueError, "rows, corpus m2-test has"):
+            corpus_pages.report(self.base / "site", tables, str(self.fake_freshbench()), work, [],
+                                corpora_dir=self.pins)
+
+    def test_an_m1_only_site_gets_exactly_the_nav_it_had(self):
+        tables = self.plan('{"m1": [5]}')
+        for sample in (True, False):
+            with self.subTest(sample=sample):
+                site = self.base / f"site-{sample}"
+                for page, _, _ in self.OLD_NAV:
+                    (site / page).parent.mkdir(parents=True, exist_ok=True)
+                    (site / page).write_text("a<!-- publication-nav -->b")
+                if sample:
+                    (site / "sample").mkdir()
+                    (site / "sample" / "index.html").write_text("s")
+                corpus_pages.inject(site, tables, corpora_dir=self.pins)
+                for page, nav, href in self.OLD_NAV:
+                    if sample:
+                        nav = nav.replace("</nav>", f' · <a href="{href}">Sample set (not a ranking)</a></nav>')
+                    want = "a" + nav.replace("<nav>", '<nav class="section-nav" aria-label="Population">') + "b"
+                    self.assertEqual((site / page).read_text(), want)
+
+
+class SweepPlanTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.m2 = Corpus(self.tmp.name, "m2-test", language="cpp", arches=("x86_64", "aarch64"),
+                         compilers=("gcc", "clang"), projects=("big", "small"))
+        self.m2.write_meta(split=["big"])
+        self.registry = Path(self.tmp.name) / "tools.json"
+        self.registry.write_text(json.dumps({"fission": {}, "angr": {}}))
+
+    def run_plan(self, *args):
+        r = subprocess.run([sys.executable, str(SWEEP_PLAN), "--corpora", str(self.m2.pins),
+                            "--registry", str(self.registry), *args], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_a_corpus_sweep_has_its_arches_builds_and_split(self):
+        slices = self.run_plan("--corpus", "m2-test")
+        self.assertEqual(sorted({s["arch"] for s in slices}), ["aarch64", "x86_64"])
+        big = [s for s in slices if s["projects"] == ["big"]]
+        self.assertEqual(len(big), 4)  # 2 arches x 2 tracks
+        self.assertEqual(sorted(big[0]["builds"]), ["clang-O0", "clang-O2", "gcc-O0", "gcc-O2"])
+        aarch = [s for s in big if s["arch"] == "aarch64"][0]
+        self.assertEqual(sorted(aarch["builds"]), ["aarch64-clang-O0", "aarch64-clang-O2",
+                                                   "aarch64-gcc-O0", "aarch64-gcc-O2"])
+        self.assertTrue(all(s["projects"] in (["big"], ["small"]) for s in slices))
+        # an explicit split still wins
+        self.assertTrue(all(s["builds"] == [""] for s in self.run_plan("--corpus", "m2-test", "--split", "[]")))
+
+    def test_arches_outside_the_corpus_are_refused(self):
+        pop = population(self.m2.dir / "manifest.jsonl.gz")
+        with self.assertRaisesRegex(ValueError, "does not have: \\['x86_64'\\]"):
+            plan(pop, {"a": {}}, [], arches=("aarch64",))
+        with self.assertRaisesRegex(ValueError, "no targets for armv7"):
+            plan(pop, {"a": {}}, [], arches=("x86_64", "aarch64", "armv7"))
+
+    def test_m1_is_the_default_and_the_same_plan_as_naming_it(self):
+        reg = ["--registry", str(ROOT / "ci" / "tools.json")]
+        default = subprocess.run([sys.executable, str(SWEEP_PLAN), *reg], capture_output=True, text=True, cwd=ROOT)
+        named = subprocess.run([sys.executable, str(SWEEP_PLAN), *reg, "--corpus", "m1"], capture_output=True,
+                               text=True, cwd=ROOT)
+        self.assertEqual(default.returncode, 0, default.stderr)
+        self.assertEqual(default.stdout, named.stdout)
+        slices = json.loads(default.stdout)
+        self.assertEqual([s["arch"] for s in slices][0], "x86_64")
+        self.assertEqual({s["arch"] for s in slices}, {"x86_64", "i686", "aarch64", "armv7"})
+        self.assertIn(["ComposersDesktop__CDP8"], [s["projects"] for s in slices])
+
+
+class WorkflowWiringTest(unittest.TestCase):
+    """The workflows pass the corpus along; none names M1's population."""
+
+    def read(self, name):
+        return (ROOT / ".github" / "workflows" / name).read_text()
+
+    def test_no_workflow_or_ci_script_hard_codes_m1s_population(self):
+        for p in [*(ROOT / ".github" / "workflows").glob("*.yml"), ROOT / "ci" / "collect_runs.sh",
+                  GATE, SWEEP_PLAN]:
+            text = p.read_text()
+            for literal in ("285875", "45460924446", "15b6f2c52c379cf9361f22edaa75886602e5e1ff", "corpus-data/m1"):
+                self.assertNotIn(literal, text, f"{p.name} names {literal}")
+
+    def test_the_corpus_flows_from_sweep_to_evaluate_to_provenance_and_to_pages(self):
+        sweep = self.read("sweep.yml")
+        self.assertIn('python ci/sweep_plan.py --corpus "$CORPUS"', sweep)
+        self.assertIn('-f corpus="$CORPUS"', sweep)
+        self.assertIn("corpus: $corpus", sweep)  # recorded in the sweep's manifest
+        self.assertIn('qual=$(python ci/corpora.py field "$CORPUS" qualify_run)', sweep)
+        self.assertIn("no other sweep is running", sweep)
+        evaluate = self.read("evaluate.yml")
+        self.assertIn('--corpus-id "$CORPUS" --corpus-manifest-sha256', evaluate)
+        collect = self.read("sweep-collect.yml")
+        self.assertIn('ci/collect_runs.sh "$RUNS" target/release/freshbench "$CORPUS"', collect)
+        self.assertIn('-f corpus="$CORPUS"', collect)
+        pages = self.read("pages.yml")
+        self.assertIn("ci/corpus_pages.py plan", pages)
+        self.assertIn('"$GITHUB_WORKSPACE/target/release/freshbench" "$id"', pages)
+
+
+if __name__ == "__main__":
+    unittest.main()
