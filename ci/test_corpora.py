@@ -75,7 +75,8 @@ class Corpus:
         self.meta = {
             "id": cid, "label": cid.upper() if cid == "m1" else cid, "language": language,
             "dataset": "example/dataset", "subtree": cid, "revision": "r" * 40,
-            "qualify_run": "1234", "manifest_sha256": hashlib.sha256(text).hexdigest(),
+            # one qualify run per corpus: two corpora never share one (corpora.check_distinct)
+            "qualify_run": "1111" if cid == "m1" else "1234", "manifest_sha256": hashlib.sha256(text).hexdigest(),
             "arches": list(arches), "compilers": list(compilers), "configs": list(configs),
             "projects": len(projects), "truth_files": len(entries), "targets": len(self.keys),
             "recompile": recompile, "site_path": f"{cid}/" if site_path is None else site_path,
@@ -231,6 +232,33 @@ class MetadataAndRunListTest(unittest.TestCase):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, why):
                 load(text)
 
+    def test_two_corpora_never_share_a_build_a_manifest_or_a_subtree(self):
+        corpora.check_distinct(self.pins)
+        for field, value in (("qualify_run", self.m1.meta["qualify_run"]),
+                             ("manifest_sha256", self.m1.meta["manifest_sha256"]),
+                             ("subtree", "m1"), ("site_path", "")):
+            with self.subTest(field=field):
+                saved = dict(self.m2.meta)
+                self.m2.write_meta(**{field: value})
+                with self.assertRaisesRegex(ValueError, f"corpora m1 and m2-test share the {field}"):
+                    corpora.check_distinct(self.pins)
+                # the run list (pages) refuses them as well
+                with self.assertRaisesRegex(ValueError, "share the"):
+                    corpora.load_run_list("[]", self.pins)
+                self.m2.meta = saved
+                self.m2.write_meta()
+
+    def test_an_evaluate_dispatch_is_checked_against_its_corpus(self):
+        run = lambda *a: subprocess.run([sys.executable, str(ROOT / "ci" / "corpora.py"), *a],  # noqa: E731
+                                        capture_output=True, text=True, cwd=ROOT)
+        m1 = corpora.load("m1")
+        self.assertEqual(run("check-run", "m1", m1["qualify_run"]).returncode, 0)
+        bad = run("check-run", "m1", "1")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("is not corpus m1's", bad.stderr)
+        self.assertIn("no corpus m9", run("check-run", "m9", "1").stderr)
+        self.assertIn("not a corpus id", run("check-run", "../x", "1").stderr)
+
     def test_two_corpora_never_share_a_page(self):
         self.m2.write_meta(site_path="")
         with self.assertRaisesRegex(ValueError, "both publish at /"):
@@ -294,11 +322,21 @@ class GateTest(unittest.TestCase):
     def test_a_run_list_entry_whose_corpus_disagrees_with_its_rows_is_refused(self):
         # m2-test's runs listed under m1: their jobs say m2-test
         t = self.table(self.m2, "listed-as-m1")
+        # (the page metadata alone would already refuse it: a run list's meta pins its qualify run)
+        self.refuses(t.gate(corpus=self.m1), "does not match M1 qualification run")
+        t.meta.write_text(json.dumps({"pins": {"corpus build (qualify-arch run)": "1111"}}))
         self.refuses(t.gate(corpus=self.m1), "runs of corpus m2-test listed for corpus m1")
-        # even when every job claims m1, the rows are not M1's targets
+        # even when every job claims m1 (corpus, manifest and qualify run), the rows are not M1's targets
         t = self.table(self.m2, "claims-m1", prov_corpus=("m1", self.m1.meta["manifest_sha256"]))
-        t.meta.write_text(json.dumps({"pins": {"corpus build (qualify-arch run)": "1234"}}))
+        for prov in t.dl.rglob("provenance.json"):
+            prov.write_text(json.dumps(dict(json.loads(prov.read_text()), qualify_run="1111")))
+        t.meta.write_text(json.dumps({"pins": {"corpus build (qualify-arch run)": "1111"}}))
         self.refuses(t.gate(corpus=self.m1), "unexpected target|row of language cpp")
+        # a job that records no corpus was written before corpora: it is M1's, never another corpus's
+        t = self.table(self.m2, "legacy-in-m2", prov_corpus=None)
+        self.refuses(t.gate(), "runs of corpus m1 listed for corpus m2-test")
+        with self.assertRaisesRegex(ValueError, "runs of corpus m1 listed for corpus m2-test"):
+            validate_corpus_provenance([t.dl], self.m2.meta)
         # and a job that names m2-test with another corpus's manifest is refused
         t = self.table(self.m2, "other-manifest", prov_corpus=("m2-test", self.m1.meta["manifest_sha256"]))
         self.refuses(t.gate(), "corpus manifest .* is not m2-test's")
@@ -384,30 +422,56 @@ class PagesTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no corpus"):
             self.plan("[]", dispatch_runs="[5]", dispatch_corpus="m9")
 
-    def test_a_deploy_keeps_the_published_corpora_or_stops(self):
-        site = {}
-        get = lambda url: site.get(url, (404, ""))  # noqa: E731
-        live = "https://example.test/fb"
-        # nothing published: the dispatched corpus alone
-        self.assertEqual(len(self.plan("[]", dispatch_runs="[8]", dispatch_corpus="m2-test", live=live, get=get)), 1)
-        # M1 published with its runs: rebuilt beside the new corpus
-        site[f"{live}/summary.json"] = (200, "{}")
-        site[f"{live}/runs.json"] = (200, json.dumps({"corpus": "m1", "runs": ["5"]}))
-        got = self.plan("[]", dispatch_runs="[8]", dispatch_corpus="m2-test", live=live, get=get)
-        self.assertEqual([(t["corpus"], t["runs"]) for t in got], [("m1", ["5"]), ("m2-test", ["8"])])
-        # published without a record of its runs (before corpora): the deploy stops, nothing is dropped
-        del site[f"{live}/runs.json"]
+    def test_a_deploy_keeps_what_the_last_deploy_published_or_stops(self):
+        m2 = dict(dispatch_runs="[8]", dispatch_corpus="m2-test")
+        pairs = lambda got: [(t["corpus"], t["runs"]) for t in got]  # noqa: E731
+        # no ranking was ever deployed: the dispatched corpus alone
+        self.assertEqual(pairs(self.plan("[]", published={"state": "never"}, **m2)), [("m2-test", ["8"])])
+        # the last deploy published M1: rebuilt from its record beside the new corpus
+        record = {"state": "record", "tables": [{"corpus": "m1", "label": "M1", "site_path": "", "runs": ["5"]}]}
+        self.assertEqual(pairs(self.plan("[]", published=record, **m2)), [("m1", ["5"]), ("m2-test", ["8"])])
+        # what this build names wins over the record
+        self.assertEqual(pairs(self.plan('{"m1": [6]}', published=record, **m2)), [("m1", ["6"]), ("m2-test", ["8"])])
+        # the last deploy published m2-test, a dispatch of M1 keeps it: never dropped
+        rec2 = {"state": "record", "tables": [{"corpus": "m2-test", "runs": ["8"]}, {"corpus": "m1", "runs": ["5"]}]}
+        self.assertEqual(pairs(self.plan("[]", published=rec2, dispatch_runs="[9]", dispatch_corpus="m1")),
+                         [("m1", ["9"]), ("m2-test", ["8"])])
+        # a deploy before records published M1 alone: built, or the deploy stops
         with self.assertRaisesRegex(ValueError, "would remove it"):
-            self.plan("[]", dispatch_runs="[8]", dispatch_corpus="m2-test", live=live, get=get)
-        # unless the run list names its runs
-        got = self.plan('{"m1": [5]}', dispatch_runs="[8]", dispatch_corpus="m2-test", live=live, get=get)
-        self.assertEqual(len(got), 2)
-        site[f"{live}/runs.json"] = (200, json.dumps({"corpus": "m2-test", "runs": ["5"]}))
-        with self.assertRaisesRegex(ValueError, "not the run list of m1"):
-            self.plan("[]", dispatch_runs="[8]", dispatch_corpus="m2-test", live=live, get=get)
-        site[f"{live}/summary.json"] = (503, "")
-        with self.assertRaisesRegex(ValueError, "cannot tell"):
-            self.plan("[]", dispatch_runs="[8]", dispatch_corpus="m2-test", live=live, get=get)
+            self.plan("[]", published={"state": "legacy"}, **m2)
+        self.assertEqual(len(self.plan('{"m1": [5]}', published={"state": "legacy"}, **m2)), 2)
+        # an unreadable record stops the deploy, unless the live corpora are declared and all built
+        unknown = {"state": "unknown", "why": "expired"}
+        with self.assertRaisesRegex(ValueError, "cannot be told \\(expired\\)"):
+            self.plan("[]", published=unknown, **m2)
+        with self.assertRaisesRegex(ValueError, "m1 is declared published but has no runs"):
+            self.plan("[]", published=unknown, declared='["m1", "m2-test"]', **m2)
+        self.assertEqual(len(self.plan('{"m1": [5]}', published=unknown, declared='["m1"]', **m2)), 2)
+        with self.assertRaisesRegex(ValueError, "unknown corpora"):
+            self.plan('{"m1": [5]}', published=unknown, declared='["m9"]', **m2)
+        # a record of a corpus this checkout has not, or a state it does not know, stops it too
+        with self.assertRaisesRegex(ValueError, "not a corpus here"):
+            self.plan("[]", published={"state": "record", "tables": [{"corpus": "m9", "runs": ["1"]}]}, **m2)
+        with self.assertRaisesRegex(ValueError, "unknown deploy history state"):
+            self.plan("[]", published={"state": "live"}, **m2)
+        # a preview (no deploy) takes no history
+        self.assertEqual(pairs(self.plan("[]", **m2)), [("m2-test", ["8"])])
+
+    def test_a_carried_run_is_still_of_one_corpus(self):
+        # the last deploy's m2-test list names M1's run 8 (a bad record): refused, not built twice
+        record = {"state": "record", "tables": [{"corpus": "m2-test", "runs": ["8"]}]}
+        with self.assertRaisesRegex(ValueError, "run 8 is listed for m1 and m2-test"):
+            self.plan("[]", published=record, dispatch_runs="[8]", dispatch_corpus="m1")
+
+    def test_the_cli_reads_the_history_state_file(self):
+        self.runs.write_text("[]")
+        state = self.base / "published.json"
+        state.write_text(json.dumps({"state": "record", "tables": [{"corpus": "m1", "runs": ["5"]}]}))
+        r = subprocess.run([sys.executable, str(ROOT / "ci" / "corpus_pages.py"), "plan", "--run-list", str(self.runs),
+                            "--dispatch-runs", "[8]", "--dispatch-corpus", "m1", "--published", str(state)],
+                           capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([t["corpus"] for t in json.loads(r.stdout)], ["m1"])
 
     def fake_freshbench(self):
         """A stand-in for `freshbench`: records its arguments, writes a page
@@ -455,7 +519,6 @@ rows = sum(len(f["name"] and [1]) for t in corpus.rglob("targets.json")
                 self.assertEqual("--no-recompile" in r, c is self.m2)
             dedup = mine[1][mine[1].index("--dedup") + 1:]
             self.assertEqual(dedup, [str(c.dir / d) for d in c.meta["dedup"]])
-            self.assertEqual(json.loads((out / "runs.json").read_text())["corpus"], c.id)
             self.assertEqual((out / "speed.md").read_text(), f"speed of {work / c.id / 'dl'}\n")
         # nothing of one corpus on the other's page
         data = {c.id: str(work / c.id / "corpus-data" / c.id) for c in (self.m1, self.m2)}
@@ -577,11 +640,23 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertIn("no other sweep is running", sweep)
         evaluate = self.read("evaluate.yml")
         self.assertIn('--corpus-id "$CORPUS" --corpus-manifest-sha256', evaluate)
+        # a bad corpus or another corpus's qualify run fails in the first step, not hours later
+        build = evaluate[evaluate.index("\n  build:"):evaluate.index("\n  run:\n")]
+        check = build.index('python3 ci/corpora.py check-run "$CORPUS" "$QUALIFY_RUN"')
+        self.assertLess(check, build.index("cargo build"))
+        self.assertLess(build.index("actions/checkout"), check)
         collect = self.read("sweep-collect.yml")
         self.assertIn('ci/collect_runs.sh "$RUNS" target/release/freshbench "$CORPUS"', collect)
         self.assertIn('-f corpus="$CORPUS"', collect)
         pages = self.read("pages.yml")
         self.assertIn("ci/corpus_pages.py plan", pages)
+        # what is published comes from the last deploy's record, never from the live site
+        self.assertIn("--published published.json", pages)
+        self.assertIn("name: pages-tables, path: tables.json", pages)
+        plan_job = pages[pages.index("  plan:"):pages.index("  bootstrap:")]
+        self.assertNotIn("summary.json", plan_job)
+        self.assertNotIn("html_url", plan_job)
+        self.assertNotIn("--live", pages)
         self.assertIn('"$GITHUB_WORKSPACE/target/release/freshbench" "$id"', pages)
 
 

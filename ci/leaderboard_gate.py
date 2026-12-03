@@ -796,6 +796,7 @@ def main():
     parser.add_argument("--sweep-manifests", type=Path, required=True,
                         help="directory with sweep-<id>/sweep.json of every sweep the runs name")
     args = parser.parse_args()
+    corpora.check_distinct(args.corpora)
     corpus = corpora.load(args.corpus_id, args.corpora)
     meta = json.loads(args.meta.read_text())
     require(meta["pins"]["corpus build (qualify-arch run)"] == corpus["qualify_run"],

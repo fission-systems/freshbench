@@ -28,6 +28,13 @@ jobs:
     outputs: { fission_sha: "${{ steps.ref.outputs.sha }}" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # a corpus this checkout does not pin, or a qualify run that is not the
+      # corpus's, fails now and not when the provenance is written hours later
+      - name: corpus and qualify run
+        env:
+          CORPUS: ${{ inputs.corpus }}
+          QUALIFY_RUN: ${{ inputs.qualify_run }}
+        run: python3 ci/corpora.py check-run "$CORPUS" "$QUALIFY_RUN"
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |

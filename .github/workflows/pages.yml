@@ -4,8 +4,10 @@ name: pages
 # own path (M1 at the root, another corpus at /<id>/), built from the evaluate
 # runs listed for it in ci/leaderboard_runs.json (on push to main) or given to a
 # manual dispatch for one corpus (ci/corpus_pages.py plan). Corpora are never
-# pooled. A deploy replaces the whole site, so a published corpus with no runs
-# here is rebuilt from the runs its page records. Each corpus's publication gate
+# pooled. A deploy replaces the whole site, so every corpus the last deploy
+# published and this build does not name is rebuilt from that deploy's own
+# record of its tables (artifact pages-tables), never from what the live site
+# serves. Each corpus's publication gate
 # (ci/leaderboard_gate.py) must pass before anything is deployed; a failing gate
 # leaves the published rankings unchanged.
 # Needs Settings -> Pages -> Source: GitHub Actions.
@@ -17,6 +19,7 @@ on:
     inputs:
       evaluate_runs: { description: "JSON list of completed evaluate run IDs of one corpus; [] for landing page only", default: "[]" }
       corpus: { description: "the corpus of evaluate_runs (corpus/<id>/); the run list's other corpora are built beside it", default: "m1" }
+      published: { description: 'only when the last deploy''s record of its tables cannot be read: JSON list of the corpora published now, each of which this build must rebuild', default: "" }
       deploy: { description: "Publish to GitHub Pages (false = downloadable preview)", type: boolean, default: false }
 # pages/id-token write only on the two jobs that deploy (bootstrap, deploy)
 permissions: { contents: read, actions: read }
@@ -24,8 +27,8 @@ concurrency: { group: pages, cancel-in-progress: false }
 jobs:
   plan:
     runs-on: ubuntu-24.04
-    # pages: read for the published site's address (a deploy keeps its other corpora)
-    permissions: { contents: read, actions: read, pages: read }
+    # actions: read for the last deploy's record (a deploy keeps its other corpora)
+    permissions: { contents: read, actions: read }
     outputs:
       tables: ${{ steps.p.outputs.tables }}
       deploy: ${{ steps.p.outputs.deploy }}
@@ -39,6 +42,7 @@ jobs:
           DISPATCH_RUNS: "${{ inputs.evaluate_runs }}"
           DISPATCH_CORPUS: "${{ inputs.corpus }}"
           DISPATCH_DEPLOY: "${{ inputs.deploy }}"
+          DECLARED: "${{ inputs.published }}"
           GH_TOKEN: "${{ github.token }}"
           BEFORE: "${{ github.event.before }}"
           SHA: "${{ github.sha }}"
@@ -59,10 +63,35 @@ jobs:
             bootstrap=false
           fi
           tables=$(python3 ci/corpus_pages.py plan --run-list ci/leaderboard_runs.json "${dispatch[@]}")
-          # a deploy replaces the whole site: the corpora published now are kept
+          # A deploy replaces the whole site: the corpora the last deploy published
+          # are kept. What it published is its own record (artifact pages-tables of
+          # the newest pages run whose `deploy` job succeeded), never the live site.
           if [ "$deploy" = true ] && [ "$tables" != '[]' ]; then
-            site_url=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .html_url)
-            tables=$(python3 ci/corpus_pages.py plan --run-list ci/leaderboard_runs.json "${dispatch[@]}" --live "$site_url")
+            R="$GITHUB_REPOSITORY"; last=""
+            for id in $(gh api --paginate "repos/$R/actions/workflows/pages.yml/runs?status=completed&per_page=100" --jq '.workflow_runs[].id'); do
+              if gh api --paginate "repos/$R/actions/runs/$id/jobs?per_page=100&filter=all" \
+                  --jq '.jobs[] | select(.name == "deploy" and .conclusion == "success") | .id' | grep -q .; then
+                last=$id; break
+              fi
+            done
+            if [ -z "$last" ]; then
+              echo '{"state": "never"}' > published.json
+            else
+              rec=$(gh api "repos/$R/actions/runs/$last/artifacts?per_page=100" \
+                --jq '[.artifacts[] | select(.name == "pages-tables") | .expired] | if length == 0 then "none" else (.[0] | tostring) end')
+              if [ "$rec" = none ]; then
+                echo '{"state": "legacy"}' > published.json
+              elif [ "$rec" = false ] && gh run download "$last" -R "$R" -n pages-tables -D last-deploy; then
+                jq '{state: "record", tables: .}' last-deploy/tables.json > published.json
+              else
+                jq -n --arg why "the record of pages run $last expired or cannot be read" '{state: "unknown", why: $why}' > published.json
+              fi
+            fi
+            echo "last deploy: ${last:-none}"; cat published.json
+            declared=()
+            if [ -n "${DECLARED:-}" ]; then declared=(--declared "$DECLARED"); fi
+            tables=$(python3 ci/corpus_pages.py plan --run-list ci/leaderboard_runs.json "${dispatch[@]}" \
+              --published published.json "${declared[@]}")
           fi
           echo "$tables" | jq .
           echo "tables=$tables" >> "$GITHUB_OUTPUT"
@@ -148,12 +177,12 @@ jobs:
         run: |
           set -euo pipefail
           # each corpus in its own directory, gated on its own: a table never pools two
-          for t in $(jq -c '.[]' <<< "$TABLES"); do
+          while IFS= read -r t; do
             id=$(jq -r .corpus <<< "$t")
             mkdir -p "work/$id"
             (cd "work/$id" && "$GITHUB_WORKSPACE/ci/collect_runs.sh" "$(jq -c .runs <<< "$t")" \
               "$GITHUB_WORKSPACE/target/release/freshbench" "$id")
-          done
+          done < <(jq -c '.[]' <<< "$TABLES")
       - name: last upstream commit of every registered tool
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
@@ -177,7 +206,7 @@ jobs:
           set -euo pipefail
           echo "$TABLES" > tables.json
           # each corpus at its own path (its corpus.json's site_path), with its own
-          # population check, deduplicated view, speed tables and runs.json; a
+          # population check, deduplicated view and speed tables; a
           # corpus without a recompile column (`"recompile": false`) has none
           python3 ci/corpus_pages.py report site tables.json --freshbench target/release/freshbench \
             --work work --policy "--tools ci/tools.json --last-commits last.json --now $(date -u +%F)"
@@ -186,6 +215,11 @@ jobs:
           python3 ci/corpus_pages.py nav site tables.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: leaderboard-preview, path: site, if-no-files-found: error }
+      # the record of what this deploy publishes: the next deploy rebuilds every
+      # corpus in it that it does not name itself (plan, above)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: needs.plan.outputs.deploy == 'true'
+        with: { name: pages-tables, path: tables.json, retention-days: 90, if-no-files-found: error }
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         if: needs.plan.outputs.deploy == 'true'
         with: { path: site }

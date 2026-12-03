@@ -91,9 +91,12 @@ jobs:
             corpus=$(jq -r '.corpus // "m1"' "manifest/sweep-$id/sweep.json")
             echo "id=$id" >> "$GITHUB_OUTPUT"
             echo "runs=$(jq -c .runs "manifest/sweep-$id/sweep.json")" >> "$GITHUB_OUTPUT"
+            # a corpus this checkout does not know fails here, not after the gate
+            label=$(python ci/corpora.py field "$corpus" label)
+            site_path=$(python ci/corpora.py field "$corpus" site_path)
             echo "corpus=$corpus" >> "$GITHUB_OUTPUT"
-            echo "label=$(python ci/corpora.py field "$corpus" label)" >> "$GITHUB_OUTPUT"
-            echo "site_path=$(python ci/corpora.py field "$corpus" site_path)" >> "$GITHUB_OUTPUT"
+            echo "label=$label" >> "$GITHUB_OUTPUT"
+            echo "site_path=$site_path" >> "$GITHUB_OUTPUT"
             exit 0
           done
           echo "no sweep ready"

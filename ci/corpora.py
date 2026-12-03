@@ -32,6 +32,7 @@ corpora. A bare list is the format before corpora and means `{"m1": list}`.
 
     corpora.py field ID KEY       print one metadata field (JSON for a list)
     corpora.py runs FILE          print the run list as {"<id>": [runs]}, checked
+    corpora.py check-run ID RUN   refuse a qualify-arch run that is not the corpus's
     corpora.py list               print the ids of every corpus
 """
 import gzip
@@ -126,6 +127,34 @@ def available(corpora=CORPORA):
     return sorted(p.parent.name for p in Path(corpora).glob("*/corpus.json"))
 
 
+# what two corpora never share: one build is one corpus, one manifest is one
+# corpus, one page is one corpus, one dataset subtree is one corpus
+DISTINCT = ("qualify_run", "manifest_sha256", "site_path", "subtree")
+
+
+def check_distinct(corpora=CORPORA):
+    """Every committed corpus loads, and no two share a qualify-arch run, a
+    manifest, a page or a dataset subtree: a job's provenance names its corpus
+    by those, so two corpora sharing one could not be told apart."""
+    seen = {}
+    for corpus_id in available(corpora):
+        meta = load(corpus_id, corpora, check_manifest=False)
+        for field in DISTINCT:
+            other = seen.setdefault((field, meta[field]), corpus_id)
+            require(other == corpus_id, f"corpora {other} and {corpus_id} share the {field} {meta[field]!r}")
+
+
+def parse_ids(ids, where, corpora=CORPORA):
+    """A JSON list (text or list) of known corpus ids."""
+    if isinstance(ids, str):
+        ids = json.loads(ids)
+    require(isinstance(ids, list) and all(isinstance(i, str) for i in ids), f"{where}: not a list of corpus ids")
+    known = set(available(corpora))
+    unknown = sorted(set(ids) - known)
+    require(not unknown, f"{where}: unknown corpora {unknown}")
+    return ids
+
+
 def _no_duplicate_keys(pairs):
     keys = [k for k, _ in pairs]
     dup = sorted({k for k in keys if keys.count(k) > 1})
@@ -148,6 +177,7 @@ def load_run_list(text, corpora=CORPORA):
     """`{corpus id: [run IDs as strings]}` from the run list's text: one list
     per corpus, each a known corpus, no run in two lists. A bare list (the
     format before corpora) is M1's."""
+    check_distinct(corpora)
     doc = json.loads(text, object_pairs_hook=_no_duplicate_keys)
     if isinstance(doc, list):
         doc = {LEGACY: doc}
@@ -174,6 +204,7 @@ def site_paths(ids, corpora=CORPORA):
 
 
 def main(argv):
+    check_distinct()
     if len(argv) == 3 and argv[0] == "field":
         require(argv[2] in FIELDS or argv[2] in OPTIONAL, f"no field {argv[2]}")
         value = load(argv[1]).get(argv[2], False)
@@ -182,6 +213,11 @@ def main(argv):
         runs = load_run_list(Path(argv[1]).read_text())
         site_paths(runs)
         print(json.dumps(runs, separators=(",", ":")))
+    elif len(argv) == 3 and argv[0] == "check-run":
+        corpus = load(argv[1])
+        require(argv[2] == corpus["qualify_run"],
+                f"qualify-arch run {argv[2]!r} is not corpus {argv[1]}'s {corpus['qualify_run']}")
+        print(f"corpus {argv[1]}, qualify-arch run {argv[2]}")
     elif argv == ["list"]:
         print("\n".join(available()))
     else:

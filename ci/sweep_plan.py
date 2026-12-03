@@ -236,6 +236,7 @@ def main():
     ap.add_argument("--weights", type=Path,
                     help="an earlier sweep's job minutes (ci/sweep_weights.py)")
     args = ap.parse_args()
+    corpora.check_distinct(args.corpora)
     corpus = corpora.load(args.corpus, args.corpora)
     manifest = corpora.directory(args.corpus, args.corpora) / "manifest.jsonl.gz"
     registry = json.loads(args.registry.read_text())
