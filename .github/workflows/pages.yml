@@ -153,26 +153,16 @@ jobs:
           target/release/freshbench report site-src --out site --meta meta.json $EXTRA
           # DecBench's maintainer asked us to be honest about duplication: every
           # published score also appears with clones removed
-          target/release/freshbench report site-src --out site/dedup --meta meta.json $EXTRA \
+          target/release/freshbench report site-src --out site/dedup --site-root site --meta meta.json $EXTRA \
             --dedup-level renamed --dedup corpus/m1/duplicates-x86_64.json corpus/m1/duplicates-i686.json \
             corpus/m1/duplicates-aarch64.json corpus/m1/duplicates-armv7.json
           # Policy filtering must not leave an empty or single-tool ranking.
           jq -e '.summary.rows == 285875 and (.summary.tools | length) >= 2 and (.summary.distance | length) >= 2' site/summary.json >/dev/null
           jq -e '(.summary.tools | length) >= 2 and (.summary.distance | length) >= 2' site/dedup/summary.json >/dev/null
-          # Link both populations without depending on an absolute site URL.
-          python - <<'PY'
-          from pathlib import Path
-          # a link only: the sample set has its own page and no number of it is on these
-          sample = Path("site/sample/index.html").is_file()
-          for filename, nav, href in [
-              ("site/index.html", '<nav><b>All M1 rows</b> · <a href="dedup/index.html">Renamed-clone-deduplicated</a> · <a href="summary.json">JSON</a> · <a href="speed.md">Speed</a></nav>', "sample/index.html"),
-              ("site/dedup/index.html", '<nav><a href="../index.html">All M1 rows</a> · <b>Renamed-clone-deduplicated</b> · <a href="summary.json">JSON</a></nav>', "../sample/index.html"),
-          ]:
-              if sample:
-                  nav = nav.replace("</nav>", f' · <a href="{href}">Sample set (not a ranking)</a></nav>')
-              p = Path(filename)
-              p.write_text(p.read_text().replace("<!-- publication-nav -->", nav.replace("<nav>", '<nav class="section-nav" aria-label="Population">'), 1))
-          PY
+          # Every page is also in Korean and Chinese, under site/ko/ and site/zh/
+          # (crates/freshbench/src/i18n.rs); link both populations in every
+          # language, without depending on an absolute site URL.
+          python3 ci/publication_nav.py site
 
           # what each tool cost: CPU and wall time and memory per binary and per function
           target/release/freshbench speed dl > site/speed.md

@@ -28,6 +28,7 @@ use serde::Serialize;
 
 use crate::bands;
 use crate::headroom::SplitMix64;
+use crate::i18n::{report as tr, Lang};
 use crate::report::{esc, num, Summary};
 use crate::rows::{Row, RowKey, Table};
 
@@ -537,6 +538,12 @@ fn ranked<'a>(s: &'a Summary, order: &[&'a String]) -> Vec<&'a String> {
 
 /// The main table's column: this tool against the next one in the ranking.
 pub fn next_cell(s: &Summary, order: &[&String], tool: &String) -> String {
+    next_cell_in(s, order, tool, Lang::En)
+}
+
+/// [`next_cell`] with its tooltips in language `l`; the cell's text is the
+/// same in every language.
+pub fn next_cell_in(s: &Summary, order: &[&String], tool: &String, l: Lang) -> String {
     let r = ranked(s, order);
     let Some(i) = r.iter().position(|t| *t == tool) else {
         return "-".into();
@@ -553,11 +560,15 @@ pub fn next_cell(s: &Summary, order: &[&String], tool: &String) -> String {
         return "-".into();
     };
     let verdict = match neighbour_order(s, tool, next) {
-        Some(Order::Separated) => "separated",
-        Some(Order::Reversed) => {
-            "<span title=\"on the rows both tools scored the next tool is closer; this one ranks first on its own scored rows only\">reversed on common rows</span>"
-        }
-        _ => "<span title=\"the paired difference's interval contains 0\">not separated</span>",
+        Some(Order::Separated) => "separated".to_string(),
+        Some(Order::Reversed) => format!(
+            "<span title=\"{}\">reversed on common rows</span>",
+            tr::REVERSED_TITLE.get(l)
+        ),
+        _ => format!(
+            "<span title=\"{}\">not separated</span>",
+            tr::OVERLAP_INTERVAL_TITLE.get(l)
+        ),
     };
     format!(
         "{} {} <span class=mute>[{}, {}] vs {}</span>",
@@ -603,22 +614,26 @@ fn matrix(s: &Summary, tools: &[&String], project: bool, perfect: bool) -> Strin
 /// The uncertainty section: macro against micro averages, the adjacent
 /// pairs in ranking order, and the full pairwise matrices.
 pub fn render(s: &Summary, order: &[&String]) -> String {
+    render_in(s, order, Lang::En)
+}
+
+/// [`render`] in language `l`.
+pub fn render_in(s: &Summary, order: &[&String], l: Lang) -> String {
     let c = &s.clustered;
     if c.resamples == 0 {
         return String::new();
     }
     let mut b = format!(
-        "<h3 id=uncertainty>Uncertainty and clustering</h3><p class=mute>Rows are not independent: one source function \
-appears once per architecture, compiler and level, and renamed copies of it in other projects are correlated with it. \
-The intervals below resample <b>{} unique functions</b> (the unit that repeats across builds; with <code>--dedup</code> \
-renamed copies are one function) or <b>{} projects</b> (two separate one-level bootstraps, not nested), {} times each with a fixed seed, and give the 2.5% and 97.5% percentiles. \
-Every tool is resampled with the same draws, so a difference between two tools is a paired difference. \
-<b>Micro</b> weighs every row equally. <b>Macro</b> weighs every function (or project) equally: the mean of the per-function \
-(per-project) means, so a function with many builds counts once. Where the micro and the macro average differ, the large \
-clusters differ from the small ones.</p>",
-        num(c.function.clusters),
-        num(c.project.clusters),
-        num(c.resamples)
+        "<h3 id=uncertainty>{}</h3><p class=mute>{}</p>",
+        tr::UNCERTAINTY_H.get(l),
+        tr::UNCERTAINTY_P.fill(
+            l,
+            &[
+                &num(c.function.clusters),
+                &num(c.project.clusters),
+                &num(c.resamples)
+            ]
+        )
     );
     let r = ranked(s, order);
     let named = |o: Order| -> Vec<String> {
@@ -636,33 +651,27 @@ clusters differ from the small ones.</p>",
         .collect();
     if r.len() > 1 {
         if overlapping.is_empty() && reversed.is_empty() && untested.is_empty() {
-            b += "<p>Every pair of neighbouring tools in the ranking is separated: on the rows both scored, the first tool is closer \
-to the source, and the interval of the paired difference of the mean distance lies below 0 when resampling functions and \
-when resampling projects.</p>";
+            let _ = write!(b, "<p>{}</p>", tr::ALL_SEPARATED_P.get(l));
         }
         if !overlapping.is_empty() {
             let _ = write!(
                 b,
-                "<p><b>Ranking caveat.</b> Neighbouring tools whose paired difference does not exclude 0, so the data do not \
-establish their order: {}.</p>",
-                overlapping.join("; ")
+                "<p>{}</p>",
+                tr::CAVEAT_P.fill(l, &[&overlapping.join("; ")])
             );
         }
         if !untested.is_empty() {
             let _ = write!(
                 b,
-                "<p><b>No interval.</b> Neighbouring tools with no common rows (no row both scored) or fewer than 2 \
-clusters of them, so nothing establishes their order: {}.</p>",
-                untested.join("; ")
+                "<p>{}</p>",
+                tr::NO_INTERVAL_P.fill(l, &[&untested.join("; ")])
             );
         }
         if !reversed.is_empty() {
             let _ = write!(
                 b,
-                "<p><b>Reversed on common rows.</b> The first tool of each pair ranks ahead by its mean over the rows it scored, \
-but on the rows both tools scored the second is closer to the source, and the interval excludes 0: the first ranks ahead \
-because it scores fewer or easier rows (see coverage). Pairs: {}.</p>",
-                reversed.join("; ")
+                "<p>{}</p>",
+                tr::REVERSED_P.fill(l, &[&reversed.join("; ")])
             );
         }
     }
@@ -672,13 +681,23 @@ because it scores fewer or easier rows (see coverage). Pairs: {}.</p>",
     if undefined > 0 {
         let _ = write!(
             b,
-            "<p class=mute>{} bootstrap replicates, over all intervals below, drew no row of a statistic's population (for example no row both tools scored) \
-and are left out of that interval; <code>summary.json</code> has the counts per view.</p>",
-            num(undefined)
+            "<p class=mute>{}</p>",
+            tr::UNDEFINED_P.fill(l, &[&num(undefined)])
         );
     }
-    b += "<table><tr><th>tool</th><th>mean distance, micro</th><th>per-function macro</th><th>per-project macro</th>\
-<th>perfect rate, micro</th><th>per-function macro</th><th>per-project macro</th></tr>";
+    b += "<table><tr>";
+    for h in [
+        tr::TOOL,
+        tr::MEAN_MICRO,
+        tr::PER_FUNCTION_MACRO,
+        tr::PER_PROJECT_MACRO,
+        tr::PERFECT_MICRO,
+        tr::PER_FUNCTION_MACRO,
+        tr::PER_PROJECT_MACRO,
+    ] {
+        let _ = write!(b, "<th>{}</th>", h.get(l));
+    }
+    b += "</tr>";
     for t in &r {
         let f = c.function.tools.get(*t).cloned().unwrap_or_default();
         let p = c.project.tools.get(*t).cloned().unwrap_or_default();
@@ -694,12 +713,21 @@ and are left out of that interval; <code>summary.json</code> has the counts per 
             ci_pct(p.macro_perfect)
         );
     }
-    b += "</table><p class=mute>Mean distance is over the rows the tool scored; the perfect rate is over all rows. \
-Micro intervals resample functions; the per-function macro resamples functions, the per-project macro resamples projects.</p>";
+    let _ = write!(b, "</table><p class=mute>{}</p>", tr::MICRO_P.get(l));
     if r.len() > 1 {
-        b += "<table><tr><th>neighbours</th><th>common scored rows</th>\
-<th>&Delta; mean distance, functions</th><th>&Delta; mean distance, projects</th><th>&Delta; perfect rate (points), functions</th>\
-<th>&Delta; perfect rate (points), projects</th><th>order</th></tr>";
+        b += "<table><tr>";
+        for h in [
+            tr::NEIGHBOURS,
+            tr::COMMON_SCORED,
+            tr::D_MEAN_FUNCTIONS,
+            tr::D_MEAN_PROJECTS,
+            tr::D_PERFECT_FUNCTIONS,
+            tr::D_PERFECT_PROJECTS,
+            tr::ORDER,
+        ] {
+            let _ = write!(b, "<th>{}</th>", h.get(l));
+        }
+        b += "</tr>";
         for w in r.windows(2) {
             let f = c.function.pair(w[0], w[1]);
             let p = c.project.pair(w[0], w[1]);
@@ -721,30 +749,25 @@ Micro intervals resample functions; the per-function macro resamples functions, 
                 }
             );
         }
-        b += "</table><p class=mute>&Delta; = first tool minus second tool, with its 95% interval; bold when the interval excludes 0. \
-A negative distance difference means the first tool is closer to the source. The distance difference is over the rows both \
-tools scored.</p>";
-        b += "<details><summary>Every pair of tools</summary>";
+        let _ = write!(
+            b,
+            "</table><p class=mute>{}</p><details><summary>{}</summary>",
+            tr::DELTA_P.get(l),
+            tr::EVERY_PAIR.get(l)
+        );
         let all: Vec<&String> = r;
         for (title, project, perfect) in [
-            (
-                "&Delta; mean distance, resampling functions (row tool minus column tool)",
-                false,
-                false,
-            ),
-            ("&Delta; mean distance, resampling projects", true, false),
-            (
-                "&Delta; perfect rate in points, resampling functions",
-                false,
-                true,
-            ),
-            (
-                "&Delta; perfect rate in points, resampling projects",
-                true,
-                true,
-            ),
+            (tr::M_MEAN_FUNCTIONS, false, false),
+            (tr::M_MEAN_PROJECTS, true, false),
+            (tr::M_PERFECT_FUNCTIONS, false, true),
+            (tr::M_PERFECT_PROJECTS, true, true),
         ] {
-            let _ = write!(b, "<h4>{title}</h4>{}", matrix(s, &all, project, perfect));
+            let _ = write!(
+                b,
+                "<h4>{}</h4>{}",
+                title.get(l),
+                matrix(s, &all, project, perfect)
+            );
         }
         b += "</details>";
     }
