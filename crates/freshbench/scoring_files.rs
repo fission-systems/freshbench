@@ -126,6 +126,9 @@ pub const NON_SCORING: &[&str] = &[
     "provenance.rs",
     // the qualification run of a tool for a language
     "qualify.rs",
+    // RE tool track R5, robustness and cost, and the tracks page: its own
+    // id (`r5::track_scorer_id`, RFC D14), never part of SCORER or the harness
+    "r5.rs",
     "report.rs",
     "reuse.rs",
     "sample.rs",

@@ -20,7 +20,10 @@ change is a benchmark change.
 - `tracks` of a `ci/tools.json` entry (callgraph, jumptables, xrefs, disasm) is the tool's
   pre-registered declaration of the analysis exports it prints (`docs/rfc-re-tool-tracks.md`, D6):
   it changes only by a reviewed PR, only together with an adapter that prints the track, and a
-  track left out is `not_applicable` for the tool, never a failure. `languages` (default `["c"]`)
+  track left out is `not_applicable` for the tool, never a failure. R5 (robustness and cost) needs no
+  declaration: `freshbench report --tracks` (`r5.rs`) gives every tool that runs a status per binary and
+  mode and refuses the table on an `infrastructure_error`; `pages.yml` does not pass `--tracks` yet, so
+  publishing R5 is a reviewed one-line change there (the nav tab appears once `site/tracks/` exists). `languages` (default `["c"]`)
   is the same for corpora (`docs/rfc-multilang-corpus.md`). radare2 core is the one entry of its
   engine: r2dec and r2sleigh declare nothing, and its entry has `"boundaries": false` (its boundary rows repeat r2dec's analysis; the job still runs to export the tracks, the row is not in the boundary table). Fission declares nothing until D15 has a mechanism.
 - Never replace a pinned commit with a branch, tag or "latest".

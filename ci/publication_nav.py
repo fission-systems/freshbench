@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Put the population nav on the report pages of SITE (pages.yml's build job, after
 `freshbench report` wrote site/ and site/dedup/ in every language): all rows,
-the renamed-clone-deduplicated view, the JSON (and speed.md on the main page) and,
-when the sample section was fetched into SITE/sample, a link to it. The nav
+the renamed-clone-deduplicated view, the JSON (and speed.md on the main page),
+when the sample section was fetched into SITE/sample, a link to it and, when
+`freshbench report --tracks` wrote SITE/tracks, a link to the RE tool tracks. The nav
 replaces the `<!-- publication-nav -->` marker of each index.html, in the page's
 language (ci/site_i18n.py); links never depend on an absolute site URL.
 
@@ -31,6 +32,11 @@ def nav(table, site, lang, section):
     sample = i18n.link_to_section(table, site, lang, section, "sample", "sample_link")
     if sample:
         parts.append(sample)
+    # the RE tool tracks (`freshbench report --tracks`): a tab beside the
+    # decompilation tables, never merged into them; only when it was written
+    tracks = i18n.link_to_section(table, site, lang, section, "tracks", "tracks_link")
+    if tracks:
+        parts.append(tracks)
     return f'<nav class="section-nav" aria-label="{t("population")}">' + " · ".join(parts) + "</nav>"
 
 

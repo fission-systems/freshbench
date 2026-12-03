@@ -858,13 +858,133 @@ pub mod sample {
     }
 }
 
+/// The RE tool tracks page (`r5.rs`): the capability matrix and the R5
+/// robustness and cost table (`docs/rfc-re-tool-tracks.md`).
+pub mod tracks {
+    use super::Text;
+    texts! {
+        NAV: "RE tool tracks", "RE 도구 트랙", "逆向工具赛道";
+        TITLE: "RE tool tracks", "RE 도구 트랙", "逆向工具赛道";
+        EYEBROW: "Research benchmark / RE tool tracks", "연구용 벤치마크 / RE 도구 트랙", "研究基准 / 逆向工具赛道";
+        INTRO:
+            "What a tool recovers beneath the decompiler, one track at a time. Each track has its own table; \
+    tracks are never summed into a composite and never merged into the decompilation tables. \
+    <a href=\"../index.html\">Decompilation leaderboard</a>.",
+            "도구가 디컴파일러 아래에서 무엇을 복원하는지를 트랙별로 측정합니다. 트랙마다 자체 표가 있으며, \
+    트랙들을 합산한 종합 점수는 없고 디컴파일 표와 합치지도 않습니다. \
+    <a href=\"../index.html\">디컴파일 리더보드</a>.",
+            "逐个赛道衡量工具在反编译器之下能还原什么。每个赛道有自己的表格；\
+    各赛道从不相加成综合分数，也从不并入反编译表格。\
+    <a href=\"../index.html\">反编译排行榜</a>。";
+        MATRIX_H: "Capability matrix", "기능 매트릭스", "能力矩阵";
+        MATRIX_P:
+            "The tracks each tool declared in <code>ci/tools.json</code> before any result of the track existed. \
+    A track a tool did not declare is <code>not_applicable</code> for it: shown as no export, outside that track's \
+    denominator and never a failure. Tools are listed alphabetically; the matrix is not a ranking and counts nothing. \
+    R5 needs no declaration: every tool that runs is in it.",
+            "각 도구가 해당 트랙의 결과가 생기기 전에 <code>ci/tools.json</code>에 선언한 트랙입니다. \
+    도구가 선언하지 않은 트랙은 그 도구에 대해 <code>not_applicable</code>입니다: 내보내기 없음으로 표시되고, \
+    그 트랙의 분모에서 빠지며, 결코 실패로 세지 않습니다. 도구는 알파벳순으로 나열하며, 이 매트릭스는 순위가 아니고 아무것도 세지 않습니다. \
+    R5는 선언이 필요 없습니다: 실행되는 모든 도구가 포함됩니다.",
+            "每个工具在该赛道出现任何结果之前于 <code>ci/tools.json</code> 中声明的赛道。\
+    工具未声明的赛道对它而言是 <code>not_applicable</code>：显示为无导出，不计入该赛道的分母，\
+    也从不算作失败。工具按字母顺序排列；该矩阵不是排名，也不计数任何东西。\
+    R5 无需声明：每个运行的工具都在其中。";
+        TOOL: "tool", "도구", "工具";
+        ROLE: "role", "역할", "角色";
+        DECOMPILER: "decompiler", "디컴파일러", "反编译器";
+        ANALYSIS_ONLY: "analysis only", "분석 전용", "仅分析";
+        DECLARED: "declared", "선언함", "已声明";
+        NO_EXPORT: "no export", "내보내기 없음", "无导出";
+        APPLIES: "applies", "적용", "适用";
+        R1: "R1 call graph", "R1 호출 그래프", "R1 调用图";
+        R2: "R2 jump tables", "R2 점프 테이블", "R2 跳转表";
+        R3: "R3 cross-references", "R3 교차 참조", "R3 交叉引用";
+        R4: "R4 disassembly (pilot)", "R4 디스어셈블리 (파일럿)", "R4 反汇编（试点）";
+        R5: "R5 robustness and cost", "R5 견고성과 비용", "R5 稳健性与开销";
+        R5_H: "R5: robustness and cost", "R5: 견고성과 비용", "R5：稳健性与开销";
+        R5_P:
+            "One status per tool, binary and mode (<code>decompile</code>, and the boundary track's list mode \
+    <code>boundaries as-built</code> and <code>boundaries no-unwind</code>): <code>ok</code>, or the tool's \
+    failure under FreshBench's per-call and per-binary limits (<code>crash</code>, <code>timeout</code>, \
+    <code>oom</code>, <code>no_output</code>, <code>malformed</code>: printed output none of which reads as C). \
+    The failure rate is failed of measured binaries. A run the CI job's own deadline cut, output the harness \
+    could not read, or a kill beside other binaries that was never rerun alone is <code>infrastructure_error</code>: \
+    FreshBench's, never the tool's, and a table with one is refused. A binary decompiled again alone after a kill \
+    or a timeout beside others has the solo run's result only. Columns per architecture are failure rates. \
+    CPU time is user + system of the tool's whole process tree (a solo rerun's first run included, as in the speed table).",
+            "도구, 바이너리, 모드(<code>decompile</code>, 그리고 경계 트랙의 목록 모드인 \
+    <code>boundaries as-built</code>와 <code>boundaries no-unwind</code>)마다 상태가 하나 있습니다: <code>ok</code>, 또는 \
+    FreshBench의 호출당·바이너리당 제한 안에서 일어난 도구의 실패(<code>crash</code>, <code>timeout</code>, \
+    <code>oom</code>, <code>no_output</code>, <code>malformed</code>: 출력은 있으나 어느 것도 C로 읽히지 않음)입니다. \
+    실패율은 측정된 바이너리 중 실패한 비율입니다. CI 작업 자체의 마감 시간에 잘린 실행, 하네스가 \
+    읽지 못한 출력, 다른 바이너리와 함께 실행되다 강제 종료되고 단독으로 다시 실행되지 않은 경우는 <code>infrastructure_error</code>입니다: \
+    도구가 아니라 FreshBench의 실패이며, 이것이 하나라도 있는 표는 거부됩니다. 다른 바이너리와 함께 실행되다 강제 종료나 \
+    시간 초과 후 단독으로 다시 디컴파일된 바이너리는 단독 실행의 결과만 가집니다. 아키텍처별 열은 실패율입니다. \
+    CPU 시간은 도구의 전체 프로세스 트리의 user + system 시간입니다(속도 표와 마찬가지로 단독 재실행의 첫 실행 포함).",
+            "每个工具、二进制文件和模式（<code>decompile</code>，以及边界赛道的列表模式 \
+    <code>boundaries as-built</code> 和 <code>boundaries no-unwind</code>）各有一个状态：<code>ok</code>，或在 \
+    FreshBench 的单次调用和单个二进制文件限制内发生的工具失败（<code>crash</code>、<code>timeout</code>、\
+    <code>oom</code>、<code>no_output</code>、<code>malformed</code>：有输出但没有任何一处能读作 C）。\
+    失败率是已测量二进制文件中失败的比例。被 CI 作业自身截止时间截断的运行、测试框架\
+    无法读取的输出，或与其他二进制文件同时运行时被终止且从未单独重跑的情况，均为 <code>infrastructure_error</code>：\
+    这是 FreshBench 的失败，从不算作工具的失败，含有此类情况的表格会被拒绝。与其他二进制文件同时运行时被终止或\
+    超时、随后单独重新反编译的二进制文件，只采用单独运行的结果。按架构的各列为失败率。\
+    CPU 时间是工具整个进程树的 user + system 时间（与速度表相同，包含单独重跑之前的第一次运行）。";
+        R5_ORDER:
+            "Order, fixed before any result (RFC D8): failure rate first, then median CPU seconds per binary, \
+    each as shown; ties by name. Analysis-only tools are in the same table, marked, and never in the decompilation ranking.",
+            "순서는 어떤 결과보다도 먼저 정해졌습니다(RFC D8): 표시된 값 기준으로 실패율이 먼저, 그다음 바이너리당 \
+    CPU 초의 중앙값이며, 같으면 이름순입니다. 분석 전용 도구는 같은 표에 표시와 함께 들어가며, 디컴파일 순위에는 결코 들어가지 않습니다.",
+            "顺序在任何结果出现之前即已固定（RFC D8）：按显示的数值，先比较失败率，再比较每个二进制文件 \
+    CPU 秒数的中位数；相同时按名称排序。仅分析工具列在同一表格中并加以标注，从不进入反编译排名。";
+        ENGINE_ONCE:
+            "<code>{0}</code>: its list-mode runs are the same engine's analysis as another entry's, so that engine \
+    is counted once, under the entry the boundary table keeps (RFC D12).",
+            "<code>{0}</code>: 이 도구의 목록 모드 실행은 다른 항목과 같은 엔진의 분석이므로, 그 엔진은 \
+    경계 표가 유지하는 항목 아래에서 한 번만 셉니다(RFC D12).",
+            "<code>{0}</code>：其列表模式运行与另一条目属于同一引擎的分析，因此该引擎\
+    只计一次，计在边界表保留的条目之下（RFC D12）。";
+        PARTIAL:
+            "<b>Partial.</b> {0} binary runs have no result to read (<code>not_measured</code>) and are outside every rate.",
+            "<b>부분 결과.</b> 바이너리 실행 {0}개는 읽을 결과가 없어(<code>not_measured</code>) 모든 비율에서 빠집니다.",
+            "<b>部分结果。</b>{0} 次二进制文件运行没有可读取的结果（<code>not_measured</code>），不计入任何比率。";
+        MODE: "mode", "모드", "模式";
+        FAILURE_RATE: "failure rate", "실패율", "失败率";
+        MEDIAN_CPU: "median CPU s / binary", "CPU 중앙값 s / 바이너리", "CPU 中位数 s / 二进制文件";
+        MAX_CPU: "max CPU s / binary", "CPU 최댓값 s / 바이너리", "CPU 最大值 s / 二进制文件";
+        SIZE_H: "Cost by binary size", "바이너리 크기별 비용", "按二进制文件大小的开销";
+        SIZE_P:
+            "A binary's size is the number of functions in its unstripped truth (the boundary track's), the same for \
+    every tool; <code>unknown</code> without a boundary row. Each cell: median / max CPU seconds per binary. \
+    Wall time and peak memory are in <a href=\"{0}\">r5.json</a>.",
+            "바이너리의 크기는 스트립되지 않은 정답(경계 트랙의 것)에 있는 함수의 수이며, 모든 도구에 \
+    같습니다. 경계 행이 없으면 <code>unknown</code>입니다. 각 칸: 바이너리당 CPU 초의 중앙값 / 최댓값. \
+    실제 경과 시간과 최대 메모리는 <a href=\"{0}\">r5.json</a>에 있습니다.",
+            "二进制文件的大小是其未剥离真值（边界赛道的真值）中的函数数量，对每个工具\
+    都相同；没有边界行时为 <code>unknown</code>。每个单元格：每个二进制文件 CPU 秒数的中位数 / 最大值。\
+    挂钟时间和峰值内存见 <a href=\"{0}\">r5.json</a>。";
+        FOOTER:
+            "Generated by <code>freshbench report --tracks</code> from timing lines, boundary rows and result rows. \
+    Track scorer id <code>{0}</code>.",
+            "<code>freshbench report --tracks</code>가 타이밍 줄, 경계 행, 결과 행으로부터 생성했습니다. \
+    트랙 채점기 ID <code>{0}</code>.",
+            "由 <code>freshbench report --tracks</code> 根据计时行、边界行和结果行生成。\
+    赛道评分器 ID <code>{0}</code>。";
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
     fn all() -> impl Iterator<Item = &'static Text> {
-        common::ALL.iter().chain(report::ALL).chain(sample::ALL)
+        common::ALL
+            .iter()
+            .chain(report::ALL)
+            .chain(sample::ALL)
+            .chain(tracks::ALL)
     }
 
     fn placeholders(s: &str) -> Vec<usize> {
@@ -940,6 +1060,13 @@ mod tests {
             .get(Lang::Ko)
             .contains("정확성은 측정하지 않습니다"));
         assert!(report::METHOD_BODY.get(Lang::Zh).contains("不衡量正确性"));
+        // the capability matrix is no ranking, and FreshBench's failure is never the tool's
+        assert!(tracks::MATRIX_P.get(Lang::Ko).contains("순위가 아니고"));
+        assert!(tracks::MATRIX_P.get(Lang::Zh).contains("不是排名"));
+        assert!(tracks::R5_P
+            .get(Lang::Ko)
+            .contains("도구가 아니라 FreshBench의 실패"));
+        assert!(tracks::R5_P.get(Lang::Zh).contains("从不算作工具的失败"));
     }
 
     #[test]

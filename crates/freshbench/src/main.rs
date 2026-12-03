@@ -356,6 +356,12 @@ enum Cmd {
         now: Option<String>,
         #[arg(long, default_value_t = 365)]
         max_idle_days: i64,
+        /// also write the RE tool tracks section (`<out>/tracks/`: the
+        /// capability matrix and the R5 robustness and cost table, `r5.rs`)
+        /// from --speed, --boundaries and the rows; refused, with nothing
+        /// written, when an R5 run is an infrastructure_error
+        #[arg(long)]
+        tracks: bool,
     },
     /// DWARF type ground truth (return, parameter and local classes) of a function.
     Signature {
@@ -1774,6 +1780,7 @@ fn run() -> Result<ExitCode> {
             last_commits,
             now,
             max_idle_days,
+            tracks,
         } => {
             let mut meta: freshbench::report::Meta = match meta {
                 Some(p) => serde_json::from_str(&read(&p)?)?,
@@ -1858,6 +1865,8 @@ fn run() -> Result<ExitCode> {
                     clones.len()
                 ));
             }
+            // R5 reads every binary's final rows, before any view drops one
+            let r5_outcomes = tracks.then(|| freshbench::r5::outcomes(&table));
             let all = table.len();
             if !dedup.is_empty() {
                 let reps: Vec<freshbench::clones::Report> = dedup
@@ -1930,6 +1939,8 @@ fn run() -> Result<ExitCode> {
                 &brows.iter().map(|r| r.tool.clone()).collect(),
                 &registry,
             );
+            // R5 counts an engine's list-mode runs itself (D12)
+            let r5_brows = tracks.then(|| brows.clone());
             brows.retain(|r| in_table.contains(&r.tool));
             meta.notes.extend(boundary_notes);
             let extras = freshbench::report::Extras {
@@ -1953,7 +1964,7 @@ fn run() -> Result<ExitCode> {
                     )),
                 })
                 .collect::<Result<_>>()?;
-            let files = freshbench::report::site_localized(
+            let mut files = freshbench::report::site_localized(
                 &table,
                 &meta,
                 resamples,
@@ -1961,6 +1972,23 @@ fn run() -> Result<ExitCode> {
                 &extras,
                 &dir.join("/"),
             );
+            if let (Some(outcomes), Some(r5_brows)) = (&r5_outcomes, &r5_brows) {
+                let shown: std::collections::BTreeSet<String> = table
+                    .values()
+                    .flat_map(|m| m.keys().cloned())
+                    .chain(r5_brows.iter().map(|r| r.tool.clone()))
+                    .chain(trows.iter().map(|r| r.tool.clone()))
+                    .collect();
+                let (r5, entries) = freshbench::r5::summarize(&freshbench::r5::Inputs {
+                    timings: &trows,
+                    outcomes,
+                    boundaries: r5_brows,
+                    registry: &registry,
+                    tools: &shown,
+                });
+                freshbench::r5::refuse_infrastructure_errors(&entries)?;
+                files.extend(freshbench::r5::site(&r5, &dir.join("/")));
+            }
             for (name, body) in &files {
                 let path = site_root.join(name);
                 if let Some(parent) = path.parent() {

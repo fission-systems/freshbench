@@ -220,6 +220,7 @@ mod tests {
                         tracks: vec![],
                         languages: crate::export::default_languages(),
                         boundaries: true,
+                        decompile: true,
                     },
                 )
             })

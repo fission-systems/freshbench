@@ -43,6 +43,12 @@ pub struct ToolInfo {
     /// boundary job still runs and its rows are kept.
     #[serde(default = "yes")]
     pub boundaries: bool,
+    /// Whether the tool decompiles. `false` for an analysis-only tool (reko,
+    /// radare2 core, manifold, b2r2): it takes part in the boundary track and
+    /// in the analysis tracks only, is marked "analysis only" in their tables
+    /// and never appears in the decompilation ranking (RFC D11).
+    #[serde(default = "yes")]
+    pub decompile: bool,
 }
 
 fn yes() -> bool {
@@ -227,6 +233,7 @@ mod tests {
                     tracks: vec![],
                     languages: crate::export::default_languages(),
                     boundaries: true,
+                    decompile: true,
                 },
             )
         })
