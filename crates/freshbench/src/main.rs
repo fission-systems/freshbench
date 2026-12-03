@@ -296,11 +296,18 @@ enum Cmd {
         #[arg(long)]
         license: Option<PathBuf>,
     },
-    /// Static results site (index.html, gaps-<tool>.html, summary.json) from result rows.
+    /// Static results site (index.html, gaps-<tool>.html, summary.json) from result rows,
+    /// in English at --out and in Korean and Chinese under ko/ and zh/ of --site-root.
     Report {
         root: PathBuf,
         #[arg(long)]
         out: PathBuf,
+        /// the root of the published site, --out or a directory above it
+        /// (default: --out). The English pages go to --out; the Korean and
+        /// Chinese ones to <site-root>/ko/<path of --out> and .../zh/..., so
+        /// `--out site/dedup --site-root site` writes site/ko/dedup/.
+        #[arg(long)]
+        site_root: Option<PathBuf>,
         /// JSON {title, corpus, pins: {..}, notes: [..]} shown on every page
         #[arg(long)]
         meta: Option<PathBuf>,
@@ -714,6 +721,11 @@ enum PilotCmd {
         /// write the per-build counts and every refused function here (JSON)
         #[arg(long)]
         summary: Option<PathBuf>,
+        /// the corpus's selection rule (`selection/m2-cpp/rule.json`): at most
+        /// its `max_rows_per_project_build` rows per (project, build) (CPP-4);
+        /// without it every eligible function is a row, as in the C++ pilot
+        #[arg(long)]
+        rule: Option<PathBuf>,
     },
 }
 
@@ -1766,6 +1778,7 @@ fn run() -> Result<ExitCode> {
         Cmd::Report {
             root,
             out,
+            site_root,
             meta,
             resamples,
             keep,
@@ -1965,10 +1978,37 @@ fn run() -> Result<ExitCode> {
                 speed: (!trows.is_empty()).then(|| freshbench::speed::summarize(&trows)),
                 no_recompile,
             };
-            std::fs::create_dir_all(&out)?;
-            let files = freshbench::report::site_with(&table, &meta, resamples, keep, &extras);
+            let site_root = site_root.unwrap_or_else(|| out.clone());
+            let dir = out.strip_prefix(&site_root).map_err(|_| {
+                anyhow::anyhow!(
+                    "--out {} is not inside --site-root {}",
+                    out.display(),
+                    site_root.display()
+                )
+            })?;
+            let dir: Vec<String> = dir
+                .components()
+                .map(|c| match c {
+                    std::path::Component::Normal(p) => Ok(p.to_string_lossy().into_owned()),
+                    _ => Err(anyhow::anyhow!(
+                        "--out must be a plain path below --site-root"
+                    )),
+                })
+                .collect::<Result<_>>()?;
+            let files = freshbench::report::site_localized(
+                &table,
+                &meta,
+                resamples,
+                keep,
+                &extras,
+                &dir.join("/"),
+            );
             for (name, body) in &files {
-                std::fs::write(out.join(name), body)?;
+                let path = site_root.join(name);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(path, body)?;
             }
             eprintln!(
                 "{} files, {} rows, written to {}",
@@ -2182,7 +2222,17 @@ fn run() -> Result<ExitCode> {
                 builds,
                 zstd,
                 summary,
+                rule,
             } => {
+                let row_cap = match &rule {
+                    Some(p) => Some(
+                        freshbench::pilot::rule_row_cap(
+                            &std::fs::read(p).with_context(|| format!("read {}", p.display()))?,
+                        )
+                        .with_context(|| p.display().to_string())?,
+                    ),
+                    None => None,
+                };
                 let opened = freshbench::pilot::open(&pilot, &pin)?;
                 eprintln!(
                     "pilot {}: manifest {} verified, {} files",
@@ -2190,7 +2240,13 @@ fn run() -> Result<ExitCode> {
                     opened.manifest_sha256,
                     opened.files
                 );
-                let s = freshbench::pilot::prepare(&opened, &out, &builds, &zstd)?;
+                eprintln!(
+                    "row cap: {}",
+                    row_cap.map_or("none (every eligible function)".into(), |n| format!(
+                        "{n} per (project, build)"
+                    ))
+                );
+                let s = freshbench::pilot::prepare(&opened, &out, &builds, &zstd, row_cap)?;
                 for u in &s.units {
                     println!(
                         "{}/{}: rows {} of {} source functions ({} refused)",
@@ -2607,9 +2663,12 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
             };
             let (table, left_out, notes) = sample::load_common(&work, &s, Some(&policy))?;
             let files = sample::site(&table, left_out, &notes, &s, &others, &info)?;
-            std::fs::create_dir_all(&out)?;
             for (n, b) in &files {
-                std::fs::write(out.join(n), b)?;
+                let path = out.join(n);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(path, b)?;
             }
             eprintln!("{} files written to {}", files.len(), out.display());
         }

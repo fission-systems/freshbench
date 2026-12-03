@@ -291,6 +291,40 @@ fn decbench_075_the_stored_error_does_not_depend_on_the_locale() {
     }
 }
 
+/// #81: a function GCC split into a hot and a cold part (`split` and
+/// `split.cold` of `tests/fixtures/clones`, one DWARF subprogram) has valid
+/// evidence in its cold part, which lies below the entry. A check against the
+/// part that holds the entry dropped it; the index of every part keeps it, and
+/// still drops an address of the function between the two parts (`main`).
+#[test]
+fn decbench_081_evidence_in_a_cold_part_is_kept() {
+    use freshbench::evidence::{self, Evidence, LineMap};
+    let data = fixture("clones/clones-x86_64.elf");
+    let split = freshbench::dwarf::subprograms(&data)
+        .unwrap()
+        .into_iter()
+        .find(|s| s.name.as_deref() == Some("split"))
+        .unwrap();
+    let parts = freshbench::dwarf::ranges(&data).unwrap()[&split.entry].clone();
+    let cold = *parts
+        .iter()
+        .find(|p| p.0 < split.entry)
+        .expect("a cold part below");
+    let main = 0x401040;
+    assert!(cold.1 <= main && main < split.entry);
+    let st = evidence::starts_in(&data, "x86_64", split.entry, Some(&parts)).unwrap();
+    let mut ev = Evidence {
+        line_mappings: vec![LineMap {
+            line: 1,
+            addresses: vec![cold.0, main],
+        }],
+        ..Default::default()
+    };
+    let c = evidence::validate(&mut ev, &st, "g = a;");
+    assert_eq!((c.mapped_lines, c.dropped_addresses), (1, 1));
+    assert_eq!(ev.line_mappings[0].addresses, [cold.0]);
+}
+
 /// #99 (rust-joern's strict parse changed GED a lot): the output's Joern CFG
 /// is built leniently, and rust-joern's error diagnostics were dropped. A
 /// graph built around an error inside the function is now flagged.

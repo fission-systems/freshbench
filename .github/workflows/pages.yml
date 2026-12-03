@@ -206,13 +206,15 @@ jobs:
           set -euo pipefail
           echo "$TABLES" > tables.json
           # each corpus at its own path (its corpus.json's site_path), with its own
-          # population check, deduplicated view and speed tables; a
-          # corpus without a recompile column (`"recompile": false`) has none
+          # population check, deduplicated view and speed tables; a corpus
+          # without a recompile column (`"recompile": false`) has none
           python3 ci/corpus_pages.py report site tables.json --freshbench target/release/freshbench \
             --work work --policy "--tools ci/tools.json --last-commits last.json --now $(date -u +%F)"
-          # Link the populations (and, with more than one corpus, the corpora)
-          # without depending on an absolute site URL.
-          python3 ci/corpus_pages.py nav site tables.json
+          # Every page is also in Korean and Chinese, under site/ko/ and site/zh/
+          # (crates/freshbench/src/i18n.rs; each report has --site-root site); link
+          # the populations and, with more than one corpus, the corpora in every
+          # language, without depending on an absolute site URL.
+          python3 ci/publication_nav.py site tables.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: leaderboard-preview, path: site, if-no-files-found: error }
       # the record of what this deploy publishes: the next deploy rebuilds every

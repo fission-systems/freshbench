@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 use crate::bands::BANDS;
 use crate::clones::{Level, Report};
 use crate::corpus::{units, Unit};
+use crate::i18n::{sample as tx, Lang, Place};
 use crate::manifest::sha256_bytes;
 use crate::prepare::PreparedBuild;
 use crate::rows::{Outcome, Row, RowKey, Table};
@@ -1086,11 +1087,27 @@ pub struct OthersStatus {
 
 /// "Sample set (m1-sample-v1: 910 rows, 786 distinct functions, 48 builds) — not a ranking"
 pub fn banner(s: &Sample) -> String {
-    format!(
-        "Sample set ({}: {} rows, {} distinct functions, {} builds) \u{2014} not a ranking",
-        s.header.rule, s.header.rows, s.header.distinct_functions, s.header.builds
+    banner_in(s, Lang::En)
+}
+
+/// [`banner`] in language `l` (the page's heading; the JSON files keep the
+/// English one).
+pub fn banner_in(s: &Sample, l: Lang) -> String {
+    tx::BANNER.fill(
+        l,
+        &[
+            &s.header.rule,
+            &s.header.rows.to_string(),
+            &s.header.distinct_functions.to_string(),
+            &s.header.builds.to_string(),
+        ],
     )
 }
+
+/// Where the sample section is published, relative to the site root: its
+/// translations are `ko/sample/` and `zh/sample/` (`crate::i18n`).
+/// `ci/fetch_sample_section.py` puts them there.
+pub const SECTION_DIR: &str = "sample";
 
 fn interval_pct(i: Option<crate::intervals::Interval>) -> String {
     match i {
@@ -1172,135 +1189,183 @@ pub fn site(
         "the site info says outputs of a sweep were imported, but none were"
     );
     let label = banner(s);
-    let mut b = String::new();
-    let _ = write!(
-        b,
-        "<p class=eyebrow>Research benchmark / sample set</p><h1 id=sample-label>{}</h1>\n\
-<div class=note role=note><p><b>This is not the leaderboard and not a ranking.</b> The sample set is a small, fixed part of M1 \
-({} rows in {} binaries of {} projects) for checking a tool in minutes. Its rows are chosen without any tool's output or score, \
-but not to resemble M1: its numbers are not M1's, and nothing here enters the official table, its ranking or its Pareto chart. \
-Tools are listed alphabetically, not by score. \
-<a href=\"../index.html\">Official leaderboard</a> \u{00b7} <a href=\"{}\">How the sample is made</a> \u{00b7} <a href=\"{}\">Biases to know before reading a number</a>.</p></div>\n",
-        esc(&label),
-        num(s.header.rows as u64),
-        num(s.header.binaries as u64),
-        num(s.header.projects as u64),
-        README_URL,
-        BIAS_URL,
-    );
-    if left_out > 0 {
-        let _ = writeln!(
+    // the page in one language: the same cells in every language, only the
+    // words around them differ (`crate::i18n`)
+    let page = |l: Lang| -> String {
+        let mut b = String::new();
+        let _ = write!(
             b,
-            "<div class=note><p><b>Partial.</b> {} of {} sample rows are left out for every tool because a tool shown has no output for their binary; the {} rows left are the same for all tools.</p></div>",
-            num(left_out as u64),
-            num(s.rows.len() as u64),
-            num(table.len() as u64)
-        );
-    }
-    if info.others.status == "partial" {
-        let _ = writeln!(
-            b,
-            "<div class=note><p><b>PARTIAL sweep.</b> The sweep the other tools' outputs come from ({}) is incomplete: only its successful evaluate runs were used. Not used (architecture and track): {}.</p></div>",
-            esc(info.sweep.as_deref().unwrap_or("-")),
-            if info.others.missing.is_empty() {
-                "-".to_string()
-            } else {
-                esc(&info.others.missing.join("; "))
-            }
-        );
-    }
-    if info.others.status == "none" {
-        let _ = writeln!(
-            b,
-            "<div class=note><p><b>No other tools' outputs were available</b> for this run: {}. This section shows only the tools run on the sample.</p></div>",
-            esc(if info.others.reason.is_empty() { "no reason recorded" } else { &info.others.reason })
-        );
-    }
-    if !info.others.skipped.is_empty() {
-        let _ = writeln!(
-            b,
-            "<p class=mute>Newer sweeps passed over: {}.</p>",
-            esc(&info.others.skipped.join("; "))
-        );
-    }
-    for n in policy_notes {
-        let _ = writeln!(b, "<p class=mute>{}</p>", esc(n));
-    }
-    let _ = writeln!(
-        b,
-        "<div class=stats><div class=stat><span>Rows</span><strong>{}</strong></div>\
-<div class=stat><span>Distinct functions</span><strong>{}</strong></div>\
-<div class=stat><span>Builds</span><strong>{}</strong></div>\
-<div class=stat><span>Scored by every tool</span><strong>{}</strong></div></div>",
-        num(table.len() as u64),
-        // the header's count holds for the whole sample only
-        if left_out == 0 {
-            num(s.header.distinct_functions as u64)
-        } else {
-            "partial".into()
-        },
-        num(table
-            .keys()
-            .map(|k| k.build())
-            .collect::<BTreeSet<_>>()
-            .len() as u64),
-        num(sum.common_rows)
-    );
-
-    let table_head = "<table><tr><th>tool</th><th>version</th><th>output from</th><th>scored / rows</th>\
-<th>perfect <span class=mute>[95% CI]</span></th><th>mean GED <span class=mute>[95% CI]</span></th><th>median GED</th><th>mean GED on common rows</th></tr>";
-    let tool_cells = |t: &str| -> String {
-        let o = sum.overall.get(t).cloned().unwrap_or_default();
-        let d = sum.distance.get(t).cloned().unwrap_or_default();
-        let iv = sum.clustered.function.tools.get(t);
-        format!(
-            "<td>{}/{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td>",
-            num(o.scored),
-            num(o.rows),
-            interval_pct(iv.and_then(|i| i.micro_perfect)),
-            if d.scored > 0 {
-                interval_num(iv.and_then(|i| i.micro_mean))
-            } else {
-                "-".into()
-            },
-            if d.scored > 0 {
-                format!("{:.0}", d.median)
-            } else {
-                "-".into()
-            },
-            if d.scored > 0 && sum.common_rows > 0 {
-                format!("{:.1}", d.common_mean)
-            } else {
-                "-".into()
-            },
-        )
-    };
-    let run_date = |run: &str, fallback: &str| -> String {
-        match info.evaluate_run_dates.get(run) {
-            Some(d) => esc(d),
-            None => format!(
-                "{} <span class=mute>(artifact file date)</span>",
-                esc(fallback)
+            "<p class=eyebrow>{}</p><h1 id=sample-label>{}</h1>\n\
+             <div class=note role=note><p>{}</p></div>\n",
+            tx::EYEBROW.get(l),
+            esc(&banner_in(s, l)),
+            tx::INTRO.fill(
+                l,
+                &[
+                    &num(s.header.rows as u64),
+                    &num(s.header.binaries as u64),
+                    &num(s.header.projects as u64),
+                    README_URL,
+                    BIAS_URL,
+                ]
             ),
+        );
+        if left_out > 0 {
+            let _ = writeln!(
+                b,
+                "<div class=note><p>{}</p></div>",
+                tx::PARTIAL.fill(
+                    l,
+                    &[
+                        &num(left_out as u64),
+                        &num(s.rows.len() as u64),
+                        &num(table.len() as u64)
+                    ]
+                )
+            );
         }
-    };
-
-    // tools run on the sample
-    b += "<h2 id=rerun>Run on the sample</h2><p class=mute>The tool was started by this workflow on the sample only: it was asked for \
-the sample's addresses (about 20 per binary).</p>";
-    let reruns: Vec<&String> = tools
-        .iter()
-        .filter(|t| matches!(origins[t.as_str()], Origin::Rerun(_)))
-        .collect();
-    if reruns.is_empty() {
-        b += "<p class=mute>No tool was run on the sample in this publication.</p>";
-    } else {
-        b += table_head;
-        for t in &reruns {
-            let Origin::Rerun(r) = &origins[t.as_str()] else {
-                continue;
-            };
+        if info.others.status == "partial" {
+            let _ = writeln!(
+                b,
+                "<div class=note><p>{}</p></div>",
+                tx::PARTIAL_SWEEP.fill(
+                    l,
+                    &[
+                        &esc(info.sweep.as_deref().unwrap_or("-")),
+                        &if info.others.missing.is_empty() {
+                            "-".to_string()
+                        } else {
+                            esc(&info.others.missing.join("; "))
+                        }
+                    ]
+                )
+            );
+        }
+        let reason = || {
+            if info.others.reason.is_empty() {
+                tx::NO_REASON.get(l).to_string()
+            } else {
+                esc(&info.others.reason)
+            }
+        };
+        if info.others.status == "none" {
+            let _ = writeln!(
+                b,
+                "<div class=note><p>{}</p></div>",
+                tx::NO_OTHERS.fill(l, &[&reason()])
+            );
+        }
+        if !info.others.skipped.is_empty() {
+            let _ = writeln!(
+                b,
+                "<p class=mute>{}</p>",
+                tx::SKIPPED.fill(l, &[&esc(&info.others.skipped.join("; "))])
+            );
+        }
+        let _ = writeln!(b, "<p class=mute>{}</p>", tx::NOTATION.get(l));
+        for n in policy_notes {
+            let _ = writeln!(b, "<p class=mute>{}</p>", esc(n));
+        }
+        b += "<div class=stats>";
+        for (label, v) in [
+            (tx::STAT_ROWS, num(table.len() as u64)),
+            (
+                tx::STAT_DISTINCT,
+                // the header's count holds for the whole sample only
+                if left_out == 0 {
+                    num(s.header.distinct_functions as u64)
+                } else {
+                    "partial".into()
+                },
+            ),
+            (
+                tx::STAT_BUILDS,
+                num(table
+                    .keys()
+                    .map(|k| k.build())
+                    .collect::<BTreeSet<_>>()
+                    .len() as u64),
+            ),
+            (tx::STAT_COMMON, num(sum.common_rows)),
+        ] {
             let _ = write!(
+                b,
+                "<div class=stat><span>{}</span><strong>{v}</strong></div>",
+                label.get(l)
+            );
+        }
+        b += "</div>\n";
+
+        let mut table_head = String::from("<table><tr>");
+        for h in [
+            tx::TH_TOOL,
+            tx::TH_VERSION,
+            tx::TH_FROM,
+            tx::TH_SCORED,
+            tx::TH_PERFECT,
+            tx::TH_MEAN,
+            tx::TH_MEDIAN,
+            tx::TH_COMMON,
+        ] {
+            let _ = write!(table_head, "<th>{}</th>", h.get(l));
+        }
+        table_head += "</tr>";
+        let tool_cells = |t: &str| -> String {
+            let o = sum.overall.get(t).cloned().unwrap_or_default();
+            let d = sum.distance.get(t).cloned().unwrap_or_default();
+            let iv = sum.clustered.function.tools.get(t);
+            format!(
+                "<td>{}/{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td>",
+                num(o.scored),
+                num(o.rows),
+                interval_pct(iv.and_then(|i| i.micro_perfect)),
+                if d.scored > 0 {
+                    interval_num(iv.and_then(|i| i.micro_mean))
+                } else {
+                    "-".into()
+                },
+                if d.scored > 0 {
+                    format!("{:.0}", d.median)
+                } else {
+                    "-".into()
+                },
+                if d.scored > 0 && sum.common_rows > 0 {
+                    format!("{:.1}", d.common_mean)
+                } else {
+                    "-".into()
+                },
+            )
+        };
+        let run_date = |run: &str, fallback: &str| -> String {
+            match info.evaluate_run_dates.get(run) {
+                Some(d) => esc(d),
+                None => format!(
+                    "{} <span class=mute>(artifact file date)</span>",
+                    esc(fallback)
+                ),
+            }
+        };
+
+        // tools run on the sample
+        let _ = write!(
+            b,
+            "<h2 id=rerun>{}</h2><p class=mute>{}</p>",
+            tx::RERUN_H.get(l),
+            tx::RERUN_P.get(l)
+        );
+        let reruns: Vec<&String> = tools
+            .iter()
+            .filter(|t| matches!(origins[t.as_str()], Origin::Rerun(_)))
+            .collect();
+        if reruns.is_empty() {
+            let _ = write!(b, "<p class=mute>{}</p>", tx::NO_RERUN.get(l));
+        } else {
+            b += &table_head;
+            for t in &reruns {
+                let Origin::Rerun(r) = &origins[t.as_str()] else {
+                    continue;
+                };
+                let _ = write!(
                 b,
                 "<tr><td>{}</td><td><code>{}</code></td><td>workflow run {}, {}<br><span class=mute>freshbench <code>{}</code></span></td>{}</tr>",
                 esc(t),
@@ -1310,45 +1375,38 @@ the sample's addresses (about 20 per binary).</p>";
                 esc(&info.freshbench_commit.chars().take(9).collect::<String>()),
                 tool_cells(t)
             );
+            }
+            b += "</table>";
         }
-        b += "</table>";
-    }
 
-    // outputs of an earlier sweep, rescored
-    b += "<h2 id=rescored>Rescored from sweep outputs</h2><p class=mute><b>Not like for like with the table above.</b> These tools were not run on the sample. \
-Their outputs for the sample's binaries come from a full-M1 sweep, whose jobs asked for every selected function of the binary (up to 300), \
-not the sample's ~20 addresses; a tool's output for one function can depend on which others were requested. Only the scoring was redone, \
-by the scorer shown below, so every row on this page has one scorer. The date is that of the sweep's evaluate run; \
-the run's own provenance.json says when a job took an output from an earlier run.</p>";
-    let rescored: Vec<&String> = tools
-        .iter()
-        .filter(|t| matches!(origins[t.as_str()], Origin::Rescored(_)))
-        .collect();
-    if rescored.is_empty() {
-        b += "<p class=mute>No sweep outputs were imported in this publication.</p>";
-        if info.others.status == "none" {
-            let _ = write!(
-                b,
-                "<p class=mute>Why: {}.</p>",
-                esc(if info.others.reason.is_empty() {
-                    "no reason recorded"
-                } else {
-                    &info.others.reason
-                })
-            );
-        }
-    } else {
-        b += table_head;
-        for t in &rescored {
-            let Origin::Rescored(i) = &origins[t.as_str()] else {
-                continue;
-            };
-            let runs: Vec<String> = i
-                .evaluate_runs
-                .iter()
-                .map(|r| format!("{} ({})", esc(r), run_date(r, &i.provenance_date)))
-                .collect();
-            let _ = write!(
+        // outputs of an earlier sweep, rescored
+        let _ = write!(
+            b,
+            "<h2 id=rescored>{}</h2><p class=mute>{}</p>",
+            tx::RESCORED_H.get(l),
+            tx::RESCORED_P.get(l)
+        );
+        let rescored: Vec<&String> = tools
+            .iter()
+            .filter(|t| matches!(origins[t.as_str()], Origin::Rescored(_)))
+            .collect();
+        if rescored.is_empty() {
+            let _ = write!(b, "<p class=mute>{}</p>", tx::NO_IMPORTED.get(l));
+            if info.others.status == "none" {
+                let _ = write!(b, "<p class=mute>{}</p>", tx::WHY.fill(l, &[&reason()]));
+            }
+        } else {
+            b += &table_head;
+            for t in &rescored {
+                let Origin::Rescored(i) = &origins[t.as_str()] else {
+                    continue;
+                };
+                let runs: Vec<String> = i
+                    .evaluate_runs
+                    .iter()
+                    .map(|r| format!("{} ({})", esc(r), run_date(r, &i.provenance_date)))
+                    .collect();
+                let _ = write!(
                 b,
                 "<tr><td>{}</td><td><code>{}</code></td><td>sweep evaluate run{} {}<br><span class=mute>outputs for {} of the {} sample binaries; freshbench {}</span></td>{}</tr>",
                 esc(t),
@@ -1366,72 +1424,99 @@ the run's own provenance.json says when a job took an output from an earlier run
                 ),
                 tool_cells(t)
             );
-        }
-        b += "</table>";
-    }
-    let _ = write!(
-        b,
-        "<p class=mute>Intervals are 95% percentile bootstrap intervals that resample unique functions ({} clusters), as on the leaderboard (<a href=\"https://github.com/fission-systems/freshbench/issues/84\">#84</a>). \
-They describe the sample's {} rows, not M1. Scorer <code>{}</code>.</p>",
-        num(sum.clustered.function.clusters),
-        num(table.len() as u64),
-        esc(scorer)
-    );
-
-    // what the sample over-weights, from its own rows
-    b += "<h2 id=biases>What the sample is biased towards</h2><p>Quotas per source size band and the choice of each build's largest binary \
-(at least 60 selected functions) make the sample harder and larger than M1: its perfect rate and mean distance are not M1's. Compare tools \
-on the same rows, or one tool against its own earlier run; never read it as an estimate of M1. \
-The README states M1's band shares next to the sample's and the other biases (large programs, absent projects, few rows per binary): \
-<a href=\"";
-    b += BIAS_URL;
-    b += "\">README, sample-set biases</a>.</p>";
-    b += "<table><tr><th>source CFG size band</th><th>sample rows</th><th>share of the sample</th></tr>";
-    let mut by_band: BTreeMap<&str, usize> = BTreeMap::new();
-    for r in &s.rows {
-        *by_band.entry(r.band.as_str()).or_default() += 1;
-    }
-    for l in crate::bands::labels().chain([crate::bands::UNKNOWN]) {
-        let n = by_band.get(l).copied().unwrap_or(0);
-        if n == 0 && l == crate::bands::UNKNOWN {
-            continue;
+            }
+            b += "</table>";
         }
         let _ = write!(
             b,
-            "<tr><td>{}</td><td>{}</td><td>{:.1}%</td></tr>",
-            esc(l),
-            num(n as u64),
-            100.0 * n as f64 / s.rows.len().max(1) as f64
+            "<p class=mute>{}</p>",
+            tx::INTERVALS.fill(
+                l,
+                &[
+                    &num(sum.clustered.function.clusters),
+                    &num(table.len() as u64),
+                    &esc(scorer)
+                ]
+            )
         );
-    }
-    b += "</table>";
 
-    let h = &s.header;
-    let _ = write!(
-        b,
-        "<h2 id=provenance>Provenance</h2><table>\
-<tr><td>sample rule</td><td class=ex><code>{}</code>, {} binaries, {} projects, corpus {} at <code>{}</code></td></tr>\
-<tr><td>manifest sha256</td><td class=ex><code>{}</code></td></tr>\
-<tr><td>sample run</td><td class=ex>workflow run {}, {}</td></tr>\
-<tr><td>freshbench commit</td><td class=ex><code>{}</code></td></tr>\
-<tr><td>scorer</td><td class=ex><code>{}</code></td></tr>\
-<tr><td>sweep of the imported outputs</td><td class=ex>{}</td></tr></table>\n\
-<p><a href=\"../index.html\">\u{2190} Official leaderboard</a> \u{00b7} <a href=\"results.json\">results.json</a></p>",
-        esc(&h.rule),
-        num(h.binaries as u64),
-        num(h.projects as u64),
-        esc(&h.corpus),
-        esc(&h.corpus_revision),
-        esc(&h.manifest_sha256),
-        esc(&info.run_id),
-        esc(&info.run_date),
-        esc(&info.freshbench_commit),
-        esc(scorer),
-        info.sweep
-            .as_deref()
-            .map(|x| format!("<code>{}</code>", esc(x)))
-            .unwrap_or_else(|| "none".into()),
-    );
+        // what the sample over-weights, from its own rows
+        let _ = write!(
+            b,
+            "<h2 id=biases>{}</h2><p>{}</p><table><tr><th>{}</th><th>{}</th><th>{}</th></tr>",
+            tx::BIASES_H.get(l),
+            tx::BIASES_P.fill(l, &[BIAS_URL]),
+            tx::TH_BAND.get(l),
+            tx::TH_SAMPLE_ROWS.get(l),
+            tx::TH_SHARE.get(l)
+        );
+        let mut by_band: BTreeMap<&str, usize> = BTreeMap::new();
+        for r in &s.rows {
+            *by_band.entry(r.band.as_str()).or_default() += 1;
+        }
+        for band in crate::bands::labels().chain([crate::bands::UNKNOWN]) {
+            let n = by_band.get(band).copied().unwrap_or(0);
+            if n == 0 && band == crate::bands::UNKNOWN {
+                continue;
+            }
+            let _ = write!(
+                b,
+                "<tr><td>{}</td><td>{}</td><td>{:.1}%</td></tr>",
+                esc(band),
+                num(n as u64),
+                100.0 * n as f64 / s.rows.len().max(1) as f64
+            );
+        }
+        b += "</table>";
+
+        let h = &s.header;
+        let _ = write!(
+            b,
+            "<h2 id=provenance>{prov}</h2><table>\
+             <tr><td data-i18n>{}</td><td class=ex><code>{}</code>, {} binaries, {} projects, corpus {} at <code>{}</code></td></tr>\
+             <tr><td data-i18n>{}</td><td class=ex><code>{}</code></td></tr>\
+             <tr><td data-i18n>{}</td><td class=ex>workflow run {}, {}</td></tr>\
+             <tr><td data-i18n>{}</td><td class=ex><code>{}</code></td></tr>\
+             <tr><td data-i18n>{}</td><td class=ex><code>{}</code></td></tr>\
+             <tr><td data-i18n>{}</td><td class=ex>{}</td></tr></table>\n\
+             <p><a href=\"../index.html\">{back}</a> \u{00b7} <a href=\"{results}\">results.json</a></p>",
+            tx::P_RULE.get(l),
+            esc(&h.rule),
+            num(h.binaries as u64),
+            num(h.projects as u64),
+            esc(&h.corpus),
+            esc(&h.corpus_revision),
+            tx::P_MANIFEST.get(l),
+            esc(&h.manifest_sha256),
+            tx::P_RUN.get(l),
+            esc(&info.run_id),
+            esc(&info.run_date),
+            tx::P_COMMIT.get(l),
+            esc(&info.freshbench_commit),
+            tx::P_SCORER.get(l),
+            esc(scorer),
+            tx::P_SWEEP.get(l),
+            info.sweep
+                .as_deref()
+                .map(|x| format!("<code>{}</code>", esc(x)))
+                .unwrap_or_else(|| "none".into()),
+            prov = crate::i18n::common::PROVENANCE.get(l),
+            back = tx::BACK.get(l),
+            results = Place::new(l, SECTION_DIR).data("results.json"),
+        );
+        b
+    };
+    let mut pages = BTreeMap::new();
+    for l in Lang::ALL {
+        let at = Place::new(l, SECTION_DIR);
+        let html = crate::report::section_page_at(&banner_in(s, l), &page(l), &at);
+        let path = if l == Lang::En {
+            "index.html".to_string()
+        } else {
+            format!("{}/index.html", l.dir())
+        };
+        pages.insert(path, html);
+    }
 
     // the same facts, machine-readable
     let per_tool: Vec<serde_json::Value> = tools
@@ -1478,10 +1563,9 @@ The README states M1's band shares next to the sample's and the other biases (la
     });
     let marker = serde_json::json!({"sample": true, "label": label});
     let mut out = BTreeMap::new();
-    out.insert(
-        "index.html".to_string(),
-        crate::report::section_page(&label, &b).into_bytes(),
-    );
+    for (path, html) in pages {
+        out.insert(path, html.into_bytes());
+    }
     out.insert(
         "results.json".to_string(),
         serde_json::to_vec_pretty(&json)?,
@@ -2211,6 +2295,70 @@ mod tests {
         assert_eq!(marker["sample"], true);
         // deterministic
         assert_eq!(files, site(&table, 0, &[], &s, &others, &info()).unwrap());
+    }
+
+    /// The section in Korean and Chinese: the same cells as the English page,
+    /// published at ko/sample/ and zh/sample/ (`SECTION_DIR`), linking to the
+    /// one results.json and keeping "not a ranking" in its own words.
+    #[test]
+    fn the_section_is_the_same_in_every_language() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha", "zulu", "beta"], 8);
+        let others: BTreeMap<_, _> = [
+            ("zulu".to_string(), imported("1.2.3")),
+            ("beta".to_string(), imported("9.9")),
+        ]
+        .into();
+        let files = site(&table, 2, &["policy note".into()], &s, &others, &info()).unwrap();
+        let mut names: Vec<&str> = files.keys().map(|k| k.as_str()).collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                MARKER,
+                "index.html",
+                "ko/index.html",
+                "results.json",
+                "zh/index.html"
+            ]
+        );
+        let page = |n: &str| String::from_utf8(files[n].clone()).unwrap();
+        let en = page("index.html");
+        let data = crate::report::cells::data(&en);
+        assert!(data.len() > 20, "{}", data.len());
+        for (n, tag, words) in [
+            ("ko/index.html", "ko", "순위가 아닙니다"),
+            ("zh/index.html", "zh-Hans", "不是排名"),
+        ] {
+            let p = page(n);
+            assert_eq!(crate::report::cells::data(&p), data, "{n}");
+            assert_eq!(
+                crate::report::cells::label_numbers(&p),
+                crate::report::cells::label_numbers(&en),
+                "{n}"
+            );
+            assert!(
+                p.contains(&format!("<html lang={tag}>")) && p.contains(words),
+                "{n}"
+            );
+            assert!(p.contains("href=\"../../sample/results.json\""), "{n}");
+            // the English notation inside the cells is explained in the page's language
+            assert!(
+                p.contains(tx::NOTATION.get(if tag == "ko" { Lang::Ko } else { Lang::Zh })),
+                "{n}"
+            );
+            assert!(
+                p.contains("href=\"../../sample/index.html\" hreflang=en"),
+                "{n}"
+            );
+            // the official leaderboard of the same language, one level up
+            assert!(p.contains("<a href=\"../index.html\">"), "{n}");
+        }
+        assert!(en.contains("href=\"../ko/sample/index.html\" hreflang=ko"));
+        assert!(en.contains("href=\"results.json\""));
+        // the JSON keeps the English label: it is data, not a page
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        assert_eq!(json["label"], banner(&s));
     }
 
     #[test]

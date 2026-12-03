@@ -220,24 +220,28 @@ fn fbreg(die: &gimli::DebuggingInformationEntry<R<'_>>) -> Option<i64> {
     (i == b.len()).then_some(v)
 }
 
-/// entry -> end of the indexed range, for every subprogram with code: what
-/// the instruction-start index of a function covers (`evidence::starts_in`).
+/// entry -> every address range of the function ([`ranges`]).
+pub type Ranges = HashMap<u64, Vec<(u64, u64)>>;
+
+/// entry -> every address range of the function, for every subprogram with
+/// code: what the instruction-start index of a function covers
+/// (`evidence::starts_in`), and what the boundary track's truth is built from
+/// (`boundaries::truth`). The ranges are sorted, non-empty, with overlapping
+/// and adjacent ones merged ([`normalize_ranges`]); [`entry_part`] picks the
+/// one that holds the entry.
 ///
-/// A DIE with `low_pc` and `high_pc` is `[low_pc, high_pc)`, as before. A
-/// function split into a hot and a cold part has `DW_AT_ranges` and no
-/// `low_pc`: it is keyed by its entry as [`subprograms`] reads it and ends
-/// where the part that holds the entry ends. Without that it had no end here,
-/// and its index ran from the entry to the end of the section, through every
-/// function after it. Its other parts are not indexed: evidence there is not
-/// accepted, the same for every tool. A `low_pc` DIE keeps its key when a
-/// split one has the same entry.
-///
-/// The boundary track's truth (`boundaries::truth`) is built from this map
-/// too: a split function is a project function there, from its entry to the
-/// end of the part that holds it (before, only its symbol made it a
-/// non-project function). The cold part stays a symbol-only, non-project
-/// function where it has a sized symbol.
-pub fn ranges(data: &[u8]) -> Result<HashMap<u64, u64>> {
+/// A DIE with `low_pc` and `high_pc` is the one range `[low_pc, high_pc)`, as
+/// before. A function split into a hot and a cold part has `DW_AT_ranges` and
+/// no `low_pc`: it is keyed by its entry as [`subprograms`] reads it, and has
+/// every range of its list, hot and cold parts alike (FreshBench M2-D18, owner
+/// decision 2026-12-04). Before, its index ended with the part that holds the
+/// entry and evidence that maps into its cold part was dropped, the same for
+/// every tool; before #117 it had no entry here at all, and its index ran from
+/// the entry to the end of the section, through every function after it. The
+/// key is the entry, so the identity and the signature of a split function
+/// stay where they were. A `low_pc` DIE keeps its key when a split one has the
+/// same entry.
+pub fn ranges(data: &[u8]) -> Result<Ranges> {
     let file = object::File::parse(data)?;
     let endian = if file.is_little_endian() {
         RunTimeEndian::Little
@@ -266,8 +270,9 @@ pub fn ranges(data: &[u8]) -> Result<HashMap<u64, u64>> {
             let Some(lv) = die.attr_value(gimli::DW_AT_low_pc) else {
                 // no low_pc: a function with only a range list (hot/cold)
                 if let Some(c) = code_of(&dwarf, &unit, die)? {
-                    if let Some(end) = c.entry_part_end() {
-                        split.push((c.entry, end));
+                    let parts = normalize_ranges(c.listed);
+                    if entry_part(c.entry, &parts).is_some() {
+                        split.push((c.entry, parts));
                     }
                 }
                 continue;
@@ -281,14 +286,23 @@ pub fn ranges(data: &[u8]) -> Result<HashMap<u64, u64>> {
                 None => None,
             };
             if let Some(h) = high {
-                out.insert(low, h);
+                out.insert(low, vec![(low, h)]);
             }
         }
     }
-    for (entry, end) in split {
-        out.entry(entry).or_insert(end);
+    for (entry, parts) in split {
+        out.entry(entry).or_insert(parts);
     }
     Ok(out)
+}
+
+/// The range of `parts` that holds `entry`: where a function is entered and
+/// runs on from (a split function's hot part). None when no range holds it.
+pub fn entry_part(entry: u64, parts: &[(u64, u64)]) -> Option<(u64, u64)> {
+    parts
+        .iter()
+        .copied()
+        .find(|&(a, b)| a <= entry && entry < b)
 }
 
 /// The entry address of a function: `low_pc`, else `DW_AT_entry_pc`, else
@@ -310,16 +324,6 @@ struct DieCode {
     entry: u64,
     /// the ranges as listed
     listed: Vec<(u64, u64)>,
-}
-
-impl DieCode {
-    /// The end of the listed range that holds the entry.
-    fn entry_part_end(&self) -> Option<u64> {
-        normalize_ranges(self.listed.clone())
-            .into_iter()
-            .find(|(a, b)| *a <= self.entry && self.entry < *b)
-            .map(|(_, b)| b)
-    }
 }
 
 /// The code of a subprogram DIE: None when it has neither `DW_AT_low_pc` nor
@@ -625,8 +629,10 @@ mod tests {
 
     /// The boundary track reads [`ranges`]: a split function is the project's
     /// own there, from its entry to the end of its hot part, like any DWARF
-    /// function (before, only its symbol listed it, as runtime code). The cold
-    /// part keeps its symbol's non-project entry.
+    /// function (before #117, only its symbol listed it, as runtime code), and
+    /// its parts are the ranges the instruction index covers. Its cold part is
+    /// a piece of it, not a function: `split.cold`'s symbol no longer makes it
+    /// a true start (M2-D18).
     #[test]
     fn a_split_function_is_a_project_function_of_the_boundary_truth() {
         let data = std::fs::read(concat!(
@@ -645,8 +651,23 @@ mod tests {
         let f = at(split.entry);
         assert!(f.project, "{f:?}");
         assert_eq!(f.end, hot.1);
+        assert_eq!(f.parts, split.ranges);
         let cold = split.ranges.iter().find(|r| r.0 != split.entry).unwrap();
-        assert!(!at(cold.0).project);
+        // the symbol table names the cold part as a function of its own
+        let syms = crate::identity::function_symbols(&data).unwrap();
+        assert_eq!(syms[&cold.0], ["split.cold"]);
+        assert!(truth.iter().all(|f| f.start != cold.0), "{truth:?}");
+        // the functions around it are still there: rare before, main after
+        assert!(at(0x401000).project && at(0x401040).project);
+        // the instruction index covers the same parts
+        let st = crate::evidence::starts_in(
+            &data,
+            "x86_64",
+            split.entry,
+            ranges(&data).unwrap().get(&split.entry).map(Vec::as_slice),
+        )
+        .unwrap();
+        assert_eq!(st.parts(), f.parts.as_slice());
     }
 
     /// Two DIEs at one entry (folded functions, an alias with a DIE of its
@@ -672,10 +693,11 @@ mod tests {
 
     /// `split` of `tests/fixtures/clones` is a real gcc hot/cold split: one DIE
     /// with `DW_AT_ranges` and no `low_pc`. Its types and its instruction
-    /// index are keyed by its entry like any function's, and the index ends
-    /// with the part that holds the entry, not at the end of the section.
+    /// index are keyed by its entry like any function's, and the index covers
+    /// every part of it (M2-D18): its hot part, which holds the entry, and its
+    /// cold part, not the end of the section.
     #[test]
-    fn a_split_function_has_a_signature_and_a_bounded_index() {
+    fn a_split_function_has_a_signature_and_an_index_of_every_part() {
         let data = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/clones/clones-x86_64.elf"
@@ -693,7 +715,9 @@ mod tests {
             .iter()
             .find(|(a, _)| *a == split.entry)
             .expect("a part starts at the entry");
-        assert_eq!(ranges(&data).unwrap().get(&split.entry), Some(&hot.1));
+        let parts = ranges(&data).unwrap()[&split.entry].clone();
+        assert_eq!(parts, split.ranges);
+        assert_eq!(entry_part(split.entry, &parts), Some(hot));
         let sig = signatures(&data).unwrap();
         let sig = sig.get(&split.entry).expect("a signature at the entry");
         assert_eq!(sig.ret, Some(TypeClass::Int(4)));

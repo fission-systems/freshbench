@@ -505,8 +505,9 @@ pub fn rescore_records_with(
     Ok(rows)
 }
 
-/// (unstripped binary, function low_pc) -> where an instruction of that
-/// function may start. Each binary is read once.
+/// (unstripped binary, function entry) -> where an instruction of that
+/// function may start, in any of its address ranges (`dwarf::ranges`). Each
+/// binary is read once.
 pub type StartsMap = HashMap<(String, u64), crate::evidence::Starts>;
 
 /// A binary that cannot be read or whose DWARF cannot be parsed is an error:
@@ -537,8 +538,9 @@ pub fn instruction_starts(root: &Path, targets: &[Target]) -> Result<StartsMap> 
             Ok(fns
                 .iter()
                 .filter_map(|(arch, low)| {
-                    let st =
-                        crate::evidence::starts_in(&data, arch, *low, ranges.get(low).copied())?;
+                    // every range of the function: both parts of a split one
+                    let parts = ranges.get(low).map(Vec::as_slice);
+                    let st = crate::evidence::starts_in(&data, arch, *low, parts)?;
                     Some(((bin.to_string(), *low), st))
                 })
                 .collect())
@@ -1284,7 +1286,7 @@ pub fn recompile_all(
     let code = records(root, tool)?;
     // a compiler clone is out of recompilation (owner decision 2026-12-03)
     let clones = compiler_clones(root, &targets)?;
-    let ranges: std::sync::Mutex<HashMap<String, std::sync::Arc<HashMap<u64, u64>>>> =
+    let ranges: std::sync::Mutex<HashMap<String, std::sync::Arc<crate::dwarf::Ranges>>> =
         Default::default();
     let todo: Vec<&Target> = targets
         .iter()
@@ -1362,8 +1364,14 @@ pub fn recompile_all(
                     }
                 };
                 let low = t.address.unwrap();
-                let score = match r.get(&low) {
-                    Some(&high) => crate::recompile::score(
+                // the original is cut at the end of the range that holds the
+                // entry: a split function's cold part is not compared
+                let high = r
+                    .get(&low)
+                    .and_then(|parts| crate::dwarf::entry_part(low, parts))
+                    .map(|(_, high)| high);
+                let score = match high {
+                    Some(high) => crate::recompile::score(
                         &tc,
                         &code[&t.key].0,
                         &t.key.function,
