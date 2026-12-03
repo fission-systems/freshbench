@@ -249,10 +249,11 @@ def go_licenses(src):
 
 
 def classify(t):
-    """Name a licence text by distinctive phrases, first match wins. The order is the one the
-    pilots were qualified with (a text that quotes both a permissive and a copyleft licence is
-    named by the first); the copyleft check in scan_license_files therefore only sees what
-    classify() reports."""
+    """Name a licence text by distinctive phrases, first match wins: a text that quotes both a
+    permissive and a copyleft licence is named by the permissive one, so the copyleft check in
+    scan_license_files only sees what classify() reports. The order is the one the pilots were
+    qualified with, except BSL-1.0, which was added afterwards ahead of MPL and the GPL family;
+    it can only turn a copyleft or UNCLASSIFIED verdict into BSL-1.0, never the reverse."""
     tl = " ".join(t.lower().split())
     if "apache license" in tl and "version 2.0" in tl:
         return "Apache-2.0"
