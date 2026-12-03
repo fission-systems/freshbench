@@ -364,7 +364,9 @@ enum Cmd {
         tool: String,
         #[arg(long)]
         out: PathBuf,
-        /// "image" = the build image's fbcc wrappers (default); or an LLVM bin directory (x86-64 only, for local checks)
+        /// "image" = the build image's fbcc wrappers (default); or an LLVM bin directory, for
+        /// local checks: it rebuilds x86_64 clang builds only, and every other row's line says
+        /// it was not measured. Each line records the toolchain that measured it.
         #[arg(long, default_value = "image")]
         toolchain: String,
         #[arg(long)]
@@ -1942,37 +1944,31 @@ fn run() -> Result<ExitCode> {
             toolchain,
             limit,
         } => {
-            use freshbench::recompile::{image_toolchain, Toolchain};
-            let llvm = (toolchain != "image").then(|| PathBuf::from(&toolchain));
-            let tc = move |arch: &str, compiler: &str, flags: &str| -> Toolchain {
-                match &llvm {
-                    None => image_toolchain(arch, compiler, flags),
-                    Some(dir) => Toolchain {
-                        cc: vec![
-                            dir.join("clang").display().to_string(),
-                            "--target=x86_64-linux-gnu".into(),
-                        ],
-                        env: vec![],
-                        flags: flags.split_whitespace().map(str::to_string).collect(),
-                        objdump: dir.join("llvm-objdump"),
-                        arch: "x86_64".into(),
-                    },
-                }
+            use freshbench::recompile::ToolchainSource;
+            let source = match toolchain.as_str() {
+                "image" => ToolchainSource::Image,
+                dir => ToolchainSource::Llvm(PathBuf::from(dir)),
             };
-            let lines = freshbench::dataset::recompile_all(&root, &tool, &tc, limit)?;
+            let lines = freshbench::dataset::recompile_all(&root, &tool, &source, limit)?;
             if let Some(d) = out.parent() {
                 std::fs::create_dir_all(d)?;
             }
             let mut w = std::io::BufWriter::new(std::fs::File::create(&out)?);
-            let (mut compiled, mut exact) = (0, 0);
+            let (mut compiled, mut exact, mut not_measured) = (0, 0, 0);
             for l in &lines {
-                compiled += u64::from(l.recompile.compiles);
-                exact += u64::from(l.recompile.exact);
+                match &l.recompile {
+                    Some(r) => {
+                        compiled += u64::from(r.compiles);
+                        exact += u64::from(r.exact);
+                    }
+                    None => not_measured += 1,
+                }
                 serde_json::to_writer(&mut w, l)?;
                 w.write_all(b"\n")?;
             }
             eprintln!(
-                "{tool}: {} functions, {compiled} compile, {exact} exact",
+                "{tool}: {} functions, {compiled} compile, {exact} exact, \
+                 {not_measured} not measured (no toolchain for their build)",
                 lines.len()
             );
         }

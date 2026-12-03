@@ -6,7 +6,8 @@
 //! What is hashed is listed in `scoring_files.rs`: the SCORING files of `src/`,
 //! `crates/rust-joern/src`, the manifest lines and the Cargo.lock entries of
 //! the scoring crates and their dependencies. Every `.rs` file of `src/` must
-//! be in that file's SCORING or NON_SCORING list; this script fails otherwise.
+//! be in that file's SCORING, RECOMPILE or NON_SCORING list; this script fails
+//! otherwise. FRESHBENCH_RECOMPILE_SRC hashes the RECOMPILE files.
 
 use std::path::PathBuf;
 
@@ -39,7 +40,8 @@ fn main() {
         if n.starts_with("lang/") {
             let listed = lang_files.iter().filter(|f| **f == n.as_str()).count()
                 + SCORING.contains(&n.as_str()) as usize
-                + NON_SCORING.contains(&n.as_str()) as usize;
+                + NON_SCORING.contains(&n.as_str()) as usize
+                + RECOMPILE.contains(&n.as_str()) as usize;
             assert!(
                 listed == 1,
                 "src/{n} must be in exactly one language's list of LANG_SCORING (scoring_files.rs), \
@@ -47,14 +49,21 @@ fn main() {
             );
             continue;
         }
-        let listed = SCORING.contains(&n.as_str()) as u8 + NON_SCORING.contains(&n.as_str()) as u8;
+        let listed = SCORING.contains(&n.as_str()) as u8
+            + NON_SCORING.contains(&n.as_str()) as u8
+            + RECOMPILE.contains(&n.as_str()) as u8;
         assert!(
             listed == 1,
-            "src/{n} must be in exactly one of SCORING and NON_SCORING (scoring_files.rs): \
-             list it in SCORING if its code can change what a row contains"
+            "src/{n} must be in exactly one of SCORING, RECOMPILE and NON_SCORING \
+             (scoring_files.rs): list it in SCORING if its code can change what a row contains"
         );
     }
-    for n in SCORING.iter().chain(NON_SCORING).chain(lang_files.iter()) {
+    for n in SCORING
+        .iter()
+        .chain(NON_SCORING)
+        .chain(RECOMPILE)
+        .chain(lang_files.iter())
+    {
         assert!(
             names.iter().any(|m| m == n),
             "scoring_files.rs lists src/{n}, which does not exist"
@@ -66,11 +75,17 @@ fn main() {
     let lock = here.join("../../Cargo.lock");
     let mut files = Vec::new();
     rs_files(&joern, &mut files);
-    for f in SCORING.iter().map(|n| src.join(n)).chain(files).chain(
-        LANG_SCORING
-            .iter()
-            .flat_map(|(_, f)| f.iter().map(|n| src.join(n))),
-    ) {
+    for f in SCORING
+        .iter()
+        .chain(RECOMPILE)
+        .map(|n| src.join(n))
+        .chain(files)
+        .chain(
+            LANG_SCORING
+                .iter()
+                .flat_map(|(_, f)| f.iter().map(|n| src.join(n))),
+        )
+    {
         println!("cargo:rerun-if-changed={}", f.display());
     }
     println!("cargo:rerun-if-changed={}", manifest.display());
@@ -81,6 +96,12 @@ fn main() {
     let (m, l) = (text(&manifest), text(&lock));
     let hex = hashing::core_hash(&src, &joern, &m, &l);
     println!("cargo:rustc-env=FRESHBENCH_SCORER_SRC={hex}");
+    // the recompile metric's own files (`recompile::recompile_id`); the
+    // scorer id above never reads them
+    println!(
+        "cargo:rustc-env=FRESHBENCH_RECOMPILE_SRC={}",
+        hashing::recompile_hash(&src)
+    );
     // one more hash per language: its own files and crates, and nothing of
     // another language's (`score::scorer_of`); the core id never reads it
     for (lang, _) in LANG_SCORING {
