@@ -655,6 +655,22 @@ pub fn binary_imports(root: &Path, targets: &[Target]) -> Result<ImportsMap> {
 /// binary or address): a truth or infrastructure failure, never the tool's.
 pub const NO_INSTRUCTION_INDEX: &str = "no_instruction_index";
 
+/// Tag of a row whose function the job's own deadline cut off before the tool
+/// was run on it (or while it ran under the shortened limit): the job ran out
+/// of CI time, which says nothing about the tool. FreshBench's failure, so the
+/// publication gate refuses it and the sweep is rerun; the tool's own per-call
+/// and per-binary time limits stay tool timeouts.
+pub const JOB_DEADLINE: &str = "job_deadline";
+
+/// The text `adapters::within_job` and `decompile_binary_until` put on a
+/// function the job's deadline cut off.
+const JOB_BUDGET_TEXT: &str = "the job's time budget is spent";
+
+/// Whether a record's error is the job deadline's, not the tool's.
+pub fn is_job_deadline(error: &str) -> bool {
+    error.contains(JOB_BUDGET_TEXT)
+}
+
 /// Tag of an output that is not scored because no line maps to an instruction
 /// of the function.
 pub const NO_LINE_MAPPINGS: &str = "no_line_mappings";
@@ -845,6 +861,17 @@ fn score_tu(
             .map(|(c, _, _)| c)
             .filter(|c| !c.trim().is_empty())
         else {
+            if code
+                .get(&t.key)
+                .and_then(|(_, e, _)| e.as_deref())
+                .is_some_and(is_job_deadline)
+            {
+                row.outcome = Outcome::Unscored;
+                row.tags = vec![JOB_DEADLINE.into()];
+                row.failure = Some(JOB_DEADLINE.into());
+                out.push(row);
+                continue;
+            }
             row.failure = Some(
                 match code.get(&t.key) {
                     // the run never produced a record for this row
@@ -1160,6 +1187,33 @@ pub(crate) mod tests {
 
     /// #43: identities come from the unstripped binary's DWARF; truth that
     /// records a DIE must agree with it.
+    /// The job's deadline is told apart from the tool's own time limits by
+    /// the texts the harness really produces, not by a copy of them.
+    #[test]
+    fn only_the_job_deadline_is_the_jobs_failure() {
+        use std::time::{Duration, Instant};
+        // the text `within_job` gives once the job's time is spent
+        let spent = Some((
+            Instant::now() - Duration::from_secs(1),
+            Duration::from_secs(17400),
+        ));
+        let job = crate::adapters::within_job(Duration::from_secs(300), spent).unwrap_err();
+        assert!(is_job_deadline(&job), "{job}");
+        assert!(is_job_deadline(
+            "adapter failed: timeout after 17400s: the job's time budget is spent"
+        ));
+        // the tool's per-function, per-binary limits and its crashes stay the tool's
+        for tool in [
+            "adapter failed: timeout after 300s",
+            "timeout after 3600s: the binary's time budget is spent",
+            "adapter failed: revng project init failed: exit status -9",
+            "fission_cli failed: Segmentation fault",
+        ] {
+            assert!(!is_job_deadline(tool), "{tool}");
+        }
+        assert_eq!(JOB_DEADLINE, "job_deadline");
+    }
+
     #[test]
     fn identities_read_the_die_and_check_it_against_the_truth() {
         use crate::identity::fixtures::*;
@@ -1579,6 +1633,53 @@ pub(crate) mod tests {
                 )
                 .unwrap();
             }
+        }
+    }
+
+    /// The scorer itself (`score_tu`) tells a function the CI job's deadline
+    /// cut off from the tool's own timeout: reverting that branch makes the
+    /// first assertion fail.
+    #[test]
+    fn a_record_the_job_deadline_cut_is_a_job_deadline_row_not_a_tool_timeout() {
+        let d = tempfile::tempdir().unwrap();
+        tree(d.path());
+        let p = d.path().join("results/t/gcc-O3/p/records.jsonl.gz");
+        let read = || -> Vec<Record> {
+            use std::io::BufRead;
+            std::io::BufReader::new(flate2::read::GzDecoder::new(
+                std::fs::File::open(&p).unwrap(),
+            ))
+            .lines()
+            .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
+            .collect()
+        };
+        let row_with = |error: &str| {
+            let mut r = read();
+            r[0].code = None;
+            r[0].evidence = None;
+            r[0].error = Some(error.into());
+            write_records(&p, &r).unwrap();
+            let rows = rescore(d.path(), "t", None, 1000, &ScoreCache::default(), &[]).unwrap();
+            rows.into_iter().find(|r| r.key.config == "O3").unwrap()
+        };
+        let cut = row_with("timeout after 17400s: the job's time budget is spent");
+        assert_eq!(cut.outcome, Outcome::Unscored);
+        assert_eq!(cut.tags, [JOB_DEADLINE]);
+        assert_eq!(cut.failure.as_deref(), Some(JOB_DEADLINE));
+        assert_eq!(
+            cut.status().ged,
+            crate::rows::MetricStatus::InfrastructureError
+        );
+        // the tool's own limits are the tool's failure
+        for own in [
+            "adapter failed: timeout after 300s",
+            "timeout after 3600s: the binary's time budget is spent",
+        ] {
+            let r = row_with(own);
+            assert_eq!(r.outcome, Outcome::NoOutput, "{own}");
+            assert_eq!(r.failure.as_deref(), Some("timeout"), "{own}");
+            assert_eq!(r.status().ged, crate::rows::MetricStatus::Fail, "{own}");
+            assert!(r.tags.is_empty(), "{own}");
         }
     }
 

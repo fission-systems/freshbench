@@ -28,7 +28,8 @@ BINARY_FIELDS = KEY_FIELDS[:5]
 # requires exactly these):
 # - FreshBench's own: refused, never published as the tool's;
 OUR_FAILURES = {"no_instruction_index": "without an instruction index",
-                "scorer_panic": "where the scorer panicked"}
+                "scorer_panic": "where the scorer panicked",
+                "job_deadline": "cut off by the CI job's own deadline"}
 # - a truth gap that is the same for every tool: the row has no source graph,
 #   so it is out of every tool's distance and coverage;
 TRUTH_GAPS = {"source_missing"}
@@ -297,6 +298,8 @@ def validate_rows(rows, expected, registry, count_files=False, identities=None):
     return files if count_files else set(seen)
 
 
+# what `adapters::within_job` writes on a call the job's deadline cut off
+JOB_BUDGET_TEXT = "the job's time budget is spent"
 SAMPLE_MARKER = "SAMPLE.json"
 
 
@@ -433,6 +436,9 @@ def validate_boundaries(dirs, binaries, registry):
                     row = json.loads(line)
                     tool, variant = row["tool"], row["variant"]
                     require(tool in registry, f"unknown tool in boundary rows: {tool}")
+                    # the job's own deadline, not the tool's limit: FreshBench's failure
+                    require(JOB_BUDGET_TEXT not in (row.get("error") or ""),
+                            f"{file}:{n}: boundary row cut off by the CI job's own deadline: {tool} {variant}")
                     require(not registry[tool].get("llm", False), f"LLM tool in M1 boundaries: {tool}")
                     require(variant in VARIANTS, f"{file}:{n}: unknown variant {variant}")
                     key = tuple(row[field] for field in BINARY_FIELDS)
