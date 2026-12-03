@@ -50,6 +50,7 @@ pub mod report;
 pub mod reuse;
 pub mod rows;
 pub mod sample;
+pub mod sample_diff;
 pub mod score;
 pub mod shard;
 pub mod speed;

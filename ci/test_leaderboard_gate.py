@@ -354,6 +354,73 @@ class SampleSetIsNeverPublishedTest(unittest.TestCase):
             refuse_sample(self.work / "dl")
 
 
+class ToolCiResultsAreNeverPublishedTest(unittest.TestCase):
+    """The tool-CI action (.github/actions/tool-ci) uploads two sample runs of one tool and their
+    per-row diff. Each is marked twice, by `SAMPLE.json` and by a provenance that says
+    `"sample": true`, so the gate refuses the artifact wherever it is put."""
+
+    ACTION = Path(__file__).resolve().parent.parent / ".github" / "actions" / "tool-ci" / "action.yml"
+    PREFIX = re.compile(r"\$\{\{ runner\.temp \}\}/freshbench-tool-ci/(\S+)$")
+
+    def uploaded(self):
+        """The paths the action's upload step names, relative to its work directory."""
+        text = self.ACTION.read_text()
+        step = text[text.index("actions/upload-artifact@"):]
+        step = step[:step.index("\n    - ")]
+        return [m.group(1) for m in (self.PREFIX.search(l.strip()) for l in step.splitlines()) if m]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dl = Path(self.tmp.name) / "dl"
+        self.art = self.dl / "freshbench-sample-diff-t"
+        row = json.dumps(dict(zip(KEY_FIELDS, ("p", "x86_64", "gcc", "O0", "b", "f")),
+                              tool="t", scorer="s", outcome="no_output")) + "\n"
+        for rel in self.uploaded():
+            p = self.art / rel
+            if rel.endswith("/rows"):
+                p.mkdir(parents=True)
+                (p / "t.jsonl").write_text(row)
+            elif rel.endswith("SAMPLE.json"):  # what `sample run` writes
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(json.dumps({"sample": True, "label": "sample set"}))
+            elif rel.endswith("provenance.json"):  # what the action writes
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(json.dumps({"sample": True, "tool_ci": "freshbench-tool-ci/1", "tool": "t"}))
+            elif rel == "diff":  # what `sample diff --out` writes
+                p.mkdir(parents=True)
+                (p / "diff.json").write_text(json.dumps({"sample": True, "rows": []}))
+                (p / "SAMPLE.json").write_text(json.dumps({"sample": True, "diff": "freshbench-sample-diff/1"}))
+            else:
+                self.fail(f"the test does not know the uploaded path {rel}")
+
+    def test_every_uploaded_rows_directory_has_both_marks_beside_it(self):
+        paths = self.uploaded()
+        sides = [p[: -len("/rows")] for p in paths if p.endswith("/rows")]
+        self.assertEqual(sorted(sides), ["base", "head"])
+        for side in sides:
+            self.assertIn(f"{side}/SAMPLE.json", paths)
+            self.assertIn(f"{side}/provenance.json", paths)
+        self.assertIn("diff", paths)
+
+    def test_the_artifact_is_refused_wherever_the_gate_looks(self):
+        for d in (self.art / "head" / "rows", self.art / "base" / "rows", self.art / "diff", self.art, self.dl):
+            with self.subTest(d=d), self.assertRaisesRegex(ValueError, "never published"):
+                refuse_sample(d)
+
+    def test_each_mark_alone_refuses_it(self):
+        for side in ("base", "head"):
+            (self.art / side / "SAMPLE.json").unlink()
+        (self.art / "diff" / "SAMPLE.json").unlink()
+        # the provenance rule alone
+        with self.assertRaisesRegex(ValueError, "never published"):
+            refuse_sample(self.dl)
+        for side in ("base", "head"):
+            (self.art / side / "provenance.json").unlink()
+        # and nothing marked is not refused: the marks are what the gate reads
+        refuse_sample(self.dl)
+
+
 class InternalRunsAreNeverPublishedTest(unittest.TestCase):
     """A run that carries one tool over from another sweep is an internal comparison."""
 
