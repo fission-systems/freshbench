@@ -351,6 +351,20 @@ pub fn rescore_shard(
     truth: Option<&crate::truth::Store>,
     shard: crate::shard::Shard,
 ) -> Result<Vec<Row>> {
+    // a shard that holds no binary of the job's builds decompiled nothing and
+    // left no results: a valid, empty result, not a missing one
+    let holds_any = crate::corpus::units(root)?
+        .iter()
+        .filter(|u| builds.is_empty() || builds.contains(&u.build))
+        .any(|u| {
+            u.targets
+                .binaries
+                .keys()
+                .any(|b| shard.keeps(&u.build, &u.targets.project, b))
+        });
+    if !holds_any {
+        return Ok(Vec::new());
+    }
     let code = {
         let _p = profile::phase(Stage::CorpusLoad);
         records(root, tool)?
@@ -2006,6 +2020,48 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(part.len(), 1);
         assert_eq!(lines(&part), lines(&plain[1..2]));
+        // a shard with no binary of this job is an empty result even though its
+        // job left no `results/` at all
+        let bare = tempfile::tempdir().unwrap();
+        tree(bare.path());
+        std::fs::remove_dir_all(bare.path().join("results")).unwrap();
+        let units = crate::corpus::units(bare.path()).unwrap();
+        let none = (0..64u32)
+            .map(|index| crate::shard::Shard { index, count: 64 })
+            .find(|sh| {
+                !units.iter().any(|u| {
+                    u.targets
+                        .binaries
+                        .keys()
+                        .any(|b| sh.keeps(&u.build, &u.targets.project, b))
+                })
+            })
+            .unwrap();
+        let empty = rescore_shard(
+            bare.path(),
+            "t",
+            None,
+            1000,
+            &ScoreCache::default(),
+            &[],
+            None,
+            none,
+        )
+        .unwrap();
+        assert!(empty.is_empty());
+        // while a shard that does hold binaries and has no results is still an error
+        let all = crate::shard::Shard { index: 0, count: 1 };
+        assert!(rescore_shard(
+            bare.path(),
+            "t",
+            None,
+            1000,
+            &ScoreCache::default(),
+            &[],
+            None,
+            all
+        )
+        .is_err());
         // shards of a job: together exactly the rows of the whole, none twice,
         // and a shard scores only its own binaries (no `no_record` for the rest)
         for count in [1u32, 2, 3] {

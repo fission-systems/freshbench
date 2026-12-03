@@ -861,6 +861,15 @@ fn run() -> Result<ExitCode> {
                 eprintln!("score cache: {n} new entries appended to {}", p.display());
             }
             let _rows_phase = freshbench::profile::phase(freshbench::profile::Stage::RowsWrite);
+            // a shard that holds no binary of this job has nothing to write: no
+            // rows file, so the publication gate sees no job where there is none
+            if let (true, Some(sh)) = (rows.is_empty(), shard) {
+                eprintln!(
+                    "{tool}: shard {}/{} holds no binary of this job",
+                    sh.index, sh.count
+                );
+                return Ok(ExitCode::SUCCESS);
+            }
             if let Some(d) = out.parent() {
                 std::fs::create_dir_all(d)?;
             }
@@ -1371,6 +1380,12 @@ fn run() -> Result<ExitCode> {
                     })
                     .collect()
             });
+            // a shard that holds no binary of this job leaves no file: the
+            // publication gate counts a job where a result file is
+            if rows.is_empty() && shard.is_some() {
+                eprintln!("{tool}: this shard holds no binary of this job");
+                return Ok(ExitCode::SUCCESS);
+            }
             if let Some(d) = out.parent() {
                 std::fs::create_dir_all(d)?;
             }
