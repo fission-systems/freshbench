@@ -43,18 +43,26 @@ prove it. FreshBench has its own ground truth and metrics, written in Rust in
 
 ```mermaid
 flowchart LR
-  corpus["Corpus<br/>stripped binaries<br/>+ truth, for grading only"]
-  adapter["Adapter<br/>one per decompiler<br/>output as printed"]
-  scorers["Scorers<br/>GED · Joern GED · types<br/>recompile · boundaries"]
+  corpus["Corpus<br/>stripped and unstripped binaries,<br/>sources · manifest verify"]
+  truth["Truth<br/>truth build / verify:<br/>source graphs, DWARF"]
+  decompile["decompile<br/>one adapter per tool,<br/>output as printed"]
+  score["Score<br/>rescore: GED · Joern GED · types<br/>recompile: byte match"]
   rows["Rows<br/>one per function,<br/>tool and build"]
-  report["Report<br/>report · gaps<br/>speed · manifest"]
-  corpus --> adapter --> scorers --> rows --> report
+  boundaries["boundaries<br/>its own track: functions<br/>found without addresses"]
+  report["report · gaps · speed"]
+  corpus --> truth --> score
+  corpus --> decompile --> score --> rows --> report
+  corpus --> boundaries --> report
 ```
 
 * Each decompiler sees only stripped binaries. Its adapter returns the output exactly
   as the tool printed it, with the tool's own line mappings.
-* The scorers compare that output with ground truth taken from the source and the
-  unstripped binary. No corpus binary is executed.
+* Ground truth comes from the source and the unstripped binary, for grading only.
+  `truth build` writes it once as an artifact that `rescore --truth` reads; without one,
+  `rescore` builds it itself. No corpus binary is executed.
+* `rescore` scores the outputs and `recompile` adds the byte-match metric. Function
+  boundaries are a separate track: `boundaries` gives the tool no addresses, and its
+  results are kept apart from the per-function rows and shown next to them in the report.
 * The corpus manifest and truth define the denominator. Every row is kept: a missing,
   crashed or unparsable output is a row that is not perfect, not a row that disappears.
 * Publication requires at least two registered, non-LLM tools, each with a row for
@@ -69,7 +77,7 @@ recompilation byte match, and a Union of perfect scores. The rest is its own:
 | | FreshBench |
 |---|---|
 | code | an independent implementation in Rust; no DecBench code. Its Joern-style CFG comes from vendored [rust-joern](https://github.com/Noelo-Lab/rust-joern), scored with FreshBench's GED, so its scores are not DecBench scores |
-| corpus | recent, license-clean C projects; DecBench's functions excluded by token fingerprint; 4 architectures, 2 compilers, 6 optimization levels ([Corpus M1](#corpus-m1)) |
+| corpus | recent, license-clean C projects; DecBench's functions mostly excluded by token fingerprint (per architecture, 7-8 exact copies under another name and 282-312 renamed copies remain, all under 50 tokens: [how many functions M1 really is](corpus/m1/README.md#how-many-functions-this-really-is)); 4 architectures, 2 compilers, 6 optimization levels ([Corpus M1](#corpus-m1)) |
 | ranking | GED distance, coverage and function boundaries are ranked; perfect rates and the other metrics are shown but not ranked |
 | evidence | every function needs the tool's own line mappings; types are matched through that evidence, never by reading the C text |
 | known defects | DecBench's scoring defects are tracked against this implementation, each with its status and a regression test, in [`docs/decbench-compatibility-audit.md`](docs/decbench-compatibility-audit.md) |

@@ -39,17 +39,23 @@ DecBench 中的函数按指纹排除，这降低了工具见过某个函数的�
 
 ```mermaid
 flowchart LR
-  corpus["语料库<br/>去符号的二进制文件<br/>+ 真值，仅用于评分"]
-  adapter["适配器<br/>每个反编译器一个<br/>输出保持原样"]
-  scorers["评分器<br/>GED · Joern GED · 类型<br/>重编译 · 函数边界"]
+  corpus["语料库<br/>去符号与未去符号的二进制文件、<br/>源码 · manifest verify"]
+  truth["真值<br/>truth build / verify：<br/>源码图、DWARF"]
+  decompile["decompile<br/>每个工具一个适配器，<br/>输出保持原样"]
+  score["评分<br/>rescore：GED · Joern GED · 类型<br/>recompile：字节匹配"]
   rows["记录<br/>每个函数、工具、<br/>构建各一条"]
-  report["报告<br/>report · gaps<br/>speed · manifest"]
-  corpus --> adapter --> scorers --> rows --> report
+  boundaries["boundaries<br/>独立赛道：不给地址，<br/>由工具自行找出函数"]
+  report["report · gaps · speed"]
+  corpus --> truth --> score
+  corpus --> decompile --> score --> rows --> report
+  corpus --> boundaries --> report
 ```
 
 * 反编译器只能看到去符号的二进制文件。适配器原样返回工具打印的输出，并附上工具自己的行映射。
-* 评分器把这份输出与从源码和未去符号的二进制文件中得到的真值进行比较。语料库中的二进制文件
-  一律不执行。
+* 真值取自源码和未去符号的二进制文件，仅用于评分。`truth build` 将其一次性写成工件，供
+  `rescore --truth` 读取；没有工件时，`rescore` 会自行构建。语料库中的二进制文件一律不执行。
+* `rescore` 对输出评分，`recompile` 补充字节匹配指标。函数边界是独立的赛道：`boundaries`
+  不向工具提供任何地址，其结果与逐函数记录分开保存，并在报告中并列展示。
 * 分母由语料库清单和真值决定。每条记录都会保留：缺失、崩溃或无法解析的输出是一条不完美的记录，
   而不是一条消失的记录。
 * 发布要求至少有两个已登记的非 LLM 工具，且每个工具对每个目标都有记录（见[发布](#发布)）。
@@ -63,7 +69,7 @@ FreshBench 自己的：
 | | FreshBench |
 |---|---|
 | 代码 | 用 Rust 独立实现，不含任何 DecBench 代码。Joern 风格的 CFG 来自内置（vendored）的 [rust-joern](https://github.com/Noelo-Lab/rust-joern)，但用 FreshBench 的 GED 评分，因此其得分不是 DecBench 得分 |
-| 语料库 | 近期发布、许可证清晰的 C 项目；DecBench 的函数按 token 指纹排除；4 种架构、2 种编译器、6 个优化级别（[M1 语料库](#m1-语料库)） |
+| 语料库 | 近期发布、许可证清晰的 C 项目；DecBench 的函数大部分按 token 指纹排除（每种架构仍剩 7-8 个仅名称不同的完全副本和 282-312 个重命名副本，均少于 50 个 token：见 [M1 实际上有多少个函数](corpus/m1/README.md#how-many-functions-this-really-is)）；4 种架构、2 种编译器、6 个优化级别（[M1 语料库](#m1-语料库)） |
 | 排名 | 按 GED 距离、覆盖率和函数边界排名；完美率和其他指标只展示，不参与排名 |
 | 证据 | 每个函数都必须附带工具自己的行映射；类型只通过这些证据匹配，从不靠阅读 C 文本 |
 | 已知缺陷 | DecBench 发现的评分缺陷逐一对照本实现进行跟踪，每项的状态和回归测试记录在 [`docs/decbench-compatibility-audit.md`](docs/decbench-compatibility-audit.md) 中 |

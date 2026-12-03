@@ -43,18 +43,26 @@ truth)과 지표를 자체적으로 갖추고 있으며, Rust로 작성되어
 
 ```mermaid
 flowchart LR
-  corpus["코퍼스<br/>스트립된 바이너리<br/>+ 정답 (채점 전용)"]
-  adapter["어댑터<br/>디컴파일러마다 하나<br/>출력은 있는 그대로"]
-  scorers["채점기<br/>GED · Joern GED · 타입<br/>재컴파일 · 함수 경계"]
+  corpus["코퍼스<br/>스트립된/스트립되지 않은 바이너리,<br/>소스 · manifest verify"]
+  truth["정답<br/>truth build / verify:<br/>소스 그래프, DWARF"]
+  decompile["decompile<br/>도구마다 어댑터 하나,<br/>출력은 있는 그대로"]
+  score["채점<br/>rescore: GED · Joern GED · 타입<br/>recompile: 바이트 일치"]
   rows["행<br/>함수·도구·빌드마다<br/>하나씩"]
-  report["보고서<br/>report · gaps<br/>speed · manifest"]
-  corpus --> adapter --> scorers --> rows --> report
+  boundaries["boundaries<br/>별도 트랙: 주소 없이<br/>찾아낸 함수"]
+  report["report · gaps · speed"]
+  corpus --> truth --> score
+  corpus --> decompile --> score --> rows --> report
+  corpus --> boundaries --> report
 ```
 
 * 디컴파일러는 스트립된 바이너리만 봅니다. 어댑터는 도구가 출력한 내용을 그대로,
   도구 자신의 라인 매핑과 함께 돌려줍니다.
-* 채점기는 그 출력을 소스와 스트립되지 않은 바이너리에서 얻은 정답과 비교합니다.
-  코퍼스 바이너리는 하나도 실행하지 않습니다.
+* 정답은 소스와 스트립되지 않은 바이너리에서 얻으며 채점에만 씁니다. `truth build`가
+  이를 한 번 아티팩트로 기록하면 `rescore --truth`가 그것을 읽고, 아티팩트가 없으면
+  `rescore`가 직접 만듭니다. 코퍼스 바이너리는 하나도 실행하지 않습니다.
+* `rescore`가 출력을 채점하고, `recompile`이 바이트 일치 지표를 더합니다. 함수 경계는
+  별도 트랙입니다. `boundaries`는 도구에 주소를 주지 않으며, 그 결과는 함수별 행과 따로
+  보관되다가 보고서에서 나란히 표시됩니다.
 * 분모는 코퍼스 매니페스트와 정답이 정합니다. 모든 행은 남습니다. 출력이 없거나,
   크래시했거나, 파싱할 수 없으면 사라지는 대신 perfect가 아닌 행으로 남습니다.
 * 공개하려면 등록된 비LLM 도구가 둘 이상 있고, 각 도구가 모든 대상에 대해 행을 갖고
@@ -69,7 +77,7 @@ FreshBench의 지표 계열은 [DecBench](https://github.com/Noelo-Lab/decbench)
 | | FreshBench |
 |---|---|
 | 코드 | Rust로 독립 구현했으며 DecBench 코드를 쓰지 않습니다. Joern 방식의 CFG는 벤더링한 [rust-joern](https://github.com/Noelo-Lab/rust-joern)에서 가져오지만 FreshBench의 GED로 채점하므로, 그 점수는 DecBench 점수가 아닙니다 |
-| 코퍼스 | 최근의, 라이선스상 문제없는 C 프로젝트. DecBench의 함수는 토큰 핑거프린트로 제외. 아키텍처 4종, 컴파일러 2종, 최적화 수준 6종([M1 코퍼스](#m1-코퍼스)) |
+| 코퍼스 | 최근의, 라이선스상 문제없는 C 프로젝트. DecBench의 함수는 대부분 토큰 핑거프린트로 제외(아키텍처마다 이름만 다른 완전 사본 7-8개와 이름을 바꾼 사본 282-312개가 남아 있으며 모두 50토큰 미만: [M1이 실제로 몇 개의 함수인지](corpus/m1/README.md#how-many-functions-this-really-is)). 아키텍처 4종, 컴파일러 2종, 최적화 수준 6종([M1 코퍼스](#m1-코퍼스)) |
 | 순위 | GED 거리, 커버리지, 함수 경계로 순위를 매깁니다. perfect 비율과 나머지 지표는 보여 주기만 하고 순위에는 쓰지 않습니다 |
 | 근거 | 모든 함수에 도구 자신의 라인 매핑이 있어야 합니다. 타입은 이 근거를 통해서만 맞추며, C 텍스트를 읽어서 맞추지 않습니다 |
 | 알려진 결함 | DecBench가 찾아낸 채점 결함을 이 구현에 대해 하나씩 추적하며, 각각의 상태와 회귀 테스트를 [`docs/decbench-compatibility-audit.md`](docs/decbench-compatibility-audit.md)에 기록합니다 |
