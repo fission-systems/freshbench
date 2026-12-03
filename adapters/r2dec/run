@@ -69,6 +69,8 @@ import os
 import re
 import subprocess
 import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
+from exitnote import ended  # noqa: E402
 import tempfile
 
 MARK = re.compile(r"^FBR2D_(BEGIN|PDD|VARS|CC|END)_(0x[0-9a-f]+)_FBR2D\n", re.M)
@@ -206,7 +208,7 @@ def decompile(a):
         f"?e FBR2D_BEGIN_{k}_FBR2D\nafij @ {k}\n?e FBR2D_END_{k}_FBR2D\n" for k in starts))
     segs, seen = segments(out)
     if not seen:
-        sys.stderr.write(f"radare2 exited {rc}: {err[-500:]}\n")
+        sys.stderr.write(f"radare2 exited {rc} {ended(rc)}: {err[-500:]}\n")
         return 1
     create += "".join(f"afr @ {k}\n" for k in starts if not own_function(segs, k))
     todo = list(uniq)
@@ -226,12 +228,12 @@ def decompile(a):
             elif ("BEGIN", k) in seen:
                 # radare2 ended inside this function: its failure; the rest run again
                 done[r] = {"address": r, "code": None,
-                           "error": f"radare2 exited {rc} decompiling it: {err.strip()[-400:]}"[:500]}
+                           "error": f"radare2 exited {rc} {ended(rc)} decompiling it: {err.strip()[-400:]}"[:500]}
             else:
                 rest.append(r)
         if rest and not seen:
             # radare2 could not open or analyse the binary at all
-            sys.stderr.write(f"radare2 exited {rc}: {err[-500:]}\n")
+            sys.stderr.write(f"radare2 exited {rc} {ended(rc)}: {err[-500:]}\n")
             return 1
         todo = rest
     with open(a.out, "w") as f:
@@ -248,7 +250,7 @@ def list_functions(a):
     except ValueError:
         entries = None
     if entries is None:
-        sys.stderr.write(f"radare2 aflj exited {rc}: {err[-500:]}\n")
+        sys.stderr.write(f"radare2 aflj exited {rc} {ended(rc)}: {err[-500:]}\n")
         return 1
     found = {}
     for e in entries:

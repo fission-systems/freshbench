@@ -289,6 +289,7 @@ jobs:
           case "$MATRIX_TOOL" in manifold) J=1;; ghidra|angr|revng) J=3;; fission|unlace) J=2;; *) J=4;; esac
           # one armv7 binary at a time: rev.ng's analysis of one can fill the runner
           if [ "$MATRIX_TOOL/$MATRIX_ARCH" = revng/armv7 ]; then J=1; fi
+          echo "$J" > "$RUNNER_TEMP/fb-jobs"
           for v in as-built no-unwind; do
             o="$RUNNER_TEMP/up/boundaries/$MATRIX_TOOL-$v.jsonl"
             found=""
@@ -310,6 +311,7 @@ jobs:
           # binaries at once on a 4-vCPU / 16 GB runner: JVM and angr need several GB each
           case "$MATRIX_TOOL" in manifold) J=1;; ghidra|angr|revng) J=3;; fission|unlace) J=2;; *) J=4;; esac
           if [ "$MATRIX_TOOL/$MATRIX_ARCH" = revng/armv7 ]; then J=1; fi
+          echo "$J" > "$RUNNER_TEMP/fb-jobs"
           if [ "$MATRIX_TOOL" = fission ]; then
             ci/capped.sh "$FB" decompile "$R" $FB_BUILDS $FB_SHARD --jobs $J --deadline "$FB_DEADLINE" --tool fission --fission-cli "$B/fission-bin/fission_cli" --resource-root "$B/fission-bin/utils"
           else
@@ -332,20 +334,21 @@ jobs:
           INTERNAL: ${{ inputs.internal }}
         run: |
           mkdir -p "$RUNNER_TEMP/up"
-          # outputs of a job where the memory cap killed anything are not
-          # offered for reuse: what this job ran is marked unreusable. The
-          # entries stay, so the provenance below still lists every output
-          # and the gate still checks the ones this job took from earlier runs.
+          # Whether a binary's output is offered for reuse after a kill at the
+          # memory cap is decided per binary by the harness (reuse.rs
+          # `reusable`): a kill is the tool's result only for a binary that ran
+          # alone (J=1, ci/capped.sh). The call's own text shows a kill only when
+          # the tool or its adapter reports it, so as a fallback a job that ran
+          # several binaries at once and was killed at the cap marks every binary
+          # that ended in a crash or a kill as not reusable (`reuse-mark-kills`).
+          # An unrecorded J counts as several.
           if [ -f "$RUNNER_TEMP/oom-kills" ]; then
             cp "$RUNNER_TEMP/oom-kills" "$RUNNER_TEMP/up/oom-kills.txt"
-            find "$RUNNER_TEMP/up" -name reuse.jsonl -print0 | while IFS= read -r -d '' f; do
-              jq -c 'if .reused_from == null then .reusable = false else . end' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-            done
-            find "$RUNNER_TEMP/up" -path '*/found/*.jsonl' -print0 | while IFS= read -r -d '' f; do
-              jq -c 'if .entry.reused_from == null then .entry.reusable = false else . end' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-            done
           fi
           FB="$RUNNER_TEMP/bins/target/release/freshbench"; chmod +x "$FB"
+          kills=0
+          if [ -f "$RUNNER_TEMP/oom-kills" ]; then kills=$(awk '{ s += $1 } END { print s + 0 }' "$RUNNER_TEMP/oom-kills"); fi
+          "$FB" reuse-mark-kills "$RUNNER_TEMP/up" --jobs "$(cat "$RUNNER_TEMP/fb-jobs" 2>/dev/null || echo 2)" --kills "$kills"
           "$FB" provenance write --pins ci/pins.env --registry ci/tools.json --tool "$TOOL" --fission-sha "$FISSION_SHA_USED" \
             --freshbench-commit "$GITHUB_SHA" --qualify-run "$QUALIFY_RUN" --evaluate-run "$GITHUB_RUN_ID" \
             --arch "$ARCH" --project "$PROJECT" --build "$BUILD" --track "$TRACK" --sweep "$SWEEP" \
