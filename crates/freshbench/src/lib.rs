@@ -35,6 +35,7 @@ pub mod reuse;
 pub mod rows;
 pub mod sample;
 pub mod score;
+pub mod shard;
 pub mod speed;
 pub mod sweep;
 pub mod taxonomy;
