@@ -261,6 +261,9 @@ C++, Rust, Go 코퍼스를 어떻게 추가할 수 있는지는 타당성 검증
 결정이 나기 전까지는 위의 M2, M3 행이 계획입니다. 이를 위한 원시 파일럿 빌드
 ([`corpus/pilot-cpp`](corpus/pilot-cpp/README.md), [`corpus/pilot-rust`](corpus/pilot-rust/README.md),
 [`corpus/pilot-go`](corpus/pilot-go/README.md))는 공개되지 않았으며 마일스톤이 아닙니다.
+다음 마일스톤인 M2(C, C++, Rust, Go, Zig, 언어마다 표 하나, 기준일 이후에 만들어진 저장소에서 선정)는
+[`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)에서 제안하고 있습니다. 아직 결정되지 않았으며
+M1은 동결된 상태로 유지됩니다.
 
 M1은 프로젝트 20개, 행(빌드별 함수) 285,875개, 서로 다른 소스 함수 7,885개로
 이루어집니다. 프로젝트들이 파일 사이에서 코드를 복사하므로 행 수는 서로 다른 함수의 수보다
@@ -476,7 +479,7 @@ target/release/freshbench speed results/ boundaries/
 | [`corpus/`](corpus/) | 고정된 코퍼스 매니페스트와 다이제스트 |
 | [`selection/`](selection/) | 후보 열거와 프로젝트 목록 |
 | [`ci/`](ci/) | 도구 고정 버전, 도구 레지스트리, 자격 검증 및 게이트 스크립트 |
-| [`docs/`](docs/) | DecBench 호환성 감사, [제안된 RE 도구 완전성 트랙](docs/rfc-re-tool-tracks.md)(RFC, 미구현), [AI 디컴파일러 트랙](docs/rfc-ai-track.md)(RFC, 보류) |
+| [`docs/`](docs/) | DecBench 호환성 감사, [제안된 RE 도구 완전성 트랙](docs/rfc-re-tool-tracks.md)(RFC, 미구현), [AI 디컴파일러 트랙](docs/rfc-ai-track.md)(RFC, 보류), [제안된 M2 코퍼스](docs/rfc-m2-corpus.md)(RFC, 미결정) |
 | [`.github/workflows/`](.github/workflows/) | 테스트, 자격 검증, 평가, Pages |
 | [`assets/`](assets/) | 로고(`logo.svg`) |
 

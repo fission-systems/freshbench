@@ -265,6 +265,9 @@ owner has to take, is proposed in [`docs/rfc-multilang-corpus.md`](docs/rfc-mult
 the M2 and M3 rows above remain the plan until it is decided. The raw pilot builds for it
 ([`corpus/pilot-cpp`](corpus/pilot-cpp/README.md), [`corpus/pilot-rust`](corpus/pilot-rust/README.md),
 [`corpus/pilot-go`](corpus/pilot-go/README.md)) are unpublished and are not milestones.
+The next milestone, M2 (C, C++, Rust, Go and Zig, one table per language, from repositories created
+after a cutoff), is proposed in [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md). It is not decided,
+and M1 stays frozen.
 
 M1 has 20 projects, 285,875 rows (functions per build), and 7,885 distinct source
 functions. Rows overstate distinct functions because projects copy code between
@@ -485,7 +488,7 @@ comparison rescore only the rows whose output changed.
 | [`corpus/`](corpus/) | pinned corpus manifests and digests |
 | [`selection/`](selection/) | candidate enumeration and project lists |
 | [`ci/`](ci/) | tool pins, tool registry, qualification and gate scripts |
-| [`docs/`](docs/) | DecBench compatibility audit; [proposed RE tool-completeness tracks](docs/rfc-re-tool-tracks.md) (RFC, not implemented); [AI decompiler track](docs/rfc-ai-track.md) (RFC, deferred) |
+| [`docs/`](docs/) | DecBench compatibility audit; [proposed RE tool-completeness tracks](docs/rfc-re-tool-tracks.md) (RFC, not implemented); [AI decompiler track](docs/rfc-ai-track.md) (RFC, deferred); [proposed M2 corpus](docs/rfc-m2-corpus.md) (RFC, not decided) |
 | [`.github/workflows/`](.github/workflows/) | tests, qualification, evaluation, Pages |
 | [`assets/`](assets/) | the logo (`logo.svg`) |
 

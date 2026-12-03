@@ -233,6 +233,8 @@ GED 只看图的形状。一个打印了错误常量、错误参数或凭空捏�
 M2 和 M3 仍是计划。为此进行的原始试点构建（[`corpus/pilot-cpp`](corpus/pilot-cpp/README.md)、
 [`corpus/pilot-rust`](corpus/pilot-rust/README.md)、[`corpus/pilot-go`](corpus/pilot-go/README.md)）
 尚未发布，也不是里程碑。
+下一个里程碑 M2（C、C++、Rust、Go 和 Zig，每种语言一张表，只从截止日期之后创建的仓库中选取）在
+[`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md) 中提出。它尚未决定，M1 保持冻结。
 
 M1 包含 20 个项目、285,875 条记录（每个构建中的函数）以及 7,885 个不同的源函数。由于各项目会
 在文件之间复制代码，记录数会夸大不同函数的数量；见
@@ -419,7 +421,7 @@ target/release/freshbench speed results/ boundaries/
 | [`corpus/`](corpus/) | 固定的语料库清单和摘要 |
 | [`selection/`](selection/) | 候选项目枚举和项目列表 |
 | [`ci/`](ci/) | 工具版本固定、工具登记表、资格验证和检查脚本 |
-| [`docs/`](docs/) | DecBench 兼容性审计；[提议中的逆向工具完整性赛道](docs/rfc-re-tool-tracks.md)（RFC，尚未实现）；[AI 反编译器赛道](docs/rfc-ai-track.md)（RFC，已暂缓） |
+| [`docs/`](docs/) | DecBench 兼容性审计；[提议中的逆向工具完整性赛道](docs/rfc-re-tool-tracks.md)（RFC，尚未实现）；[AI 反编译器赛道](docs/rfc-ai-track.md)（RFC，已暂缓）；[提议中的 M2 语料库](docs/rfc-m2-corpus.md)（RFC，尚未决定） |
 | [`.github/workflows/`](.github/workflows/) | 测试、资格验证、评测、Pages |
 | [`assets/`](assets/) | 标志（`logo.svg`） |
 
