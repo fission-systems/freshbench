@@ -35,6 +35,13 @@ case "$mode" in
     # a tool's own per-function timeout, as ghidra-rs and Fission word theirs
     while read -r a; do echo "{\"address\":\"$a\",\"code\":null,\"error\":\"$OWN\"}"; done < "$A" > "$O"
     exit 0 ;;
+  marked-once)
+    # the first time, the function stops at the limit the adapter set, and
+    # the adapter says so in `timed_out` (as the Ghidra and ghidra-rs adapters do)
+    if [ "$n" -eq 1 ]; then
+      while read -r a; do echo "{\"address\":\"$a\",\"code\":null,\"error\":\"$OWN\",\"timed_out\":true}"; done < "$A" > "$O"
+      exit 0
+    fi ;;
 esac
 out
 "#;
@@ -370,4 +377,35 @@ fn a_shard_job_holds_the_binaries_balanced_onto_it() {
         scored.push(rows);
     }
     assert_eq!(scored, [["a"], ["b"]]);
+}
+
+/// A function an adapter marks `timed_out` stopped at the per-function limit
+/// the adapter sets for FreshBench (Ghidra's `GHIDRA_FUNCTION_TIMEOUT` read
+/// from `isTimedOut()`, ghidra-rs's `GHIDRA_RS_FUNCTION_TIMEOUT` from its own
+/// clock): FreshBench's limit, enforced by the tool, so beside other binaries
+/// it is run again alone exactly like a call the harness stopped. The marker
+/// decides, not the wording: Ghidra's message and ghidra-rs's text alike.
+#[test]
+fn a_function_the_adapter_marks_timed_out_is_rerun_alone() {
+    for (tool, own) in [
+        ("ghidra", "Decompiler process died or timed out"),
+        ("ghidra-rs", "timeout after 300 s"),
+    ] {
+        let job = corpus();
+        let o = decompile_with(&job, "marked-once", "2", &[], own);
+        assert!(
+            o.records["a"][0].code.is_some(),
+            "{tool}: {}",
+            error(&o, "a")
+        );
+        assert_eq!(o.calls["a"], 2, "{tool}");
+        let t = &o.timing["a"];
+        assert_eq!(t["jobs"], 1, "{tool}");
+        assert_eq!(t["solo_rerun"]["outcome"], "ran", "{tool}");
+        // at J=1 the same marker is the tool's result: no rerun
+        let job = corpus();
+        let o = decompile_with(&job, "marked-once", "1", &[], own);
+        assert_eq!(error(&o, "a"), own, "{tool}");
+        assert_eq!(o.calls["a"], 1, "{tool}");
+    }
 }

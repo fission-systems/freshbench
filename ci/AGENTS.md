@@ -61,15 +61,19 @@ change is a benchmark change.
   own time limits, was killed at the cap, or crashed once the cap killed anything (`adapters::needs_solo_rerun`,
   `adapters::solo_rerun`, called by `freshbench decompile`). The rule is the same for every tool and reads no
   tool's wording:
-  - **Timeouts are the harness's only**: a call the harness stopped at its per-call limit, or the binary's budget
-    spent, counted from the harness's clock (`CallStats::timeouts`). A tool's own per-function timeout is the
-    tool's answer for that function and never triggers a rerun, whatever its text: Fission's `--timeout-ms`
-    (fission_cli prints "timed out after"), Ghidra's `decompileFunction` timeout (`GHIDRA_FUNCTION_TIMEOUT`, its
-    own error message), ghidra-rs's `GHIDRA_RS_FUNCTION_TIMEOUT` ("timeout after N s", which the rows still class
-    as `timeout`), Manifold's optional `MANIFOLD_TIMEOUT`. The other adapters (angr, kuna, unlace, borer, revng,
-    r2dec, r2sleigh, radare2, reko, b2r2) have no per-function timeout of their own. The rule chosen is the one
-    FreshBench sets and enforces alike for every tool; a tool that bounds its functions itself gets no rerun for
-    those, by its own choice of limit.
+  - **Timeouts are FreshBench's limits, read structurally**: a call the harness stopped at its per-call limit, or
+    the binary's budget spent (counted from the harness's clock, `CallStats::timeouts`), **and** a function an
+    adapter marks `"timed_out": true` because it stopped at the per-function limit that adapter sets for
+    FreshBench, taken from the tool's own state (adapters/README.md). Never the error's wording. Each tool:
+    | tool | limit inside the tool | set by | structured signal | marked |
+    |---|---|---|---|---|
+    | ghidra | `GHIDRA_FUNCTION_TIMEOUT` (300 s) | the adapter | `DecompileResults.isTimedOut()` | yes |
+    | ghidra-rs | `GHIDRA_RS_FUNCTION_TIMEOUT` (300 s) | the adapter | its own `recv_timeout` | yes |
+    | fission | `--timeout-ms` = `--function-timeout-s` | the harness | none: fission_cli's per-function JSON has only text (`nir_timeout: … timed out after`, an assembly fallback) | no: charged to the tool until fission_cli reports it structurally |
+    | ghidra (analysis) | `-analysisTimeoutPerFile` 1800 s | the adapter | none per function (analysis stops, the script still runs) | no |
+    | manifold | `MANIFOLD_TIMEOUT` | unset by FreshBench; list mode only | — | no |
+    | angr, kuna, unlace, borer, revng, r2dec, r2sleigh, radare2, reko, b2r2 | none | — | — | the harness's limits apply |
+    A tool-side timeout FreshBench did not configure stays the tool's failure.
   - **Kills** are read in the one documented form: SIGKILL as `run_measured` saw it, or as an adapter reports
     its child's death (`adapters/common/exitnote.py`; `is_oom_kill`).
   - Only the solo result is the tool's: it replaces the first, is recorded and reused like a J=1 result (D1),

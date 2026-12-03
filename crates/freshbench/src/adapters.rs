@@ -271,7 +271,7 @@ fn call(
     addrs: &[u64],
     base: u64,
     timeout: Duration,
-    usage: &mut Usage,
+    stats: &mut CallStats,
 ) -> Result<BTreeMap<u64, Result<Got, String>>> {
     let dir = tempfile::tempdir()?;
     let af = dir.path().join("addrs.txt");
@@ -301,7 +301,7 @@ fn call(
             }
             c.env("FISSION_BENCHMARK_NO_CACHE", "1");
             let (ok, out, err, u, timed_out) = run_timed(c, timeout)?;
-            usage.add(&u);
+            stats.usage.add(&u);
             if timed_out {
                 return Err(HarnessTimeout(format!("{FISSION_FAILED}: {err}")).into());
             }
@@ -357,7 +357,7 @@ fn call(
                 .arg("--out")
                 .arg(&outf);
             let (ok, _, err, u, timed_out) = run_timed(c, timeout)?;
-            usage.add(&u);
+            stats.usage.add(&u);
             if timed_out {
                 return Err(HarnessTimeout(format!("{ADAPTER_FAILED}: {err}")).into());
             }
@@ -369,6 +369,11 @@ fn call(
                 address: String,
                 code: Option<String>,
                 error: Option<String>,
+                /// the function stopped at a time limit the adapter set from
+                /// FreshBench's settings (`adapters/README.md`), as the tool
+                /// signalled it: FreshBench's limit, enforced by the tool
+                #[serde(default)]
+                timed_out: bool,
             }
             let mut m = BTreeMap::new();
             for line in std::fs::read_to_string(&outf).context(NO_OUTPUT)?.lines() {
@@ -378,6 +383,10 @@ fn call(
                 let raw: serde_json::Value = serde_json::from_str(line)?;
                 let l: Line = serde_json::from_value(raw.clone())?;
                 let a = u64::from_str_radix(l.address.trim_start_matches("0x"), 16)?;
+                let no_code = l.code.as_deref().is_none_or(|c| c.trim().is_empty());
+                if l.timed_out && no_code {
+                    stats.timeouts += 1;
+                }
                 m.insert(
                     a,
                     match l.code {
@@ -403,10 +412,12 @@ pub struct CallStats {
     /// wall time, CPU time and peak memory of all invocations
     #[serde(default)]
     pub usage: Usage,
-    /// FreshBench's own time limits the binary ran into: calls it stopped at
-    /// their limit, and the binary's budget once spent (never the job's
-    /// deadline). Counted from the harness's clock, the same for every tool;
-    /// a tool's own per-function timeout is not one ([`needs_solo_rerun`]).
+    /// FreshBench's time limits the binary ran into: calls the harness
+    /// stopped at their limit and the binary's budget once spent (from the
+    /// harness's clock), and functions an adapter marks `timed_out` (a limit
+    /// it set from FreshBench's settings, from the tool's own structured
+    /// signal). Never the job's deadline, never a tool's own text
+    /// ([`needs_solo_rerun`]).
     #[serde(default)]
     pub timeouts: u32,
 }
@@ -489,7 +500,7 @@ fn bisect(
     // stopped by the deadline, not by the tool's own limit
     let clipped = left < wanted;
     stats.calls += 1;
-    match call(tool, binary, addrs, base, limit, &mut stats.usage) {
+    match call(tool, binary, addrs, base, limit, stats) {
         Ok(m) => out.extend(m),
         Err(e) => {
             stats.failed_calls += 1;
@@ -656,11 +667,14 @@ const JOB_SPENT: &str = "the job's time budget is spent";
 /// call the kernel chose: neither is the tool's own result until it happens
 /// alone. The rule is the same for every tool and reads no tool's wording:
 ///
-/// * a time limit of FreshBench's own ran out (`stats.timeouts`: a call
-///   stopped at its limit, or the binary's budget spent), known from the
-///   harness's clock. A tool's own per-function timeout (Fission's
-///   `--timeout-ms`, Ghidra's and ghidra-rs's 300 s) is the tool's answer for
-///   that function, whatever its text, and is not one;
+/// * a time limit of FreshBench's ran out (`stats.timeouts`): a call the
+///   harness stopped at its limit or the binary's budget spent (from the
+///   harness's clock), or a function an adapter marks `timed_out` because
+///   it stopped at the per-function limit the adapter set from FreshBench's
+///   settings (Ghidra's `GHIDRA_FUNCTION_TIMEOUT` via `isTimedOut()`,
+///   ghidra-rs's `GHIDRA_RS_FUNCTION_TIMEOUT`). A timeout FreshBench did not
+///   configure, or one a tool reports only in text (fission_cli's
+///   `--timeout-ms` has no structured field), is the tool's answer;
 /// * a function killed at the cap: SIGKILL as `run_measured` saw it, or as an
 ///   adapter reports its child's death (`adapters/common/exitnote.py`, the
 ///   one documented form, [`is_oom_kill`]);
