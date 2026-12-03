@@ -1,0 +1,152 @@
+{
+ "clang-O0": {
+  "binaries": 4,
+  "project_owned_dies": 431,
+  "distinct_per_binary_sum": 367,
+  "sites_with_several_instances": 29,
+  "instances_in_those_sites": 88,
+  "tombstoned": 57,
+  "no_declaration_site": 27,
+  "distinct_source_functions_across_binaries": 249,
+  "source_to_binary_duplicates": 118,
+  "per_project": {
+   "DeanoC__tiny_imageformat": {
+    "binaries": 1,
+    "distinct_per_binary_sum": 83,
+    "distinct": 83,
+    "source_to_binary_duplicates": 0
+   },
+   "RichieSams__FiberTaskingLib": {
+    "binaries": 3,
+    "distinct_per_binary_sum": 284,
+    "distinct": 166,
+    "source_to_binary_duplicates": 118
+   }
+  }
+ },
+ "clang-O2": {
+  "binaries": 4,
+  "project_owned_dies": 256,
+  "distinct_per_binary_sum": 253,
+  "sites_with_several_instances": 3,
+  "instances_in_those_sites": 6,
+  "tombstoned": 23,
+  "no_declaration_site": 13,
+  "distinct_source_functions_across_binaries": 163,
+  "source_to_binary_duplicates": 90,
+  "per_project": {
+   "DeanoC__tiny_imageformat": {
+    "binaries": 1,
+    "distinct_per_binary_sum": 61,
+    "distinct": 61,
+    "source_to_binary_duplicates": 0
+   },
+   "RichieSams__FiberTaskingLib": {
+    "binaries": 3,
+    "distinct_per_binary_sum": 192,
+    "distinct": 102,
+    "source_to_binary_duplicates": 90
+   }
+  }
+ },
+ "clang-Os": {
+  "binaries": 4,
+  "project_owned_dies": 264,
+  "distinct_per_binary_sum": 263,
+  "sites_with_several_instances": 1,
+  "instances_in_those_sites": 2,
+  "tombstoned": 29,
+  "no_declaration_site": 13,
+  "distinct_source_functions_across_binaries": 169,
+  "source_to_binary_duplicates": 94,
+  "per_project": {
+   "DeanoC__tiny_imageformat": {
+    "binaries": 1,
+    "distinct_per_binary_sum": 63,
+    "distinct": 63,
+    "source_to_binary_duplicates": 0
+   },
+   "RichieSams__FiberTaskingLib": {
+    "binaries": 3,
+    "distinct_per_binary_sum": 200,
+    "distinct": 106,
+    "source_to_binary_duplicates": 94
+   }
+  }
+ },
+ "gcc-O0": {
+  "binaries": 4,
+  "project_owned_dies": 362,
+  "distinct_per_binary_sum": 313,
+  "sites_with_several_instances": 23,
+  "instances_in_those_sites": 67,
+  "tombstoned": 2,
+  "no_declaration_site": 201,
+  "distinct_source_functions_across_binaries": 195,
+  "source_to_binary_duplicates": 118,
+  "per_project": {
+   "DeanoC__tiny_imageformat": {
+    "binaries": 1,
+    "distinct_per_binary_sum": 83,
+    "distinct": 83,
+    "source_to_binary_duplicates": 0
+   },
+   "RichieSams__FiberTaskingLib": {
+    "binaries": 3,
+    "distinct_per_binary_sum": 230,
+    "distinct": 112,
+    "source_to_binary_duplicates": 118
+   }
+  }
+ },
+ "gcc-O2": {
+  "binaries": 4,
+  "project_owned_dies": 244,
+  "distinct_per_binary_sum": 232,
+  "sites_with_several_instances": 7,
+  "instances_in_those_sites": 19,
+  "tombstoned": 54,
+  "no_declaration_site": 52,
+  "distinct_source_functions_across_binaries": 148,
+  "source_to_binary_duplicates": 84,
+  "per_project": {
+   "DeanoC__tiny_imageformat": {
+    "binaries": 1,
+    "distinct_per_binary_sum": 66,
+    "distinct": 66,
+    "source_to_binary_duplicates": 0
+   },
+   "RichieSams__FiberTaskingLib": {
+    "binaries": 3,
+    "distinct_per_binary_sum": 166,
+    "distinct": 82,
+    "source_to_binary_duplicates": 84
+   }
+  }
+ },
+ "gcc-Os": {
+  "binaries": 4,
+  "project_owned_dies": 268,
+  "distinct_per_binary_sum": 258,
+  "sites_with_several_instances": 5,
+  "instances_in_those_sites": 15,
+  "tombstoned": 75,
+  "no_declaration_site": 76,
+  "distinct_source_functions_across_binaries": 162,
+  "source_to_binary_duplicates": 96,
+  "per_project": {
+   "DeanoC__tiny_imageformat": {
+    "binaries": 1,
+    "distinct_per_binary_sum": 68,
+    "distinct": 68,
+    "source_to_binary_duplicates": 0
+   },
+   "RichieSams__FiberTaskingLib": {
+    "binaries": 3,
+    "distinct_per_binary_sum": 190,
+    "distinct": 94,
+    "source_to_binary_duplicates": 96
+   }
+  }
+ }
+}

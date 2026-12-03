@@ -1,0 +1,38 @@
+# FreshBench build image for the multi-language pilot corpora (docs/rfc-multilang-corpus.md).
+#
+# The pinned M1 cross image (same digest, so the same g++ 16.2.0 and clang++ 23.1.6, the same
+# glibc and llvm-strip) plus two toolchains, each fixed by the sha256 of its release archive:
+#
+# * Go 1.27.4 (https://go.dev/dl/, linux-amd64). gc only; no gccgo (RFC D13). GOTOOLCHAIN=local so
+#   a go.mod `toolchain` line can never trigger a download.
+# * Rust 1.100.1 (static.rust-lang.org standalone installer, x86_64-unknown-linux-gnu; the hash is
+#   the one in channel-rust-1.100.1.toml). Only rustc, cargo and the x86-64 std are installed.
+#   rustc links with the image's GCC 16.2.0 (/usr/local/bin/gcc), set per build.
+#
+# build_project.py and fbcc.py are overwritten with this branch's copies (fbcxx now also writes
+# preprocessed .ii translation units and pins the C++ truth flags; the fbcc C path is unchanged).
+# Nothing here is run against a built binary.
+ARG BASE=ghcr.io/fission-systems/freshbench-build-cross@sha256:83f041f7a522f4012b7fe756a22c26000a424791a29ebac9dcf0af3df3ec3407
+FROM ${BASE}
+ARG GO_VER=1.27.4
+ARG GO_SHA256=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+ARG RUST_VER=1.100.1
+ARG RUST_SHA256=cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea
+RUN curl -fsSL -o /tmp/go.tgz "https://go.dev/dl/go${GO_VER}.linux-amd64.tar.gz" \
+    && echo "${GO_SHA256}  /tmp/go.tgz" | sha256sum -c - \
+    && tar -C /usr/local -xzf /tmp/go.tgz && rm /tmp/go.tgz \
+    && /usr/local/go/bin/go version
+RUN curl -fsSL -o /tmp/rust.tar.xz "https://static.rust-lang.org/dist/rust-${RUST_VER}-x86_64-unknown-linux-gnu.tar.xz" \
+    && echo "${RUST_SHA256}  /tmp/rust.tar.xz" | sha256sum -c - \
+    && mkdir /tmp/rust && tar -C /tmp/rust -xJf /tmp/rust.tar.xz --strip-components=1 \
+    && /tmp/rust/install.sh --prefix=/opt/rust --disable-ldconfig \
+         --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu \
+    && rm -rf /tmp/rust /tmp/rust.tar.xz && /opt/rust/bin/rustc --version --verbose
+ENV PATH=/usr/local/go/bin:/opt/rust/bin:$PATH GOTOOLCHAIN=local
+COPY fbcc.py /usr/local/bin/fbcc
+COPY build_project.py build_go.py build_rust.py fb_postbuild.py fb_analyze.py /usr/local/bin/
+RUN chmod +x /usr/local/bin/fbcc /usr/local/bin/build_project /usr/local/bin/build_go \
+      /usr/local/bin/build_rust /usr/local/bin/fb_postbuild /usr/local/bin/fb_analyze 2>/dev/null; \
+    ln -sf build_go.py /usr/local/bin/build_go; ln -sf build_rust.py /usr/local/bin/build_rust; \
+    ln -sf fb_postbuild.py /usr/local/bin/fb_postbuild; ln -sf fb_analyze.py /usr/local/bin/fb_analyze; \
+    chmod +x /usr/local/bin/*.py

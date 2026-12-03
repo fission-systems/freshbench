@@ -1,0 +1,80 @@
+{
+ "rustc-O0": {
+  "binaries": 4,
+  "project_owned_dies": 575,
+  "distinct_per_binary_sum": 407,
+  "sites_with_several_instances": 2,
+  "instances_in_those_sites": 4,
+  "tombstoned": 222334,
+  "dies_with_code": 404102,
+  "no_declaration_site": 484,
+  "distinct_source_functions_across_binaries": 360,
+  "source_to_binary_duplicates": 47,
+  "per_project": {
+   "tweag__genealogos": {
+    "binaries": 2,
+    "distinct_per_binary_sum": 174,
+    "distinct": 137,
+    "source_to_binary_duplicates": 37
+   },
+   "linyinfeng__angrr": {
+    "binaries": 2,
+    "distinct_per_binary_sum": 233,
+    "distinct": 223,
+    "source_to_binary_duplicates": 10
+   }
+  }
+ },
+ "rustc-O2": {
+  "binaries": 4,
+  "project_owned_dies": 150,
+  "distinct_per_binary_sum": 138,
+  "sites_with_several_instances": 2,
+  "instances_in_those_sites": 4,
+  "tombstoned": 39017,
+  "dies_with_code": 69915,
+  "no_declaration_site": 448,
+  "distinct_source_functions_across_binaries": 118,
+  "source_to_binary_duplicates": 20,
+  "per_project": {
+   "tweag__genealogos": {
+    "binaries": 2,
+    "distinct_per_binary_sum": 60,
+    "distinct": 46,
+    "source_to_binary_duplicates": 14
+   },
+   "linyinfeng__angrr": {
+    "binaries": 2,
+    "distinct_per_binary_sum": 78,
+    "distinct": 72,
+    "source_to_binary_duplicates": 6
+   }
+  }
+ },
+ "rustc-Os": {
+  "binaries": 4,
+  "project_owned_dies": 171,
+  "distinct_per_binary_sum": 160,
+  "sites_with_several_instances": 2,
+  "instances_in_those_sites": 4,
+  "tombstoned": 82405,
+  "dies_with_code": 123627,
+  "no_declaration_site": 280,
+  "distinct_source_functions_across_binaries": 137,
+  "source_to_binary_duplicates": 23,
+  "per_project": {
+   "tweag__genealogos": {
+    "binaries": 2,
+    "distinct_per_binary_sum": 67,
+    "distinct": 52,
+    "source_to_binary_duplicates": 15
+   },
+   "linyinfeng__angrr": {
+    "binaries": 2,
+    "distinct_per_binary_sum": 93,
+    "distinct": 85,
+    "source_to_binary_duplicates": 8
+   }
+  }
+ }
+}
