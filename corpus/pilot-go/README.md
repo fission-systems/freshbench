@@ -5,8 +5,8 @@
 | | |
 |---|---|
 | dataset | [`sjkim1127/freshbench-v2`](https://huggingface.co/datasets/sjkim1127/freshbench-v2), under `pilot-go/` |
-| revision | `ea736de06a503ff71b77e60aa81ba85c82b85009` |
-| manifest | `manifest.jsonl.gz`: 102 files, 981,547,139 bytes; paths relative to `pilot-go/` (uncompressed sha256 `0bc6b67efd008beb1437ee9cb59a6e29aff3634dec21ff04d73d403b1e1b5205`) |
+| revision | `b295c8dae8b8ccf5c680dba0e06808257f1efa62` (the data files are those first uploaded at `ea736de06a503ff71b77e60aa81ba85c82b85009`; the later commit only updated `README.md` and `manifest.jsonl.gz`) |
+| manifest | `manifest.jsonl.gz`: 102 files, 981,548,900 bytes; paths relative to `pilot-go/` (uncompressed sha256 `a295ece6778ebccb14e230c0eca9a9dea0bd4666bb6a34b9732662c4921e7a77`) |
 | build image | the pinned M1 cross image (`ghcr.io/fission-systems/freshbench-build-cross@sha256:83f041f7a522f4012b7fe756a22c26000a424791a29ebac9dcf0af3df3ec3407`) plus `build/Dockerfile.lang`; record in `toolchains.txt` |
 | tooling | `build/lang_pilot.py`, `build/lang_assemble.py`, `build/qualify_loop.py`, `build/fb_postbuild.py`, `build/fb_analyze.py`, `selection/enumerate_lang.py` |
 
@@ -46,10 +46,24 @@ Every candidate tried, in order, with its verdict, is `qualification.jsonl` (als
 
 `dedup.json` has the per-project split and every other counter; the Hugging Face README explains each column.
 
+## Selection, and what it is not
+
+These pilots were **stopped by hand** and are **not a milestone rule**. A milestone needs a rule fixed in advance (stop condition, minimum and maximum, candidate window); none of these was.
+
+* Candidates are taken strictly in the hash order of `selection/candidates.json.gz`.
+* Gates: a clone; a source file defining `main`; no copyleft or non-permissive dependency licence; an offline O0 build; at least 40 distinct project-owned source functions at O0 (in every O0 build); at most 600; a 50 MB repository size cap.
+* The maximum was added during this run: the third candidate (`mitaku/andon`) had 1,963 functions, twice the pilot, so a cap was introduced and the run restarted from candidate 0. No earlier verdict was kept.
+* Stop: the loop was killed by hand at index 23, once the qualified projects summed to at least 500 distinct functions at gc-Nl (they reached 769). The loop's own `want` count was not the stop.
+* Verdicts: every verdict that was produced is in `selection/qualification.jsonl`, including candidates tried after the stop point (they are not in the corpus). The candidate in flight when the loop was killed, index 24 (`google/googet`), has **no recorded verdict**. Candidates beyond it were never tried.
+
+## Scope of the build image
+
+M1 is protected by its pinned image digest. `build/Dockerfile.lang` overwrites `/usr/local/bin/fbcc`, and `fbcxx-*` are links to it; if the M1 image were ever rebuilt from this repository's `build/fbcc.py`, an M1 project built with `CXX=fbcxx-*` would pick up the C++ flags added for these pilots (`-std=gnu++17`, `-ffunction-sections`, `-Wl,--emit-relocs`). The C path is unchanged. The sha256 of the scripts baked into the image are in `build/image-scripts.sha256`.
+
 ## Fetch and verify
 
 ```bash
-hf download sjkim1127/freshbench-v2 --repo-type dataset --revision ea736de06a503ff71b77e60aa81ba85c82b85009 \
+hf download sjkim1127/freshbench-v2 --repo-type dataset --revision b295c8dae8b8ccf5c680dba0e06808257f1efa62 \
   --include "pilot-go/**" --local-dir data
 ```
 then check every file of `data/pilot-go` against `manifest.jsonl.gz` (size and sha256; no file may be unlisted). `freshbench manifest verify` was not run on it: that command expects M1's layout.

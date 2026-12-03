@@ -5,8 +5,8 @@
 | | |
 |---|---|
 | dataset | [`sjkim1127/freshbench-v2`](https://huggingface.co/datasets/sjkim1127/freshbench-v2), under `pilot-cpp/` |
-| revision | `384aa7255921608fcfa44ac1e391d1da92ae2b4c` |
-| manifest | `manifest.jsonl.gz`: 138 files, 288,890,768 bytes; paths relative to `pilot-cpp/` (uncompressed sha256 `0d62d7168f3f53630cacb313b40c9d7fa05e710a82d558dd4ee00ffb8dd0e519`) |
+| revision | `b295c8dae8b8ccf5c680dba0e06808257f1efa62` (the data files are those first uploaded at `384aa7255921608fcfa44ac1e391d1da92ae2b4c`; the later commit only updated `README.md` and `manifest.jsonl.gz`) |
+| manifest | `manifest.jsonl.gz`: 138 files, 288,892,699 bytes; paths relative to `pilot-cpp/` (uncompressed sha256 `092c99a35c35a5e2dfae53911ff93870a65572aef72fbea4ab5bddeb3c89e718`) |
 | build image | the pinned M1 cross image (`ghcr.io/fission-systems/freshbench-build-cross@sha256:83f041f7a522f4012b7fe756a22c26000a424791a29ebac9dcf0af3df3ec3407`) plus `build/Dockerfile.lang`; record in `toolchains.txt` |
 | tooling | `build/lang_pilot.py`, `build/lang_assemble.py`, `build/qualify_loop.py`, `build/fb_postbuild.py`, `build/fb_analyze.py`, `selection/enumerate_lang.py` |
 
@@ -47,10 +47,26 @@ Every candidate tried, in order, with its verdict, is `qualification.jsonl` (als
 
 `dedup.json` has the per-project split and every other counter; the Hugging Face README explains each column.
 
+## Selection, and what it is not
+
+These pilots were **stopped by hand** and are **not a milestone rule**. A milestone needs a rule fixed in advance (stop condition, minimum and maximum, candidate window); none of these was.
+
+* Candidates are taken strictly in the hash order of `selection/candidates.json.gz`.
+* Gates: a clone; a source file defining `main`; no copyleft or non-permissive dependency licence; an offline O0 build; at least 50 distinct project-owned source functions at O0 (in every O0 build); no maximum; a 50 MB repository size cap.
+* The C++ run was made before any maximum existed.
+* Stop: the loop was killed by hand at index 13, after the second qualified project (318 distinct project-owned functions at gcc-O0 against a target of about 170 per build). The loop's own `want` count was not the stop.
+* Verdicts: every verdict that was produced is in `selection/qualification.jsonl`, including candidates tried after the stop point (they are not in the corpus). The candidate in flight when the loop was killed, index 14 (`qicosmos/iguana`), has **no recorded verdict**. Candidates beyond it were never tried.
+* Qualification counts for C++ were taken with an earlier analyzer that counted lambdas; the table above uses the final one.
+* The licence scan of C++ trees accepted unclassifiable licence texts when this corpus was qualified; the pinned projects pass the stricter, fail-closed scan added afterwards.
+
+## Scope of the build image
+
+M1 is protected by its pinned image digest. `build/Dockerfile.lang` overwrites `/usr/local/bin/fbcc`, and `fbcxx-*` are links to it; if the M1 image were ever rebuilt from this repository's `build/fbcc.py`, an M1 project built with `CXX=fbcxx-*` would pick up the C++ flags added for these pilots (`-std=gnu++17`, `-ffunction-sections`, `-Wl,--emit-relocs`). The C path is unchanged. The sha256 of the scripts baked into the image are in `build/image-scripts.sha256`.
+
 ## Fetch and verify
 
 ```bash
-hf download sjkim1127/freshbench-v2 --repo-type dataset --revision 384aa7255921608fcfa44ac1e391d1da92ae2b4c \
+hf download sjkim1127/freshbench-v2 --repo-type dataset --revision b295c8dae8b8ccf5c680dba0e06808257f1efa62 \
   --include "pilot-cpp/**" --local-dir data
 ```
 then check every file of `data/pilot-cpp` against `manifest.jsonl.gz` (size and sha256; no file may be unlisted). `freshbench manifest verify` was not run on it: that command expects M1's layout.

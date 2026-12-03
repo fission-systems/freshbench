@@ -27,11 +27,15 @@ def tar_zst(srcdir, out, exclude=()):
                    f"| zstd -q -19 -T4 -o {out} -f", shell=True, check=True)
 
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pilot_notes
+LICENSES = pilot_notes.licenses_from_qualification(f"{dest}/selection/qualification.jsonl")
 entries, dedup = [], collections.OrderedDict()
 prov = {}
 for slug in slugs:
     meta = json.load(open(f"{ROOT}/meta/{lang}/{slug}.json"))
-    lic = (json.load(open(f"{ROOT}/work-licenses.json")) if os.path.exists(f"{ROOT}/work-licenses.json") else {}).get(meta["repo"])
+    lic = LICENSES.get(meta["repo"])
+    assert lic, f"no licence recorded in selection/qualification.jsonl for {meta['repo']}"
     prov[slug] = {"source_repo": f"https://github.com/{meta['repo']}", "source_commit": meta["commit"],
                   "license": lic}
     pdir = f"{dest}/projects/{slug}"
@@ -166,7 +170,7 @@ for b in BUILDS:
     lines.append(f"| `{b}` | {d['binaries']} | {d['project_owned_dies']} | {d['distinct_per_binary_sum']} | "
                  f"{d['distinct_source_functions_across_binaries']} | {d['source_to_binary_duplicates']} | "
                  f"{d['sites_with_several_instances']} ({d['instances_in_those_sites']}) | {d['tombstoned']} |")
-lines += ["", "## Layout", "",
+lines += [""] + pilot_notes.addendum(lang) + ["## Layout", "",
           "```", "builds/<build>/<project>/        build.json (steps, flags, toolchain), build.log, postbuild.json, tu_log.jsonl",
           "binaries/<build>/<project>/      unstripped, with DWARF (grading input only)",
           "stripped/<build>/<project>/      llvm-strip --strip-all (decompiler input)"]

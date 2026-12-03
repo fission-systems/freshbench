@@ -27,11 +27,25 @@ MATRIX = {"cpp": [("gcc", c) for c in ("O0", "O2", "Os")] + [("clang", c) for c 
 BUILDER = {"cpp": "build_project", "go": "build_go", "rust": "build_rust"}
 PERMISSIVE = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unlicense", "0BSD",
               "BSL-1.0", "MIT-0", "Unicode-3.0", "Unicode-DFS-2016", "CC0-1.0", "BSD-3-Clause-Clear",
-              "Apache-2.0 WITH LLVM-exception", "NCSA", "Python-2.0", "CC-BY-4.0"}
+              "NCSA", "Python-2.0", "CC-BY-4.0"}
+PERMISSIVE_EXCEPTIONS = {"LLVM-exception"}  # `Apache-2.0 WITH LLVM-exception`; any other exception fails
+
+
+class ShError(RuntimeError):
+    """A command failed; the message ends with the tail of its stderr."""
 
 
 def sh(cmd, **kw):
-    return subprocess.run(cmd, shell=isinstance(cmd, str), check=kw.pop("check", True), **kw)
+    check = kw.pop("check", True)
+    if check and "stderr" not in kw and "capture_output" not in kw:
+        kw["stderr"] = subprocess.PIPE
+        kw["text"] = True
+    r = subprocess.run(cmd, shell=isinstance(cmd, str), check=False, **kw)
+    if check and r.returncode != 0:
+        tail = (r.stderr or "")[-1500:] if isinstance(r.stderr, str) else ""
+        c = cmd if isinstance(cmd, str) else " ".join(cmd)
+        raise ShError(f"exit {r.returncode}: {c[:200]}\n--stderr--\n{tail}")
+    return r
 
 
 def docker(args, network="none", mounts=(), env=(), cwd=None):
@@ -48,29 +62,97 @@ def own(path):
     sh(docker(["chown", "-R", f"{os.getuid()}:{os.getgid()}", "/out"], mounts=[f"{path}:/out"]))
 
 
+_SPDX_TOKEN = re.compile(r"\s*(\(|\)|/|[A-Za-z0-9][A-Za-z0-9.\-]*\+?)")
+
+
 def spdx_ok(expr):
-    """True if the SPDX expression is satisfiable using only permissive licences (OR picks one)."""
-    expr = expr.replace("/", " OR ").strip().strip("()")
-    # `X WITH Y` is kept whole; split OR (lowest precedence), then AND
-    def conj(c):
-        parts = re.split(r"\s+AND\s+", c)
-        return all(atom(p) for p in parts)
-    def atom(a):
-        a = a.strip().strip("()")
-        if " OR " in a:
-            return any(conj(x) for x in re.split(r"\s+OR\s+", a))
-        return a in PERMISSIVE
-    # parentheses are rare; flatten them conservatively by evaluating sub-expressions first
-    def ev(e):
-        m = re.search(r"\(([^()]*)\)", e)
-        while m:
-            e = e[:m.start()] + ("TRUE" if ev(m.group(1)) else "FALSE") + e[m.end():]
-            m = re.search(r"\(([^()]*)\)", e)
-        return any(conj(x) for x in re.split(r"\s+OR\s+", e))
-    PERMISSIVE.update({"TRUE"})
-    r = ev(expr)
-    PERMISSIVE.discard("TRUE")
-    return r
+    """True only if the SPDX license expression can be satisfied with permissive licences alone.
+
+    Grammar (SPDX 2.3 Annex D, plus cargo's legacy `/` as OR):
+        expr := and ("OR" and)*     and := with ("AND" with)*
+        with := atom ("WITH" exception-id)?     atom := license-id "+"? | "(" expr ")"
+    OR is satisfied by any operand, AND by all. Fails closed: an unknown license id, an exception
+    other than PERMISSIVE_EXCEPTIONS, a LicenseRef, a lower-case operator, empty input, trailing
+    tokens or unbalanced parentheses all return False."""
+    if not isinstance(expr, str):
+        return False
+    toks, pos = [], 0
+    expr = expr.strip()
+    while pos < len(expr):
+        m = _SPDX_TOKEN.match(expr, pos)
+        if not m:
+            return False
+        toks.append(m.group(1))
+        pos = m.end()
+    i = 0
+
+    def peek():
+        return toks[i] if i < len(toks) else None
+
+    def take():
+        nonlocal i
+        i += 1
+        return toks[i - 1]
+
+    def p_or():
+        v = p_and()
+        while peek() in ("OR", "/"):
+            take()
+            r = p_and()
+            v = v or r
+        return v
+
+    def p_and():
+        v = p_with()
+        while peek() == "AND":
+            take()
+            r = p_with()
+            v = v and r
+        return v
+
+    def p_with():
+        v = p_atom()
+        if peek() == "WITH":
+            take()
+            exc = peek()
+            if exc is None or exc in ("(", ")", "/", "AND", "OR", "WITH"):
+                raise ValueError("exception id expected")
+            take()
+            v = v and exc in PERMISSIVE_EXCEPTIONS
+        return v
+
+    def p_atom():
+        t = peek()
+        if t is None or t in (")", "/", "AND", "OR", "WITH"):
+            raise ValueError("license expected")
+        take()
+        if t == "(":
+            v = p_or()
+            if peek() != ")":
+                raise ValueError("missing )")
+            take()
+            return v
+        base = t[:-1] if t.endswith("+") else t
+        return base in PERMISSIVE
+
+    try:
+        v = p_or()
+        if i != len(toks):
+            return False
+        return bool(v)
+    except ValueError:
+        return False
+
+
+# `go mod vendor` and `go mod verify` must both succeed. The one tolerated vendor message is
+# "no dependencies to vendor" (a module without dependencies has no vendor/; go reports it).
+GO_VENDOR_SCRIPT = """cd /src || exit 1
+out=$(go mod vendor 2>&1); rc=$?
+printf '%s\\n' "$out" >&2
+if [ $rc -ne 0 ] && ! printf '%s' "$out" | grep -q 'no dependencies to vendor'; then exit $rc; fi
+go mod verify >&2 || exit $?
+exit 0
+"""
 
 
 def fetch(lang, spec):
@@ -118,8 +200,7 @@ def fetch(lang, spec):
         meta["dependency_license_bad"] = [d for d in deps if not d["local"] and
                                           not (d["license"] and spdx_ok(d["license"]))]
     elif lang == "go":
-        sh(docker(["sh", "-c", "cd /src && go mod vendor 2>&1 | tail -5; go mod verify 2>&1 | tail -2; "
-                   "ls vendor/modules.txt; true"],
+        sh(docker(["sh", "-c", GO_VENDOR_SCRIPT],
                   network="bridge", mounts=m, env=["GOFLAGS=-mod=mod", "GOCACHE=/tmp/gc", "GOPATH=/tmp/gp",
                                                    "GOPROXY=https://proxy.golang.org", "GONOSUMDB=", "GOTOOLCHAIN=local"]))
         own(src)
@@ -168,6 +249,10 @@ def go_licenses(src):
 
 
 def classify(t):
+    """Name a licence text by distinctive phrases, first match wins. The order is the one the
+    pilots were qualified with (a text that quotes both a permissive and a copyleft licence is
+    named by the first); the copyleft check in scan_license_files therefore only sees what
+    classify() reports."""
     tl = " ".join(t.lower().split())
     if "apache license" in tl and "version 2.0" in tl:
         return "Apache-2.0"
@@ -179,6 +264,8 @@ def classify(t):
         return "BSD-2-Clause"
     if "permission to use, copy, modify, and/or distribute" in tl or "permission to use, copy, modify, and distribute this software for any purpose with or without fee" in tl:
         return "ISC"
+    if "boost software license" in tl:
+        return "BSL-1.0"
     if "this is free and unencumbered software" in tl:
         return "Unlicense"
     if "mozilla public license" in tl:
@@ -186,6 +273,22 @@ def classify(t):
     if "gnu general public license" in tl or "gnu lesser general public license" in tl or "affero" in tl:
         return "GPL-family"
     return "UNCLASSIFIED"
+
+
+def scan_license_files(src, strict):
+    """Classify every LICENSE/COPYING file under `src`. Returns the problems as "path:class".
+    Copyleft (GPL family, MPL-2.0) is always a problem; with `strict` (C++, whose dependencies
+    are in-tree texts and have no declared SPDX field) so is any text that classify() cannot
+    place in PERMISSIVE: fail closed, as Go does."""
+    bad = []
+    for r, _, fs in os.walk(src):
+        for f in fs:
+            if re.match(r"(LICEN[CS]E|COPYING)", f, re.I):
+                with open(os.path.join(r, f), errors="replace") as fh:
+                    c = classify(fh.read())
+                if c in ("GPL-family", "MPL-2.0") or (strict and c not in PERMISSIVE):
+                    bad.append(os.path.relpath(os.path.join(r, f), src) + ":" + c)
+    return bad
 
 
 def build(lang, slug, only=None):
@@ -252,7 +355,7 @@ def qualify(lang, spec, need="50", cap="100000"):
     try:
         fetch(lang, spec)
     except Exception as e:  # clone, vendoring (missing Cargo.lock / go.mod) ...
-        v.update(result="fails_fetch", why=str(e)[-300:]); print("VERDICT " + json.dumps(v)); return
+        v.update(result="fails_fetch", why=str(e)[-1500:]); print("VERDICT " + json.dumps(v)); return
     src = f"{ROOT}/src/{lang}/{slug}"
     meta = json.load(open(f"{ROOT}/meta/{lang}/{slug}.json"))
     if lang == "go" and not os.path.exists(f"{src}/go.mod"):
@@ -272,13 +375,7 @@ def qualify(lang, spec, need="50", cap="100000"):
     bad = meta.get("dependency_license_bad") or []
     if bad:
         v.update(result="dependency_license", why=bad[:5]); print("VERDICT " + json.dumps(v)); return
-    cl = []
-    for r, ds, fs in os.walk(src):
-        for f in fs:
-            if re.match(r"(LICEN[CS]E|COPYING)", f, re.I):
-                c = classify(open(f"{r}/{f}", errors="replace").read())
-                if c in ("GPL-family", "MPL-2.0"):
-                    cl.append(os.path.relpath(f"{r}/{f}", src) + ":" + c)
+    cl = scan_license_files(src, strict=(lang == "cpp"))
     if cl:
         v.update(result="bundled_copyleft", why=cl[:5]); print("VERDICT " + json.dumps(v)); return
     build(lang, slug, QUAL[lang])

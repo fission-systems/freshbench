@@ -9,8 +9,12 @@
 #   the one in channel-rust-1.100.1.toml). Only rustc, cargo and the x86-64 std are installed.
 #   rustc links with the image's GCC 16.2.0 (/usr/local/bin/gcc), set per build.
 #
-# build_project.py and fbcc.py are overwritten with this branch's copies (fbcxx now also writes
-# preprocessed .ii translation units and pins the C++ truth flags; the fbcc C path is unchanged).
+# fbcc.py replaces the base image's /usr/local/bin/fbcc (fbcxx-* are links to it, so C++ now also
+# gets preprocessed .ii translation units and the C++ truth flags; the C path is unchanged).
+# build_project.py is copied in as build_project.py but is NOT used: the base image's own
+# `build_project` (no extension) is what lang_pilot.py runs. Hashes: build/image-scripts.sha256.
+# M1 is protected by the base image's pinned digest, not by this file: rebuilding the M1 image from
+# this repository's fbcc.py would give an M1 project built with CXX=fbcxx-* the C++ flags.
 # Nothing here is run against a built binary.
 ARG BASE=ghcr.io/fission-systems/freshbench-build-cross@sha256:83f041f7a522f4012b7fe756a22c26000a424791a29ebac9dcf0af3df3ec3407
 FROM ${BASE}

@@ -1,0 +1,12 @@
+# sha256 of the files baked into the pilot image (docker image id sha256:c00db372fcf3823d37d87b11d5bac94a46f0b06fa571e4b837d82e0048e96f67)
+# that were compared against the build host's copies by hand when the pilots were built:
+a9c65eda0c41655a727ece6a2973e34e46f78e2283af136f96e69c7c23804a4a  build/Dockerfile.lang  (as built; since then only its header comment changed)
+772fa5dc5df0097399311cf4da044d285d09a1d065506b5f718e13d56085e4f4  build/build_go.py
+06eef54a6a4711732422c20fc08b480e2565f1acbefcf88a02bf0ce24d10d1a1  build/build_rust.py
+182e49adcc6a293dd3832e8e4f9ec2d47e84a5c594ba8bd82e17044112e88b0c  build/fbcc.py
+# not compared when the image was built, recorded here as this repository's current copies:
+a63193dba85e65fbecdfcdb5e13655562e76c9be660e57547cf886ca4b7852ba  build/fb_postbuild.py
+# fb_analyze.py: the copy in the image predates the Go generic-shape fix and was not used for the published counts
+# (they were computed on the host with the final script, 3e566cee8e23c44392ff8d2838359cfb72214e0bd47f5bf2af36f2227b1c111f).
+# build_project.py: copied into the image as build_project.py but NOT run; the base image's own `build_project` is what builds C++.
+2ed5a49806ef30272f5dadc41680d3e66db66f03895f3b913fa4680fbae8a86b  build/build_project.py  (repo copy, unused)
