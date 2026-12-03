@@ -21,8 +21,8 @@ Three parts, each its own function:
   after the text, is extra text and fails: a second licence, an added restriction, unknown prose.
 * `markers(text)`: the non-permissive licence families whose name, SPDX id or operative phrase
   appears anywhere in the text (GPL, LGPL, AGPL, MPL, EPL, CDDL, EUPL, OSL, SSPL, CC-BY-SA, CC-NC,
-  BUSL, Commons Clause). A file with a marker fails whatever else it holds; a NOTICE file (an
-  attribution, not a licence) fails only on a marker.
+  BUSL, Commons Clause). A file with a marker fails whatever else it holds; a NOTICE or COPYRIGHT
+  file (attribution: holders or a summary, not licence terms) fails only on a marker.
 
 `scan(src, texts, allowed)` applies them to the licence files of a tree. The C++ pilot's classifier
 (`lang_pilot.classify`) is not used and not changed, so the pilots' verdicts stay reproducible.
@@ -63,8 +63,14 @@ def is_license_file(rel):
     return bool(ID_STEM.match(stem))
 
 
-def is_notice(rel):
-    return os.path.basename(rel).lower().startswith("notice")
+ATTRIBUTION = re.compile(r"^(?:notice|copyright)(?![a-z])", re.I)
+
+
+def is_attribution(rel):
+    """A NOTICE or COPYRIGHT file (`NOTICE`, `NOTICE.txt`, `COPYRIGHT`, `COPYRIGHT.md`,
+    `COPYRIGHT-MIT`, ...): attribution, a list of holders or a summary, not licence terms. It fails
+    only on a non-permissive marker, and alone it is not a licence text (`no_license_text`)."""
+    return bool(ATTRIBUTION.match(os.path.basename(rel)))
 
 
 # ---- normalisation --------------------------------------------------------------------------
@@ -238,7 +244,7 @@ def scan(src, texts, allowed):
         if fams:
             bad.append(f"{rel}:nonpermissive-{','.join(fams)}")
             continue
-        if is_notice(rel):
+        if is_attribution(rel):
             continue
         spdx, why = classify(text)
         if spdx is None:

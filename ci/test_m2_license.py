@@ -93,7 +93,8 @@ class NamesTest(unittest.TestCase):
             ours = {b.rsplit(":", 1)[0] for b in L.scan(d, texts, TEN)}
         self.assertGreaterEqual(len(pilot), 6)
         self.assertLessEqual(pilot, ours)
-        self.assertEqual(ours, set(files) - {"LICENSE"})
+        # COPYRIGHT is attribution: CC0 there names no non-permissive family, so it passes
+        self.assertEqual(ours, set(files) - {"LICENSE", "third_party/l/COPYRIGHT"})
 
 
 class ClassifyTest(unittest.TestCase):
@@ -197,6 +198,18 @@ class MarkerTest(unittest.TestCase):
                 bad = scan({"LICENSE": TEXT["MIT"], "NOTICE": text})
                 self.assertEqual(len(bad), 1)
                 self.assertTrue(bad[0].startswith("NOTICE:nonpermissive-"), bad)
+
+    def test_a_copyright_file_is_attribution_like_a_notice(self):
+        holders = ("Copyright (c) 2026 Example Author <a@example.org>\nCopyright (c) 2026 The Example "
+                   "Contributors\n\nThis project is a fork of Example; see AUTHORS for the full list.\n")
+        for name in ("COPYRIGHT", "COPYRIGHT.md", "COPYRIGHT-MIT", "third_party/x/Copyright.txt"):
+            with self.subTest(name):
+                self.assertTrue(L.is_attribution(name))
+                self.assertEqual(scan({"LICENSE": TEXT["MIT"], name: holders}), [])
+        bad = scan({"LICENSE": TEXT["MIT"], "COPYRIGHT": "Copyright 2026 Example.\nThe codec is GPL-3.0-or-later.\n"})
+        self.assertEqual(bad, ["COPYRIGHT:nonpermissive-GPL"])
+        for name in ("Copyrights.txt", "COPYRIGHTS", "LICENSE", "copying"):
+            self.assertFalse(L.is_attribution(name), name)
 
     def test_a_marker_fails_whatever_the_first_licence(self):
         for spdx in ("MIT", "Apache-2.0", "Zlib"):

@@ -352,7 +352,7 @@ def screen(rule, c, out, work, tree_dir=None):
     bad = m2_license.scan(src, texts, set(rule["candidates"]["licenses"].values()))
     if bad:
         return {**v, "result": "license_scan_failed", "why": bad[:20]}
-    if not [t for t in texts if not m2_license.is_notice(t)]:
+    if not [t for t in texts if not m2_license.is_attribution(t)]:
         return {**v, "result": "no_license_text"}
     if tree_dir:
         v["tree_sha256"] = pack_tree(src, os.path.join(tree_dir, "src.tar.gz"))
