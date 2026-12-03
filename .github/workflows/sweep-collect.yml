@@ -68,26 +68,27 @@ jobs:
               continue
             fi
             rm -rf manifest
-            if ! gh run download "${id#*-}" -R "$GITHUB_REPOSITORY" -n "sweep-$id" -D manifest; then
+            # only the manifest of a real sweep run (sweep.yml on main), by ci/fetch_artifacts.py
+            if ! python ci/fetch_artifacts.py --repo "$GITHUB_REPOSITORY" --run "${id#*-}" --out manifest --pattern "sweep-$id"; then
               echo "sweep $id: no manifest (its sweep run failed before recording one)"
               continue
             fi
             # an internal run (sweep.yml `tools`) mixes sweeps once compared: never gated or published
-            if [ "$(jq -r '.internal // false' manifest/sweep.json)" = true ]; then
+            if [ "$(jq -r '.internal // false' "manifest/sweep-$id/sweep.json")" = true ]; then
               echo "sweep $id: an internal run, not collected"
               continue
             fi
             pending=0
-            for r in $(jq -r '.runs[]' manifest/sweep.json); do
+            for r in $(jq -r '.runs[]' "manifest/sweep-$id/sweep.json"); do
               s=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$r" --jq .status)
               [ "$s" = completed ] || pending=$((pending + 1))
             done
             if [ "$pending" -gt 0 ]; then
-              echo "sweep $id: $pending of $(jq '.runs | length' manifest/sweep.json) runs not done yet"
+              echo "sweep $id: $pending of $(jq '.runs | length' "manifest/sweep-$id/sweep.json") runs not done yet"
               continue
             fi
             echo "id=$id" >> "$GITHUB_OUTPUT"
-            echo "runs=$(jq -c .runs manifest/sweep.json)" >> "$GITHUB_OUTPUT"
+            echo "runs=$(jq -c .runs "manifest/sweep-$id/sweep.json")" >> "$GITHUB_OUTPUT"
             exit 0
           done
           echo "no sweep ready"
@@ -151,7 +152,7 @@ jobs:
         run: |
           set -euo pipefail
           R="$GITHUB_REPOSITORY"
-          sha=$(jq -r .sha manifest/sweep.json)
+          sha=$(jq -r .sha "manifest/sweep-$ID/sweep.json")
           table=$(for r in $(jq -r '.[]' <<< "$RUNS"); do
             gh api "repos/$R/actions/runs/$r" --jq '"| [\(.id)](\(.html_url)) | \(.display_title) | \(.conclusion) |"'
           done)

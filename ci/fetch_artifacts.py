@@ -17,6 +17,12 @@ end, and the storage behind the download URL answers range requests, so only
 the central directory and the wanted members are fetched. Nothing is skipped
 silently: the summary says how many bytes were fetched of how many.
 
+A sweep's manifest artifact (`sweep-<id>`) is accepted only from a run of
+.github/workflows/sweep.yml, by workflow_dispatch, on main of this repository itself
+(not a fork), as the artifact and the run both say, and at a commit that is on
+the real main branch (a tag named `main` is not main); anything else, or metadata
+that cannot be read, is refused (the gate trusts the manifest's list of runs).
+
 Needs GH_TOKEN (or GITHUB_TOKEN). Exit status: 0 when every matching artifact
 was fetched, 1 otherwise (including when none matches, as `gh run download`).
 """
@@ -222,11 +228,64 @@ def fetch_one(api, repo, art, out, skip, token, sleep=time.sleep):
     return members, remote.fetched, remote.size
 
 
+# A sweep's manifest (`sweep-<id>`) says which runs belong to the sweep, and the
+# publication gate trusts it (ci/leaderboard_gate.py `verify_sweep_runs`). Anyone
+# who can push a branch can run a workflow that uploads an artifact of that name,
+# so it is accepted only from the run of sweep.yml on main of this repository.
+MANIFEST_PREFIX = "sweep-"
+MANIFEST_WORKFLOW = ".github/workflows/sweep.yml"
+MANIFEST_BRANCH = "main"
+MANIFEST_EVENT = "workflow_dispatch"
+
+
+def verify_manifest_run(api, repo, run, arts, token, sleep=time.sleep):
+    """Fail closed unless `run` is a workflow_dispatch of sweep.yml, on main of
+    `repo` itself (not a fork), and every manifest artifact says it came from that
+    run. A branch NAME is not a ref: a pushed tag named `main` carrying a modified
+    sweep.yml would pass a name check, so the run's commit must also be reachable
+    from the real main branch (`branches/main`, then compare). Unreadable
+    metadata, an API error, or a field that is missing, is a refusal."""
+    doc = api_json(f"{api}/repos/{repo}/actions/runs/{run}", token, sleep)
+    repo_of = lambda key: (doc.get(key) or {}).get("full_name")
+    want = {
+        "path": (doc.get("path"), MANIFEST_WORKFLOW),
+        "head branch": (doc.get("head_branch"), MANIFEST_BRANCH),
+        "event": (doc.get("event"), MANIFEST_EVENT),
+        "repository": (repo_of("repository"), repo),
+        "head repository": (repo_of("head_repository"), repo),
+    }
+    bad = [f"{k} is {got!r}, not {need!r}" for k, (got, need) in want.items() if got != need]
+    sha = doc.get("head_sha")
+    for a in arts:
+        wr = a.get("workflow_run") or {}
+        if str(wr.get("id")) != str(run) or wr.get("head_branch") != MANIFEST_BRANCH:
+            bad.append(f"artifact {a['name']} does not say it came from run {run} on {MANIFEST_BRANCH}")
+        if wr.get("repository_id") is None or wr.get("repository_id") != wr.get("head_repository_id"):
+            bad.append(f"artifact {a['name']} came from another repository than the one it ran in")
+        if sha is None or wr.get("head_sha") != sha:
+            bad.append(f"artifact {a['name']} names another commit than the run")
+    if not isinstance(sha, str) or not sha:
+        bad.append("the run names no commit")
+    if bad:
+        raise FetchError(f"run {run} is not a sweep of {repo} (its manifest is refused): " + "; ".join(bad))
+    main_sha = ((api_json(f"{api}/repos/{repo}/branches/{MANIFEST_BRANCH}", token, sleep) or {}).get("commit") or {}).get("sha")
+    if not main_sha:
+        raise FetchError(f"run {run}: the {MANIFEST_BRANCH} branch has no readable commit")
+    # compare(base=main, head=sha): `behind` or `identical` is "sha is an ancestor of main"
+    status = (api_json(f"{api}/repos/{repo}/compare/{main_sha}...{sha}", token, sleep) or {}).get("status")
+    if status not in ("behind", "identical"):
+        raise FetchError(f"run {run} is not a sweep of {repo}: its commit {sha[:12]} is not on {MANIFEST_BRANCH} "
+                         f"(compare says {status!r}); a tag or branch named {MANIFEST_BRANCH} does not make it so")
+
+
 def fetch_run(repo, run, out, patterns, skip, token, api=API, workers=8, sleep=time.sleep):
     arts = [a for a in list_artifacts(api, repo, run, token, sleep)
             if any(fnmatch.fnmatchcase(a["name"], pat) for pat in patterns)]
     if not arts:
         raise FetchError(f"run {run}: no artifact matches {patterns}")
+    manifests = [a for a in arts if a["name"].startswith(MANIFEST_PREFIX)]
+    if manifests:
+        verify_manifest_run(api, repo, run, manifests, token, sleep)
     expired = [a["name"] for a in arts if a.get("expired")]
     if expired:
         raise FetchError(f"run {run}: {len(expired)} artifact(s) expired, e.g. {expired[0]}")
