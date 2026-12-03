@@ -635,13 +635,14 @@ pub struct RecompileLine {
     /// without one, lines of two ids, and an id of another scorer than the rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recompile_id: Option<String>,
-    /// The compiler and disassembler that measured it (`recompile::identify`);
-    /// one per build (arch, compiler) in a table. None on a line that was not
-    /// measured.
+    /// The compiler and disassembler of the row's build (`recompile::identify`);
+    /// one per build (arch, compiler) in a table. Required on a measured line;
+    /// None when no toolchain could rebuild the build.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toolchain: Option<String>,
-    /// Why the toolchain did not measure the row (it cannot rebuild the row's
-    /// build): the row's recompile status stays `not_measured`.
+    /// Why the row was not measured: no toolchain can rebuild its build, or the
+    /// truth has nothing to compare with (`dataset::NO_HIGH_PC`). The row's
+    /// recompile status stays `not_measured`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_measured: Option<String>,
     /// The score, on a measured line.
@@ -753,7 +754,7 @@ pub fn load_table(root: &Path) -> Result<Table> {
             ids.insert(id.clone());
             anyhow::ensure!(
                 l.recompile.is_some() != l.not_measured.is_some()
-                    && l.recompile.is_some() == l.toolchain.is_some(),
+                    && (l.recompile.is_none() || l.toolchain.is_some()),
                 "{}: a recompile line has a score and a toolchain, or a reason it was not measured",
                 at()
             );
@@ -1551,6 +1552,23 @@ mod tests {
         // a measured line must say what measured it
         let anonymous = side(|l| l.toolchain = None);
         assert!(err(&[("t.recompile.jsonl", anonymous)]).contains("has a score and a toolchain"));
+    }
+
+    /// Owner decision 2026-12-03: a truth gap (no `high_pc`) is a line that
+    /// names its build's toolchain and says why it was not measured; it is
+    /// accepted, and the row's recompile status is `not_measured`.
+    #[test]
+    fn a_truth_gap_line_keeps_its_toolchain_and_is_not_measured() {
+        let gap = side(|l| {
+            l.recompile = None;
+            l.not_measured = Some(crate::dataset::NO_HIGH_PC.into());
+        });
+        let t = table_with(&[("t.recompile.jsonl", gap)]).unwrap();
+        let r = &t.values().next().unwrap()["t"];
+        assert_eq!(
+            (r.recompile.as_ref(), r.status().recompile),
+            (None, NotMeasured)
+        );
     }
 
     /// DecBench #70: a row the toolchain cannot rebuild is not measured, with

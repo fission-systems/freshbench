@@ -48,6 +48,11 @@ change is a benchmark change.
   beside an older sweep's runs is refused without any marker; a manual evaluate run (no sweep) cannot be published. `sweep` and `internal` are free inputs of evaluate.yml, so the gate
   also checks (`verify_sweep_runs`) that each job's evaluate run is listed in the `runs` of its sweep's `sweep-<id>` manifest
   (fetched by `ci/collect_runs.sh`); a missing or unreadable manifest refuses.
+- **Recompile side files** (`validate_recompile`): every `*.recompile.jsonl` line beside the rows must carry the
+  table's one recompile id (made by the rows' scorer) and the build image's toolchain, one per build. The gate is
+  fail-closed on `not_measured` lines (owner decision 2026-12-03): a line no toolchain measured, or one whose truth
+  has no `high_pc`, blocks publication rather than publishing a partial recompile column. Do not relax it to let
+  such lines through; resolve the gap or leave the side file out.
 - **Memory-cap kills and reuse**: decided per binary in `reuse.rs` (`reusable`, `listing_reusable`), not per job.
   A failed call's text ends with how the process ended (`[signal: 9 (SIGKILL)]`, `[exit status: 137]`); a kill
   is the tool's result only for a binary that ran alone (J=1, rev.ng on armv7); beside other binaries it is never

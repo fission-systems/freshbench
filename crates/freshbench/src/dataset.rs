@@ -1199,6 +1199,10 @@ pub const PARSE_RECOVERED: &str = "parse_recovered";
 /// `strict`, which is defined on the FreshBench CFG alone.
 pub const JOERN_PARSE_RECOVERED: &str = "joern_parse_recovered";
 
+/// Why a recompile line of a target whose DWARF gives no end address
+/// (`high_pc`) is not measured.
+pub const NO_HIGH_PC: &str = "no high_pc in DWARF: the original function's range is unknown";
+
 /// Recompile every target `tool` printed and compare it with the original code.
 /// `source` gives the compiler for a build; a build it cannot rebuild the way
 /// the corpus built it gives lines that say so (`not_measured`), never a score
@@ -1291,10 +1295,10 @@ pub fn recompile_all(
                         low,
                         high,
                     ),
-                    None => crate::recompile::RecompileScore {
-                        error: Some("no high_pc in DWARF".into()),
-                        ..Default::default()
-                    },
+                    // a truth gap, the same for every tool (owner decision
+                    // 2026-12-03): without the end of the original there is
+                    // nothing to compare with, so the row is not measured
+                    None => return line(Some(identity), Some(NO_HIGH_PC.to_string()), None),
                 };
                 line(Some(identity), None, Some(score))
             })
@@ -1628,6 +1632,53 @@ pub(crate) mod tests {
             };
             let rec = Record { binary: "bin".into(), function: "f".into(), address: 0x10, code: Some(code.into()), error: None, evidence: Some(ev) };
             write_records(&root.join("results/t").join(&build).join("p/records.jsonl.gz"), &[rec]).unwrap();
+        }
+    }
+
+    /// Owner decision 2026-12-03: a target whose DWARF gives no `high_pc` has
+    /// no original range to compare with; that is the truth's gap, the same
+    /// for every tool, so its recompile line is `not_measured` with the reason
+    /// (it was a compile failure, `Fail`, charged to the tool). Needs an LLVM
+    /// to rebuild the fixture's builds as x86_64 clang.
+    #[test]
+    fn a_target_without_high_pc_is_not_measured_for_any_tool() {
+        let llvm = [
+            "/opt/llvm/bin",
+            "/opt/homebrew/opt/llvm/bin",
+            "/usr/lib/llvm-18/bin",
+        ]
+        .iter()
+        .map(std::path::PathBuf::from)
+        .find(|p| p.join("clang").exists() && p.join("llvm-objdump").exists());
+        let Some(llvm) = llvm else {
+            assert!(
+                std::env::var_os("FRESHBENCH_REQUIRE_TOOLCHAIN").is_none(),
+                "no LLVM found and FRESHBENCH_REQUIRE_TOOLCHAIN is set"
+            );
+            return;
+        };
+        let d = tempfile::tempdir().unwrap();
+        tree(d.path());
+        // the fixture's builds as clang builds, which a local LLVM rebuilds
+        for config in ["O2", "O3", "Os"] {
+            let (gcc, clang) = (format!("gcc-{config}"), format!("clang-{config}"));
+            let m = d.path().join(&gcc).join("manifest.json");
+            let mut pb: PreparedBuild =
+                serde_json::from_slice(&std::fs::read(&m).unwrap()).unwrap();
+            pb.compiler = "clang".into();
+            std::fs::write(&m, serde_json::to_vec(&pb).unwrap()).unwrap();
+            std::fs::rename(d.path().join(&gcc), d.path().join(&clang)).unwrap();
+            let r = d.path().join("results/t");
+            std::fs::rename(r.join(&gcc), r.join(&clang)).unwrap();
+        }
+        let source = crate::recompile::ToolchainSource::Llvm(llvm);
+        let lines = recompile_all(d.path(), "t", &source, None).unwrap();
+        assert_eq!(lines.len(), 3);
+        for l in &lines {
+            // the fixture's ELF has no DWARF: no target has a high_pc
+            assert_eq!(l.recompile, None, "{l:?}");
+            assert_eq!(l.not_measured.as_deref(), Some(NO_HIGH_PC));
+            assert!(l.toolchain.is_some() && l.recompile_id.is_some());
         }
     }
 

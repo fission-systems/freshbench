@@ -334,8 +334,10 @@ def validate_recompile(rows, expected, registry):
     - every line carries a recompile id; the table has one, made by the rows'
       scorer, so a result of an older metric definition is never mixed in;
     - every line was measured, by the build image's compiler wrapper, and a
-      build (arch, compiler) has one toolchain: a local LLVM run, or a line
-      whose toolchain could not rebuild its build, is never published.
+      build (arch, compiler) has one toolchain: a local LLVM run, a line whose
+      toolchain could not rebuild its build, or a truth gap (no `high_pc`) is
+      never published. Fail-closed on `not_measured` lines is the owner's
+      decision of 2026-12-03 (ci/AGENTS.md).
     Returns the number of lines."""
     scorer = table_scorer(rows)
     ids, toolchains, n = set(), {}, 0
