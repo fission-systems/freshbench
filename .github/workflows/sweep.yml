@@ -10,6 +10,7 @@ on:
     inputs:
       split: { description: "JSON list of projects that get one job per build", default: '["ComposersDesktop__CDP8"]' }
       total_parallel: { description: "concurrent evaluate jobs of the whole sweep; the organization runs 60 at once", default: "40" }
+      tools: { description: 'JSON list of tools for an INTERNAL run of those alone (tagged internal/<id>, never collected or published; compare with ci/internal_carry.py), empty = the full sweep', default: "" }
       reuse: { description: "outputs of pinned tools to reuse: latest (the two newest earlier sweeps), a sweep id, or none", default: "latest" }
 permissions: {}
 concurrency: { group: sweep, cancel-in-progress: false }
@@ -26,8 +27,9 @@ jobs:
         env:
           SPLIT: "${{ inputs.split }}"
           TOTAL: "${{ inputs.total_parallel }}"
+          TOOLS: "${{ inputs.tools }}"
         run: |
-          python ci/sweep_plan.py --split "$SPLIT" --total-parallel "$TOTAL" > plan.json
+          python ci/sweep_plan.py --split "$SPLIT" --total-parallel "$TOTAL" --tools "$TOOLS" > plan.json
           jq -r '.[] | "\(.arch) \(.track): \(.tools | length) tools x \(.projects | length) projects x \(.builds | length) builds, \(.max_parallel) at once"' plan.json
       - name: tag the commit and dispatch every evaluate run from the tag
         env:
@@ -35,10 +37,16 @@ jobs:
           REUSE: "${{ inputs.reuse }}"
           SPLIT: "${{ inputs.split }}"
           TOTAL: "${{ inputs.total_parallel }}"
+          TOOLS: "${{ inputs.tools }}"
         run: |
           set -euo pipefail
           id="${GITHUB_SHA:0:9}-$GITHUB_RUN_ID"
-          tag="sweep/$id"
+          # a run of some tools alone mixes sweeps once its results are set
+          # beside another sweep's: never a `sweep/` tag, which sweep-collect
+          # would take for a publishable sweep
+          prefix=sweep; internal=false
+          if [ -n "$TOOLS" ]; then prefix=internal; internal=true; fi
+          tag="$prefix/$id"
           qual=$(python -c 'from ci.leaderboard_gate import QUALIFY_RUN; print(QUALIFY_RUN)')
           # earlier runs whose outputs evaluate jobs may reuse, each only on an
           # exact key match; a sweep without a manifest is passed over
@@ -63,7 +71,7 @@ jobs:
           # times, longest projects and tools first (ci/sweep_plan.py); the
           # equal split above stays when there is no earlier sweep to read
           if [ -n "$weight_runs" ] && python ci/sweep_weights.py --repo "$GITHUB_REPOSITORY" --runs "$weight_runs" > weights.json; then
-            python ci/sweep_plan.py --split "$SPLIT" --total-parallel "$TOTAL" --weights weights.json > plan.json
+            python ci/sweep_plan.py --split "$SPLIT" --total-parallel "$TOTAL" --tools "$TOOLS" --weights weights.json > plan.json
             echo "shares weighted by the job times of runs $weight_runs:"
             jq -r '.[] | "\(.arch) \(.track): \(.projects | length) projects x \(.builds | length) builds, \(.max_parallel) at once"' plan.json
           fi
@@ -89,8 +97,8 @@ jobs:
           done
           [ "$(jq length <<< "$runs")" -eq "$n" ] || { echo "found $(jq length <<< "$runs") of $n runs: $runs" >&2; exit 1; }
           jq -n --arg id "$id" --arg sha "$GITHUB_SHA" --arg tag "$tag" --arg qual "$qual" \
-            --argjson runs "$runs" --argjson reuse "$reuse_runs" --slurpfile plan plan.json \
-            '{id: $id, sha: $sha, tag: $tag, qualify_run: $qual, runs: $runs, reuse_runs: $reuse, slices: $plan[0]}' > sweep.json
+            --argjson runs "$runs" --argjson reuse "$reuse_runs" --argjson internal "$internal" --slurpfile plan plan.json \
+            '{id: $id, sha: $sha, tag: $tag, internal: $internal, qualify_run: $qual, runs: $runs, reuse_runs: $reuse, slices: $plan[0]}' > sweep.json
           echo "SWEEP_ID=$id" >> "$GITHUB_ENV"
           {
             echo "## M1 sweep \`$id\`"

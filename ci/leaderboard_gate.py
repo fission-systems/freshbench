@@ -318,6 +318,30 @@ def refuse_sample(*dirs):
         require(not found, f"sample-set results are never published: {found[0] if found else ''}")
 
 
+INTERNAL_MARKER = "INTERNAL.json"
+
+
+def refuse_internal(*dirs):
+    """An internal comparison run (`ci/internal_carry.py`: one tool re-measured,
+    the others carried from an earlier sweep) is never published, because its
+    table mixes sweeps: the leaderboard takes every tool from one. Refuse any
+    result directory that is, holds or sits in a run marked `INTERNAL.json`
+    (itself, its parent or grandparent, or anything below it), or whose
+    provenance says `"internal": true` there. The official `report` applies the
+    same rule (`freshbench::internal::refuse_internal_input`)."""
+    for d in dirs:
+        d = Path(d)
+        near = [d, d.parent, d.parent.parent]
+        marks = [x / INTERNAL_MARKER for x in near] + [x / "provenance.json" for x in near]
+        if d.is_dir():
+            marks += list(d.rglob(INTERNAL_MARKER)) + list(d.rglob("provenance.json"))
+        for m in marks:
+            if not m.is_file():
+                continue
+            if m.name == INTERNAL_MARKER or json.loads(m.read_text()).get("internal"):
+                raise ValueError(f"internal comparison runs mix sweeps and are never published: {m}")
+
+
 def validate_boundaries(dirs, binaries, registry):
     """Every tool with boundary rows has one for every M1 binary in both
     variants. A binary without a row is not counted as found or missed by
@@ -505,6 +529,7 @@ def main():
             "result provenance does not match M1 qualification run")
     registry = json.loads(args.registry.read_text())
     refuse_sample(args.rows, *args.boundaries, *args.provenance)
+    refuse_internal(args.rows, *args.boundaries, *args.provenance)
     targets, binaries, facts, bases, digest = load_population(args.corpus, args.manifest)
     identities = Identities(bases)
     if args.identity_map is not None:

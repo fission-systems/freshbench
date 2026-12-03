@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ci.leaderboard_gate import (BINARY_FIELDS, IDENTITY_MAP_FORMAT, KEY_FIELDS, OUR_FAILURES,
                                  TOOL_FAILURES, TRUTH_GAPS, Identities, identity_key,
-                                 load_identity_map, refuse_sample, reuse_key, truth_digest,
+                                 load_identity_map, refuse_internal, refuse_sample, reuse_key, truth_digest,
                                  truth_facts, validate_boundaries,
                                  validate_provenance_present, validate_reuse, validate_rows)
 
@@ -337,6 +337,53 @@ class SampleSetIsNeverPublishedTest(unittest.TestCase):
         (other / "provenance.json").write_text(json.dumps({"tool": "a", "sample": True}))
         with self.assertRaisesRegex(ValueError, "never published"):
             refuse_sample(self.work / "dl")
+
+
+class InternalRunsAreNeverPublishedTest(unittest.TestCase):
+    """A run that carries one tool over from another sweep is an internal comparison."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.run = Path(self.tmp.name) / "internal-run"
+        self.art = self.run / "dl" / "eval-a"
+        self.rows = self.art / "rows"
+        self.rows.mkdir(parents=True)
+        (self.rows / "a.jsonl").write_text("{}\n")
+
+    def refused(self, *dirs):
+        with self.assertRaisesRegex(ValueError, "mix sweeps and are never published"):
+            refuse_internal(*dirs)
+
+    def test_nothing_marked_is_not_refused(self):
+        refuse_internal(self.rows, self.run, Path(self.tmp.name) / "elsewhere")
+        (self.art / "provenance.json").write_text(json.dumps({"tool": "a", "internal": False}))
+        refuse_internal(self.rows, self.run)
+
+    def test_the_marker_beside_above_and_below_the_input(self):
+        for marker_dir, inp, place in ((self.rows, self.rows, "beside"), (self.art, self.rows, "parent"),
+                                       (self.run / "dl", self.rows, "grandparent"),
+                                       (self.rows, self.run, "below")):
+            marker = marker_dir / "INTERNAL.json"
+            marker.write_text("{}")
+            with self.subTest(place):
+                self.refused(inp)
+            marker.unlink()
+        # a marker further up than the grandparent is not this input's
+        (self.run / "INTERNAL.json").write_text("{}")
+        refuse_internal(self.rows)
+        self.refused(self.run)
+
+    def test_a_provenance_that_says_internal_is_refused_beside_and_below(self):
+        (self.art / "provenance.json").write_text(json.dumps({"tool": "a", "internal": True}))
+        self.refused(self.rows)
+        self.refused(self.run)
+        self.refused(self.run / "dl")
+
+    def test_the_gate_runs_it_on_every_input_before_anything_else(self):
+        src = (Path(__file__).parent / "leaderboard_gate.py").read_text()
+        self.assertIn("refuse_internal(args.rows, *args.boundaries, *args.provenance)", src)
+        self.assertLess(src.index("refuse_sample(args.rows"), src.index("refuse_internal(args.rows"))
 
 
 class SampleSectionIsKeptApartTest(unittest.TestCase):

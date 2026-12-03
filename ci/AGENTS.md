@@ -30,6 +30,11 @@ change is a benchmark change.
   registry entry has `"decompile": false` (no evidence to score) runs in the boundary track only; one with `"sweep": false` is left out of sweeps. Manifold has
   it: rustc needs ~14 GB for its crate, and on a 16 GB runner the build is killed (with 16 GB of
   swap, the runner was lost after 50 minutes).
+- **Internal runs** (`sweep.yml` input `tools`, e.g. `["fission"]`): a run of those tools alone, tagged
+  `internal/<id>`, never collected or published. `ci/internal_carry.py` sets its results beside another sweep's
+  other tools (marker `INTERNAL.json`, `"internal": true` in every provenance) and `freshbench internal compare`
+  prints the comparison for maintainers. That mixes sweeps, so the publication gate, the official `report`,
+  `provenance meta` and `speed` refuse any such run (`freshbench::internal`). Never put it on the site.
 - **Concurrency**: one setting, sweep.yml's `total_parallel` (default `TOTAL_PARALLEL` = 40 in
   `ci/sweep_plan.py`), caps the evaluate jobs of a whole sweep, so other repositories of the
   organization keep ~20 of its 60 job slots.

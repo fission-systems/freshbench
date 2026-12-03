@@ -128,8 +128,15 @@ def weighted_share(slices, total, work):
     return slices
 
 
-def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None):
-    """The dispatches: one dict of evaluate inputs each."""
+def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None, only_tools=None):
+    """The dispatches: one dict of evaluate inputs each. `only_tools` restricts
+    the sweep to those registered tools: an internal run, never a publishable
+    sweep (sweep.yml tags it `internal/<id>`)."""
+    if only_tools is not None:
+        unknown_tools = sorted(set(only_tools) - set(registry))
+        if unknown_tools or not only_tools:
+            raise ValueError(f"tools not in the registry: {unknown_tools or 'none given'}")
+        registry = {t: v for t, v in registry.items() if t in only_tools}
     unknown = sorted(set(split) - {p for ps in pop.values() for p in ps})
     if unknown:
         raise ValueError(f"split projects not in the corpus: {unknown}")
@@ -177,6 +184,8 @@ def main():
                     help="JSON list of projects that get one job per build")
     ap.add_argument("--total-parallel", type=int, default=TOTAL_PARALLEL,
                     help="concurrent evaluate jobs of the whole sweep")
+    ap.add_argument("--tools", default="",
+                    help="JSON list of tools: an internal run of those alone (default: every tool)")
     ap.add_argument("--weights", type=Path,
                     help="an earlier sweep's job minutes (ci/sweep_weights.py)")
     args = ap.parse_args()
@@ -185,7 +194,10 @@ def main():
     if not isinstance(split, list) or not all(isinstance(p, str) for p in split):
         raise SystemExit("--split must be a JSON list of project names")
     weights = json.loads(args.weights.read_text()) if args.weights else None
-    print(json.dumps(plan(population(args.manifest), registry, split, args.total_parallel, weights)))
+    only = json.loads(args.tools) if args.tools else None
+    if only is not None and not (isinstance(only, list) and all(isinstance(t, str) for t in only)):
+        raise SystemExit("--tools must be a JSON list of tool names")
+    print(json.dumps(plan(population(args.manifest), registry, split, args.total_parallel, weights, only)))
 
 
 if __name__ == "__main__":

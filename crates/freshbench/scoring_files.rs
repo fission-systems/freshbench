@@ -48,6 +48,7 @@ pub const NON_SCORING: &[&str] = &[
     "callsites.rs",
     "clones.rs",
     "headroom.rs",
+    "internal.rs",
     "intervals.rs",
     "lib.rs",
     "main.rs",
