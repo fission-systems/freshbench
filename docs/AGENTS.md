@@ -16,6 +16,9 @@ known benchmark defects are handled, and by which test.
 - Update the audit in the same change as the code and test. A stale audit is a defect.
 - Keep `README.md` normative for what is measured and what is not. Do not describe structural GED,
   compilation success or a perfect signature as proof of correctness.
+- `docs/telemetry.md` and `docs/sample-set.md` hold detail moved out of the README; the README
+  links to them and stays normative. A README change goes into its Korean and Chinese
+  translations too (root `AGENTS.md`).
 
 ## Review
 

@@ -36,7 +36,7 @@ jobs:
           echo "$RADARE2_DEB_SHA256  $RUNNER_TEMP/radare2.deb" | sha256sum -c -
           sudo apt-get install -y -q "$RUNNER_TEMP/radare2.deb"
           r2 -v | head -1
-      - run: python -m unittest ci.test_leaderboard_gate ci.test_sweep_plan ci.test_free_model_draft ci.test_profile_summary ci.test_sample_others ci.test_fetch_sample_section ci.test_sample_sweep ci.test_sample_only_guard ci.test_assemble_landing ci.test_workflow_entrypoints ci.test_radare2_adapter ci.test_lang_pilot ci.test_oom_marking ci.test_exitnote ci.test_internal_carry ci.test_r2sleigh_env ci.test_sweep_weights ci.test_fetch_artifacts ci.test_shard_costs ci.test_timeout_marker
+      - run: python -m unittest ci.test_leaderboard_gate ci.test_sweep_plan ci.test_free_model_draft ci.test_profile_summary ci.test_sample_others ci.test_fetch_sample_section ci.test_sample_sweep ci.test_sample_only_guard ci.test_assemble_landing ci.test_workflow_entrypoints ci.test_radare2_adapter ci.test_lang_pilot ci.test_oom_marking ci.test_exitnote ci.test_internal_carry ci.test_r2sleigh_env ci.test_sweep_weights ci.test_fetch_artifacts ci.test_shard_costs ci.test_timeout_marker ci.test_readme_i18n
       # clang++ and ld.lld for the probe tests (compiled and linked, never run)
       - name: clang and lld
         run: |
