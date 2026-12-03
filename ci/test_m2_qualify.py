@@ -316,12 +316,22 @@ if a[:1] == ["timeout"] and a[2] == "build_project":
             f.write(b"\0" * 4096)
     os.makedirs(d + "/i", exist_ok=True)
     open(d + "/i/a.ii", "w").write("int f() { return 0; }\n")
+    for k in range(int(os.environ.get("FAKE_MANYI", "0"))):
+        open(d + f"/i/m{k}.ii", "w").close()
     if os.environ.get("FAKE_EVIL"):
         os.symlink("/etc/hosts", d + "/i/hosts.ii")
     json.dump(rec, open(d + "/build.json", "w"))
 elif a[0] == "fb_postbuild":
     d = mounts["/out"]
-    bad = os.path.basename(d) == os.environ.get("FAKE_STRIPBAD")
+    name = os.path.basename(d)
+    name = name[len("strip-"):] if name.startswith("strip-") else name
+    bad = name == os.environ.get("FAKE_STRIPBAD")
+    os.makedirs(d + "/stripped", exist_ok=True)
+    if name == os.environ.get("FAKE_STRIPEVIL"):  # a hostile ELF that took over llvm-strip
+        open(d + "/bin/prog", "wb").close()
+        os.symlink(os.environ["FRESHBENCH_BIN"], d + "/stripped/prog")
+    else:
+        shutil.copy(d + "/bin/prog", d + "/stripped/prog")
     json.dump([{"file": "prog", "problems": ["still has .symtab"] if bad else []}],
               open(d + "/postbuild.json", "w"))
 '''
@@ -499,6 +509,33 @@ class HostileOutputTest(BuildBase):
         # logs are written outside every mount
         self.assertTrue((self.out / f"job{self.n}" / "logs" / "aarch64-gcc-O0.log").is_file())
 
+    def test_the_strip_works_on_a_copy_and_only_regular_files_come_back(self):
+        os.environ["FAKE_STRIPEVIL"] = "aarch64-gcc-O0"
+        v = self.build()
+        self.assertEqual((v["result"], v["failed_build"]), ("strip_failed", "aarch64-gcc-O0"), v)
+        snap = self.out / f"job{self.n}" / "snap" / "aarch64-gcc-O0"
+        # the snapshot's binary is the build's, untouched; nothing came back through a link
+        self.assertEqual((snap / "bin" / "prog").read_bytes(), (Path(self.tmp.name) / "rela.elf").read_bytes())
+        self.assertFalse([p for p in snap.rglob("*") if p.is_symlink()])
+        os.environ.pop("FAKE_STRIPEVIL")
+        v = self.build()
+        snap = self.out / f"job{self.n}" / "snap" / "aarch64-gcc-O0"
+        self.assertTrue((snap / "stripped" / "prog").is_file())
+        self.assertTrue((snap / "postbuild.json").is_file())
+
+    def test_snapshot_entries_and_time_are_bounded(self):
+        rule = json.loads(json.dumps(RULE))
+        rule["max_build_output_files"] = 3
+        os.environ["FAKE_MANYI"] = "5"
+        v = self.build(rule=rule)
+        self.assertEqual((v["result"], v["failed_build"]), ("output_too_large", "aarch64-gcc-O0"))
+        d = Path(self.tmp.name) / "snapdl"
+        (d / "b" / "bin").mkdir(parents=True)
+        (d / "b" / "bin" / "prog").write_bytes(b"x")
+        spent = mq.Deadline(0)
+        self.assertEqual(mq.snapshot(str(d / "b"), str(d / "s"), {"binaries": [{"file": "prog"}]}, 1 << 20,
+                                     10, spent), "build_timeout")
+
     def test_runner_tools_must_live_outside_the_mounts(self):
         inside = self.out / "job9" / "freshbench"
         inside.parent.mkdir(parents=True)
@@ -517,6 +554,32 @@ class HostileOutputTest(BuildBase):
         with self.assertRaises(OSError):
             mq.run_build(RULE, IMAGE, str(self.work), str(builds), "aarch64-gcc-O0", "gcc", "O0", "aarch64")
         self.assertEqual(list(victim.iterdir()), [])
+
+    def test_a_reused_build_dir_or_a_planted_log_is_refused(self):
+        builds = self.out / "builds"
+        (builds / "aarch64-gcc-O0").mkdir(parents=True)  # a plain directory: still not fresh
+        with self.assertRaises(FileExistsError):
+            mq.run_build(RULE, IMAGE, str(self.work), str(builds), "aarch64-gcc-O0", "gcc", "O0", "aarch64")
+        victim = Path(self.tmp.name) / "victim.txt"
+        victim.write_text("runner file\n")
+        logs = self.out / "logs"
+        logs.mkdir(parents=True)
+        os.symlink(victim, logs / "aarch64-clang-O0.log")
+        with self.assertRaises(OSError):
+            mq.run_build(RULE, IMAGE, str(self.work), str(builds), "aarch64-clang-O0", "clang", "O0", "aarch64",
+                         logs=str(logs))
+        self.assertEqual(victim.read_text(), "runner file\n")
+
+    def test_only_regular_files_enter_the_snapshot(self):
+        d = Path(self.tmp.name) / "fifo"
+        (d / "b" / "bin").mkdir(parents=True)
+        (d / "b" / "i").mkdir()
+        (d / "b" / "bin" / "prog").write_bytes(b"x")
+        (d / "b" / "i" / "a.ii").write_text("int f();\n")
+        os.mkfifo(d / "b" / "i" / "pipe.ii")
+        (d / "b" / "i" / "sub.ii").mkdir()
+        self.assertIsNone(mq.snapshot(str(d / "b"), str(d / "s"), {"binaries": [{"file": "prog"}]}, 1 << 20))
+        self.assertEqual(sorted(p.name for p in (d / "s" / "i").iterdir()), ["a.ii"])
 
     def test_candidate_records_are_never_read_through_a_link(self):
         d = Path(self.tmp.name) / "rec"
@@ -557,6 +620,16 @@ class ForgedArtifactTest(RepoCase):
         rec = json.loads((d / "q" / "qualification.jsonl").read_text())
         # the candidate gets its own verdict: the {} files are unclassifiable licence texts
         self.assertEqual((rec["result"], rec["final"]), ("license_scan_failed", True))
+
+    def test_passed_takes_a_record_only_at_its_own_index(self):
+        d = Path(self.tmp.name) / "art"
+        (d / "screen-3").mkdir(parents=True)
+        (d / "screen-3" / "screen.json").write_text(json.dumps({"index": 4, "result": "screened", "tree_sha256": "ab"}))
+        (d / "screen-5").mkdir()
+        (d / "screen-5" / "screen.json").write_text(json.dumps({"index": 5, "result": "screened", "tree_sha256": "ab"}))
+        r = subprocess.run([sys.executable, str(ROOT / "build" / "m2_qualify.py"), "passed", str(d)],
+                           capture_output=True, text=True)
+        self.assertEqual(r.stdout.strip(), "[5]", r.stderr)
 
     def test_a_malformed_record_of_this_run_is_an_infrastructure_attempt(self):
         c = cands(2)

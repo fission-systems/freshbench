@@ -50,7 +50,9 @@ A candidate qualifies when, in this order (the first failure is its verdict):
 4. a C++ source outside vendored and test directories defines `main` (`no_main`);
 5. the licence gate (`build/m2_license.py`), fail closed (`license_scan_failed`). Every file is first
    cleared of Unicode format characters (zero-width spaces, soft hyphens, bidi controls), and any word
-   that mixes scripts (a Cyrillic `е` in `License`) fails the file (`confusable_text`):
+   that mixes Latin, Cyrillic and Greek letters (a Cyrillic `е` in `License`) fails the file
+   (`confusable_text`); Han, Hiragana and Katakana mixed with each other or with Latin
+   (`株式会社フィックスターズ`, `Acme株式会社`) are names, and the micro sign (`µSoft`) is read as `u`:
    * **which files.** A name whose stem is `LICENSE`, `LICENCE`, `COPYING`, `UNLICENSE`, `NOTICE`,
      `COPYRIGHT`, `LEGAL` or `EULA`, in any case, followed by a non-letter, `v<digit>` or the end
      (`COPYING3`, `COPYINGv2`, `LICENSE_GPL.txt`, `LICENSE-MIT`, `LICENSE.html`, `COPYING.in`,
@@ -63,27 +65,36 @@ A candidate qualifies when, in this order (the first failure is its verdict):
    * **what each file must be.** Exactly one of the ten permitted licences, by a positive match of the
      whole file against that licence's canonical text (`build/m2_licenses/`). Before matching, case,
      whitespace, curly quotes, dashes, bullets, numbering, comment and Markdown decoration and URL
-     schemes are normalised. What may vary is what the SPDX matching guidelines let vary here, and only
-     as a name:
-     * before the text, copyright lines (`Copyright (c) <years> <holder>`, at most 160 characters, an
-       optional `All rights reserved`), the holder lines that continue one, the licence's title and its
-       SPDX line;
-     * the name slots of the text (the holder in "IN NO EVENT SHALL ... BE LIABLE"): at most 10 words
-       and 100 characters, no parentheses, no `;:!?`;
-     * Apache-2.0's appendix notice, with one or more copyright lines.
+     schemes are normalised. What may vary is what the SPDX matching guidelines let vary here, and each
+     by an allow-list:
+     * before the text, copyright lines, the holder lines that continue one, and the licence's title
+       and SPDX line. A copyright line is `Copyright (c) <years> <holder>` (or `(c) <holder>`), at most
+       160 characters, with an optional `All rights reserved` and "see AUTHORS"; several statements on
+       a line each start with their year (`2019 Jane Doe, 2021 John Roe`). The holder must look like a
+       name: letters of any script, digits and `.&'-+/_@`, an e-mail address in `<>` or `()`, a URL in
+       `()`, a corporate suffix after a comma (`, Inc.`); no other comma, no other parenthesis, no spaced
+       dash, no sentence break, no word of `FUNCTION_WORDS`. A holder line continues a copyright line
+       only when that line visibly goes on (ends with `,`, `and` or `&`) or when it starts with its own
+       year;
+     * the name slots of the text (the holder in "IN NO EVENT SHALL ... BE LIABLE", "Neither the name
+       of ..."): one of a fixed set of holder phrases taken from the canonical texts and their usual
+       variants (`HOLDER_PHRASES`: "the authors or copyright holders", "the copyright holders and
+       contributors", "the regents of the university of california", ...), or a holder named on a
+       copyright line of the same file, alone or as "<holder> or contributors";
+     * Apache-2.0's appendix notice, with one or more copyright lines, or its own placeholders.
 
-     A name or holder is a name: no sentence break (abbreviations, initials, e-mail addresses and host
-     names aside), parentheses only around a name in a copyright or holder line, and no word of
-     `FUNCTION_WORDS` (`is`, `for`, `only`, `not`, `fee`, `military`, `source`, `works`, ...). Anything
-     else in the file fails: a second licence, an added restriction, a rider in a name, unknown prose.
-     Apache-2.0 is also accepted as its own boilerplate notice. MIT-0, 0BSD and BSD-2-Clause are
+     Anything else in the file fails: a second licence, an added restriction, a rider in a name, unknown
+     prose. Apache-2.0 is also accepted as its own boilerplate notice. MIT-0, 0BSD and BSD-2-Clause are
      positive matches, never what is left over;
    * **markers.** Any file naming a non-permissive family by its name, SPDX id or operative phrase
      (GPL, LGPL, AGPL, MPL, EPL, CDDL, EUPL, OSL, SSPL, CC-BY-SA, CC-NC, BUSL, Commons Clause, Elastic,
      PolyForm; a bare "GPL", "LGPL" or "AGPL" too) fails with the family named;
    * **attribution files.** A NOTICE or COPYRIGHT file (`NOTICE*`, `COPYRIGHT`, `COPYRIGHT.*`,
-     `COPYRIGHT-*`) may hold only copyright lines, holder lines and `All rights reserved`, besides blank
-     and decoration lines (an allow-list): any other line fails (`attribution_with_terms`). One that
+     `COPYRIGHT-*`) may hold only (an allow-list): copyright lines and the holder lines that continue
+     them, `All rights reserved`, `This product includes software developed (at|by) <name> (<url>).`, an
+     SPDX line naming one of the ten, and a first line naming the product when a copyright line follows
+     it and shares a word with it ("Apache Foo" over "Copyright 2026 The Apache Software Foundation"),
+     besides blank and decoration lines. Any other line fails (`attribution_with_terms`). One that
      holds a recognisable full licence text (a canonical text of the ten, or Creative Commons / CC0
      operative text) is a licence text instead and must be one of the ten, so the rule never depends on
      a file's name: CC0 in a COPYRIGHT file fails as it does in a LICENSE file;
@@ -91,11 +102,13 @@ A candidate qualifies when, in this order (the first failure is its verdict):
      licence text (`no_license_text`). Every licence file (regular files only, never a symlink) ships
      with the corpus, in its own `license-<index>` artifact.
 
-   On 3,037 licence files of a local crates.io cache, 2,734 pass and 303 fail. Against the gate of
-   `4031fbc` no file goes from fail to pass and 58 go from pass to fail: 56 Rust `COPYRIGHT` summaries,
-   which hold sentences and now fail the attribution allow-list, one MIT file whose copyright line is
-   `2022-*`, and one NOTICE naming the GPL. The rest that fail are licences outside the ten,
-   Apache-2.0 WITH LLVM-exception and licence texts with extra prose;
+   On 3,037 licence files of a local crates.io cache, 2,690 pass and 347 fail. Against the gate of
+   `ff3aadc`, 1 file goes from fail to pass (a `2022-*` year) and 45 from pass to fail, all of them for
+   the holder rules: 22 copyright lines listing holders with commas (`Alice Maz, Marshall Pierce`), 15
+   with a parenthesised name or handle (`Myrrlyn (Alexander Payne)`, `(comex)`), and the rest are
+   Apache notices whose holder wraps without an open line or carries a handle. The others that fail
+   are licences outside the ten, Apache-2.0 WITH LLVM-exception, Rust `COPYRIGHT` summaries made of
+   sentences, and licence texts with extra prose;
 6. on each of x86-64 and AArch64, on the screened tree (the build jobs do not clone again), the six builds
    (`fbcxx-gcc`, `fbcxx-clang` x `O0`, `O2`, `Os`) succeed in the pinned image, offline and confined
    (`--network none`, all capabilities dropped, no privilege gain, the runner's non-root user, 12 GB and
@@ -108,9 +121,12 @@ A candidate qualifies when, in this order (the first failure is its verdict):
    `/out`, so no build can reach another's; build logs are written outside every mount; the runner never
    writes into a build's `/out` and never follows a link in it. What the runner needs (`build.json`, the
    listed binaries, `tu_log.jsonl`, the regular files of `i/`) is copied into a runner-only snapshot
-   with `O_NOFOLLOW` on every path component, at most 2 GiB per build (`output_too_large`). The count,
-   `.rela.text`, the strip and the `tree-<index>-<arch>` artifact all read the snapshot, which holds no
-   link. `freshbench` and the other runner tools must live outside every mount, or the job stops.
+   with `O_NOFOLLOW` on every path component, at most 2 GiB and 100,000 entries of `i/` per build
+   (`output_too_large`), within the build's own time budget (`build_timeout`). The count, `.rela.text`
+   and the `tree-<index>-<arch>` artifact read the snapshot, which holds no link. `llvm-strip` reads
+   hostile ELFs, so it runs on a fresh copy of the snapshot's binaries, and only regular files come back
+   (`stripped/<binary>`, `postbuild.json`). `freshbench` and the other runner tools must live outside
+   every mount, or the job stops.
 
 Builds are named as in M1: `gcc-O0` ... `clang-Os` (x86-64), `aarch64-gcc-O0` ... `aarch64-clang-Os`.
 Every limit is in `rule.json` (`budget_s`, `container`); the build job's worst case fits its timeout.

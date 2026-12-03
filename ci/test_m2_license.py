@@ -180,13 +180,20 @@ class RiderTest(unittest.TestCase):
                       "THE AUTHORS. NO MILITARY APPLICATIONS. THE AUTHORS",
                       "THE AUTHORS (PAYMENT OF 5 EUR PER COPY IS DUE TO THE AUTHORS) OR THE AUTHORS",
                       "THE AUTHORS AND THEIR MANY FRIENDS AND RELATIONS AND NEIGHBOURS IN THE TOWN",
-                      "THE AUTHORS (EXAMPLE) OR THE AUTHORS"):
+                      "THE AUTHORS (EXAMPLE) OR THE AUTHORS",
+                      "THE AUTHORS, RESALE DISALLOWED, AND THE AUTHORS", "THE HOBBYIST EDITION AUTHORS",
+                      "PROPRIETARY CONFIDENTIAL AUTHORS"):
             with self.subTest(rider):
                 self.assertIsNone(named(TEXT["MIT"].replace(holder, rider, 1)))
         bsd = TEXT["BSD-3-Clause"].replace("the copyright holder nor", "the copyright holder (for academic research only) nor")
         self.assertNotEqual(bsd, TEXT["BSD-3-Clause"])
         self.assertIsNone(named(bsd))
-        self.assertEqual(named(TEXT["MIT"].replace(holder, "Example Inc. and A. Person", 1)), "MIT")
+        # the holder of the file's own copyright line may stand in the slot
+        for own in ("EXAMPLE AUTHOR", "EXAMPLE AUTHOR OR CONTRIBUTORS", "THE AUTHORS"):
+            self.assertEqual(named(TEXT["MIT"].replace(holder, own, 1)), "MIT", own)
+        self.assertIsNone(named(TEXT["MIT"].replace(holder, "SOMEONE ELSE", 1)))
+        # the file's holder must be the whole slot, not a part of it
+        self.assertIsNone(named(TEXT["MIT"].replace(holder, "EXAMPLE AUTHOR, RESALE DISALLOWED, AND EXAMPLE AUTHOR", 1)))
 
     def test_a_copyright_line_takes_a_holder_only(self):
         body = TEXT["MIT"].split("\n\n", 1)[1]
@@ -194,21 +201,59 @@ class RiderTest(unittest.TestCase):
                      "Copyright (c) 2026 Foo. Copies for military purposes are forbidden.",
                      "Copyright (c) 2026 Foo (payment of 5 EUR per copy is due)",
                      "Copyright (c) 2026 Foo\nNo military applications.",
+                     "Copyright (c) 2026 Foo\nResale Disallowed",
                      "Copyright (c) 2026 Foo. Bar Baz.",
-                     "Copyright (c) 2026 Foo, no military use"):
+                     "Copyright (c) 2026 Foo, no military use",
+                     "Copyright (c) 2026 Foo, Proprietary and Confidential",
+                     "Copyright (c) 2026 Foo (Resale Disallowed)",
+                     "Copyright (c) 2026 Jane Doe (jdoe)",
+                     "Copyright (c) 2026 Foo - Redistribution Disallowed Outside Acme"):
             with self.subTest(line):
                 self.assertIsNone(named(line + "\n\n" + body))
         for line in ("Copyright (c) 2026 Example Inc. All rights reserved.",
                      "Copyright (c) 2017-present Example project and contributors. github.com/example",
-                     "Copyright (c) 2026 Jane Doe (jdoe) <jd@example.org>\n          Zo\u00eb M\u00fcller",
+                     "Copyright (c) 2026 Jane Doe <jd@example.org>,\n          Zo\u00eb M\u00fcller",
+                     "Copyright (c) 2026 Jane Doe (jd@example.org)",
+                     "Copyright (c) 2026, Example, Inc.",
+                     "Copyright (c) 2016 - 2026 Jean-Luc Example",
                      "Copyright (c) 2026 \u5f20\u4e09"):
             with self.subTest(line):
                 self.assertEqual(named(line + "\n\n" + body), "MIT")
 
+    def test_a_copyright_line_is_at_most_160_characters(self):
+        body = TEXT["MIT"].split("\n\n", 1)[1]
+        holder = "The " + "Example " * 19 + "Foundation"
+        line = f"Copyright (c) 2026 {holder}"
+        self.assertGreater(len(line), 160)
+        self.assertIsNone(named(line + "\n\n" + body))
+        self.assertEqual(named("Copyright (c) 2026 The Example Foundation\n\n" + body), "MIT")
+
+    def test_a_notice_follows_its_own_allow_list(self):
+        apache = ("Apache Foo\nCopyright 2026 The Apache Software Foundation\n\nThis product includes software "
+                  "developed at\nThe Apache Software Foundation (http://www.apache.org/).\n")
+        for text in (apache, "Copyright 2026 Google LLC\n", "This product includes software developed by Foo, Inc.\n",
+                     "Copyright 2026 The Foo Authors. See AUTHORS for the list.\n",
+                     "Copyright 2026 Foo Contributors\nSPDX-License-Identifier: MIT\n"):
+            with self.subTest(text[:30]):
+                self.assertEqual(scan({"LICENSE": TEXT["MIT"], "NOTICE": text}), [])
+        for text in ("Proprietary and Confidential\n", "Redistribution Disallowed\n", "Hobbyists Exclusively\n",
+                     "Copyleft\n", "Share Alike\n", "Copyright 2026 Foo\nResale Disallowed\n",
+                     "Proprietary and Confidential\nCopyright 2026 Foo\n",  # a title must share a word
+                     "This product includes software developed by Foo, Resale Disallowed.\n",
+                     "Copyright 2026 Foo Contributors\nSPDX-License-Identifier: GPL-3.0-only\n",
+                     "2026 Resale Disallowed\n",  # a year-led line only continues a copyright block
+                     "Copyright 2026 Foo\n\n2027 Resale Disallowed\n"):
+            with self.subTest(text[:30]):
+                self.assertTrue(scan({"LICENSE": TEXT["MIT"], "NOTICE": text}))
+
     def test_apache_notice_with_several_copyright_lines(self):
-        notice = ("Copyright (c) 2016 A. Person\nCopyright (c) 2017 The Example\n  Authors\n\n"
+        notice = ("Copyright (c) 2016 A. Person\nCopyright (c) 2017 The Example &\n  Authors\n\n"
                   + TEXT["Apache-2.0"].split("Copyright [yyyy] [name of copyright owner]\n\n", 1)[1])
         self.assertEqual(named(notice), "Apache-2.0")
+        self.assertEqual(named(notice.replace("Copyright (c) 2017 The Example &\n  Authors",
+                                              "Copyright 2011 Example Inc.\n2013 Jane Doe")), "Apache-2.0")
+        self.assertIsNone(named(notice.replace("Copyright (c) 2017 The Example &\n  Authors",
+                                               "Copyright 2011 Example Inc.\nResale Disallowed")))
         self.assertIsNone(named(notice.replace("The Example", "The Example; no military use")))
 
 
@@ -227,6 +272,15 @@ class UnicodeTest(unittest.TestCase):
         self.assertEqual(scan({"LICENSE": TEXT["MIT"], "NOTICE": "Copyright 2026 J\u043ehn Doe\n"}),
                          ["NOTICE:confusable_text"])
         self.assertFalse(L.confusable("Zo\u00eb M\u00fcller \u5f20\u4e09"))
+        # Japanese and Chinese names mix Han, Hiragana, Katakana and Latin; the micro sign is a u
+        for name in ("\u682a\u5f0f\u4f1a\u793e\u30d5\u30a3\u30c3\u30af\u30b9\u30bf\u30fc\u30ba",
+                     "Acme\u682a\u5f0f\u4f1a\u793e", "\u00b5Soft", "\u0395\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03ac",
+                     "\u5c71\u7530\u592a\u90ce"):
+            with self.subTest(name):
+                self.assertFalse(L.confusable(name))
+                self.assertEqual(named(f"Copyright (c) 2026 {name}\n\n" + TEXT["MIT"].split("\n\n", 1)[1]), "MIT")
+        for mixed in ("Lic\u0435nse", "\u0391pache", "\u03bc\u0441"):  # Latin+Cyrillic, Greek+Latin, Greek+Cyrillic
+            self.assertTrue(L.confusable(mixed), mixed)
         # a homoglyph inside a permitted text fails too
         self.assertTrue(scan({"LICENSE": TEXT["MIT"].replace("Software", "S\u043eftware", 1)}))
         self.assertEqual(scan({"LICENSE": TEXT["MIT"] + "\u200b\n"}), [])
@@ -257,7 +311,7 @@ class MarkerTest(unittest.TestCase):
                     self.assertIn(fam, L.markers(t))
 
     def test_a_notice_is_an_attribution_that_fails_only_on_a_marker(self):
-        self.assertEqual(scan({"LICENSE": TEXT["MIT"], "NOTICE": "This product includes software by Example.\n"}), [])
+        self.assertEqual(scan({"LICENSE": TEXT["MIT"], "NOTICE": "This product includes software developed by Example.\n"}), [])
         # the review's case: one GPL sentence split across two attribution files
         bad = scan({"LICENSE": TEXT["MIT"], "NOTICE": "This program is free software under the terms of the GNU\n",
                     "COPYRIGHT": "Copyright 2026 Foo\nGeneral Public License as published by the FSF.\n"})
@@ -271,7 +325,8 @@ class MarkerTest(unittest.TestCase):
     def test_a_copyright_file_is_attribution_like_a_notice(self):
         holders = ("Example Project\n===============\n\nCopyright (c) 2026 Example Author <a@example.org>\n"
                    "Copyright (c) 2025-2026 The Example Contributors. All rights reserved.\n"
-                   "(c) 2026 Zo\u00eb M\u00fcller, \u5f20\u4e09\n\nAuthors:\n  A. Person (aperson)\n  B. Person\n")
+                   "(c) 2026 Zo\u00eb M\u00fcller and\n    \u5f20\u4e09 (zhang.example.org)\n"
+                   "Copyright 2026 Example, Inc.\n")
         for name in ("COPYRIGHT", "COPYRIGHT.md", "COPYRIGHT-MIT", "third_party/x/Copyright.txt"):
             with self.subTest(name):
                 self.assertTrue(L.is_attribution(name))
@@ -282,6 +337,8 @@ class MarkerTest(unittest.TestCase):
             self.assertFalse(L.is_attribution(name), name)
         # an attribution file holds names only: any sentence is a term, and fails (review A)
         for extra in ("Icons: CC0-1.0, see icons/.\n", "This software is for non-commercial use only.\n",
+                      "Authors:\n  A. Person (aperson)\n", "Copyright 2026 Foo Ltd, Redistribution Disallowed\n",
+                      "Copyright 2026 Foo (Resale Disallowed)\n", "Proprietary and Confidential\n",
                       "This project is a fork of Example; see AUTHORS for the full list.\n",
                       "Not for military use\n", "Parts are licensed under the GPL.\n"):
             with self.subTest(extra):

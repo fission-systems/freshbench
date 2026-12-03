@@ -15,15 +15,17 @@ hyphens, bidi controls); a word mixing two scripts fails the file (`confusable`)
   whole file is, or why not. Both sides are normalised: Unicode compatibility forms, curly quotes and
   dashes, case, whitespace, list bullets and numbering, comment and Markdown decoration, URL schemes.
   What may vary is what the SPDX matching guidelines let vary here, and only as a name: copyright
-  lines (`copyright_line`) and the holder lines that continue one, the title or SPDX line, the name
-  slots (`<<var>>`, `name_like` without parentheses: at most 10 words, no sentence break, no word of
-  `FUNCTION_WORDS`) and Apache-2.0's appendix copyright lines (`<<copyright>>`). Anything else in
+  lines (`copyright_line`, whose holder must look like a name: `holder_ok`) and the holder lines that
+  continue one, the title or SPDX line, the name slots (`<<var>>`: one of HOLDER_PHRASES or a holder
+  named on a copyright line of the file; `slot_ok`) and Apache-2.0's appendix copyright lines
+  (`<<copyright>>`). Anything else in
   the file fails: a second licence, an added restriction, a rider in a name, unknown prose.
 * `markers(text)`: the non-permissive families named anywhere in the text by name, SPDX id or
   operative phrase (GPL, LGPL, AGPL, MPL, EPL, CDDL, EUPL, OSL, SSPL, CC-BY-SA, CC-NC, BUSL, Commons
   Clause, Elastic, PolyForm). A file with a marker fails whatever else it holds.
-* `attribution_ok(text)`: a NOTICE or COPYRIGHT file may hold only copyright lines, holder lines
-  and `All rights reserved` (an allow-list), unless it holds a full licence text
+* `attribution_ok(text)`: a NOTICE or COPYRIGHT file may hold only copyright lines, holder lines,
+  `All rights reserved`, "This product includes software developed (at|by) <name>" and a product
+  title line (an allow-list), unless it holds a full licence text
   (`full_license_text`: a canonical text of the ten, or Creative Commons / CC0 operative text), which
   must then be one of the ten like any licence file.
 
@@ -118,19 +120,23 @@ def script(ch):
         return "UNKNOWN"
 
 
+HOMOGLYPH_SCRIPTS = {"LATIN", "CYRILLIC", "GREEK"}
+
+
 def confusable(text):
-    """True if a word mixes letters of two scripts (a Cyrillic `е` in `License`): the shape of a
-    homoglyph. A word wholly in one script, accented Latin included, is not."""
-    t = unicodedata.normalize("NFKC", strip_format(text))
+    """True if a word mixes Latin, Cyrillic and Greek letters (a Cyrillic `е` in `License`): the
+    shape of a homoglyph. Han, Hiragana and Katakana, which Japanese and Chinese names mix with each
+    other and with Latin (`Acme株式会社`), are not; the micro sign (U+00B5, `µSoft`) is read as `u`."""
+    t = unicodedata.normalize("NFKC", strip_format(text).replace("\u00b5", "u"))
     for word in re.findall(r"[^\W\d_]+", t):
-        if len({script(ch) for ch in word}) > 1:
+        if len({script(ch) for ch in word} & HOMOGLYPH_SCRIPTS) > 1:
             return True
     return False
 
 
 # ---- canonical texts ------------------------------------------------------------------------
 
-SLOT = r"[^;:!?]{1,100}?"  # what a slot may hold is checked after the match (name_like, no parentheses)
+SLOT = r"[^;:!?]{1,100}?"  # what a slot may hold is checked after the match (slot_ok, an allow-list)
 
 
 def compile_template(text):
@@ -208,63 +214,204 @@ def sentence_break(s):
     return bool(re.search(r"\.\s+\S", ABBREVIATION.sub(" ", URLISH.sub(" ", s))))
 
 
-def name_like(s, max_words=10, parens=True):
-    """A name: a few words of letters, digits, `.,&'@<>/+-_[]{}` (Apache-2.0's appendix keeps
-    `[yyyy] [name of copyright owner]`), a parenthesised single token (an
-    e-mail address, a handle), no sentence break and no function word."""
-    if len(s) > 100 or len(s.split()) > max_words or sentence_break(s.rstrip(".")):
-        return False
-    if parens:  # a holder line may name in parentheses ("(Jane Doe)", "(apple, google)"), a slot may not
-        inner = re.findall(r"\(([^()]*)\)", s)
-        if any(not name_like(i, max_words=6, parens=False) for i in inner if i.strip()):
-            return False
-        s = re.sub(r"\([^()]*\)", " ", s)
-    return bool(re.fullmatch(r"[\w .,&'@<>/+\[\]{}-]+", s)) and not FUNCTION_WORDS.search(s)
+# The holder phrases the ten canonical texts and their common variants put in a name slot ("IN NO
+# EVENT SHALL <slot> BE LIABLE", "Neither the name of <slot> nor the names of <slot> contributors").
+# A slot must be one of these, or a holder named on a copyright line of the same file (alone or as
+# "<holder> or contributors"): an allow-list, not a filter.
+HOLDER_PHRASES = {
+    "the authors or copyright holders", "the authors", "the author", "authors", "author",
+    "the copyright holders", "the copyright holder", "copyright holders", "copyright holder",
+    "the copyright owner", "the copyright owners", "copyright owner",
+    "the copyright holders and contributors", "copyright holders and contributors",
+    "the copyright holder or contributors", "the copyright holders or contributors",
+    "copyright holder or contributors", "the copyright owner or contributors",
+    "the copyright owners and contributors", "the copyright owner and contributors",
+    "the contributors", "contributors", "the regents and contributors", "the regents",
+    "the regents of the university of california", "the university of california",
+    "the author and contributors", "the authors and contributors",
+    "its", "their", "the", "any", "other", "isc", "[]", "{}",
+}
+CORPORATE = re.compile(r",\s*(?:inc|llc|ltd|l\.l\.c|gmbh|co|corp|s\.a|b\.v|pty ltd|ag|plc|e\.v)\.?(?=\s|$)")
+YEARS = re.compile(r"^(?:(?:\d{4}(?:\s*-+\s*(?:\d{4}|present|\*))?|present)\s*[,-]?\s*)+")
+REFERENCE = re.compile(r"\s*see (?:the )?(?:authors|contributors|copyright|notice)(?:\.\w+)?(?: file)?"
+                       r"(?: for (?:the|a) (?:full )?list(?: of (?:authors|contributors))?)?\.?$")
+
+
+def holder_ok(h):
+    """A holder looks like a name: letters (any script), digits and `.&'-+/_@`, an e-mail address in
+    `<>` or `()`, a URL in `()`, a corporate suffix after a comma (`, Inc.`); no other comma, no other
+    parenthesis, no spaced dash, no sentence break, no word of FUNCTION_WORDS."""
+    h = CORPORATE.sub(" ", h.strip().rstrip("."))
+    h = re.sub(r"<[^<>\s]+@[^<>\s]+>", " ", h)
+    h = re.sub(r"\((?:[^()\s]+@[^()\s]+|[^()\s]*[\w-]\.[a-z]{2,}[^()\s]*)\)", " ", h)
+    if not h.strip():
+        return True
+    if sentence_break(h) or FUNCTION_WORDS.search(h) or re.search(r"\s-+\s|\s-+$|^-", h):
+        return False  # a spaced dash starts a tail ("Foo - Redistribution Disallowed"); "Jean-Luc" is a name
+    return bool(re.fullmatch(r"[\w .&'@/+-]+", h))
+
+
+# the canonical texts' own unfilled placeholders
+APPENDIX_PLACEHOLDER = {"[yyyy] [name of copyright owner]", "{yyyy} {name of copyright owner}",
+                        "<year> <copyright holders>", "[year] [fullname]", "<year> <owner>"}
+
+
+def copyright_holder(s):
+    """The holder of a copyright line (`Copyright (c) <years> <holder>`, `(c) <holder>`, with an
+    optional `All rights reserved` and a "see AUTHORS" reference), or None if `s` is not one. At
+    most 160 characters."""
+    if len(s) > 160:
+        return None
+    m = re.fullmatch(r"(?:copyright\b\s*(?:\(c\)\s*)?|\(c\)\s*)(.*)", s)
+    if not m:
+        return None
+    rest = REFERENCE.sub("", m.group(1)).strip()
+    rest = re.sub(r"[.,]?\s*all rights reserved\.?$", "", rest).strip()
+    if rest in APPENDIX_PLACEHOLDER:  # a canonical text's own placeholder, unfilled
+        return rest
+    filled = re.fullmatch(r"\[(\d{4}(?:\s*-+\s*\d{4})?)\]\s*\[([^\[\]]+)\]", rest)  # "[2015] [Jane Doe]"
+    if filled:
+        return filled.group(2) if holder_ok(filled.group(2)) else None
+    # several statements on one line, each led by its year: "2019 Jane Doe, 2021 John Roe"
+    parts = [YEARS.sub("", p).strip().rstrip(".").strip() for p in re.split(r",\s*(?=\d{4}\b)", rest)]
+    if all(holder_ok(OPEN_TAIL.sub("", p)) for p in parts):
+        return parts[-1] if len(parts) == 1 else ", ".join(parts)
+    return None
+
+
+# a holder that visibly goes on to the next line ("Jane Doe and", "Jane Doe,"): only then is the next
+# line a holder line too
+OPEN_TAIL = re.compile(r"(?:,|\s+and|\s*&)$")
+
+
+def is_open(holder):
+    return bool(holder) and bool(OPEN_TAIL.search(holder))
+
+
+def continuation(line, state):
+    """The holder line that continues a copyright block. `state` is None outside a block, else
+    whether the last line is open. Accepted after an open line, or, inside a block, when led by its
+    own year ("2013 Jane Doe" under "Copyright 2011 Example Inc."). Returns (ok, new state)."""
+    s = line.strip().rstrip(".")
+    if state is not None and re.match(r"\d{4}\b", s):
+        h = YEARS.sub("", s).strip()
+        return (True, is_open(h)) if h and holder_ok(OPEN_TAIL.sub("", h)) else (False, None)
+    if state is not True or not holder_ok(OPEN_TAIL.sub("", s)):
+        return False, None
+    return True, is_open(s)
 
 
 def copyright_line(s):
-    """`Copyright (c) 2026 Holder`, `(c) Holder`, with an optional `All rights reserved`: a holder
-    after the copyright word, nothing else."""
-    m = re.fullmatch(r"(?:copyright\b\s*(?:\(c\)\s*)?|\(c\)\s*)(.*?)(?:[.,]?\s*all rights reserved\.?)?", s)
-    if not m or len(s) > 160:
-        return False
-    rest = m.group(1).strip()
-    return not rest or name_like(rest, max_words=16)
+    return copyright_holder(s) is not None
 
 
-def attribution_ok(text):
-    """An attribution file (NOTICE, COPYRIGHT) may hold only copyright lines, holder lines and
-    `All rights reserved`, besides blank and decoration lines; anything else fails."""
-    for line in norm(text).split("\n"):
-        s = line.strip()
-        if not s or re.fullmatch(r"all rights reserved\.?", s) or copyright_line(s) or name_like(s.rstrip(":")):
-            continue
-        return False
+TITLE_WORD = re.compile(r"[^\W\d_]{3,}")
+DEVELOPED = re.compile(r"this product includes software developed (?:at|by) (.+?)"
+                       r"(?:\s*\(([^()\s]*[\w-]\.[a-z]{2,}[^()\s]*)\))?\.?")
+
+
+def attribution_ok(text, allowed=()):
+    """An attribution file (NOTICE, COPYRIGHT) may hold only (an allow-list):
+    * blank and decoration lines;
+    * copyright lines, `All rights reserved`, and holder lines continuing a copyright line that
+      visibly goes on (ends with `,`, `and` or `&`);
+    * `This product includes software developed (at|by) <name> (<url>).`, wrapped or not;
+    * an SPDX line naming one of `allowed`;
+    * a first line naming the product, when a copyright line follows it and shares a word with it.
+    Anything else fails."""
+    lines = [l.strip() for l in norm(text).split("\n")]
+    spdx = {f"spdx-license-identifier: {a.lower()}" for a in allowed}
+    first = next((i for i, l in enumerate(lines) if l), None)
+    state, i = None, 0
+    while i < len(lines):
+        s = lines[i]
+        if not s:
+            state = None
+        elif re.fullmatch(r"all rights reserved\.?", s) or s in spdx:
+            state = None
+        elif copyright_line(s):
+            state = is_open(copyright_holder(s))
+        elif continuation(s, state)[0]:
+            state = continuation(s, state)[1]
+        elif s.startswith("this product includes software developed"):
+            for j in range(i, min(i + 3, len(lines))):
+                if not lines[j]:
+                    return False
+                m = DEVELOPED.fullmatch(" ".join(lines[i:j + 1]))
+                if m and holder_ok(m.group(1)):
+                    i = j
+                    break
+            else:
+                return False
+            state = None
+        elif i == first and holder_ok(s) and len(s.split()) <= 6:
+            nxt = next((l for l in lines[i + 1:] if l), "")
+            h = copyright_holder(nxt) if nxt else None
+            if h is None or not set(TITLE_WORD.findall(s)) & set(TITLE_WORD.findall(h)):
+                return False
+        else:
+            return False
+        i += 1
     return True
 
 
 def _preamble_ok(lines, spdx):
-    """The lines before the canonical text: copyright statements (and the name lines that continue
-    one), `All rights reserved`, the licence's title or SPDX id line, blank lines. Nothing else."""
+    """The lines before the canonical text: copyright statements (and the holder lines that
+    continue one), `All rights reserved`, the licence's title or SPDX id line, blank lines. Nothing
+    else. Returns the holders named (for the name slots), or None."""
     titles = TITLES.get(spdx, set()) | {f"spdx-license-identifier: {spdx.lower()}"}
-    in_copyright = False
+    state = None
+    holders = set()
     for line in lines:
         s = line.strip()
         if not s:
-            in_copyright = False
+            state = None
             continue
         if s.rstrip(".") in titles or s in titles:
-            in_copyright = False
+            state = None
             continue
         if re.fullmatch(r"all rights reserved\.?", s):
+            state = None
             continue
-        if copyright_line(s):
-            in_copyright = True
+        h = copyright_holder(s)
+        if h is not None:
+            state = is_open(h)
+            if h:
+                holders.add(OPEN_TAIL.sub("", h).strip())
             continue
-        if in_copyright and name_like(s):
+        ok, state = continuation(s, state)
+        if ok:
+            holders.add(OPEN_TAIL.sub("", s.rstrip(".")).strip())
             continue
-        return False
-    return True
+        return None
+    return holders
+
+
+def block_ok(lines):
+    """Apache-2.0's appendix notice: copyright lines, each possibly continued while it is open."""
+    state = None
+    for i, s in enumerate(lines):
+        h = copyright_holder(s)
+        if h is not None:
+            state = is_open(h)
+            continue
+        ok, state = continuation(s, state)
+        if i == 0 or not ok:
+            return False
+    return bool(lines)
+
+
+def slot_ok(v, holders):
+    """A name slot is one of HOLDER_PHRASES or a holder of this file's copyright lines."""
+    v = " ".join(v.split()).rstrip(".").strip()
+    if v in HOLDER_PHRASES:
+        return True
+    for h in holders:
+        for form in (h, f"the {h}", f"{h} or contributors", f"{h} and contributors",
+                     f"{h} or its contributors", f"{h} and its contributors"):
+            if v == form or v == form.rstrip("."):
+                return True
+    return False
 
 
 def classify(text):
@@ -278,16 +425,17 @@ def classify(text):
         if not m:
             continue
         seen = seen or spdx
-        groups = {k: " ".join(v.split()) for k, v in m.groupdict().items() if v}
-        if not all(name_like(v, parens=False) for k, v in groups.items() if k.startswith("v")):
-            continue
         cblocks = [[l.strip() for l in v.split("\n") if l.strip()] for k, v in m.groupdict().items()
                    if v and k.startswith("c")]
-        if not all(copyright_line(b[0]) and all(copyright_line(l) or name_like(l) for l in b[1:]) for b in cblocks):
+        if not all(block_ok(b) for b in cblocks):
             continue
         if t[m.end():].strip():
             continue
-        if not _preamble_ok(t[:m.start()].split("\n"), spdx):
+        holders = _preamble_ok(t[:m.start()].split("\n"), spdx)
+        if holders is None:
+            continue
+        holders |= {h for b in cblocks for l in b if (h := copyright_holder(l))}
+        if not all(slot_ok(v, holders) for k, v in m.groupdict().items() if v and k.startswith("v")):
             continue
         return spdx, None
     return None, (f"extra_text-{seen}" if seen else "UNCLASSIFIED")
@@ -364,7 +512,7 @@ def scan(src, texts, allowed):
             bad.append(f"{rel}:nonpermissive-{','.join(fams)}")
             continue
         if is_attribution(rel) and not full_license_text(text):
-            if not attribution_ok(text):
+            if not attribution_ok(text, allowed):
                 bad.append(f"{rel}:attribution_with_terms")
             continue
         spdx, why = classify(text)

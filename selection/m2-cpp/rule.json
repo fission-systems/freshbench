@@ -61,5 +61,6 @@
   "memory": "12g",
   "pids_limit": 4096
  },
- "max_build_output_bytes": 2147483648
+ "max_build_output_bytes": 2147483648,
+ "max_build_output_files": 100000
 }

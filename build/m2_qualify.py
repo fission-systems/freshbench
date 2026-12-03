@@ -533,18 +533,22 @@ def binary_names(bj):
     return out
 
 
-def snapshot(build_dir, snap, bj, limit):
+def snapshot(build_dir, snap, bj, limit, max_files=1 << 62, deadline=None):
     """Copy what the runner reads of one build into `snap`, a fresh runner-only directory: build.json
     (as parsed), tu_log.jsonl, the listed binaries and the regular files of i/, each read without
-    following a link. Returns None or the candidate's failure (`bad_binary_record`,
-    `output_too_large`)."""
+    following a link. At most `limit` bytes and `max_files` entries of i/, inside the build's
+    `deadline`. Returns None or the candidate's failure (`bad_binary_record`, `output_too_large`,
+    `build_timeout`)."""
     fresh_dir(snap)
     os.mkdir(os.path.join(snap, "bin"))
     os.mkdir(os.path.join(snap, "i"))
     total = 0
+    end = deadline.end if deadline else float("inf")
 
     def copy(rel, dest):
         nonlocal total
+        if time.monotonic() > end:
+            raise subprocess.TimeoutExpired("snapshot", 0)
         data = read_under(build_dir, rel, limit - total)
         total += len(data)
         with open(dest, "xb") as f:
@@ -555,6 +559,8 @@ def snapshot(build_dir, snap, bj, limit):
         copy("tu_log.jsonl", os.path.join(snap, "tu_log.jsonl"))
     except TooLarge:
         return "output_too_large"
+    except subprocess.TimeoutExpired:
+        return "build_timeout"
     except OSError:
         open(os.path.join(snap, "tu_log.jsonl"), "x").close()  # no TU log: no source reference, no row
     names = binary_names(bj)
@@ -565,6 +571,8 @@ def snapshot(build_dir, snap, bj, limit):
             copy(f"bin/{f}", os.path.join(snap, "bin", f))
         except TooLarge:
             return "output_too_large"
+        except subprocess.TimeoutExpired:
+            return "build_timeout"
         except OSError:
             return "bad_binary_record"
     try:
@@ -572,14 +580,23 @@ def snapshot(build_dir, snap, bj, limit):
     except OSError:
         return None
     try:
-        entries = sorted(os.listdir(ifd))
+        entries = []
+        with os.scandir(ifd) as it:  # stops at the cap: a directory of millions is never listed whole
+            for e in it:
+                entries.append(e.name)
+                if len(entries) > max_files:
+                    return "output_too_large"
+                if time.monotonic() > end:
+                    return "build_timeout"
     finally:
         os.close(ifd)
-    for e in entries:
+    for e in sorted(entries):
         try:
             copy(f"i/{e}", os.path.join(snap, "i", e))
         except TooLarge:
             return "output_too_large"
+        except subprocess.TimeoutExpired:
+            return "build_timeout"
         except OSError:
             continue  # a link, a directory or a FIFO in i/ is not a TU
     return None
@@ -616,19 +633,39 @@ def check_build(bj, snap, require_rela):
     return None
 
 
-def strip_and_verify(rule, image, snap):
-    """The pinned llvm-strip on every binary of the runner's snapshot and its verification
-    (fb_postbuild). Returns (infrastructure failure or None, problems)."""
-    cname = f"m2q-{os.getpid()}-strip-{os.path.basename(snap)}"
+def strip_and_verify(rule, image, snap, work):
+    """The pinned llvm-strip on a copy of the snapshot's binaries and its verification
+    (fb_postbuild). llvm-strip reads hostile ELFs, so it gets a fresh copy (`work`/strip-<name>) as
+    its only writable mount; what comes back is read without following a link, and only regular
+    files (`stripped/<binary>`, `postbuild.json`) are repacked into the snapshot.
+    Returns (infrastructure failure or None, problems)."""
+    name = os.path.basename(snap)
+    tmp = os.path.join(work, f"strip-{name}")
+    os.makedirs(work, exist_ok=True)
+    fresh_dir(tmp)
+    os.mkdir(os.path.join(tmp, "bin"))
+    names = sorted(os.listdir(os.path.join(snap, "bin")))
+    for f in names:
+        shutil.copyfile(os.path.join(snap, "bin", f), os.path.join(tmp, "bin", f), follow_symlinks=False)
+    cname = f"m2q-{os.getpid()}-strip-{name}"
     try:
-        subprocess.run(docker_cmd(rule, image, [f"{snap}:/out"], ["fb_postbuild", "/out"], cname),
+        subprocess.run(docker_cmd(rule, image, [f"{tmp}:/out"], ["fb_postbuild", "/out"], cname),
                        capture_output=True, text=True, timeout=rule["budget_s"]["strip"])
     except subprocess.TimeoutExpired:
         docker_kill(cname)
         return "strip_error", []
-    rep = read_record(os.path.join(snap, "postbuild.json"), list)
+    rep = read_record(os.path.join(tmp, "postbuild.json"), list)
     if rep is None:
         return "strip_error", []
+    os.mkdir(os.path.join(snap, "stripped"))
+    for f in names:
+        try:
+            data = read_under(tmp, f"stripped/{f}", 1 << 34)
+        except OSError:
+            return None, [f"{f}: no regular stripped file"]
+        with open(os.path.join(snap, "stripped", f), "xb") as out:
+            out.write(data)
+    write_json(os.path.join(snap, "postbuild.json"), rep)
     probs = []
     for e in rep:
         if not isinstance(e, dict):
@@ -659,6 +696,7 @@ def build(rule, c, arch, out, work, tree, tree_sha):
     o0 = [n for n in names if n[2] == "O0"]
     rest = [n for n in names if n[2] != "O0"]
     for name, comp, cfg in o0 + rest:  # the O0 gate first: the cheapest way to fail
+        deadline = Deadline(rule["budget_s"]["build"] + 120)  # the build and its snapshot
         status, bj = run_build(rule, image, src, bdir, name, comp, cfg, arch, logs=ldir)
         rec = {"success": bool(bj and bj.get("success") is True), "status": status}
         v["builds"][name] = rec
@@ -669,7 +707,8 @@ def build(rule, c, arch, out, work, tree, tree_sha):
         if bj is None or bj.get("success") is not True:
             return {**v, "result": "build_failed", "failed_build": name}
         snap = os.path.join(sdir, name)
-        why = snapshot(os.path.join(bdir, name), snap, bj, limit) or check_build(bj, snap, rule["require_rela_text"])
+        why = snapshot(os.path.join(bdir, name), snap, bj, limit, rule["max_build_output_files"], deadline) \
+            or check_build(bj, snap, rule["require_rela_text"])
         if why:
             return {**v, "result": why, "failed_build": name}
         rec["binaries"] = len(bj["binaries"])
@@ -683,7 +722,7 @@ def build(rule, c, arch, out, work, tree, tree_sha):
             if n < rule["o0_min_eligible_functions"]:
                 return {**v, "result": "too_few_functions", "failed_build": name}
     for name, _, _ in names:
-        infra, problems = strip_and_verify(rule, image, os.path.join(sdir, name))
+        infra, problems = strip_and_verify(rule, image, os.path.join(sdir, name), os.path.join(work, "strip"))
         if infra:
             return {**v, "result": infra, "failed_build": name}
         if problems:
@@ -707,10 +746,11 @@ def smoke(rule, project):
                 continue
             status, bj = run_build(rule, image, os.path.abspath(project), bdir, name, comp, cfg, arch)
             snap = os.path.join(sdir, name)
-            why = status if status != "ok" else (snapshot(os.path.join(bdir, name), snap, bj, rule["max_build_output_bytes"])
+            why = status if status != "ok" else (snapshot(os.path.join(bdir, name), snap, bj, rule["max_build_output_bytes"],
+                                                          rule["max_build_output_files"])
                                                  or check_build(bj, snap, True))
             if not why:
-                infra, p = strip_and_verify(rule, image, snap)
+                infra, p = strip_and_verify(rule, image, snap, os.path.join(out, "strip"))
                 why = infra or ("; ".join(p) if p else None)
             if why:
                 probs.append(f"{name}: {why}")
