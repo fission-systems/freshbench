@@ -163,9 +163,13 @@ pub fn read_dies(data: &[u8]) -> Result<Dies> {
                 stack.push(usize::MAX);
                 continue;
             }
-            // `DW_TAG_template_type_parameter` / `..._value_parameter`: the DIE
-            // they are in is an instance of a template
-            if unit_cpp && matches!(tag, 0x2f | 0x30) {
+            // template parameters: `DW_TAG_template_type_parameter` (0x2f),
+            // `..._value_parameter` (0x30), and the GNU extensions both
+            // compilers write for a template template parameter (0x4106) and
+            // a parameter pack (0x4107: `template <class... T>` has no 0x2f of
+            // its own in the instance). The DIE they are in is an instance of
+            // a template.
+            if unit_cpp && matches!(tag, 0x2f | 0x30 | 0x4106 | 0x4107) {
                 if let Some(p) = parent {
                     out.dies[p].templated = true;
                 }
@@ -316,10 +320,14 @@ impl Dies {
         false
     }
 
-    /// A closure type's call operator (a lambda, however the compiler names
-    /// it): `operator()` or the conversion thunk `__invoke` of an *unnamed*
-    /// class or struct. gcc names the closure `{lambda(int)#1}`; clang leaves
-    /// it without a name, so the name alone does not show it.
+    /// A closure type's call operator as clang writes it: `operator()` or the
+    /// conversion thunk `__invoke` of an *unnamed* `DW_TAG_class_type`. clang
+    /// leaves the closure without a name and makes it a class; an unnamed
+    /// functor written by hand (`struct { int operator()(int) const; } fn;`)
+    /// is a `DW_TAG_structure_type` (or union) and is a function like any
+    /// other. gcc names its closure `{lambda(int)#1}` (caught by name) and
+    /// marks the closure's `operator()` and `_FUN` `DW_AT_artificial`, so they
+    /// are counted as compiler-generated before they get here.
     pub fn is_closure_call(&self, i: usize) -> bool {
         let Some((name, holder)) = self.chase(i, |d| d.name.clone()) else {
             return false;
@@ -329,7 +337,7 @@ impl Dies {
         }
         self.dies[holder].parent.is_some_and(|p| {
             let d = &self.dies[p];
-            matches!(d.tag, TAG_CLASS | TAG_STRUCT | TAG_UNION) && d.name.is_none()
+            d.tag == TAG_CLASS && d.name.is_none()
         })
     }
 
@@ -619,6 +627,18 @@ fn distinct_functions(v: &[Instance]) -> usize {
 /// ordered by site, how many instances were not chosen, and the sites that
 /// hold more than one distinct function: those are refused whole (an
 /// `ambiguous_site`), never reduced to one of their functions.
+///
+/// Two limits, both fail-safe (a source function is refused, never a wrong
+/// one made a row). Different *templates* on one site (clang writes no
+/// column) are not told apart here: they are one site and one "function", and
+/// the join by line then refuses it (`x_ambiguous_line`), so the wording
+/// "never reduced" holds for overloads and macro-written functions, not for
+/// templates. And the variants of one constructor or destructor (`C1`/`C2`,
+/// `D0`/`D1`/`D2`) are one function only when they are in one binary under
+/// one declaration or share a linkage name; kept in different binaries or
+/// units under different linkage names they look like two functions and the
+/// site is refused. Linkage names are not normalised: a pattern on mangled
+/// names that is wrong once refuses nothing, and is wrong silently.
 pub fn choose(all: Vec<Instance>) -> (Vec<Instance>, u64, Vec<AmbiguousSite>) {
     let mut by_site: BTreeMap<(String, u32, u32, String), Vec<Instance>> = BTreeMap::new();
     for i in all {
@@ -777,12 +797,18 @@ pub fn select(
             name, &dies, work_dir, compiler, config, &mut stats,
         ));
     }
+    // every candidate instance is in exactly one of: the instance chosen for a
+    // source function, `instances_not_chosen`, `x_ambiguous_site_instances`
     stats.insert("instances".into(), all.len() as u64);
     let (chosen, dropped, ambiguous) = choose(all);
     stats.insert("source_functions".into(), chosen.len() as u64);
     stats.insert("instances_not_chosen".into(), dropped);
     // a site with more than one function is refused whole, and said so
     stats.insert("x_ambiguous_site".into(), ambiguous.len() as u64);
+    stats.insert(
+        "x_ambiguous_site_instances".into(),
+        ambiguous.iter().map(|a| a.instances as u64).sum(),
+    );
     for a in &ambiguous {
         refused.push(Refused {
             source: a.example.source.clone(),

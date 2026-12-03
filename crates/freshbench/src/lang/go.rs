@@ -25,7 +25,9 @@ pub fn tu_truth(
     unreachable!("no source reference for this language in this build")
 }
 
-/// Tests only: make the hook say "not applicable".
+/// Tests only: make the hook say "not applicable". A process-global flag: the
+/// only test that sets it (`a_language_that_says_not_applicable_...`) resets
+/// it, and no other test scores a corpus of this language.
 #[cfg(test)]
 pub static REJECT_TYPES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -63,9 +65,42 @@ mod tests {
     /// status is `not_applicable`, and it is not in the report's `types_rows`;
     /// when it says yes, the same row is scored. Needs `clang` and `ld.lld`
     /// for a real DWARF signature (never run); skipped without them.
+    /// Skips (and says so) without `clang` and `ld.lld`; fails instead when
+    /// `FRESHBENCH_REQUIRE_TOOLCHAIN` is set, as CI does.
+    fn toolchain() -> bool {
+        let missing: Vec<&str> = ["clang", "ld.lld"]
+            .into_iter()
+            .filter(|p| !have(p))
+            .collect();
+        if missing.is_empty() {
+            return true;
+        }
+        assert!(
+            std::env::var_os("FRESHBENCH_REQUIRE_TOOLCHAIN").is_none(),
+            "{missing:?} not found and FRESHBENCH_REQUIRE_TOOLCHAIN is set"
+        );
+        eprintln!(
+            "SKIPPED: {missing:?} not found (set FRESHBENCH_REQUIRE_TOOLCHAIN to fail instead)"
+        );
+        false
+    }
+
+    /// `dataset`'s test of a corpus of an unsupported language loops over the
+    /// languages that are not supported; in this crate's tests this stand-in
+    /// makes Go supported, so that loop must still have one: Rust.
+    #[test]
+    fn the_unsupported_language_loop_is_not_empty() {
+        use crate::language::Language;
+        let unsupported: Vec<Language> = Language::ALL
+            .into_iter()
+            .filter(|l| !l.supported())
+            .collect();
+        assert_eq!(unsupported, [Language::Rust]);
+    }
+
     #[test]
     fn a_language_that_says_not_applicable_gives_a_row_without_types() {
-        if !have("clang") || !have("ld.lld") {
+        if !toolchain() {
             return;
         }
         let d = tempfile::tempdir().unwrap();

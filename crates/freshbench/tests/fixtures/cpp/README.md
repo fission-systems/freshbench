@@ -10,7 +10,7 @@ other package than `g++`:
 ```
 docker run --rm --platform linux/amd64 -v "$PWD":/w -w /w alpine:3.20 sh -c \
   'apk add --no-cache g++ && g++ -O2 -g -std=c++17 -ffreestanding -nostdlib -static -fno-exceptions \
-   -fno-rtti -fno-asynchronous-unwind-tables -Wl,-e,main -o hotcold-x86_64.elf hotcold.cpp'
+   -fno-rtti -fno-asynchronous-unwind-tables -fno-stack-protector -Wl,-e,main -o hotcold-x86_64.elf hotcold.cpp'
 ```
 
 Used by `tests/cpp_hotcold.rs`. Source and binary are the project's own test input (MIT/Apache-2.0 with this

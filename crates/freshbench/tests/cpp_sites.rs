@@ -20,6 +20,25 @@ fn have(p: &str) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
+/// The probe tests need `clang++` and `ld.lld`. Without them they say so and
+/// skip; with `FRESHBENCH_REQUIRE_TOOLCHAIN` set (CI sets it) they fail, so a
+/// runner without the programs cannot pass them by doing nothing.
+fn toolchain() -> bool {
+    let missing: Vec<&str> = ["clang++", "ld.lld"]
+        .into_iter()
+        .filter(|p| !have(p))
+        .collect();
+    if missing.is_empty() {
+        return true;
+    }
+    assert!(
+        std::env::var_os("FRESHBENCH_REQUIRE_TOOLCHAIN").is_none(),
+        "{missing:?} not found and FRESHBENCH_REQUIRE_TOOLCHAIN is set"
+    );
+    eprintln!("SKIPPED: {missing:?} not found (set FRESHBENCH_REQUIRE_TOOLCHAIN to fail instead)");
+    false
+}
+
 fn run(dir: &Path, prog: &str, args: &[&str]) {
     let o = Command::new(prog)
         .args(args)
@@ -35,7 +54,7 @@ fn run(dir: &Path, prog: &str, args: &[&str]) {
 
 #[test]
 fn overloads_that_share_a_site_are_refused_and_a_clang_lambda_is_not_a_row() {
-    if !have("clang++") || !have("ld.lld") {
+    if !toolchain() {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -45,7 +64,7 @@ fn overloads_that_share_a_site_are_refused_and_a_clang_lambda_is_not_a_row() {
     let src_path = w.join("src/a.cpp");
     std::fs::write(
         &src_path,
-        "int ov(int a) { return a; } long ov(long a) { return a + 1; }\n#define BOTH int bo(int x) { return x; } long bo(long x) { return x + 1; }\nBOTH\nint plain(int x) { if (x) return x; return 0; }\nint main() {\n  auto l = [](int a) { if (a) return 1; return 2; };\n  return ov(1) + (int)ov(2L) + bo(1) + (int)bo(2L) + plain(l(3));\n}\n",
+        "int ov(int a) { return a; } long ov(long a) { return a + 1; }\n#define BOTH int bo(int x) { return x; } long bo(long x) { return x + 1; }\nBOTH\nint plain(int x) { if (x) return x; return 0; }\ntemplate <class... T> int va(T... a) { if (sizeof...(T)) return (int)sizeof...(T); return 0; }\ntemplate <class... Ts> struct X { int f() { if (sizeof...(Ts)) return 1; return 0; } };\nstruct { int operator()(int x) const { if (x) return x; return 0; } } fn;\nint main() {\n  auto l = [](int a) { if (a) return 1; return 2; };\n  return ov(1) + (int)ov(2L) + bo(1) + (int)bo(2L) + plain(l(3)) + va(1) + va(1.0, 2) + X<int>().f() + X<int, char>().f() + fn(3);\n}\n",
     )
     .unwrap();
     let src = src_path.to_str().unwrap();
@@ -98,13 +117,46 @@ fn overloads_that_share_a_site_are_refused_and_a_clang_lambda_is_not_a_row() {
         );
     }
     assert_eq!(sel.stats["x_ambiguous_site"], 2, "{:?}", sel.stats);
-    // none of them was silently dropped as an instance that was not chosen
-    assert_eq!(sel.stats["instances_not_chosen"], 0, "{:?}", sel.stats);
+    // the instances of a pack-only template (no type parameter of its own in
+    // the DIE: DW_TAG_GNU_template_parameter_pack) are one function each, not
+    // distinct functions
+    let one = |frag: &str| rows.iter().filter(|n| n.starts_with(frag)).count();
+    assert_eq!(one("va"), 1, "{rows:?} {refused:?}");
+    assert_eq!(one("X<"), 1, "{rows:?} {refused:?}");
+    assert!(
+        !refused
+            .iter()
+            .any(|(q, _)| q.starts_with("va") || q.starts_with("X<")),
+        "{refused:?}"
+    );
+    // none of the overloads was silently dropped as an instance that was not
+    // chosen: the two instances of each template were (2 + 2), and every
+    // instance is accounted for
+    assert_eq!(sel.stats["instances_not_chosen"], 2, "{:?}", sel.stats);
+    assert_eq!(
+        sel.stats["x_ambiguous_site_instances"], 4,
+        "{:?}",
+        sel.stats
+    );
+    assert_eq!(
+        sel.stats["candidates"],
+        sel.stats["source_functions"]
+            + sel.stats["instances_not_chosen"]
+            + sel.stats["x_ambiguous_site_instances"],
+        "{:?}",
+        sel.stats
+    );
     // clang names the closure's class nothing: its call operator is a lambda, not a row
     assert!(
         sel.stats.get("x_lambda").copied().unwrap_or(0) >= 1,
         "{:?}",
         sel.stats
     );
-    assert!(!rows.iter().any(|n| n.contains("operator()")), "{rows:?}");
+    // a functor written by hand (an unnamed struct, not a closure class) is
+    // a function like any other, in both compilers
+    assert_eq!(
+        rows.iter().filter(|n| n.contains("operator()")).count(),
+        1,
+        "{rows:?}"
+    );
 }
