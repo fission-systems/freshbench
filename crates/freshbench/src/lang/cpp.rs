@@ -129,13 +129,27 @@ pub fn function(tu: &Tu, source: &str, line: u32, name: &str) -> Result<Found, F
 /// alone ([`joern_join`]).
 pub type JoernFunctions = Result<Vec<(String, usize, Graph)>, String>;
 
-pub fn joern_cfgs(text: &str) -> JoernFunctions {
-    let options = rust_joern::graph::Options {
+/// The options FreshBench reads a C++ TU with. rust-joern is tolerant here:
+/// a TU it cannot parse well comes back as `Analysis::diagnostics`, not as an
+/// error; `analyze` returns `Err` only for options it refuses (an unknown
+/// language) or, with `strict`, for a TU with error diagnostics, which would
+/// reject nearly every TU (the standard library's headers are in it).
+pub fn joern_options() -> rust_joern::graph::Options {
+    rust_joern::graph::Options {
         language: Some("cpp".into()),
         preprocessed: true,
         ..Default::default()
-    };
-    rust_joern::analyze(text, "source.ii", &options).map(|a| {
+    }
+}
+
+pub fn joern_cfgs(text: &str) -> JoernFunctions {
+    joern_cfgs_with(text, &joern_options())
+}
+
+/// [`joern_cfgs`] with other options (the tests make rust-joern fail for
+/// real with options it refuses).
+pub fn joern_cfgs_with(text: &str, options: &rust_joern::graph::Options) -> JoernFunctions {
+    rust_joern::analyze(text, "source.ii", options).map(|a| {
         a.functions
             .iter()
             .map(|f| {
@@ -159,6 +173,10 @@ pub enum JoernMiss {
     /// rust-joern could not read the TU at all (its error text is a
     /// diagnostic of the TU)
     JoernParseError,
+    /// the source function could not be read again in this pass (the selection
+    /// read it: FreshBench's own inconsistency, not rust-joern's, and not a
+    /// tool's)
+    JoernSourceNotRead,
     /// no Joern function starts on the line
     JoernNoFunctionAtSite,
     /// Joern has function(s) starting on the line, none with our name
@@ -171,6 +189,7 @@ impl JoernMiss {
     pub fn reason(&self) -> &'static str {
         match self {
             JoernMiss::JoernParseError => "joern_parse_error",
+            JoernMiss::JoernSourceNotRead => "joern_source_not_read",
             JoernMiss::JoernNoFunctionAtSite => "joern_no_function_at_site",
             JoernMiss::JoernNameMismatch { .. } => "joern_name_mismatch",
             JoernMiss::JoernAmbiguousSite { .. } => "joern_ambiguous_site",
@@ -625,5 +644,32 @@ mod tests {
                 .map(|v| v.iter().map(|x| (&x.0, x.1)).collect::<Vec<_>>())
         );
         assert_ne!(ga, gb, "each operator got its own graph");
+    }
+
+    /// rust-joern fails for real on real input: with the options FreshBench
+    /// uses a TU with a syntax error is a recovered diagnostic, with `strict`
+    /// it is an `Err`, and so is an option it refuses. That text is returned, never
+    /// replaced by an empty list.
+    #[test]
+    fn a_joern_failure_is_an_error_not_an_empty_tu() {
+        // rust-joern recovers from this as a diagnostic by default and
+        // rejects it under `strict`
+        let garbage = "int f() { goto ; }\n";
+        let strict = rust_joern::graph::Options {
+            strict: true,
+            ..joern_options()
+        };
+        let e = joern_cfgs_with(garbage, &strict).unwrap_err();
+        assert!(e.contains("expected ';'"), "{e}");
+        // tolerant, as FreshBench reads: no error, whatever was recovered
+        assert!(joern_cfgs(garbage).is_ok());
+        let fortran = rust_joern::graph::Options {
+            language: Some("fortran".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            joern_cfgs_with(II, &fortran).unwrap_err(),
+            "unsupported language: fortran"
+        );
     }
 }

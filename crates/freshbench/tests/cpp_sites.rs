@@ -62,7 +62,7 @@ fn overloads_that_share_a_site_are_refused_and_a_clang_lambda_is_not_a_row() {
     let src_path = w.join("src/a.cpp");
     std::fs::write(
         &src_path,
-        "int ov(int a) { return a; } long ov(long a) { return a + 1; }\n#define BOTH int bo(int x) { return x; } long bo(long x) { return x + 1; }\nBOTH\nint plain(int x) { if (x) return x; return 0; }\ntemplate <class... T> int va(T... a) { if (sizeof...(T)) return (int)sizeof...(T); return 0; }\ntemplate <class... Ts> struct X { int f() { if (sizeof...(Ts)) return 1; return 0; } };\nstruct S { int v; S& operator=(const S& o) { if (this != &o) v = o.v; return *this; } } sa, sb;\nstruct { int operator()(int x) const { if (x) return x; return 0; } } fn;\nint main() {\n  auto l = [](int a) { if (a) return 1; return 2; };\n  return ov(1) + (int)ov(2L) + bo(1) + (int)bo(2L) + plain(l(3)) + va(1) + va(1.0, 2) + X<int>().f() + X<int, char>().f() + fn(3) + (sa = sb).v;\n}\n",
+        "int ov(int a) { return a; } long ov(long a) { return a + 1; }\n#define BOTH int bo(int x) { return x; } long bo(long x) { return x + 1; }\nBOTH\nint plain(int x) { if (x) return x; return 0; }\ntemplate <class... T> int va(T... a) { if (sizeof...(T)) return (int)sizeof...(T); return 0; }\ntemplate <class... Ts> struct X { int f() { if (sizeof...(Ts)) return 1; return 0; } };\nstruct S { int v; S& operator=(const S& o) { if (this != &o) v = o.v; return *this; } } sa, sb;\nstruct N {\n  static void* operator new(__SIZE_TYPE__) { return 0; }\n  static void operator delete(void*) {}\n  int q;\n};\nint mk() { N* pn = new N; int r = pn ? 1 : 0; delete pn; return r; }\nstruct { int operator()(int x) const { if (x) return x; return 0; } } fn;\nint main() {\n  auto l = [](int a) { if (a) return 1; return 2; };\n  return ov(1) + (int)ov(2L) + bo(1) + (int)bo(2L) + plain(l(3)) + va(1) + va(1.0, 2) + X<int>().f() + X<int, char>().f() + fn(3) + (sa = sb).v + mk();\n}\n",
     )
     .unwrap();
     let src = src_path.to_str().unwrap();
@@ -175,15 +175,10 @@ fn overloads_that_share_a_site_are_refused_and_a_clang_lambda_is_not_a_row() {
     // every row has a Joern graph or a reason, and the counts add up; an
     // operator is joined by its symbol (rust-joern calls `operator=` `=`)
     let st = &sel.stats;
-    let reasons: u64 = [
-        "joern_parse_error",
-        "joern_no_function_at_site",
-        "joern_name_mismatch",
-        "joern_ambiguous_site",
-    ]
-    .iter()
-    .map(|k| st[*k])
-    .sum();
+    let reasons: u64 = freshbench::lang::cpp_prepare::JOERN_REASONS
+        .iter()
+        .map(|k| st[*k])
+        .sum();
     assert_eq!(st["rows"], st["joern_joined"] + reasons, "{st:?}");
     assert_eq!(sel.joern_misses.len() as u64, reasons);
     assert!(
@@ -199,4 +194,62 @@ fn overloads_that_share_a_site_are_refused_and_a_clang_lambda_is_not_a_row() {
             .any(|r| r.inst.qualified.ends_with("operator=")),
         "{rows:?}"
     );
+    // a row that misses, with its reason and both names: rust-joern names a
+    // member `operator new` something that is not our name for it
+    let miss = sel
+        .joern_misses
+        .iter()
+        .find(|m| m.qualified.contains("operator new"))
+        .unwrap_or_else(|| {
+            panic!(
+                "no operator new in {:?} {rows:?} refused {:?} stats {:?}",
+                sel.joern_misses, sel.refused, sel.stats
+            )
+        });
+    assert_eq!(miss.miss.reason(), "joern_name_mismatch", "{miss:?}");
+    // both names are kept (our last segment has no space; rust-joern says `new`)
+    assert!(
+        matches!(&miss.miss, freshbench::lang::cpp::JoernMiss::JoernNameMismatch { ours, theirs }
+            if ours == "operatornew" && theirs.iter().any(|t| t == "new")),
+        "{miss:?}"
+    );
+    assert!(reasons >= 1 && st["joern_name_mismatch"] >= 1, "{st:?}");
+    assert!(
+        st["joern_joined"] >= 4 && st["joern_joined"] < st["rows"],
+        "{st:?}"
+    );
+    // a miss is a miss for the run's summary only: the TU read fine
+    assert!(sel.diagnostics.is_empty(), "{:?}", sel.diagnostics);
+
+    // rust-joern really failing on this TU (options it refuses): every row of
+    // it is a `joern_parse_error` and the error text is the TU's diagnostic
+    let mut again = freshbench::lang::cpp_select::select(
+        &[("a.elf".to_string(), std::fs::read(w.join("a.elf")).unwrap())],
+        &freshbench::lang::cpp_select::read_tus(&tu_log, &w.join("ii")),
+        w.to_str().unwrap(),
+        "clang",
+        "O0",
+    )
+    .unwrap();
+    let refused = rust_joern::graph::Options {
+        language: Some("fortran".into()),
+        ..Default::default()
+    };
+    freshbench::lang::cpp_prepare::joern_report_with(&mut again, &refused);
+    assert_eq!(
+        again.stats["joern_parse_error"], again.stats["rows"],
+        "{:?}",
+        again.stats
+    );
+    assert_eq!(again.stats["joern_joined"], 0);
+    assert_eq!(again.diagnostics.len(), 1, "{:?}", again.diagnostics);
+    assert!(
+        again.diagnostics[0].contains("unsupported language: fortran"),
+        "{:?}",
+        again.diagnostics
+    );
+    assert!(again
+        .joern_misses
+        .iter()
+        .all(|m| m.miss.reason() == "joern_parse_error"));
 }
