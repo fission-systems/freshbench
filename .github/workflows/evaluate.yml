@@ -284,6 +284,7 @@ jobs:
           case "$MATRIX_TOOL" in manifold) J=1;; ghidra|angr|revng) J=3;; fission|unlace) J=2;; *) J=4;; esac
           # one armv7 binary at a time: rev.ng's analysis of one can fill the runner
           if [ "$MATRIX_TOOL/$MATRIX_ARCH" = revng/armv7 ]; then J=1; fi
+          echo "$J" > "$RUNNER_TEMP/fb-jobs"
           for v in as-built no-unwind; do
             o="$RUNNER_TEMP/up/boundaries/$MATRIX_TOOL-$v.jsonl"
             found=""
@@ -305,6 +306,7 @@ jobs:
           # binaries at once on a 4-vCPU / 16 GB runner: JVM and angr need several GB each
           case "$MATRIX_TOOL" in manifold) J=1;; ghidra|angr|revng) J=3;; fission|unlace) J=2;; *) J=4;; esac
           if [ "$MATRIX_TOOL/$MATRIX_ARCH" = revng/armv7 ]; then J=1; fi
+          echo "$J" > "$RUNNER_TEMP/fb-jobs"
           if [ "$MATRIX_TOOL" = fission ]; then
             ci/capped.sh "$FB" decompile "$R" $FB_BUILDS --jobs $J --deadline "$FB_DEADLINE" --tool fission --fission-cli "$B/fission-bin/fission_cli" --resource-root "$B/fission-bin/utils"
           else
@@ -325,11 +327,19 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/up"
           # outputs of a job where the memory cap killed anything are not
-          # offered for reuse: what this job ran is marked unreusable. The
+          # offered for reuse when binaries ran side by side (the kernel then
+          # kills whichever tool call is largest, so which binary lost its call
+          # depends on its neighbours): what this job ran is marked unreusable.
+          # With one binary at a time (J=1: rev.ng on armv7) the only process
+          # the kill can take is that call's own tool (ci/capped.sh), so the
+          # kill is the tool's result for that binary and stays reusable
+          # (crates/freshbench/src/reuse.rs `reusable`). The
           # entries stay, so the provenance below still lists every output
           # and the gate still checks the ones this job took from earlier runs.
           if [ -f "$RUNNER_TEMP/oom-kills" ]; then
             cp "$RUNNER_TEMP/oom-kills" "$RUNNER_TEMP/up/oom-kills.txt"
+          fi
+          if [ -f "$RUNNER_TEMP/oom-kills" ] && [ "$(cat "$RUNNER_TEMP/fb-jobs" 2>/dev/null || echo 2)" != 1 ]; then
             find "$RUNNER_TEMP/up" -name reuse.jsonl -print0 | while IFS= read -r -d '' f; do
               jq -c 'if .reused_from == null then .reusable = false else . end' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
             done

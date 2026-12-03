@@ -233,11 +233,31 @@ impl Entry {
 /// decompiled, and no function was cut off by the job's deadline or lost to an
 /// output the harness could not read.
 pub fn reusable(records: &[Record]) -> bool {
-    records.iter().any(|r| r.code.is_some())
-        && records.iter().all(|r| match r.error.as_deref() {
-            None => true,
-            Some(e) => !e.contains("job's time budget") && failure_kind(e) != "adapter",
-        })
+    let own = |r: &Record| match r.error.as_deref() {
+        None => true,
+        Some(e) => !e.contains("job's time budget") && failure_kind(e) != "adapter",
+    };
+    // Something was decompiled, or the tool was killed at the memory cap on
+    // every function: with nothing run beside it (one binary at a time,
+    // `ci/capped.sh` lets the kernel kill only the tool), that is the tool's
+    // own result for this binary, and rev.ng on armv7 spends most of its time
+    // reaching it. Any other output of nothing is a broken setup, not remembered.
+    let killed = |r: &Record| r.error.as_deref().is_some_and(crate::adapters::is_oom_kill);
+    (records.iter().any(|r| r.code.is_some())
+        || (!records.is_empty() && records.iter().all(killed)))
+        && records.iter().all(own)
+}
+
+/// Whether a function list (or the failure to make one) is the tool's own
+/// result: a list, even an empty one, from a run that ended, or a failure of
+/// the tool (a crash, a stall, a kill at the memory cap, its own timeout). Not
+/// a call the job's deadline cut off, and not an output the harness could not
+/// read.
+pub fn listing_reusable(error: Option<&str>) -> bool {
+    match error {
+        None => true,
+        Some(e) => !e.contains("job's time budget") && failure_kind(e) != "adapter",
+    }
 }
 
 /// An earlier job's decompile output of one binary.
@@ -257,6 +277,10 @@ pub struct Listed {
     pub found: Vec<(u64, Option<u64>)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
+    /// the tool's failure to list this binary, as the row says it (then
+    /// `found` is empty); reused with the list
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// The run that measured an artifact: its `provenance.json`'s `evaluate_run`.
@@ -586,6 +610,87 @@ mod tests {
         assert!(!reusable(&[]));
     }
 
+    /// A binary the memory cap killed the tool on, every function, is the
+    /// tool's result (D1): not a binary where nothing was decompiled for any
+    /// other reason, and not one the job's deadline cut.
+    #[test]
+    fn a_binary_the_tool_was_killed_on_at_the_memory_cap_is_reusable() {
+        let killed = "adapter failed: revng project init failed: exit status -9";
+        let all = |e: &str| vec![rec(0x10, "f", None, Some(e)), rec(0x21, "g", None, Some(e))];
+        assert!(reusable(&all(killed)));
+        assert!(reusable(&[
+            rec(0x10, "f", Some("int f(){}"), None),
+            rec(0x21, "g", None, Some(killed))
+        ]));
+        // every function killed, one of them cut by the deadline: not the tool's
+        let mixed = vec![
+            rec(0x10, "f", None, Some(killed)),
+            rec(
+                0x21,
+                "g",
+                None,
+                Some("timeout after 17400s: the job's time budget is spent"),
+            ),
+        ];
+        assert!(!reusable(&mixed));
+        // other failures with nothing decompiled stay unremembered
+        assert!(!reusable(&all("adapter failed: no java")));
+        assert!(!reusable(&all("adapter failed: timeout after 300s")));
+        assert!(!reusable(&[
+            rec(0x10, "f", None, Some(killed)),
+            rec(0x21, "g", None, Some("adapter failed: no java"))
+        ]));
+        assert!(crate::adapters::is_oom_kill(killed));
+        assert_eq!(crate::adapters::failure_kind(killed), "oom");
+        assert_ne!(
+            crate::adapters::failure_kind("adapter failed: Segmentation fault"),
+            "oom"
+        );
+        assert_ne!(
+            crate::adapters::failure_kind("adapter failed: timeout after 300s"),
+            "oom"
+        );
+    }
+
+    /// D2: a list, even an empty one, and the tool's own failures are its result;
+    /// the job's deadline and an unreadable output are not.
+    #[test]
+    fn a_function_list_or_the_tools_failure_to_make_one_is_reusable() {
+        assert!(listing_reusable(None));
+        assert!(listing_reusable(Some(
+            "adapter failed: b2r2 adapter: B2R2 stopped without finishing (under 0.5s of CPU in 60s)"
+        )));
+        assert!(listing_reusable(Some(
+            "adapter failed: revng project init failed: exit status -9"
+        )));
+        assert!(listing_reusable(Some(
+            "adapter failed: timeout after 1800s"
+        )));
+        assert!(!listing_reusable(Some(
+            "timeout after 17400s: the job's time budget is spent"
+        )));
+        assert!(!listing_reusable(Some("adapter wrote no output")));
+        assert!(!listing_reusable(Some("output is not JSON")));
+    }
+
+    /// A failure to list a binary is reused with its text, and an old record
+    /// without the field still reads.
+    #[test]
+    fn a_reused_failure_keeps_its_text_and_old_records_still_read() {
+        let l = Listed {
+            entry: Entry::fresh(Parts::new(), true),
+            found: vec![],
+            usage: None,
+            error: Some("adapter failed: b2r2 adapter: B2R2 stopped without finishing".into()),
+        };
+        let back: Listed = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
+        assert_eq!(back, l);
+        let mut old = serde_json::to_value(&l).unwrap();
+        old.as_object_mut().unwrap().remove("error");
+        let old: Listed = serde_json::from_value(old).unwrap();
+        assert_eq!(old.error, None);
+    }
+
     fn artifact(root: &Path, run: &str, entry: &Entry, records: &[Record]) {
         std::fs::create_dir_all(root.join("results/ghidra/gcc-O0/p")).unwrap();
         let prov = serde_json::json!({"tool": "ghidra", "tool_version": "ghidra 12.2",
@@ -671,6 +776,7 @@ mod tests {
                 cpu_s: 2.0,
                 max_rss_mb: 3.0,
             }),
+            error: None,
         };
         std::fs::write(
             d.path().join("found/ghidra-as-built.jsonl"),

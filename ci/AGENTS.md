@@ -30,6 +30,10 @@ change is a benchmark change.
   registry entry has `"decompile": false` (no evidence to score) runs in the boundary track only; one with `"sweep": false` is left out of sweeps. Manifold has
   it: rustc needs ~14 GB for its crate, and on a 16 GB runner the build is killed (with 16 GB of
   swap, the runner was lost after 50 minutes).
+- **Memory-cap kills and reuse**: in a job that ran several binaries at once, a kill at the cap makes the whole
+  job's outputs unreusable; in a J=1 job (rev.ng on armv7) the kill is the tool's result for that binary and
+  stays reusable, including a binary killed on every function. A boundary listing's failure (crash, stall, kill,
+  its own timeout) or empty list is reused with its text; the job deadline's cut and an unreadable output never are.
 - **Concurrency**: one setting, sweep.yml's `total_parallel` (default `TOTAL_PARALLEL` = 40 in
   `ci/sweep_plan.py`), caps the evaluate jobs of a whole sweep, so other repositories of the
   organization keep ~20 of its 60 job slots.

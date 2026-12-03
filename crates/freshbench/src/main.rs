@@ -1263,16 +1263,37 @@ fn run() -> Result<ExitCode> {
                             ),
                             found: h.found.clone(),
                             usage: h.usage,
+                            error: h.error.clone(),
                         });
+                        let asked = std::time::Duration::from_secs(binary_timeout_s);
                         let listed = match &reused {
-                            Some(r) => Ok((r.found.clone(), r.usage)),
-                            None => adapters::within_job(
-                                std::time::Duration::from_secs(binary_timeout_s),
-                                job,
-                            )
-                            .map_err(anyhow::Error::msg)
-                            .and_then(|limit| adapters::list_functions_measured(&t, &input, limit))
-                            .map(|(found, usage)| (found, Some(usage))),
+                            // an earlier job's failure to list this binary is reused as it was
+                            Some(r) => match &r.error {
+                                Some(e) => Err(anyhow::anyhow!("{e}")),
+                                None => Ok((r.found.clone(), r.usage)),
+                            },
+                            None => adapters::within_job(asked, job)
+                                .map_err(anyhow::Error::msg)
+                                .and_then(|limit| {
+                                    adapters::list_functions_measured(&t, &input, limit).map_err(
+                                        |e| match job {
+                                            // a call the deadline cut short and that ran into
+                                            // it was stopped by the job, not by the tool's limit
+                                            Some((_, len))
+                                                if limit < asked
+                                                    && adapters::failure_kind(&format!("{e:#}"))
+                                                        == "timeout" =>
+                                            {
+                                                anyhow::anyhow!(
+                                                    "timeout after {}s: the job's time budget is spent",
+                                                    len.as_secs()
+                                                )
+                                            }
+                                            _ => e,
+                                        },
+                                    )
+                                })
+                                .map(|(found, usage)| (found, Some(usage))),
                         };
                         if variant == "no-unwind" {
                             let _ = std::fs::remove_file(&input);
@@ -1280,14 +1301,22 @@ fn run() -> Result<ExitCode> {
                         // scored against the truth now, reused list or not
                         let record = reused.or_else(|| {
                             parts.map(|p| {
-                                let (found, usage) = match &listed {
-                                    Ok((f, u)) => (f.clone(), *u),
-                                    Err(_) => (Vec::new(), None),
+                                let (found, usage, error) = match &listed {
+                                    Ok((f, u)) => (f.clone(), *u, None),
+                                    Err(e) => (
+                                        Vec::new(),
+                                        None,
+                                        Some(format!("{e:#}").chars().take(300).collect::<String>()),
+                                    ),
                                 };
                                 reuse::Listed {
-                                    entry: reuse::Entry::fresh(p, !found.is_empty()),
+                                    entry: reuse::Entry::fresh(
+                                        p,
+                                        reuse::listing_reusable(error.as_deref()),
+                                    ),
                                     found,
                                     usage,
+                                    error,
                                 }
                             })
                         });

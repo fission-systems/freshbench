@@ -441,18 +441,27 @@ fn bisect(
         }
         return;
     }
-    let limit = function_timeout
+    let wanted = function_timeout
         .saturating_mul(addrs.len() as u32)
         .min(binary_timeout)
-        .max(function_timeout)
-        .min(left);
+        .max(function_timeout);
+    let limit = wanted.min(left);
+    // a call whose limit the deadline cut short and that ran into it was
+    // stopped by the deadline, not by the tool's own limit
+    let clipped = left < wanted;
     stats.calls += 1;
     match call(tool, binary, addrs, base, limit, &mut stats.usage) {
         Ok(m) => out.extend(m),
         Err(e) => {
             stats.failed_calls += 1;
+            let text = format!("{e:#}");
             if addrs.len() == 1 {
-                out.insert(addrs[0], Err(format!("{e:#}")));
+                let why = if clipped && failure_kind(&text) == "timeout" {
+                    deadline.1.to_string()
+                } else {
+                    text
+                };
+                out.insert(addrs[0], Err(why));
             } else {
                 let (l, r) = addrs.split_at(addrs.len() / 2);
                 bisect(
@@ -685,9 +694,18 @@ pub fn list_functions_measured(
 /// adapters write: `timeout`, `crash` (the tool exited non-zero), `missing`
 /// (the tool returned nothing for the address), `adapter` (unreadable
 /// output) or `tool_error` (the tool reported an error for the function).
+/// Whether a tool call died of SIGKILL, which under the job's memory cap
+/// (`ci/capped.sh`, `prefer_as_oom_victim`) is the kernel killing the tool at
+/// the cap: nothing else sends it a SIGKILL (a timeout has its own text).
+pub fn is_oom_kill(error: &str) -> bool {
+    error.contains("exit status -9") || error.contains("signal: 9") || error.contains("Killed")
+}
+
 pub fn failure_kind(error: &str) -> &'static str {
     if error.contains("timeout after") {
         "timeout"
+    } else if is_oom_kill(error) {
+        "oom"
     } else if error.contains("missing from output") {
         "missing"
     } else if error.contains("adapter wrote no output") || error.contains("output is not JSON") {
@@ -998,6 +1016,50 @@ else echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":nul
         assert!(recs
             .iter()
             .all(|r| failure_kind(r.error.as_deref().unwrap()) == "timeout"));
+    }
+
+    /// A call the job's deadline cut short, that ran into it, is the job's
+    /// failure; the same call timing out under the tool's own limit is the
+    /// tool's.
+    #[cfg(unix)]
+    #[test]
+    fn a_call_stopped_by_the_deadline_is_told_from_one_stopped_by_the_tools_limit() {
+        let d = tempfile::tempdir().unwrap();
+        let script = d.path().join("run");
+        std::fs::write(&script, "#!/bin/sh\nsleep 30\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let me = std::env::current_exe().unwrap();
+        let tool = Tool::Script {
+            name: "slow".into(),
+            command: vec![script.to_string_lossy().into_owned()],
+        };
+        let funcs: BTreeMap<u64, String> = [(0x10, "f".to_string())].into();
+        let one = |function_s: u64, job_ms: u64| {
+            let job = Some((
+                std::time::Instant::now() + Duration::from_millis(job_ms),
+                Duration::from_millis(job_ms),
+            ));
+            let (recs, _) = decompile_binary_until(
+                &tool,
+                &me,
+                "me",
+                &funcs,
+                Duration::from_secs(60),
+                Duration::from_secs(function_s),
+                job,
+            )
+            .unwrap();
+            recs[0].error.clone().unwrap()
+        };
+        // the deadline (0.6 s) comes long before the tool's limit (60 s)
+        let cut = one(60, 600);
+        assert!(cut.contains("the job's time budget is spent"), "{cut}");
+        // the tool's limit (1 s) comes long before the deadline (600 s)
+        let own = one(1, 600_000);
+        assert!(own.contains("timeout after"), "{own}");
+        assert!(!own.contains("job's time budget"), "{own}");
+        assert_eq!(failure_kind(&own), "timeout");
     }
 
     #[test]
