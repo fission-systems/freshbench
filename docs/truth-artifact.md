@@ -1,5 +1,8 @@
 # Truth artifact (issue #42)
 
+(The RE tracks' truth, call graph, jump tables and cross-references from relocations and DWARF, is a
+separate artifact with its own builder and id: [`re-truth.md`](re-truth.md).)
+
 Ground truth used to be rebuilt inside every scoring run, per tool and per artifact, and was
 kept only on result rows. A function no tool had a row for therefore had no source graph and
 read as "unmeasured". `freshbench truth build` computes it once over the pinned corpus and

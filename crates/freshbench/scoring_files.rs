@@ -127,6 +127,8 @@ pub const NON_SCORING: &[&str] = &[
     // the qualification run of a tool for a language
     "qualify.rs",
     "report.rs",
+    // RE-track truth packs (re-truth build): own id, track_truth_id; not a harness file
+    "retruth.rs",
     "reuse.rs",
     "sample.rs",
     "shard.rs",

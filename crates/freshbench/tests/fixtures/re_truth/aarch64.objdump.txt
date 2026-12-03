@@ -1,0 +1,213 @@
+
+aarch64.elf:	file format elf64-littleaarch64
+
+Disassembly of section .plt:
+
+0000000000000360 <.plt>:
+     360:      	stp	x16, x30, [sp, #-0x10]!
+     364:      	adrp	x16, 0x1000 <ext_put+0x1000>
+     368:      	ldr	x17, [x16, #0xff8]
+     36c:      	add	x16, x16, #0xff8
+     370:      	br	x17
+     374:      	nop
+     378:      	nop
+     37c:      	nop
+
+0000000000000380 <ext_exit@plt>:
+     380:      	adrp	x16, 0x2000 <_GLOBAL_OFFSET_TABLE_+0x20>
+     384:      	ldr	x17, [x16]
+     388:      	add	x16, x16, #0x0
+     38c:      	br	x17
+
+0000000000000390 <ext_put@plt>:
+     390:      	adrp	x16, 0x2000 <_GLOBAL_OFFSET_TABLE_+0x20>
+     394:      	ldr	x17, [x16, #0x8]
+     398:      	add	x16, x16, #0x8
+     39c:      	br	x17
+
+Disassembly of section .text:
+
+00000000000003a0 <add>:
+     3a0:      	add	w0, w1, w0
+     3a4:      	ret
+
+00000000000003a8 <sub>:
+     3a8:      	sub	w0, w0, w1
+     3ac:      	ret
+
+00000000000003b0 <mul>:
+     3b0:      	mul	w0, w1, w0
+     3b4:      	ret
+
+00000000000003b8 <classify>:
+     3b8:      	stp	x29, x30, [sp, #-0x10]!
+     3bc:      	mov	x29, sp
+     3c0:      	mov	w8, w0
+     3c4:      	cmp	w0, #0x3
+     3c8:      	mov	w0, #-0x1               // =-1
+     3cc:      	b.gt	0x3f4 <classify+0x3c>
+     3d0:      	cmp	w8, #0x1
+     3d4:      	b.gt	0x424 <classify+0x6c>
+     3d8:      	cbz	w8, 0x46c <classify+0xb4>
+     3dc:      	cmp	w8, #0x1
+     3e0:      	b.ne	0x4a0 <classify+0xe8>
+     3e4:      	adrp	x0, 0x0 <ext_put>
+     3e8:      	add	x0, x0, #0x635
+     3ec:      	ldp	x29, x30, [sp], #0x10
+     3f0:      	b	0x390 <ext_put@plt>
+     3f4:      	cmp	w8, #0x5
+     3f8:      	b.gt	0x44c <classify+0x94>
+     3fc:      	cmp	w8, #0x4
+     400:      	b.eq	0x47c <classify+0xc4>
+     404:      	cmp	w8, #0x5
+     408:      	b.ne	0x4a0 <classify+0xe8>
+     40c:      	mov	w0, #0x5                // =5
+     410:      	mov	w1, #0xb                // =11
+     414:      	bl	0x3a8 <sub>
+     418:      	add	w0, w0, w0, lsl #1
+     41c:      	ldp	x29, x30, [sp], #0x10
+     420:      	ret
+     424:      	cmp	w8, #0x2
+     428:      	b.eq	0x490 <classify+0xd8>
+     42c:      	cmp	w8, #0x3
+     430:      	b.ne	0x4a0 <classify+0xe8>
+     434:      	adrp	x8, 0x2000 <_GLOBAL_OFFSET_TABLE_+0x20>
+     438:      	ldr	w9, [x8, #0x10]
+     43c:      	add	w0, w9, #0x5
+     440:      	str	w0, [x8, #0x10]
+     444:      	ldp	x29, x30, [sp], #0x10
+     448:      	ret
+     44c:      	cmp	w8, #0x6
+     450:      	b.eq	0x4a8 <classify+0xf0>
+     454:      	cmp	w8, #0x7
+     458:      	b.ne	0x4a0 <classify+0xe8>
+     45c:      	adrp	x0, 0x0 <ext_put>
+     460:      	add	x0, x0, #0x631
+     464:      	ldp	x29, x30, [sp], #0x10
+     468:      	b	0x390 <ext_put@plt>
+     46c:      	mov	w0, wzr
+     470:      	mov	w1, #0x3                // =3
+     474:      	ldp	x29, x30, [sp], #0x10
+     478:      	b	0x3a0 <add>
+     47c:      	adrp	x8, 0x2000 <_GLOBAL_OFFSET_TABLE_+0x20>
+     480:      	ldr	w8, [x8, #0x14]
+     484:      	sub	w0, w8, #0x9
+     488:      	ldp	x29, x30, [sp], #0x10
+     48c:      	ret
+     490:      	mov	w0, #0x2                // =2
+     494:      	mov	w1, #0x7                // =7
+     498:      	bl	0x3b0 <mul>
+     49c:      	add	w0, w0, #0x1
+     4a0:      	ldp	x29, x30, [sp], #0x10
+     4a4:      	ret
+     4a8:      	mov	w0, #0x6                // =6
+     4ac:      	bl	0x4bc <twice>
+     4b0:      	add	w0, w0, #0x2
+     4b4:      	ldp	x29, x30, [sp], #0x10
+     4b8:      	ret
+
+00000000000004bc <twice>:
+     4bc:      	adrp	x8, 0x2000 <_GLOBAL_OFFSET_TABLE_+0x20>
+     4c0:      	ldr	w8, [x8, #0x10]
+     4c4:      	add	w0, w8, w0, lsl #1
+     4c8:      	ret
+
+00000000000004cc <tail_add>:
+     4cc:      	mov	w1, #0x1                // =1
+     4d0:      	b	0x3a0 <add>
+
+00000000000004d4 <apply>:
+     4d4:      	stp	x29, x30, [sp, #-0x10]!
+     4d8:      	mov	x29, sp
+     4dc:      	adrp	x8, 0x1000 <ext_put+0x1000>
+     4e0:      	add	x8, x8, #0xe68
+     4e4:      	ldr	x8, [x8, w0, sxtw #3]
+     4e8:      	mov	w0, w1
+     4ec:      	mov	w1, w2
+     4f0:      	blr	x8
+     4f4:      	add	w0, w0, #0x1
+     4f8:      	ldp	x29, x30, [sp], #0x10
+     4fc:      	ret
+
+0000000000000500 <die>:
+     500:      	stp	x29, x30, [sp, #-0x20]!
+     504:      	str	x19, [sp, #0x10]
+     508:      	mov	x29, sp
+     50c:      	mov	w19, w0
+     510:      	adrp	x0, 0x0 <ext_put>
+     514:      	add	x0, x0, #0x639
+     518:      	bl	0x390 <ext_put@plt>
+     51c:      	mov	w0, w19
+     520:      	bl	0x380 <ext_exit@plt>
+
+0000000000000524 <_start>:
+     524:      	stp	x29, x30, [sp, #-0x20]!
+     528:      	stp	x20, x19, [sp, #0x10]
+     52c:      	mov	x29, sp
+     530:      	adrp	x20, 0x2000 <_GLOBAL_OFFSET_TABLE_+0x20>
+     534:      	ldr	w0, [x20, #0x14]
+     538:      	bl	0x3b8 <classify>
+     53c:      	mov	w19, w0
+     540:      	mov	w0, #0x2                // =2
+     544:      	bl	0x4cc <tail_add>
+     548:      	ldr	w8, [x20, #0x14]
+     54c:      	add	w19, w0, w19
+     550:      	mov	w1, #0x4                // =4
+     554:      	mov	w2, #0x5                // =5
+     558:      	and	w0, w8, #0x1
+     55c:      	bl	0x4d4 <apply>
+     560:      	add	w19, w19, w0
+     564:      	mov	w0, #0x3                // =3
+     568:      	bl	0x598 <o0_caller>
+     56c:      	add	w19, w19, w0
+     570:      	mov	w0, w19
+     574:      	bl	0x4bc <twice>
+     578:      	cmp	w19, #0x2a
+     57c:      	add	w8, w19, w0
+     580:      	str	w8, [x20, #0x14]
+     584:      	b.ne	0x590 <_start+0x6c>
+     588:      	mov	w0, #0x2a               // =42
+     58c:      	bl	0x500 <die>
+     590:      	mov	w0, wzr
+     594:      	bl	0x380 <ext_exit@plt>
+
+0000000000000598 <o0_caller>:
+     598:      	sub	sp, sp, #0x20
+     59c:      	stp	x29, x30, [sp, #0x10]
+     5a0:      	add	x29, sp, #0x10
+     5a4:      	stur	w0, [x29, #-0x4]
+     5a8:      	ldur	w10, [x29, #-0x4]
+     5ac:      	adrp	x9, 0x2000 <_GLOBAL_OFFSET_TABLE_+0x20>
+     5b0:      	ldr	w8, [x9, #0x18]
+     5b4:      	add	w8, w8, w10
+     5b8:      	str	w8, [x9, #0x18]
+     5bc:      	ldur	w8, [x29, #-0x4]
+     5c0:      	subs	w8, w8, #0x2
+     5c4:      	b.le	0x5dc <o0_caller+0x44>
+     5c8:      	b	0x5cc <o0_caller+0x34>
+     5cc:      	adrp	x0, 0x0 <ext_put>
+     5d0:      	add	x0, x0, #0x63f
+     5d4:      	bl	0x390 <ext_put@plt>
+     5d8:      	b	0x5dc <o0_caller+0x44>
+     5dc:      	ldur	w0, [x29, #-0x4]
+     5e0:      	bl	0x60c <s_helper>
+     5e4:      	str	w0, [sp, #0x8]
+     5e8:      	ldur	w8, [x29, #-0x4]
+     5ec:      	add	w0, w8, #0x1
+     5f0:      	bl	0x60c <s_helper>
+     5f4:      	mov	w8, w0
+     5f8:      	ldr	w0, [sp, #0x8]
+     5fc:      	add	w0, w0, w8
+     600:      	ldp	x29, x30, [sp, #0x10]
+     604:      	add	sp, sp, #0x20
+     608:      	ret
+
+000000000000060c <s_helper>:
+     60c:      	sub	sp, sp, #0x10
+     610:      	str	w0, [sp, #0xc]
+     614:      	ldr	w8, [sp, #0xc]
+     618:      	adrp	x9, 0x2000 <_GLOBAL_OFFSET_TABLE_+0x20>
+     61c:      	ldr	w9, [x9, #0x18]
+     620:      	add	w0, w8, w9
+     624:      	add	sp, sp, #0x10
+     628:      	ret

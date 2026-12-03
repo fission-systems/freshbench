@@ -1,0 +1,139 @@
+name: re-truth
+# RE-track truth of M1 (docs/re-truth.md; docs/rfc-re-tool-tracks.md 7.2, Option A, D2(a)).
+# Manual only. One job per (project, architecture), 80 for M1: the project is rebuilt in the
+# pinned cross image exactly as qualify-arch built it, with -Wl,--emit-relocs added at link
+# time only (ci/re_truth_rebuild.sh), and `freshbench re-truth build` writes one truth pack
+# per build. A binary whose stripped sha256 is not the M1 manifest's is refused, never
+# substituted. The M1 binaries of the job are read from the dataset (read only) for the DWARF
+# check and to say what differs. Packs and the completeness report are uploaded as workflow
+# artifacts; nothing is published to Hugging Face. Nothing built is ever run.
+on:
+  workflow_dispatch:
+    inputs:
+      revision: { description: "dataset revision of sjkim1127/freshbench-v2 (the one corpus/m1/README.md pins)", required: true }
+      projects: { description: "JSON list of project slugs (owner__repo); empty: all of selection/m1/m1.json", default: "" }
+      arches: { description: "JSON list of arches", default: '["x86_64","i686","aarch64","armv7"]' }
+      max_parallel: { description: "concurrent jobs (at most 40)", default: "40" }
+permissions: { contents: read }
+concurrency: { group: re-truth, cancel-in-progress: false }
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+      parallel: ${{ steps.m.outputs.parallel }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - id: m
+        env:
+          RT_REVISION: ${{ inputs.revision }}
+          RT_PROJECTS: ${{ inputs.projects }}
+          RT_ARCHES: ${{ inputs.arches }}
+          RT_PARALLEL: ${{ inputs.max_parallel }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re, sys
+          rev = os.environ["RT_REVISION"]
+          if not re.fullmatch(r"[0-9a-f]{40}", rev):
+              sys.exit("revision must be a 40-hex commit")
+          if rev not in open("corpus/m1/README.md").read():
+              sys.exit("revision is not the one corpus/m1/README.md pins")
+          par = int(os.environ["RT_PARALLEL"])
+          if not 1 <= par <= 40:
+              sys.exit("max_parallel must be 1..40")
+          arches = json.loads(os.environ["RT_ARCHES"])
+          if not arches or any(a not in ("x86_64", "i686", "aarch64", "armv7") for a in arches):
+              sys.exit("arches: x86_64, i686, aarch64, armv7")
+          repos = json.load(open("selection/m1/m1.json"))
+          by_slug = {r.split("@")[0].replace("/", "__"): r for r in repos}
+          want = json.loads(os.environ["RT_PROJECTS"] or "null") or sorted(by_slug)
+          unknown = [p for p in want if p not in by_slug]
+          if unknown:
+              sys.exit(f"not M1 projects: {unknown}")
+          matrix = [{"repo": by_slug[p], "project": p, "arch": a} for p in want for a in arches]
+          print("matrix=" + json.dumps({"include": matrix}))
+          print(f"parallel={par}")
+          print(f"{len(matrix)} jobs", file=sys.stderr)
+          PY
+  freshbench:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - run: cargo build --release --locked -p freshbench
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: re-truth-freshbench-bin, path: target/release/freshbench, retention-days: 7 }
+  rebuild:
+    needs: [plan, freshbench]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.parallel) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: re-truth-freshbench-bin, path: "${{ runner.temp }}/fb" }
+      - run: chmod +x "$RUNNER_TEMP/fb/freshbench" && echo "FRESHBENCH_BIN=$RUNNER_TEMP/fb/freshbench" >> "$GITHUB_ENV"
+      - name: image (public, pinned by digest)
+        run: |
+          source ci/pins.env
+          docker pull -q "$BUILD_IMAGE_CROSS"
+      - name: fetch this job's M1 binaries (read only)
+        env:
+          RT_REVISION: ${{ inputs.revision }}
+          RT_PROJECT: ${{ matrix.project }}
+          RT_ARCH: ${{ matrix.arch }}
+        run: |
+          python3 -m pip install -q --user 'huggingface_hub==0.36.0'
+          python3 - <<'PY'
+          import os
+          from huggingface_hub import snapshot_download
+          p, a = os.environ["RT_PROJECT"], os.environ["RT_ARCH"]
+          prefix = "" if a == "x86_64" else a + "-"
+          builds = [f"{prefix}{c}-{o}" for c in ("gcc", "clang")
+                    for o in ("O0", "O1", "O2", "O3", "Os", "O2-noinline")]
+          snapshot_download(
+              repo_id="sjkim1127/freshbench-v2", repo_type="dataset",
+              revision=os.environ["RT_REVISION"], local_dir=os.path.join(os.environ["RUNNER_TEMP"], "data"),
+              allow_patterns=[f"m1/{top}/{b}/{p}/*" for top in ("binaries", "stripped") for b in builds],
+          )
+          PY
+      - name: rebuild and build the truth packs
+        env:
+          RT_REPO: ${{ matrix.repo }}
+          RT_ARCH: ${{ matrix.arch }}
+        run: ci/re_truth_rebuild.sh "$RT_REPO" "$RT_ARCH" "$RUNNER_TEMP/data/m1" "$RUNNER_TEMP/rt"
+      - name: logs
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/rt/packs"
+          sudo chown -R "$(id -u)" "$RUNNER_TEMP/rt" || true
+          (cd "$RUNNER_TEMP/rt" && tar -czf packs/buildlogs.tgz builds/*.log builds/*/build.json 2>/dev/null || true)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: "re-truth-${{ matrix.project }}-${{ matrix.arch }}"
+          path: "${{ runner.temp }}/rt/packs"
+          retention-days: 90
+  report:
+    needs: [rebuild]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: re-truth-freshbench-bin, path: "${{ runner.temp }}/fb" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { pattern: "re-truth-*__*", path: "${{ runner.temp }}/all" }
+      - name: completeness report
+        run: |
+          chmod +x "$RUNNER_TEMP/fb/freshbench"
+          mkdir -p "$RUNNER_TEMP/report"
+          "$RUNNER_TEMP/fb/freshbench" re-truth ids > "$RUNNER_TEMP/report/ids.json"
+          "$RUNNER_TEMP/fb/freshbench" re-truth report "$RUNNER_TEMP/all" > "$RUNNER_TEMP/report/report.json"
+          "$RUNNER_TEMP/fb/freshbench" re-truth report "$RUNNER_TEMP/all" --markdown | tee "$RUNNER_TEMP/report/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: re-truth-report, path: "${{ runner.temp }}/report", retention-days: 90 }

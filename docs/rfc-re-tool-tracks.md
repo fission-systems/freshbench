@@ -4,6 +4,14 @@ Status: **proposal, not implemented.** No scoring code, adapter or workflow chan
 Owner approval of the Decisions section (below) is required before any track is built.
 Date of the measurements quoted here: 2026-12-03.
 
+Implementation status: accepted 2026-12-03 (all of D1-D15). Phase 1 (the analysis export
+envelope, `tracks` declarations) is in `export.rs` (PR #104). Phase 2 (truth) is `freshbench
+re-truth` and the manual `re-truth.yml` rebuild, documented in [`re-truth.md`](re-truth.md); the
+rebuild has not been dispatched. Found while building it: with GNU ld 2.44 `--emit-relocs` can
+change the stripped bytes (`.dynsym` section indices, an empty `.tm_clone_table`), so 7.2's
+identity check may refuse many M1 binaries; and an x86-64 RIP-relative reference through a section
+symbol cannot be placed exactly from relocations alone (5.5; recorded as `ambiguous`).
+
 Related: [`docs/rfc-multilang-corpus.md`](rfc-multilang-corpus.md) (separate, concurrent RFC on
 languages beyond C). Tracks here are specified for C first. Where the two interact it is noted
 under "Interaction with the multi-language RFC".

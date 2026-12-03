@@ -445,6 +445,12 @@ enum Cmd {
         #[command(subcommand)]
         action: TruthCmd,
     },
+    /// RE-track truth packs (docs/re-truth.md): call graph, jump tables and
+    /// cross-references from relocations and DWARF of an --emit-relocs rebuild.
+    ReTruth {
+        #[command(subcommand)]
+        action: freshbench::retruth::Cmd,
+    },
     /// Call-site agreement of one function (objdump of the UNSTRIPPED binary).
     Callsites {
         #[arg(long)]
@@ -2287,6 +2293,7 @@ fn run() -> Result<ExitCode> {
             }
             TruthCmd::Show { artifact } => print_json(&freshbench::truth::read_header(&artifact)?)?,
         },
+        Cmd::ReTruth { action } => return freshbench::retruth::run(action),
         Cmd::IdentityMap { action } => match action {
             IdentityMapCmd::Generate {
                 root,

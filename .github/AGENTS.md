@@ -27,6 +27,9 @@ say so and fix the cause.
   `ci/leaderboard_runs.json` and out of `dl/` and `site-src/`.
 - `truth.yml` builds and verifies the ground-truth artifact of the pinned corpus (`docs/truth-artifact.md`);
   manual, read-only on the dataset, and it publishes nothing.
+- `re-truth.yml` rebuilds M1 with link-time `--emit-relocs` and writes the RE-track truth packs
+  (`docs/re-truth.md`); manual, read-only on the dataset, at most 40 jobs, publishes nothing.
+  A binary whose stripped sha256 is not M1's is refused, never substituted.
 - `probe.yml` is a diagnostic. It is not a benchmark result.
 - `free-model-draft.yml` runs when an issue is labelled `agent:free`. An OpenCode Zen free model drafts
   a documentation-only fix as a draft PR (`agent:free-draft`). `ci/free_model_draft.py` refuses any
