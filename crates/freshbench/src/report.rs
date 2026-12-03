@@ -2784,6 +2784,7 @@ mod tests {
         let x = Extras {
             boundaries: Some(bs),
             speed: Some(sp),
+            no_recompile: false,
         };
         let meta = Meta {
             title: "T".into(),
