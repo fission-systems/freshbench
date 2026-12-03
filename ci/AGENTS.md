@@ -49,10 +49,12 @@ change is a benchmark change.
   also checks (`verify_sweep_runs`) that each job's evaluate run is listed in the `runs` of its sweep's `sweep-<id>` manifest
   (fetched by `ci/collect_runs.sh`); a missing or unreadable manifest refuses.
 - **Recompile side files** (`validate_recompile`): every `*.recompile.jsonl` line beside the rows must carry the
-  table's one recompile id (made by the rows' scorer) and the build image's toolchain, one per build. The gate is
-  fail-closed on `not_measured` lines (owner decision 2026-12-03): a line no toolchain measured, or one whose truth
-  has no `high_pc`, blocks publication rather than publishing a partial recompile column. Do not relax it to let
-  such lines through; resolve the gap or leave the side file out.
+  table's one recompile id (made by the rows' scorer) and the build image's toolchain, one per build. A line without
+  a score is read by its typed `not_measured_class`, never by its text (owner decisions 2026-12-03): a `coverage`
+  line (the run had no toolchain for the build: an unsupported compiler or architecture, a local `--toolchain`
+  run) is refused, fail-closed, so a partial recompile column is never published; a `truth_gap` line (the target
+  has no `high_pc`, a property of the target and the same for every tool) is published as not measured, and no
+  tool may have a score for that target. Do not relax the coverage refusal, and do not classify by reason text.
 - **Memory-cap kills and reuse**: decided per binary in `reuse.rs` (`reusable`, `listing_reusable`), not per job.
   A failed call's text ends with how the process ended (`[signal: 9 (SIGKILL)]`, `[exit status: 137]`); a kill
   is the tool's result only for a binary that ran alone (J=1, rev.ng on armv7); beside other binaries it is never

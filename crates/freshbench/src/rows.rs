@@ -645,9 +645,28 @@ pub struct RecompileLine {
     /// recompile status stays `not_measured`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_measured: Option<String>,
+    /// Whose gap a not-measured line is ([`NotMeasuredClass`]); present
+    /// exactly when `not_measured` is. Publication reads this, never the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_measured_class: Option<NotMeasuredClass>,
     /// The score, on a measured line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recompile: Option<crate::recompile::RecompileScore>,
+}
+
+/// Why a recompile line has no score, by whose gap it is (owner decision
+/// 2026-12-03). Both leave the row's recompile status `not_measured`; they
+/// differ in what may be published (`ci/leaderboard_gate.py`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotMeasuredClass {
+    /// The run did not cover the row: no toolchain it had rebuilds the row's
+    /// build (an unsupported compiler or architecture, a local `--toolchain`
+    /// run). Another run would measure it; never published.
+    Coverage,
+    /// The target itself has nothing to compare with (no `high_pc` in its
+    /// DWARF): the same for every tool and every run, published as such.
+    TruthGap,
 }
 
 /// The scorer a recompile id was made with: `<scorer>.recompile+<hash>`.
@@ -754,6 +773,7 @@ pub fn load_table(root: &Path) -> Result<Table> {
             ids.insert(id.clone());
             anyhow::ensure!(
                 l.recompile.is_some() != l.not_measured.is_some()
+                    && l.not_measured.is_some() == l.not_measured_class.is_some()
                     && (l.recompile.is_none() || l.toolchain.is_some()),
                 "{}: a recompile line has a score and a toolchain, or a reason it was not measured",
                 at()
@@ -1053,6 +1073,7 @@ mod tests {
                 recompile_id: Some(RID.into()),
                 toolchain: Some(TC.into()),
                 not_measured: None,
+                not_measured_class: None,
                 recompile: Some(crate::recompile::RecompileScore {
                     compiles: true,
                     exact,
@@ -1462,6 +1483,7 @@ mod tests {
             recompile_id: Some(RID.into()),
             toolchain: Some(TC.into()),
             not_measured: None,
+            not_measured_class: None,
             recompile: Some(rscore(true)),
         })
         .unwrap();
@@ -1506,6 +1528,7 @@ mod tests {
             recompile_id: Some(RID.into()),
             toolchain: Some(TC.into()),
             not_measured: None,
+            not_measured_class: None,
             recompile: Some(rscore(true)),
         };
         f(&mut l);
@@ -1547,8 +1570,18 @@ mod tests {
         ])
         .contains("two toolchains"));
         // a line is a score or a reason it was not measured, never both
-        let both = side(|l| l.not_measured = Some("no toolchain".into()));
+        let both = side(|l| {
+            l.not_measured = Some("no toolchain".into());
+            l.not_measured_class = Some(NotMeasuredClass::Coverage);
+        });
         assert!(err(&[("t.recompile.jsonl", both)]).contains("has a score and a toolchain"));
+        // a reason without its class (or a class without a reason) is refused:
+        // publication reads the class
+        let unclassed = side(|l| {
+            l.recompile = None;
+            l.not_measured = Some(crate::dataset::NO_HIGH_PC.into());
+        });
+        assert!(err(&[("t.recompile.jsonl", unclassed)]).contains("has a score and a toolchain"));
         // a measured line must say what measured it
         let anonymous = side(|l| l.toolchain = None);
         assert!(err(&[("t.recompile.jsonl", anonymous)]).contains("has a score and a toolchain"));
@@ -1562,6 +1595,7 @@ mod tests {
         let gap = side(|l| {
             l.recompile = None;
             l.not_measured = Some(crate::dataset::NO_HIGH_PC.into());
+            l.not_measured_class = Some(NotMeasuredClass::TruthGap);
         });
         let t = table_with(&[("t.recompile.jsonl", gap)]).unwrap();
         let r = &t.values().next().unwrap()["t"];
@@ -1581,6 +1615,7 @@ mod tests {
             l.recompile = None;
             l.not_measured =
                 Some("a local LLVM toolchain rebuilds x86_64 clang builds only".into());
+            l.not_measured_class = Some(NotMeasuredClass::Coverage);
         });
         let t = table_with(&[("t.recompile.jsonl", abstain.clone())]).unwrap();
         let r = &t.values().next().unwrap()["t"];

@@ -333,14 +333,20 @@ def validate_recompile(rows, expected, registry):
       output text it compiled (`code_sha256`);
     - every line carries a recompile id; the table has one, made by the rows'
       scorer, so a result of an older metric definition is never mixed in;
-    - every line was measured, by the build image's compiler wrapper, and a
-      build (arch, compiler) has one toolchain: a local LLVM run, a line whose
-      toolchain could not rebuild its build, or a truth gap (no `high_pc`) is
-      never published. Fail-closed on `not_measured` lines is the owner's
-      decision of 2026-12-03 (ci/AGENTS.md).
+    - every line names the build image's compiler wrapper as its build's
+      toolchain, one per build (arch, compiler), so a local LLVM run is never
+      published;
+    - a line without a score is read by its typed class (`not_measured_class`,
+      crates/freshbench/src/rows.rs `NotMeasuredClass`), never by its text
+      (owner decisions 2026-12-03, ci/AGENTS.md): a `coverage` line (the run
+      had no toolchain for the build) is refused, fail-closed; a `truth_gap`
+      line (the target has no `high_pc`: nothing to compare with, for any
+      tool) is published as not measured, and no tool may have a score for
+      that target.
     Returns the number of lines."""
     scorer = table_scorer(rows)
     ids, toolchains, n = set(), {}, 0
+    gaps, scored = set(), set()
     for file in sorted(rows.glob("*.recompile.jsonl")):
         with file.open() as source:
             for i, line in enumerate(source, 1):
@@ -358,8 +364,16 @@ def validate_recompile(rows, expected, registry):
                 rid = rec.get("recompile_id")
                 require(bool(rid), f"{at}: recompile line without a recompile id")
                 ids.add(rid)
-                require(rec.get("not_measured") is None and rec.get("recompile") is not None,
-                        f"{at}: recompile line that was not measured: {rec.get('not_measured')}")
+                cls = rec.get("not_measured_class")
+                if rec.get("not_measured") is None and cls is None:
+                    require(rec.get("recompile") is not None, f"{at}: recompile line without a score")
+                    scored.add(key)
+                else:
+                    require(rec.get("recompile") is None and rec.get("not_measured") is not None,
+                            f"{at}: recompile line with a score and a reason it was not measured")
+                    require(cls == "truth_gap",
+                            f"{at}: recompile line that was not measured ({cls}): {rec.get('not_measured')}")
+                    gaps.add(key)
                 toolchain = rec.get("toolchain") or ""
                 require(toolchain.startswith(IMAGE_TOOLCHAIN_PREFIX),
                         f"{at}: recompile line not measured by the build image's compilers: {toolchain!r}")
@@ -367,6 +381,8 @@ def validate_recompile(rows, expected, registry):
                 require(toolchains.setdefault(build, toolchain) == toolchain,
                         f"recompile lines of two toolchains for the {build[0]} {build[1]} build: "
                         f"{toolchains[build]!r} and {toolchain!r}")
+    both = sorted(gaps & scored)
+    require(not both, f"a truth gap of one tool's recompile line is scored for another: {both[:3]}")
     require(len(ids) <= 1, f"recompile lines of different recompile definitions: {sorted(ids)}")
     for rid in ids:
         require(rid.rsplit(RECOMPILE_ID_SEPARATOR, 1)[0] == scorer and RECOMPILE_ID_SEPARATOR in rid,

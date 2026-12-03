@@ -164,8 +164,33 @@ class RecompileGateTest(unittest.TestCase):
             self.check()
         (self.rows / "b.recompile.jsonl").unlink()
         # a valid image toolchain, so only the not-measured check can refuse it
-        self.side(recompile=None, not_measured="no toolchain")
-        with self.assertRaisesRegex(ValueError, "line that was not measured: no toolchain"):
+        self.side(recompile=None, not_measured="no toolchain", not_measured_class="coverage")
+        with self.assertRaisesRegex(ValueError, r"line that was not measured \(coverage\): no toolchain"):
+            self.check()
+        # the class decides, never the text: a truth-gap reason marked coverage is refused
+        self.side(recompile=None, not_measured="no high_pc in DWARF", not_measured_class="coverage")
+        with self.assertRaisesRegex(ValueError, r"not measured \(coverage\)"):
+            self.check()
+        # a reason without a class is refused too
+        self.side(recompile=None, not_measured="no high_pc in DWARF")
+        with self.assertRaisesRegex(ValueError, r"not measured \(None\)"):
+            self.check()
+
+    def test_a_truth_gap_line_is_published_and_no_tool_is_scored_on_its_target(self):
+        # owner decision 2026-12-03: a target property, the same for every tool
+        gap = dict(recompile=None, not_measured="no high_pc in DWARF: the original function's range is unknown",
+                   not_measured_class="truth_gap")
+        self.side(**gap)
+        self.side(name="b", tool="b", **gap)
+        self.assertEqual(self.check(), 4)
+        # then no tool has a score for that target
+        self.side(name="b", tool="b")
+        with self.assertRaisesRegex(ValueError, "truth gap of one tool's recompile line is scored"):
+            self.check()
+        # and a truth-gap line still names the build image's toolchain
+        self.side(name="b", tool="b", **gap)
+        self.side(toolchain="clang --target=x86_64-linux-gnu: clang version 22.1.8", **gap)
+        with self.assertRaisesRegex(ValueError, "build image"):
             self.check()
 
     def test_a_line_of_another_target_or_tool_is_refused(self):

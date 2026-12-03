@@ -1243,28 +1243,34 @@ pub fn recompile_all(
         };
         builds.insert(b, id);
     }
+    use crate::rows::NotMeasuredClass::{self, Coverage, TruthGap};
     let recompile_id = crate::recompile::recompile_id();
     let pool = big_stack_pool()?;
     let mut out: Vec<crate::rows::RecompileLine> = pool.install(|| {
         todo.par_iter()
             .map(|t| {
-                let line = |toolchain, not_measured, recompile| crate::rows::RecompileLine {
-                    key: t.key.clone(),
-                    tool: tool.to_string(),
-                    code_sha256: Some(manifest::sha256_bytes(code[&t.key].0.as_bytes())),
-                    recompile_id: Some(recompile_id.clone()),
-                    toolchain,
-                    not_measured,
-                    recompile,
-                };
+                let line =
+                    |toolchain, not_measured: Option<(NotMeasuredClass, String)>, recompile| {
+                        let (class, reason) = not_measured.unzip();
+                        crate::rows::RecompileLine {
+                            key: t.key.clone(),
+                            tool: tool.to_string(),
+                            code_sha256: Some(manifest::sha256_bytes(code[&t.key].0.as_bytes())),
+                            recompile_id: Some(recompile_id.clone()),
+                            toolchain,
+                            not_measured: reason,
+                            not_measured_class: class,
+                            recompile,
+                        }
+                    };
                 let build = (t.key.arch.clone(), t.key.compiler.clone());
                 let identity = match &builds[&build] {
                     Ok(id) => id.clone(),
-                    Err(why) => return line(None, Some(why.clone()), None),
+                    Err(why) => return line(None, Some((Coverage, why.clone())), None),
                 };
                 let tc = match source.for_build(&t.key.arch, &t.key.compiler, &t.flags) {
                     Ok(tc) => tc,
-                    Err(why) => return line(None, Some(why), None),
+                    Err(why) => return line(None, Some((Coverage, why)), None),
                 };
                 let bp = t.binary_path.as_ref().unwrap();
                 let existing = ranges.lock().unwrap().get(bp).cloned();
@@ -1298,7 +1304,13 @@ pub fn recompile_all(
                     // a truth gap, the same for every tool (owner decision
                     // 2026-12-03): without the end of the original there is
                     // nothing to compare with, so the row is not measured
-                    None => return line(Some(identity), Some(NO_HIGH_PC.to_string()), None),
+                    None => {
+                        return line(
+                            Some(identity),
+                            Some((TruthGap, NO_HIGH_PC.to_string())),
+                            None,
+                        )
+                    }
                 };
                 line(Some(identity), None, Some(score))
             })
@@ -1635,6 +1647,28 @@ pub(crate) mod tests {
         }
     }
 
+    /// A build the toolchain cannot rebuild gives `coverage` lines: a gap of
+    /// the run, which the publication gate refuses (owner decision
+    /// 2026-12-03), unlike a truth gap. The fixture's builds are GCC builds,
+    /// which a local LLVM does not rebuild, so no compiler runs here.
+    #[test]
+    fn a_build_the_toolchain_cannot_rebuild_gives_coverage_lines() {
+        let d = tempfile::tempdir().unwrap();
+        tree(d.path());
+        let source = crate::recompile::ToolchainSource::Llvm("/nonexistent/llvm".into());
+        let lines = recompile_all(d.path(), "t", &source, None).unwrap();
+        assert_eq!(lines.len(), 3);
+        for l in &lines {
+            assert_eq!(l.recompile, None, "{l:?}");
+            assert_eq!(l.toolchain, None);
+            assert_eq!(
+                l.not_measured_class,
+                Some(crate::rows::NotMeasuredClass::Coverage)
+            );
+            assert!(l.not_measured.as_deref().unwrap().contains("x86_64 clang"));
+        }
+    }
+
     /// Owner decision 2026-12-03: a target whose DWARF gives no `high_pc` has
     /// no original range to compare with; that is the truth's gap, the same
     /// for every tool, so its recompile line is `not_measured` with the reason
@@ -1678,6 +1712,11 @@ pub(crate) mod tests {
             // the fixture's ELF has no DWARF: no target has a high_pc
             assert_eq!(l.recompile, None, "{l:?}");
             assert_eq!(l.not_measured.as_deref(), Some(NO_HIGH_PC));
+            // a property of the target, not of the run: publishable
+            assert_eq!(
+                l.not_measured_class,
+                Some(crate::rows::NotMeasuredClass::TruthGap)
+            );
             assert!(l.toolchain.is_some() && l.recompile_id.is_some());
         }
     }
