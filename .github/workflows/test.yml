@@ -61,47 +61,8 @@ jobs:
         run: cargo test --locked --manifest-path adapters/ghidra-rs/Cargo.toml
       - name: the ELF end-to-end test must take the GCC path
         run: cargo test --locked -p freshbench elf_end_to_end -- --nocapture 2>&1 | tee e2e.log; grep -q "cc is gcc = true" e2e.log
-  # Every download ci/pins.env names must still be served: rev.ng deleted the archive REVNG_URL
-  # named, and every revng job of a sweep failed at its download. On a pull request, a download
-  # whose URL or hash changed is also fetched once and checked against its pinned hash.
-  pins:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: { persist-credentials: false }
-      - name: every pinned URL answers
-        run: |
-          set -euo pipefail
-          . ci/pins.env
-          bad=0
-          for k in $(sed -n 's/^\([A-Z0-9_]*_URL\)=.*/\1/p' ci/pins.env); do
-            if curl -fsSIL --retry 3 --retry-delay 10 --retry-all-errors -o /dev/null "${!k}"; then
-              echo "ok $k"
-            else
-              echo "::error::$k is not served: ${!k}"; bad=1
-            fi
-          done
-          exit "$bad"
-      - name: a changed download matches its pinned hash
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          set -euo pipefail
-          . ci/pins.env
-          git fetch -q --depth 1 origin "$BASE_REF"
-          git show FETCH_HEAD:ci/pins.env > "$RUNNER_TEMP/base-pins.env"
-          for p in $(sed -n 's/^\([A-Z0-9_]*\)_URL=.*/\1/p' ci/pins.env); do
-            pat="^${p}_(URL|SHA256|SHA512)="
-            [ "$(grep -E "$pat" ci/pins.env)" = "$(grep -E "$pat" "$RUNNER_TEMP/base-pins.env" || true)" ] && continue
-            u="${p}_URL"; s256="${p}_SHA256"; s512="${p}_SHA512"; f="$RUNNER_TEMP/pin-download"
-            curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors -o "$f" "${!u}"
-            if [ -n "${!s256:-}" ]; then echo "${!s256}  $f" | sha256sum -c -
-            elif [ -n "${!s512:-}" ]; then echo "${!s512}  $f" | sha512sum -c -
-            else echo "::error::$p has no ${p}_SHA256 or ${p}_SHA512"; exit 1; fi
-            echo "ok $p $(stat -c %s "$f") bytes"; rm -f "$f"
-          done
+  # The pinned-download checks (liveness, and the hash of a changed pin) are in pins.yml: a
+  # third-party outage must not turn unrelated pull requests red.
   msrv:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
