@@ -115,6 +115,19 @@ GCC's `crtbegin.o` also kept an empty `.tm_clone_table` and moved a shared objec
 symbols. Code, data and addresses were identical in every case. The copy is therefore compared
 with the plain link under the rules above, and the plain link alone is compared with M1.
 
+### Measured on a real rebuild (2026-12-04)
+
+`i-rinat/apulse` on x86_64, builds `gcc-O0` and `clang-O2`, rebuilt locally in the pinned image
+(`linux/amd64` under emulation) with `ci/re_truth_rebuild.sh`'s `build()` (confined, as root) and
+the two-link wrapper: all 6 binaries' plain links strip to M1's stripped sha256 with the image's
+`llvm-strip` (their unstripped files equal M1's too), and all 6 relocation copies pass the
+load-image rule. The first run refused all 6 for one `.symtab` extra, crtbegin's local
+`__TMC_LIST__`, which the rule now allows (size 0, local); with it all 6 are `measured`
+(`gcc-O0`: 484 functions, 536 edges, 189 audited callers of which 22 `truth_incomplete`, 26 xrefs
+and 314 `pc_bias`-ambiguous; `clang-O2`: 470 functions, 546 edges (62 tail), 4 x86 jump tables,
+235 xrefs, 21 ambiguous). One project and two builds on one architecture: it shows the mechanics
+hold on M1's toolchain, not a completeness figure for M1.
+
 ## Format `freshbench-re-truth/1`
 
 `<out>/<build>/<project>.json.gz`: gzip without a timestamp or file name, JSON with every object's
