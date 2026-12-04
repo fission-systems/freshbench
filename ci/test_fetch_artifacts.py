@@ -3,6 +3,8 @@ import io
 import json
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -203,6 +205,123 @@ class FetchArtifactsTest(unittest.TestCase):
 
 REAL_RUN = {"path": ".github/workflows/sweep.yml", "head_branch": "main", "event": "workflow_dispatch",
             "head_sha": "bbbb", "repository": {"full_name": "o/r"}, "head_repository": {"full_name": "o/r"}}
+
+
+class RunWithoutArtifactsTest(unittest.TestCase):
+    """A run that is over and left nothing is an answer; one that is not over, or whose state
+    cannot be read, is "try again later". sweep-collect's gate takes exit 3 as the answer and
+    anything else as a retry: a sweep with a run that failed before uploading anything was
+    retried every hour and never closed (sweep d24137096-47223745492)."""
+
+    def setUp(self):
+        Storage.zips, Storage.listing, Storage.served, Storage.ranges = {}, [], {}, True
+        Storage.runs = {}
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Storage)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.api = f"http://127.0.0.1:{self.server.server_port}"
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.out = Path(self.tmp.name)
+
+    def fetch(self, run="11"):
+        return fa.fetch_run("o/r", run, str(self.out), ["eval-*", "bound-*"], [], TOKEN, api=self.api,
+                            workers=1, sleep=lambda s: None)
+
+    def test_a_completed_run_that_did_not_succeed_and_has_no_artifact_is_an_answer(self):
+        for conclusion in ("cancelled", "failure", "timed_out", "skipped"):
+            Storage.runs = {"11": {"status": "completed", "conclusion": conclusion}}
+            with self.assertRaises(fa.RunWithoutArtifacts) as e:
+                self.fetch()
+            self.assertIn("run 11", str(e.exception))
+            self.assertIn(conclusion, str(e.exception))
+
+    def test_a_run_still_going_is_not_an_answer(self):
+        for status in ("in_progress", "queued", "waiting"):
+            Storage.runs = {"11": {"status": status, "conclusion": None}}
+            with self.assertRaises(fa.FetchError) as e:
+                self.fetch()
+            self.assertNotIsInstance(e.exception, fa.RunWithoutArtifacts)
+
+    def test_a_completed_successful_run_without_artifacts_is_still_an_error_to_retry(self):
+        Storage.runs = {"11": {"status": "completed", "conclusion": "success"}}
+        with self.assertRaises(fa.FetchError) as e:
+            self.fetch()
+        self.assertNotIsInstance(e.exception, fa.RunWithoutArtifacts)
+
+    def test_a_run_whose_state_cannot_be_read_is_not_an_answer(self):
+        Storage.runs = {}   # the API answers 500 for it
+        with self.assertRaises(fa.FetchError) as e:
+            self.fetch()
+        self.assertNotIsInstance(e.exception, fa.RunWithoutArtifacts)
+
+    def test_a_dead_run_that_uploaded_something_is_fetched_as_before(self):
+        zipped = artifact_zip({"rows/x.jsonl": b"{}\n"})
+        Storage.zips = {"5": zipped}
+        Storage.listing = [{"id": 5, "name": "eval-p", "size_in_bytes": len(zipped), "expired": False}]
+        Storage.runs = {"11": {"status": "completed", "conclusion": "failure"}}
+        self.assertEqual(self.fetch()[0], 1)
+
+
+class CollectRunsExitCodeTest(unittest.TestCase):
+    """ci/collect_runs.sh end to end as far as the fetch: exit 3 (the gate refuses, and the
+    reason names the runs) for a run that is over and left nothing; any other non-zero status for
+    one that is not over or cannot be read. `python` is a shim that points fetch_artifacts at a
+    local API; everything else is the real script."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def setUp(self):
+        Storage.zips, Storage.listing, Storage.served, Storage.ranges = {}, [], {}, True
+        Storage.runs = {}
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Storage)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.work = Path(self.tmp.name)
+        shim = self.work / "bin"
+        shim.mkdir()
+        py = shim / "python"
+        py.write_text(
+            "#!/usr/bin/env bash\n"
+            'case "$1" in\n'
+            "  *fetch_artifacts.py)\n"
+            "    shift\n"
+            f"    export PYTHONPATH={self.ROOT}\n"
+            '    exec %s -c "import sys, functools; from ci import fetch_artifacts as fa; '
+            "fa.fetch_run = functools.partial(fa.fetch_run, api=sys.argv.pop(1), sleep=lambda s: None); "
+            'fa.main()" "$FA_API" "$@" ;;\n'
+            "  *) exec %s \"$@\" ;;\n"
+            "esac\n" % (sys.executable, sys.executable))
+        py.chmod(0o755)
+        self.env = dict(os.environ, PATH=f"{shim}:{os.environ['PATH']}", GH_TOKEN=TOKEN,
+                        GITHUB_REPOSITORY="o/r", FA_API=f"http://127.0.0.1:{self.server.server_port}")
+
+    def collect(self, runs):
+        return subprocess.run(["bash", str(self.ROOT / "ci" / "collect_runs.sh"), json.dumps(runs), "/bin/true"],
+                              cwd=self.work, env=self.env, capture_output=True, text=True, timeout=120)
+
+    def test_a_cancelled_run_with_no_artifacts_is_refused_with_the_run_named(self):
+        Storage.runs = {"11": {"status": "completed", "conclusion": "cancelled"},
+                        "12": {"status": "completed", "conclusion": "failure"}}
+        p = self.collect(["11", "12"])
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        line = next(l for l in p.stdout.splitlines() if l.startswith("error:"))   # the line the sweep issue quotes
+        self.assertIn("11", line)
+        self.assertIn("12", line)
+
+    def test_a_run_not_over_is_a_retry(self):
+        Storage.runs = {"11": {"status": "in_progress", "conclusion": None}}
+        p = self.collect(["11"])
+        self.assertNotIn(p.returncode, (0, 3), p.stdout + p.stderr)
+
+    def test_a_fetch_error_is_a_retry(self):
+        Storage.runs = {}   # the API answers 500
+        p = self.collect(["11"])
+        self.assertNotIn(p.returncode, (0, 3), p.stdout + p.stderr)
 
 
 class ManifestProvenanceTest(unittest.TestCase):

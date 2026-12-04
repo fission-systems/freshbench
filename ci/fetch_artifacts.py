@@ -24,7 +24,11 @@ the real main branch (a tag named `main` is not main); anything else, or metadat
 that cannot be read, is refused (the gate trusts the manifest's list of runs).
 
 Needs GH_TOKEN (or GITHUB_TOKEN). Exit status: 0 when every matching artifact
-was fetched, 1 otherwise (including when none matches, as `gh run download`).
+was fetched; 3 when the run has COMPLETED as failure, cancelled, timed_out or
+skipped and has no matching artifact (a definitive answer: it uploaded nothing and
+never will, so a caller that gates on the run refuses instead of retrying); 1
+otherwise, including when none matches in a run that is not over or that
+succeeded, and when the run's state could not be read (a fetch error: try again).
 """
 import argparse
 import fnmatch
@@ -47,6 +51,19 @@ TAIL = 256 * 1024  # the central directory is read from the last 256 KiB at once
 
 class FetchError(RuntimeError):
     pass
+
+
+# a run that ended in one of these uploaded what it was going to upload
+DEAD_CONCLUSIONS = ("failure", "cancelled", "timed_out", "skipped")
+EXIT_NO_ARTIFACTS = 3
+
+
+class RunWithoutArtifacts(FetchError):
+    """The run is over, did not succeed, and has none of the wanted artifacts."""
+
+    def __init__(self, run, conclusion, patterns):
+        super().__init__(f"run {run}: completed ({conclusion}) and has no artifact matching {patterns}")
+        self.run, self.conclusion = run, conclusion
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -282,7 +299,13 @@ def fetch_run(repo, run, out, patterns, skip, token, api=API, workers=8, sleep=t
     arts = [a for a in list_artifacts(api, repo, run, token, sleep)
             if any(fnmatch.fnmatchcase(a["name"], pat) for pat in patterns)]
     if not arts:
-        raise FetchError(f"run {run}: no artifact matches {patterns}")
+        # the run's state decides between "never will" and "try again": an API error
+        # reading it raises FetchError (retry), a run still going is not an answer
+        doc = api_json(f"{api}/repos/{repo}/actions/runs/{run}", token, sleep)
+        if doc.get("status") == "completed" and doc.get("conclusion") in DEAD_CONCLUSIONS:
+            raise RunWithoutArtifacts(run, doc["conclusion"], patterns)
+        raise FetchError(f"run {run}: no artifact matches {patterns} "
+                         f"(status {doc.get('status')}, conclusion {doc.get('conclusion')})")
     manifests = [a for a in arts if a["name"].startswith(MANIFEST_PREFIX)]
     if manifests:
         verify_manifest_run(api, repo, run, manifests, token, sleep)
@@ -307,6 +330,9 @@ def main():
         sys.exit("fetch_artifacts: set GH_TOKEN")
     try:
         n, members, got, total = fetch_run(args.repo, args.run, args.out, args.pattern, args.skip, token)
+    except RunWithoutArtifacts as e:
+        print(f"fetch_artifacts: {e}", file=sys.stderr)
+        sys.exit(EXIT_NO_ARTIFACTS)
     except FetchError as e:
         sys.exit(f"fetch_artifacts: {e}")
     print(f"run {args.run}: {n} artifacts, {members} files, {got / 1e6:.1f} MB fetched of {total / 1e6:.1f} MB")
