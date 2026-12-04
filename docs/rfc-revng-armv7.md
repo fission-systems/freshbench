@@ -6,8 +6,9 @@ Status:
   recommends ([section 9](#9-decisions-requested)).
 * **Nothing is implemented, and nothing may be until sweep `a66f087e1-47254699726` is
   collected** (policy P1, agreed 2026-12-04, [section 8](#8-timing-p1-pre-registration-and-earlier-decisions)).
-  This change is one Markdown file. It touches no code, no `ci/tools.json`, no `ci/shard_costs.json`,
-  no workflow, no gate, no corpus file and no published number. Nothing was dispatched for it and
+  This change is one Markdown file plus a one-line factual correction in `ci/AGENTS.md` (section
+  3.4). It touches no code, no `ci/tools.json`, no `ci/shard_costs.json`, no workflow, no gate, no
+  corpus file and no published number. Nothing was dispatched for it and
   no corpus binary was executed.
 
 Facts are as of 2026-12-04, 03:30 UTC. At that time `origin/main` is at `4bd15d7` (#131 merged), and the cold
@@ -47,7 +48,8 @@ and report that fairly?
 
 **Recommendation: not yet, and probably not at all.** Decide after the running cold sweep
 `a66f087e1` is collected, by a rule fixed now (section 4). Try option A first (keep rev.ng on
-ARMv7, measure its ARMv7 cost, add shards if needed). Use option B (a pre-registered, declared
+ARMv7, measure its ARMv7 cost, add shards if needed; more than 4 would reverse the owner's
+4-shard decision, D3). Use option B (a pre-registered, declared
 absence) only if A cannot fit with at most 13 shards. Reject C (drop rev.ng) and D (do nothing).
 
 Why:
@@ -56,16 +58,19 @@ Why:
   all ARMv7 rev.ng jobs, but the failures had infrastructure causes that are now fixed: a lost
   runner (no memory cap yet), the harness itself killed at the memory cap (#76, fixed by #83), and
   the `revng-dist` artifact expiring before late jobs started (fixed by #75). The cost problem
-  shows up differently. Jobs that reach the 290-minute deadline end in `success` with cut rows: 28
-  ARMv7 rev.ng jobs in sweep `a3615ac00` and 29 in `6c8f06a2f` (measured), against 62 such jobs
-  per sweep.
+  shows up differently. Jobs that reach the 290-minute deadline end in `success`. 28 ARMv7 rev.ng
+  jobs in sweep `a3615ac00` and 29 in `6c8f06a2f` lasted 289.5 minutes or more, out of 62 such jobs
+  per sweep (measured by job duration only, a proxy: no artifact rows were read; 2d643fb's commit
+  message independently gives 29 for `6c8f06a2f`). All of these are **unsharded** numbers: both
+  sweeps ran ARMv7 rev.ng as one job per project or CDP8 build.
 * **The sharding that was built for this (2d643fb, #114) has never run in a full sweep.**
   `a66f087e1` is the first. A replay in 2d643fb's commit message predicted that 4 shards fit, with
   the slowest shard at 92-183 minutes (from a commit message).
 * **The ARMv7 cost is large but bounded.** ARMv7 rev.ng took at least 162-168 job-hours per sweep,
-  about 26-29 % of all job-hours of the sweep and about twice all other tools' ARMv7 jobs together
-  (measured, lower bounds). Adding shards costs little: about 1.6 runner-hours per extra shard
-  (estimate). The real cost is the ARMv7 work itself, which only option B or C removes.
+  about 26-29 % of all job-hours of the sweep and 1.3-2.0 times all other tools' ARMv7 jobs
+  together (2.0× in `a3615ac00`, 1.3× in `6c8f06a2f`; measured, lower bounds, unsharded runs).
+  Adding shards costs little: at least about 1.6 runner-hours per extra shard (estimate, a
+  floor). The real cost is the ARMv7 work itself, which only option B or C removes.
 * **Excluding a tool from a quarter of the corpus cannot be reported fairly in today's report.**
   Today a missing row counts as a miss in coverage and as 0 % in the per-architecture table. That
   charges FreshBench's compute choice to rev.ng. Ranking rev.ng's 3-architecture numbers next to
@@ -73,8 +78,9 @@ Why:
   B needs a typed class in the gate, a registry field, and a report form (section 6). That is a
   real change to the gate, the report and the README, so it should only happen if it is needed.
 * **rev.ng supports ARM.** Its model has `Code_arm` and `Code_arm_thumb`, the adapter uses them
-  (`adapters/revng/run`), and rev.ng produced 62,400 of 71,460 ARMv7 rows even in refused sweep
-  `a3615ac00` (measured: #74's 9,060 missing rows are all ARMv7, section 3.1). Any exclusion would
+  (`adapters/revng/run`), and 62,400 of 71,460 rev.ng ARMv7 rows were present even in refused
+  sweep `a3615ac00`, including rows from deadline-cut jobs (measured: #74's 9,060 missing rows are
+  all ARMv7, section 3.1). Any exclusion would
   be for FreshBench's compute cost, never for tool capability, and must say so.
 
 Two findings outside the question also bear on it (section 7). First, angr and borer ARMv7
@@ -91,7 +97,7 @@ rows at all passes silently.
 | FreshBench's own limits are never charged to a tool (owner decisions 2026-12-03; `ci/AGENTS.md`, Solo rerun: a deadline cut "is never the tool's failure") | A cost exclusion must not appear as rev.ng failing on ARMv7 (section 6.2, B-iii rejected). |
 | A job-deadline cut is `infrastructure_error`, gate-refused, never the tool's (#99, `ci/leaderboard_gate.py`) | Kept. Every option is judged on whether it removes the cuts, not on relabelling them. |
 | Per-binary limits and J are not changed for this ("Never raise the limits or change J for this", `ci/AGENTS.md`, Solo rerun, owner decision 2026-12-03) | No option changes the 1,800 s binary timeout, the 3,600 s binary budget, the 300 s function limit, J=1 on ARMv7, or the 14 GB cap. |
-| Publication needs every tool from one non-internal sweep (D4 narrowed, 2026-12-03; `require_one_sweep`, `verify_sweep_runs`) | Kept. No option carries rev.ng's ARMv7 rows from another sweep. |
+| Publication needs every tool from one non-internal sweep (sweep-speed decision D4, "every tool from one non-internal sweep", approved narrowed 2026-12-03; recorded in PR #102 and `ci/AGENTS.md`, Internal runs; enforced by `require_one_sweep`, `verify_sweep_runs`) | Kept. No option carries rev.ng's ARMv7 rows from another sweep. |
 | Pre-registration: rules before results (`docs/rfc-re-tool-tracks.md` 6.5, D8) | The reading rule for `a66f087e1` is fixed here, before its result exists, and it reads cost only, never scores (section 8.2). |
 | Corpora are frozen; never branch on a corpus id (`ci/AGENTS.md`, Corpora) | M1 keeps four architectures. No option edits `corpus/m1/corpus.json`. |
 | No tool-specific scoring or exceptions (`AGENTS.md`, Independence) | B is written as a tool-neutral rule that names rev.ng only in the registry entry (section 5.2). |
@@ -152,16 +158,20 @@ runs of `a3615ac00` and `6c8f06a2f`, and the job logs named below.
   * Cost still played a part in the download failures. ARMv7 rev.ng jobs are the longest, so they
     are the last to start, which is why only they outlived a 1-day artifact.
   * `2acaabc6f`: `ci/capped.sh`'s header records that the runner ran out of memory and was lost,
-    so every ARMv7 rev.ng job uploaded no row. There was no memory cap yet.
+    so most ARMv7 rev.ng jobs uploaded no row (14,400 of 71,460 ARMv7 rev.ng rows were present:
+    71,460 − 57,060). There was no memory cap yet.
 * **The cost problem appears as `success`.** A job that reaches the deadline records the rest of
-  its functions as cut by the job and ends normally. Jobs that lasted 289.5 minutes or more:
+  its functions as cut by the job and ends normally. Jobs that lasted 289.5 minutes or more (a
+  duration proxy for a cut: no artifact rows were read for this RFC), all from **unsharded** runs
+  (62 ARMv7 rev.ng jobs per sweep, 31 per track):
 
   | sweep | rev.ng ARMv7 (decompile + boundaries) | rev.ng, other arches | angr ARMv7 boundaries | borer boundaries |
   |---|---:|---:|---:|---:|
   | `a3615ac00` | 28 of 62 (16 + 12) | 15 (x86_64 10, i686 4, aarch64 1) | 3 | 0 |
   | `6c8f06a2f` | 29 of 62 (18 + 11) | 5 (x86_64 3, i686 2) | 4 | 3 (ARMv7 2, i686 1) |
 
-  (measured). 2d643fb's message gives the same 29 for `6c8f06a2f` (18 decompile, 11 boundary). Until
+  (measured, by duration). 2d643fb's commit message independently gives the same 29 for
+  `6c8f06a2f` (18 decompile, 11 boundary). Until
   #99 (merged 2026-12-03) these cut rows were charged to the tool, so the gate did not refuse
   them. Under #99 every such row is `infrastructure_error`, and **any one** of them refuses the
   whole leaderboard. `sweep-collect.yml` reruns only jobs that ended `failure` (`gh run rerun
@@ -181,8 +191,11 @@ Measured, attempt 1, job wall time; lower bounds because of the cuts above.
 | job-hours, rev.ng on all arches | 349.8 (59.6 %) | 290.5 (46.3 %) |
 | sweep start to gate issue | 36.8 h | 58.0 h |
 
-* In `6c8f06a2f` the 12 rev.ng CDP8 ARMv7 boundary jobs failed at download within 1.5 minutes, so
-  that sweep's 162.2 h lacks them. In `a3615ac00` they took 15.7 h.
+* In `6c8f06a2f`, 18 ARMv7 rev.ng jobs failed within 1.5 minutes (the 12 CDP8 boundary jobs plus
+  6 others, section 3.2), so they did almost none of their work. That sweep's 162.2 h is
+  therefore a looser lower bound than `a3615ac00`'s; for comparison, `a3615ac00`'s 12 CDP8
+  boundary jobs alone took 15.7 h.
+* Both columns are **unsharded** runs. They do not predict the sharded `a66f087e1`.
 * These numbers cover attempt 1 only. They do not include the reruns, the `build` jobs or
   `sweep-collect`.
 
@@ -203,9 +216,11 @@ None of the following has completed a full sweep. `a66f087e1` contains all of th
 Per-job fixed overhead: 1.1 to 1.9 minutes from job start to the tool step, and under 0.2 minutes
 after it (measured on 6 ARMv7 rev.ng jobs' step timings).
 
-`ci/AGENTS.md` says rev.ng has 4 shards on ARMv7 "since a3615ac00". That is the source sweep of
-the cost table. The ARMv7 shards came with 2d643fb, motivated by `6c8f06a2f`. This RFC does not
-edit `ci/AGENTS.md`.
+`ci/AGENTS.md` said rev.ng has 4 shards on ARMv7 "since a3615ac00". That was wrong:
+`ci/tools.json` at `a3615ac00` and at `6c8f06a2f` has no `shards` key for rev.ng (measured), so
+both sweeps ran ARMv7 rev.ng unsharded. The ARMv7 shards came with 2d643fb (2026-12-03),
+motivated by `6c8f06a2f`; `a3615ac00` is only the cost table's source. This change corrects that
+line in `ci/AGENTS.md`.
 
 ### 3.5 The cost table and how ARMv7 is sharded today
 
@@ -250,7 +265,7 @@ Measured.
   ordinary-project run holds 19 × N jobs, so **N ≤ 13** without changing how `sweep_plan.py` splits
   runs (N = 14 gives 266). Job counts for ARMv7 rev.ng (both tracks):
 
-  | N | ARMv7 rev.ng jobs | added vs N=4 | added runner-hours (estimate, 1.5 min fixed cost per job) |
+  | N | ARMv7 rev.ng jobs | added vs N=4 | added runner-hours (estimate, floor: 1.5 min fixed cost per job) |
   |---:|---:|---:|---:|
   | 4 | 248 | 0 | 0 |
   | 6 | 372 | +124 | +3.1 |
@@ -259,7 +274,9 @@ Measured.
   | 13 | 806 | +558 | +13.9 |
 
   Sharding adds no tool work: the same binaries run either way. Its cost is fixed per-job overhead
-  plus a cold ARMv7 rev.ng run the first time N changes (section 3.5).
+  plus a cold ARMv7 rev.ng run the first time N changes (section 3.5). The added runner-hours are
+  **floors**: the 1.5 minutes come from 6 jobs and leave out the per-shard download of earlier
+  outputs for reuse and of the job's artifacts, which every added shard repeats.
 
 ### 3.7 What the gate requires
 
@@ -359,8 +376,14 @@ Outcomes, in order:
 |---|---|---|
 | **R0: inconclusive** | an ARMv7 rev.ng job failed for a cause that is neither cost nor rev.ng, for example a download or runner loss, and E3 has no timing for its binaries | no cost conclusion. Fix the infrastructure cause; the next full sweep is read the same way. No exclusion on missing evidence. |
 | **R1: A0, fits as is** | 0 cut ARMv7 rev.ng jobs, and every ARMv7 rev.ng tool step ≤ 240 min | keep N = 4. Add ARMv7 (and the other arches) to `ci/shard_costs.json` from `a66f087e1`, but only together with the next change that makes rev.ng's reuse cold anyway (a harness batch or a rev.ng pin), because the new costs move binaries between shards (section 3.5). |
-| **R2: A, more shards** | some job cut or over 240 min, and N\* ≤ 13 | regenerate the cost table from `a66f087e1` and set rev.ng's ARMv7 shards to N\*, in one reviewed PR after P1. N\* may be 4: then the cost table alone is the fix. |
+| **R2: A, more shards** | some job cut or over 240 min, and N\* ≤ 13 | regenerate the cost table from `a66f087e1` and set rev.ng's ARMv7 shards to N\*, in one reviewed PR after P1. N\* may be 4: then the cost table alone is the fix. **N\* > 4 reverses an owner decision** (see below). |
 | **R3: A does not fit** | N\* > 13 | the decision moves to D4 (option B, or a larger planner change). |
+
+**R2 with N\* > 4 reverses the owner's 4-shard decision.** On 2026-12-03 the owner chose 4
+shards on every arch ("예, 4-shard", aa6c039, PR #114) and then cost-balanced assignment over
+raising the shard count (`ci/AGENTS.md`, Shards; `shard.rs`). Raising ARMv7 to N\* needs the
+owner's explicit approval of that reversal (D3). `ci/AGENTS.md`'s "revng: 4 on every arch" would
+change in the same PR.
 
 Two side readings use the same data:
 
@@ -384,15 +407,16 @@ measured.
 * **What:** regenerate `ci/shard_costs.json` with `ci/shard_costs.py` from `a66f087e1`'s collected
   `timing.jsonl` (ARMv7 and every other arch), and, if R2, raise `revng.shards.armv7` to N\*.
 * **Cost:** the ARMv7 rev.ng work stays, at least 162-168 job-hours per cold sweep (measured lower
-  bound, section 3.3), about a quarter of a sweep's job-hours. Shards add about 1.6 runner-hours
-  per extra shard (estimate, section 3.6). Changing N, or giving ARMv7 its first recorded costs,
-  moves binaries between shards, so the next sweep runs most ARMv7 rev.ng binaries without reuse
-  once (estimate). In later sweeps with unchanged keys, reuse takes most of the work, including
+  bound from unsharded runs, section 3.3), about a quarter of a sweep's job-hours. Shards add at
+  least about 1.6 runner-hours per extra shard (estimate, a floor, section 3.6). Changing N, or
+  giving ARMv7 its first recorded costs, moves binaries between shards, so the next sweep runs
+  most ARMv7 rev.ng binaries without reuse once (estimate). In later sweeps with unchanged keys, reuse takes most of the work, including
   J=1 memory-cap kills and binaries that used their whole budget (`ci/AGENTS.md`, Memory-cap kills
   and reuse).
 * **Fairness:** no change. rev.ng is measured on all 285,875 rows like every other tool. Its
   ARMv7 slowness and memory-cap kills stay its own results under the same per-binary limits as
-  everyone (the #41 precedent for angr on ARMv7).
+  everyone. (#41, angr past the job timeout on two ARMv7 projects, is the nearest case. It is
+  still open and is itself a job-timeout case, so it is a parallel, not a settled precedent.)
 * **Surface:** `ci/tools.json` (one number), `ci/shard_costs.json` (regenerated), and the
   `ci/AGENTS.md` Shards paragraph. No gate, report, provenance or corpus change. Note that
   `ci/shard_costs.json` is embedded in `freshbench` at build time, but neither it nor `shard.rs` is
@@ -404,8 +428,9 @@ measured.
 
 * **What:** a pre-registered, typed absence. rev.ng is not run on ARMv7 in either track, and every
   page says so.
-* **Cost saved:** 248 jobs per sweep (6.9 % of jobs) and at least 162-168 job-hours per cold sweep
-  (measured lower bound).
+* **Cost saved:** 248 jobs per sweep (6.9 % of jobs) and the ARMv7 rev.ng work: at least 162-168
+  job-hours per cold sweep in the two unsharded sweeps (measured lower bound). That figure does not
+  predict the sharded `a66f087e1`; its E3 gives the real number.
 * **Fairness:** see section 6. In short: done right, nobody is charged for or gains from it. But
   every headline view loses either rev.ng or ARMv7, and a reader can no longer see one ranking
   that covers all tools and all four architectures.
@@ -483,6 +508,16 @@ export is not failed" (PR #86, D9 of `rfc-re-tool-tracks.md`) and "FreshBench's 
 never charged to a tool" (2026-12-03). A cost exclusion is FreshBench's choice. It must cost rev.ng
 nothing and earn it nothing.
 
+**B-i extends `rfc-re-tool-tracks.md` D9; it is not D9.** D9(a) makes a track a tool cannot export
+`not_applicable`: out of that track's denominator and shown in the capability matrix, while the
+tool stays ranked among the tools that do export it. That fits a **capability** gap, which is a
+fact about the tool. `not_applicable` does not fit here, because the reason is **cost**: rev.ng
+can decompile ARMv7, and FreshBench chose not to pay for it. Labelling it `not_applicable` would
+publish a false statement about rev.ng. Keeping rev.ng ranked with ARMv7 out of only its own
+denominator would also rank two populations together, which D9 never had to face, since a track's
+truth population is the same for every tool that exports it. So B-i adds a new class,
+`declared_not_run` (reason `cost`), and keeps rev.ng out of the 4-arch headline rank.
+
 The direction of the effect is unknown. Nobody has published per-architecture results for M1, and
 this RFC computes no scores (section 8.2). If ARMv7 is harder than average for every tool, rev.ng's
 3-arch mean would look better than its 4-arch mean would have been. If ARMv7 is easier, it would
@@ -557,6 +592,11 @@ may be queued.
 
 * This RFC is docs only, so it may merge under P1.
 * B's gate class, the no-rows check (7.2) and any provenance field are under P1. They wait.
+* For the same reason, **D4, D5, D6 and D9 are to be decided after `a66f087e1` is collected**, not
+  now. They would approve a declaration, a report form, a gate class and a new gate rule, and
+  approving those now would queue P1-frozen work in effect. The decisions requested now are D1, D2,
+  D3 (including the 4-shard reversal it may imply), D7, D8, D10 (as a proposal only: its internal
+  run needs an owner-approved dispatch) and D11.
 * A's changes (`ci/tools.json` shard count, `ci/shard_costs.json`) are not on P1's list, but they
   need `a66f087e1`'s timings as input, so they wait for it anyway.
 * Nothing here edits `corpus/m1/corpus.json`. M1 keeps four architectures under every option.
@@ -586,11 +626,25 @@ may be queued.
 | Solo rerun (#114), 4 shards on every arch, cost-balanced assignment (owner decisions 2026-12-03; `ci/AGENTS.md`, Solo rerun and Shards). The owner chose cost balancing over raising the shard count. | A first uses measured costs (the owner's preferred lever) and only then raises N |
 | Per-binary limits not to be changed (2026-12-03) | kept; the 3,600 s ceiling is what makes the conservative N\* an upper bound |
 | `not_measured` split: `coverage` refused, `truth_gap` published (2026-12-03) | B's class is a third, separate class; `coverage` stays refused |
-| `rfc-re-tool-tracks.md` D6/D9 (declared capability; not exporting is not failing) and D8 (orders fixed before results) | the model for B's registry field and for keeping rev.ng out of a ranking it did not fully run |
+| `rfc-re-tool-tracks.md` D6/D9 (declared capability; not exporting is `not_applicable`, not failing) and D8 (orders fixed before results) | the model for B's registry field. B-i **extends** D9 with a separate class, `declared_not_run`, because the reason is cost, not capability (section 6.1). |
 
 ## 9. Decisions requested
 
 Each item has options and a recommendation. Numbers are for reference in review.
+
+| item | subject | when |
+|---|---|---|
+| D1 | when to decide | now |
+| D2 | the reading rule of section 4 | now |
+| D3 | option A if R1/R2 (may reverse the 4-shard decision) | now |
+| D4 | what to do if R3 | after `a66f087e1` is collected |
+| D5 | B's report form | after `a66f087e1` is collected |
+| D6 | B's mechanism (registry field, gate class) | after `a66f087e1` is collected |
+| D7 | option C | now |
+| D8 | option D | now |
+| D9 | gate check that every sweep tool has rows | after `a66f087e1` is collected |
+| D10 | revisiting a declaration | now, as a proposal (its internal run needs an approved dispatch) |
+| D11 | the same rule for every tool | now |
 
 **D1. When to decide.**
 (a) After `a66f087e1` is collected, by section 4. (b) Now, from the refused sweeps.
@@ -607,25 +661,28 @@ after the numbers is the fitting risk D8 of `rfc-re-tool-tracks.md` rules out.
 **D3. If R1 or R2: option A.**
 (a) Keep rev.ng on ARMv7. Under R1, keep 4 shards and add the measured costs with the next change
 that makes rev.ng's reuse cold anyway. Under R2, regenerate `ci/shard_costs.json` from `a66f087e1`
-for every arch and set ARMv7 shards to N\*, in one reviewed PR after P1. (b) Option B anyway, to
-save the job-hours.
-*Recommend (a).* B's saving is real (at least 162 job-hours per cold sweep), but a cost exclusion
-when the work fits trades benchmark coverage for compute, and `AGENTS.md` ranks coverage above
-performance.
+for every arch and set ARMv7 shards to N\*, in one reviewed PR after P1. **If N\* > 4, this
+reverses the owner's 4-shard decision of 2026-12-03 (aa6c039, #114) for ARMv7, and `ci/AGENTS.md`'s
+"revng: 4 on every arch" changes with it; approving (a) includes approving that reversal.** (b)
+Option B anyway, to save the job-hours.
+*Recommend (a).* B's saving is real, but its size is not yet known: the 162-168 job-hours of
+section 3.3 come from unsharded runs and do not predict `a66f087e1`. A cost exclusion when the
+work fits trades benchmark coverage for compute, and `AGENTS.md` ranks coverage above performance.
 
-**D4. If R3 (N\* > 13).**
+**D4. If R3 (N\* > 13).** *To be decided after `a66f087e1` is collected (section 8.1).*
 (a) Option B, form B-i (section 6). (b) A+: change `sweep_plan.py` to split the ordinary ARMv7
 rev.ng run so that N > 13 fits under the 256-job matrix limit. (c) Option C.
 *Recommend (a).* At N\* > 13, one ARMv7 rev.ng job alone holds more than 39 hours of
-conservative rev.ng work, so the cost question is real, and B-i reports it without charging or
+conservative rev.ng work (a figure from `a66f087e1`'s own timings, unlike section 3.3's unsharded
+lower bounds), so the cost question is real, and B-i reports it without charging or
 crediting rev.ng. (b) is possible but buys a very large compute bill. (c) see D7.
 
-**D5. B's report form.**
+**D5. B's report form.** *To be decided after `a66f087e1` is collected (section 8.1).*
 (a) B-i: unranked in the 4-arch headline with a visible note; ranked in a shared-architecture view;
 "not run (cost)" cells. (b) B-ii. (c) B-iii. (d) B-iv.
 *Recommend (a).* See section 6.2 for why each other form is unfair to rev.ng or to the other tools.
 
-**D6. B's mechanism.**
+**D6. B's mechanism.** *To be decided after `a66f087e1` is collected (section 8.1).*
 (a) A tool-neutral registry field with an enum reason, pre-registered, read by the gate from the
 sweep's tag; a typed gate class `declared_not_run` that refuses any row of a declared pair. (b) A
 `--skip` input to `sweep.yml` per run. (c) Let the rows be missing and annotate the page by hand.
@@ -640,16 +697,16 @@ aarch64 either. Even then, B per architecture is preferable to removing the tool
 *Recommend rejecting it* (section 5.4), unless `a66f087e1` passes the gate, in which case D3 (a)
 already holds.
 
-**D9. The gate's no-rows hole (7.2).**
+**D9. The gate's no-rows hole (7.2).** *To be decided after `a66f087e1` is collected (section 8.1).*
 (a) After P1, the gate requires every registered sweep tool (`sweep` not false, not LLM) to have
 rows and boundary rows, unless a declaration covers the pair. (b) Leave it.
 *Recommend (a).* It is needed for B and is a fairness check on its own.
 
-**D10. Revisiting a declaration (only if B).**
+**D10. Revisiting a declaration (only if B).** *A proposal: its internal run needs an
+owner-approved dispatch.*
 (a) A declaration is re-measured whenever rev.ng's pin, adapter or the harness changes, by an
 internal rev.ng-only run (`sweep.yml` input `tools: ["revng"]`), read for cost only and never
-published. It is
-lifted if section 4 then gives N\* ≤ 13. (b) It stays until M2.
+published. It is lifted if section 4 then gives N\* ≤ 13. (b) It stays until M2.
 *Recommend (a).* It keeps the exclusion tied to a measured cost, not to a past decision.
 
 **D11. The same rule for every tool (7.1).**
@@ -674,7 +731,8 @@ alone.
   belongs to. Nothing here concerns it.
 * Sample-set, M2 corpora and the RE tracks' definitions (R5's status rules are unchanged; only its
   page gains a "not run (cost)" label under B).
-* `ci/AGENTS.md` and the README. They change only with an implementation PR.
+* The README, and `ci/AGENTS.md` beyond the one-line correction of section 3.4. They change only
+  with an implementation PR.
 
 ## 11. What was not verified
 
