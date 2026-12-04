@@ -14,44 +14,44 @@
           "dwarf_call_site",
           "reloc"
         ],
-        "from": "0x10238",
+        "from": "0x102bc",
         "kind": "call",
-        "to": "0x1025c"
+        "to": "0x103bc"
       },
       {
         "evidence": [
           "dwarf_call_site",
           "reloc"
         ],
-        "from": "0x10238",
+        "from": "0x102bc",
         "kind": "call",
-        "to": "0x10274"
+        "to": "0x103d4"
       },
       {
         "evidence": [
           "dwarf_call_site",
           "reloc"
         ],
-        "from": "0x10238",
+        "from": "0x102bc",
         "kind": "call",
-        "to": "0x1028c"
+        "to": "0x103ec"
       },
       {
         "evidence": [
           "dwarf_call_site",
           "reloc"
         ],
-        "from": "0x10238",
+        "from": "0x102bc",
         "kind": "call",
-        "to": "0x102a8"
+        "to": "0x10408"
       },
       {
         "evidence": [
           "dwarf_call_site"
         ],
-        "from": "0x102a8",
+        "from": "0x10408",
         "kind": "call",
-        "to": "0x1025c"
+        "to": "0x103bc"
       },
       {
         "evidence": [
@@ -59,7 +59,7 @@
           "plt_jump_slot",
           "reloc"
         ],
-        "from": "0x102a8",
+        "from": "0x10408",
         "import": "ext_exit",
         "kind": "call"
       },
@@ -69,7 +69,7 @@
           "plt_jump_slot",
           "reloc"
         ],
-        "from": "0x102a8",
+        "from": "0x10408",
         "import": "ext_put",
         "kind": "call"
       },
@@ -78,9 +78,9 @@
           "dwarf_call_site",
           "reloc"
         ],
-        "from": "0x102e0",
+        "from": "0x10440",
         "kind": "call",
-        "to": "0x10238"
+        "to": "0x102bc"
       },
       {
         "evidence": [
@@ -88,7 +88,7 @@
           "plt_jump_slot",
           "reloc"
         ],
-        "from": "0x102e0",
+        "from": "0x10440",
         "import": "ext_exit",
         "kind": "call"
       }
@@ -97,32 +97,32 @@
   "functions": [
     {
       "dies": 1,
-      "entry": "0x10238",
-      "identity": "8dda435a972f6d00cc04d466a56554723c20e05a15d9baa206bf6e957f26a0f3:0x10238:0x128",
+      "entry": "0x102bc",
+      "identity": "502c9f0d5cc92c6e0ef9391c6bc1e00cc3dbbf3808d73de575ab9810249f3b71:0x102bc:0x128",
       "indirect_call_sites": 0,
       "names": [
         "main"
       ],
       "parts": [
         [
-          "0x10238",
-          "0x1025c"
+          "0x102bc",
+          "0x102e0"
         ]
       ],
       "project": true
     },
     {
       "dies": 1,
-      "entry": "0x1025c",
-      "identity": "8dda435a972f6d00cc04d466a56554723c20e05a15d9baa206bf6e957f26a0f3:0x1025c:0x28b",
+      "entry": "0x103bc",
+      "identity": "502c9f0d5cc92c6e0ef9391c6bc1e00cc3dbbf3808d73de575ab9810249f3b71:0x103bc:0x28b",
       "indirect_call_sites": 0,
       "names": [
         "helper"
       ],
       "parts": [
         [
-          "0x1025c",
-          "0x10272"
+          "0x103bc",
+          "0x103d2"
         ]
       ],
       "project": true,
@@ -132,16 +132,16 @@
     },
     {
       "dies": 1,
-      "entry": "0x10274",
-      "identity": "8dda435a972f6d00cc04d466a56554723c20e05a15d9baa206bf6e957f26a0f3:0x10274:0x260",
+      "entry": "0x103d4",
+      "identity": "502c9f0d5cc92c6e0ef9391c6bc1e00cc3dbbf3808d73de575ab9810249f3b71:0x103d4:0x260",
       "indirect_call_sites": 0,
       "names": [
         "touch_far"
       ],
       "parts": [
         [
-          "0x10274",
-          "0x10284"
+          "0x103d4",
+          "0x103e4"
         ]
       ],
       "project": true,
@@ -151,16 +151,16 @@
     },
     {
       "dies": 1,
-      "entry": "0x10284",
-      "identity": "8dda435a972f6d00cc04d466a56554723c20e05a15d9baa206bf6e957f26a0f3:0x10284:0x24a",
+      "entry": "0x103e4",
+      "identity": "502c9f0d5cc92c6e0ef9391c6bc1e00cc3dbbf3808d73de575ab9810249f3b71:0x103e4:0x24a",
       "indirect_call_sites": 0,
       "names": [
         "past_x"
       ],
       "parts": [
         [
-          "0x10284",
-          "0x1028c"
+          "0x103e4",
+          "0x103ec"
         ]
       ],
       "project": true,
@@ -170,16 +170,16 @@
     },
     {
       "dies": 1,
-      "entry": "0x1028c",
-      "identity": "8dda435a972f6d00cc04d466a56554723c20e05a15d9baa206bf6e957f26a0f3:0x1028c:0x228",
+      "entry": "0x103ec",
+      "identity": "502c9f0d5cc92c6e0ef9391c6bc1e00cc3dbbf3808d73de575ab9810249f3b71:0x103ec:0x228",
       "indirect_call_sites": 0,
       "names": [
         "set_all"
       ],
       "parts": [
         [
-          "0x1028c",
-          "0x102a8"
+          "0x103ec",
+          "0x10408"
         ]
       ],
       "project": true,
@@ -189,16 +189,16 @@
     },
     {
       "dies": 1,
-      "entry": "0x102a8",
-      "identity": "8dda435a972f6d00cc04d466a56554723c20e05a15d9baa206bf6e957f26a0f3:0x102a8:0x1bc",
+      "entry": "0x10408",
+      "identity": "502c9f0d5cc92c6e0ef9391c6bc1e00cc3dbbf3808d73de575ab9810249f3b71:0x10408:0x1bc",
       "indirect_call_sites": 0,
       "names": [
         "checked"
       ],
       "parts": [
         [
-          "0x102a8",
-          "0x102de"
+          "0x10408",
+          "0x1043e"
         ]
       ],
       "project": true,
@@ -208,16 +208,16 @@
     },
     {
       "dies": 1,
-      "entry": "0x102e0",
-      "identity": "8dda435a972f6d00cc04d466a56554723c20e05a15d9baa206bf6e957f26a0f3:0x102e0:0xf1",
+      "entry": "0x10440",
+      "identity": "502c9f0d5cc92c6e0ef9391c6bc1e00cc3dbbf3808d73de575ab9810249f3b71:0x10440:0xf1",
       "indirect_call_sites": 0,
       "names": [
         "_start"
       ],
       "parts": [
         [
-          "0x102e0",
-          "0x102ee"
+          "0x10440",
+          "0x1044e"
         ]
       ],
       "project": true
@@ -232,29 +232,29 @@
     "ambiguous": [
       {
         "candidates": [],
-        "from": "0x1025c",
+        "from": "0x103bc",
         "reason": "section_anchor"
       },
       {
         "candidates": [],
-        "from": "0x10274",
+        "from": "0x103d4",
         "reason": "section_anchor"
       },
       {
         "candidates": [
-          "address@0x12017"
+          "address@0x1203f"
         ],
-        "from": "0x10284",
+        "from": "0x103e4",
         "reason": "section_anchor"
       },
       {
         "candidates": [],
-        "from": "0x1028c",
+        "from": "0x103ec",
         "reason": "section_anchor"
       },
       {
         "candidates": [],
-        "from": "0x102a8",
+        "from": "0x10408",
         "reason": "section_anchor"
       }
     ],
@@ -263,10 +263,10 @@
         "evidence": [
           "reloc"
         ],
-        "from": "0x102a8",
+        "from": "0x10408",
         "kind": "label",
         "name": ".LC0",
-        "to": "0x102f0"
+        "to": "0x104e0"
       }
     ]
   }

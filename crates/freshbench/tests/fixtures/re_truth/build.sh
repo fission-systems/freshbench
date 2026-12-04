@@ -81,8 +81,11 @@ for arch in x86_64 aarch64 armv7; do
   for v in plain reloc; do
     extra=""; [ $v = reloc ] && extra="--emit-relocs"
     # shellcheck disable=SC2086
+    # with GCC's crtbegin.o/crtend.o, as M1's links: --emit-relocs keeps their empty
+    # .tm_clone_table and its local __TMC_LIST__ (measured on a real M1 rebuild)
     $LD $extra --build-id=sha1 -nostdlib -e _start -dynamic-linker /lib/ld-fixture.so.1 \
-      "$W/gcc.o" "$W/libgstub.so" -o "$W/g$v.elf"
+      "$($CC -print-file-name=crtbegin.o)" "$W/gcc.o" "$W/libgstub.so" \
+      "$($CC -print-file-name=crtend.o)" -o "$W/g$v.elf"
   done
   cp "$W/greloc.elf" "$HERE/gcc-$arch.elf"
   cp "$W/gplain.elf" "$HERE/gcc-$arch.plain.elf"

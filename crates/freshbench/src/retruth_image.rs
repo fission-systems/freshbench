@@ -412,12 +412,15 @@ pub fn load_image_differences(reference: &[u8], copy: &[u8]) -> Result<(Vec<Stri
 }
 
 /// `.symtab` of the relocation copy against M1's unstripped file: every M1 symbol (name, value,
-/// size, type, bind) must be in the copy as often; the copy may add only what `--emit-relocs`
-/// keeps for its relocations: local symbols with no name, section symbols and assembler-local
-/// labels (`.L...`).
+/// size, type, bind) must be in the copy as often; the copy may add only local symbols that name
+/// no extent or are the assembler's: section symbols, local symbols of size 0 (crtbegin's
+/// `__TMC_LIST__` in the empty `.tm_clone_table` that `--emit-relocs` keeps, measured on a real M1
+/// rebuild) and local `.L...` labels the relocations need, and undefined symbols (a weak
+/// reference the plain link dropped because nothing it kept named it: crtbegin's
+/// `_ITM_registerTMCloneTable`); none of these defines anything a tool is scored on.
 pub fn symtab_differences(m1: &[u8], copy: &[u8]) -> Result<Vec<String>> {
     use object::{Object, ObjectSymbol, ObjectSymbolTable};
-    type Key = (String, u64, u64, u8, u8);
+    type Key = (String, u64, u64, u8, u8, bool);
     let entries = |d: &[u8]| -> Result<BTreeMap<Key, u32>> {
         let f = object::File::parse(d)?;
         let mut out = BTreeMap::new();
@@ -436,6 +439,7 @@ pub fn symtab_differences(m1: &[u8], copy: &[u8]) -> Result<Vec<String>> {
                     s.size(),
                     typ,
                     bind,
+                    s.is_undefined(),
                 );
                 *out.entry(k).or_insert(0) += 1;
             }
@@ -456,8 +460,9 @@ pub fn symtab_differences(m1: &[u8], copy: &[u8]) -> Result<Vec<String>> {
     for (k, &n) in &b {
         let m = a.get(k).copied().unwrap_or(0);
         if n > m {
-            let (name, _, _, typ, bind) = k;
-            let allowed = *bind == 0 && (*typ == 3 || name.is_empty() || name.starts_with(".L"));
+            let (name, _, size, typ, bind, undefined) = k;
+            let allowed =
+                *undefined || (*bind == 0 && (*typ == 3 || *size == 0 || name.starts_with(".L")));
             if !allowed {
                 diffs.push(format!(
                     ".symtab: {name} ({:#x}, {}) only in the copy",
@@ -498,7 +503,17 @@ mod tests {
 
     #[test]
     fn the_relocation_copies_of_the_fixture_are_accepted() {
-        for arch in ["x86_64", "i686", "aarch64", "armv7"] {
+        // the gcc-* ones link GCC's crtbegin.o: the copy keeps an empty .tm_clone_table and
+        // its local __TMC_LIST__, which the plain link drops
+        for arch in [
+            "x86_64",
+            "i686",
+            "aarch64",
+            "armv7",
+            "gcc-x86_64",
+            "gcc-aarch64",
+            "gcc-armv7",
+        ] {
             let (p, c) = (
                 fixture(&format!("{arch}.plain.elf")),
                 fixture(&format!("{arch}.elf")),
@@ -652,6 +667,66 @@ mod tests {
         nonempty[flags] |= SHF_ALLOC as u8;
         let d = diffs(&p, &nonempty);
         assert!(d.iter().any(|x| x.starts_with("section .comment")), "{d:?}");
+    }
+
+    /// The plain link with section headers `i` and `j` swapped and every
+    /// section index that names them renamed: the same sections, at other
+    /// indices (as `--emit-relocs` moves them).
+    fn swap_headers(d: &[u8], i: usize, j: usize) -> Vec<u8> {
+        let mut x = d.to_vec();
+        let shoff = rd(d, 40, 8).unwrap() as usize;
+        let shnum = rd(d, 60, 2).unwrap() as usize;
+        let (a, b) = (shoff + i * 64, shoff + j * 64);
+        let (hi, hj) = (d[a..a + 64].to_vec(), d[b..b + 64].to_vec());
+        x[a..a + 64].copy_from_slice(&hj);
+        x[b..b + 64].copy_from_slice(&hi);
+        let swap = |v: u32| -> u32 {
+            if v as usize == i {
+                j as u32
+            } else if v as usize == j {
+                i as u32
+            } else {
+                v
+            }
+        };
+        for k in 0..shnum {
+            let h = shoff + k * 64;
+            let link = u32::from_le_bytes(x[h + 40..h + 44].try_into().unwrap());
+            x[h + 40..h + 44].copy_from_slice(&swap(link).to_le_bytes());
+            let typ = u32::from_le_bytes(x[h + 4..h + 8].try_into().unwrap());
+            let flags = u64::from_le_bytes(x[h + 8..h + 16].try_into().unwrap());
+            if flags & SHF_INFO_LINK != 0 || matches!(typ, SHT_REL | SHT_RELA) {
+                let info = u32::from_le_bytes(x[h + 44..h + 48].try_into().unwrap());
+                x[h + 44..h + 48].copy_from_slice(&swap(info).to_le_bytes());
+            }
+        }
+        let strndx = u16::from_le_bytes([x[62], x[63]]) as u32;
+        x[62..64].copy_from_slice(&(swap(strndx) as u16).to_le_bytes());
+        x
+    }
+
+    /// `sh_link` and `sh_info` name sections: compared by the name, not the index.
+    #[test]
+    fn section_links_are_compared_by_name() {
+        let p = fixture("x86_64.plain.elf");
+        let e = RawElf::parse(&p).unwrap();
+        let pos = |n: &str| e.sections.iter().position(|s| s.name == n).unwrap();
+        let moved = swap_headers(&p, pos(".dynstr"), pos(".comment"));
+        let m = RawElf::parse(&moved).unwrap();
+        assert_ne!(
+            section(&e, ".dynsym").link,
+            section(&m, ".dynsym").link,
+            "the link's index moved"
+        );
+        assert_eq!(diffs(&p, &moved), Vec::<String>::new());
+        // a link to another section is refused
+        let other = swap_headers(&p, pos(".dynstr"), pos(".comment"));
+        let mut other = other;
+        let shoff = rd(&other, 40, 8).unwrap() as usize;
+        let dynsym = m.sections.iter().position(|s| s.name == ".dynsym").unwrap();
+        let at = shoff + dynsym * 64 + 40;
+        other[at..at + 4].copy_from_slice(&(pos(".comment") as u32 + 100).to_le_bytes());
+        assert!(diffs(&p, &other).iter().any(|d| d.contains("sh_link")));
     }
 
     #[test]

@@ -3,122 +3,206 @@ gcc-aarch64.elf:	file format elf64-littleaarch64
 
 Disassembly of section .plt:
 
-0000000000400310 <.plt>:
-  400310:      	stp	x16, x30, [sp, #-0x10]!
-  400314:      	adrp	x16, 0x401000 <ext_put+0x401000>
-  400318:      	ldr	x17, [x16, #0xff8]
-  40031c:      	add	x16, x16, #0xff8
-  400320:      	br	x17
-  400324:      	nop
-  400328:      	nop
-  40032c:      	nop
+0000000000400480 <.plt>:
+  400480:      	stp	x16, x30, [sp, #-0x10]!
+  400484:      	adrp	x16, 0x401000 <ext_put+0x401000>
+  400488:      	ldr	x17, [x16, #0xff8]
+  40048c:      	add	x16, x16, #0xff8
+  400490:      	br	x17
+  400494:      	nop
+  400498:      	nop
+  40049c:      	nop
 
-0000000000400330 <ext_exit@plt>:
-  400330:      	adrp	x16, 0x402000 <ext_put+0x402000>
-  400334:      	ldr	x17, [x16]
-  400338:      	add	x16, x16, #0x0
-  40033c:      	br	x17
+00000000004004a0 <ext_exit@plt>:
+  4004a0:      	adrp	x16, 0x402000 <ext_put+0x402000>
+  4004a4:      	ldr	x17, [x16]
+  4004a8:      	add	x16, x16, #0x0
+  4004ac:      	br	x17
 
-0000000000400340 <ext_put@plt>:
-  400340:      	adrp	x16, 0x402000 <ext_put+0x402000>
-  400344:      	ldr	x17, [x16, #0x8]
-  400348:      	add	x16, x16, #0x8
-  40034c:      	br	x17
+00000000004004b0 <__deregister_frame_info@plt>:
+  4004b0:      	adrp	x16, 0x402000 <ext_put+0x402000>
+  4004b4:      	ldr	x17, [x16, #0x8]
+  4004b8:      	add	x16, x16, #0x8
+  4004bc:      	br	x17
+
+00000000004004c0 <ext_put@plt>:
+  4004c0:      	adrp	x16, 0x402000 <ext_put+0x402000>
+  4004c4:      	ldr	x17, [x16, #0x10]
+  4004c8:      	add	x16, x16, #0x10
+  4004cc:      	br	x17
+
+00000000004004d0 <__register_frame_info@plt>:
+  4004d0:      	adrp	x16, 0x402000 <ext_put+0x402000>
+  4004d4:      	ldr	x17, [x16, #0x18]
+  4004d8:      	add	x16, x16, #0x18
+  4004dc:      	br	x17
 
 Disassembly of section .text:
 
-0000000000400360 <main>:
-  400360:      	stp	x29, x30, [sp, #-0x20]!
-  400364:      	mov	x29, sp
-  400368:      	stp	x19, x20, [sp, #0x10]
-  40036c:      	mov	w20, w0
-  400370:      	bl	0x400410 <set_all>
-  400374:      	bl	0x4003c0 <helper>
-  400378:      	mov	w19, w0
-  40037c:      	mov	w0, w20
-  400380:      	bl	0x400440 <checked>
-  400384:      	add	w19, w19, w0
-  400388:      	mov	w0, w20
-  40038c:      	bl	0x4003e0 <touch_far>
-  400390:      	add	w0, w19, w0
-  400394:      	add	w0, w0, #0x1
-  400398:      	ldp	x19, x20, [sp, #0x10]
-  40039c:      	ldp	x29, x30, [sp], #0x20
-  4003a0:      	ret
-  4003a4:      	nop
-  4003a8:      	nop
-  4003ac:      	nop
-  4003b0:      	nop
-  4003b4:      	nop
-  4003b8:      	nop
-  4003bc:      	nop
+00000000004004e0 <main>:
+  4004e0:      	stp	x29, x30, [sp, #-0x20]!
+  4004e4:      	mov	x29, sp
+  4004e8:      	stp	x19, x20, [sp, #0x10]
+  4004ec:      	mov	w20, w0
+  4004f0:      	bl	0x400690 <set_all>
+  4004f4:      	bl	0x400640 <helper>
+  4004f8:      	mov	w19, w0
+  4004fc:      	mov	w0, w20
+  400500:      	bl	0x4006c0 <checked>
+  400504:      	add	w19, w19, w0
+  400508:      	mov	w0, w20
+  40050c:      	bl	0x400660 <touch_far>
+  400510:      	add	w0, w19, w0
+  400514:      	add	w0, w0, #0x1
+  400518:      	ldp	x19, x20, [sp, #0x10]
+  40051c:      	ldp	x29, x30, [sp], #0x20
+  400520:      	ret
+  400524:      	nop
+  400528:      	nop
+  40052c:      	nop
+  400530:      	nop
+  400534:      	nop
+  400538:      	nop
+  40053c:      	nop
 
-00000000004003c0 <helper>:
-  4003c0:      	adrp	x1, 0x402000 <ext_put+0x402000>
-  4003c4:      	add	x3, x1, #0x10
-  4003c8:      	add	w0, w0, w0, lsl #1
-  4003cc:      	ldrb	w2, [x1, #0x10]
-  4003d0:      	ldr	w1, [x3, #0x4]
-  4003d4:      	add	w0, w0, w2
-  4003d8:      	add	w0, w0, w1
-  4003dc:      	ret
+0000000000400540 <deregister_tm_clones>:
+  400540:      	adrp	x0, 0x402000 <ext_put+0x402000>
+  400544:      	add	x0, x0, #0x28
+  400548:      	adrp	x1, 0x402000 <ext_put+0x402000>
+  40054c:      	add	x1, x1, #0x28
+  400550:      	cmp	x1, x0
+  400554:      	b.eq	0x40056c <deregister_tm_clones+0x2c>
+  400558:      	adrp	x1, 0x401000 <ext_put+0x401000>
+  40055c:      	ldr	x1, [x1, #0xfd8]
+  400560:      	cbz	x1, 0x40056c <deregister_tm_clones+0x2c>
+  400564:      	mov	x16, x1
+  400568:      	br	x16
+  40056c:      	ret
 
-00000000004003e0 <touch_far>:
-  4003e0:      	adrp	x1, 0x402000 <ext_put+0x402000>
-  4003e4:      	add	x1, x1, #0x10
-  4003e8:      	ldr	w2, [x1, #0x8]
-  4003ec:      	add	w0, w0, w2
-  4003f0:      	str	w0, [x1, #0x8]
-  4003f4:      	ret
-  4003f8:      	nop
-  4003fc:      	nop
+0000000000400570 <register_tm_clones>:
+  400570:      	adrp	x0, 0x402000 <ext_put+0x402000>
+  400574:      	add	x0, x0, #0x28
+  400578:      	adrp	x1, 0x402000 <ext_put+0x402000>
+  40057c:      	add	x1, x1, #0x28
+  400580:      	sub	x1, x1, x0
+  400584:      	lsr	x2, x1, #63
+  400588:      	add	x1, x2, x1, asr #3
+  40058c:      	asr	x1, x1, #1
+  400590:      	cbz	x1, 0x4005a8 <register_tm_clones+0x38>
+  400594:      	adrp	x2, 0x401000 <ext_put+0x401000>
+  400598:      	ldr	x2, [x2, #0xfd0]
+  40059c:      	cbz	x2, 0x4005a8 <register_tm_clones+0x38>
+  4005a0:      	mov	x16, x2
+  4005a4:      	br	x16
+  4005a8:      	ret
 
-0000000000400400 <past_x>:
-  400400:      	adrp	x0, 0x402000 <ext_put+0x402000>
-  400404:      	add	x0, x0, #0x10
-  400408:      	add	x0, x0, #0x3
-  40040c:      	ret
+00000000004005ac <__do_global_dtors_aux>:
+  4005ac:      	stp	x29, x30, [sp, #-0x20]!
+  4005b0:      	mov	x29, sp
+  4005b4:      	str	x19, [sp, #0x10]
+  4005b8:      	adrp	x19, 0x402000 <ext_put+0x402000>
+  4005bc:      	ldrb	w0, [x19, #0x30]
+  4005c0:      	tbnz	w0, #0x0, 0x4005e8 <__do_global_dtors_aux+0x3c>
+  4005c4:      	bl	0x400540 <deregister_tm_clones>
+  4005c8:      	adrp	x0, 0x401000 <ext_put+0x401000>
+  4005cc:      	ldr	x0, [x0, #0xfc8]
+  4005d0:      	cbz	x0, 0x4005e0 <__do_global_dtors_aux+0x34>
+  4005d4:      	adrp	x0, 0x400000 <ext_put+0x400000>
+  4005d8:      	add	x0, x0, #0x738
+  4005dc:      	bl	0x4004b0 <__deregister_frame_info@plt>
+  4005e0:      	mov	w0, #0x1                // =1
+  4005e4:      	strb	w0, [x19, #0x30]
+  4005e8:      	ldr	x19, [sp, #0x10]
+  4005ec:      	ldp	x29, x30, [sp], #0x20
+  4005f0:      	ret
+  4005f4:      	nop
+  4005f8:      	nop
+  4005fc:      	nop
 
-0000000000400410 <set_all>:
-  400410:      	adrp	x1, 0x402000 <ext_put+0x402000>
-  400414:      	add	x1, x1, #0x10
-  400418:      	and	w4, w0, #0x3f
-  40041c:      	add	x3, x1, #0x20
-  400420:      	and	w2, w0, #0xff
-  400424:      	strb	w2, [x1, #0x1]
-  400428:      	str	w0, [x3, w4, sxtw #2]
-  40042c:      	str	w0, [x1, #0x4]
-  400430:      	strb	w2, [x1, #0x12]
-  400434:      	ret
-  400438:      	nop
-  40043c:      	nop
+0000000000400600 <frame_dummy>:
+  400600:      	adrp	x0, 0x401000 <ext_put+0x401000>
+  400604:      	ldr	x0, [x0, #0xfe0]
+  400608:      	cbz	x0, 0x400630 <frame_dummy+0x30>
+  40060c:      	stp	x29, x30, [sp, #-0x10]!
+  400610:      	adrp	x1, 0x402000 <ext_put+0x402000>
+  400614:      	adrp	x0, 0x400000 <ext_put+0x400000>
+  400618:      	mov	x29, sp
+  40061c:      	add	x1, x1, #0x38
+  400620:      	add	x0, x0, #0x738
+  400624:      	bl	0x4004d0 <__register_frame_info@plt>
+  400628:      	ldp	x29, x30, [sp], #0x10
+  40062c:      	b	0x400570 <register_tm_clones>
+  400630:      	b	0x400570 <register_tm_clones>
+  400634:      	nop
+  400638:      	nop
+  40063c:      	nop
 
-0000000000400440 <checked>:
-  400440:      	stp	x29, x30, [sp, #-0x10]!
-  400444:      	mov	x29, sp
-  400448:      	tbnz	w0, #0x1f, 0x40047c <checked+0x3c>
-  40044c:      	mov	w4, w0
-  400450:      	bl	0x4003c0 <helper>
-  400454:      	adrp	x1, 0x402000 <ext_put+0x402000>
-  400458:      	add	x1, x1, #0x10
-  40045c:      	and	w4, w4, #0x3f
-  400460:      	add	x2, x1, #0x20
-  400464:      	ldp	x29, x30, [sp], #0x10
-  400468:      	ldrb	w1, [x1, #0x11]
-  40046c:      	ldr	w2, [x2, w4, sxtw #2]
-  400470:      	add	w0, w1, w0
-  400474:      	add	w0, w0, w2
-  400478:      	ret
-  40047c:      	adrp	x0, 0x400000 <ext_put+0x400000>
-  400480:      	add	x0, x0, #0x4a8
-  400484:      	bl	0x400340 <ext_put@plt>
-  400488:      	mov	w0, #0x2                // =2
-  40048c:      	bl	0x400330 <ext_exit@plt>
+0000000000400640 <helper>:
+  400640:      	adrp	x1, 0x402000 <ext_put+0x402000>
+  400644:      	add	x3, x1, #0x70
+  400648:      	add	w0, w0, w0, lsl #1
+  40064c:      	ldrb	w2, [x1, #0x70]
+  400650:      	ldr	w1, [x3, #0x4]
+  400654:      	add	w0, w0, w2
+  400658:      	add	w0, w0, w1
+  40065c:      	ret
 
-0000000000400490 <_start>:
-  400490:      	stp	x29, x30, [sp, #-0x10]!
-  400494:      	mov	x1, #0x0                // =0
-  400498:      	mov	w0, #0x1                // =1
-  40049c:      	mov	x29, sp
-  4004a0:      	bl	0x400360 <main>
-  4004a4:      	bl	0x400330 <ext_exit@plt>
+0000000000400660 <touch_far>:
+  400660:      	adrp	x1, 0x402000 <ext_put+0x402000>
+  400664:      	add	x1, x1, #0x70
+  400668:      	ldr	w2, [x1, #0x8]
+  40066c:      	add	w0, w0, w2
+  400670:      	str	w0, [x1, #0x8]
+  400674:      	ret
+  400678:      	nop
+  40067c:      	nop
+
+0000000000400680 <past_x>:
+  400680:      	adrp	x0, 0x402000 <ext_put+0x402000>
+  400684:      	add	x0, x0, #0x70
+  400688:      	add	x0, x0, #0x3
+  40068c:      	ret
+
+0000000000400690 <set_all>:
+  400690:      	adrp	x1, 0x402000 <ext_put+0x402000>
+  400694:      	add	x1, x1, #0x70
+  400698:      	and	w4, w0, #0x3f
+  40069c:      	add	x3, x1, #0x20
+  4006a0:      	and	w2, w0, #0xff
+  4006a4:      	strb	w2, [x1, #0x1]
+  4006a8:      	str	w0, [x3, w4, sxtw #2]
+  4006ac:      	str	w0, [x1, #0x4]
+  4006b0:      	strb	w2, [x1, #0x12]
+  4006b4:      	ret
+  4006b8:      	nop
+  4006bc:      	nop
+
+00000000004006c0 <checked>:
+  4006c0:      	stp	x29, x30, [sp, #-0x10]!
+  4006c4:      	mov	x29, sp
+  4006c8:      	tbnz	w0, #0x1f, 0x4006fc <checked+0x3c>
+  4006cc:      	mov	w4, w0
+  4006d0:      	bl	0x400640 <helper>
+  4006d4:      	adrp	x1, 0x402000 <ext_put+0x402000>
+  4006d8:      	add	x1, x1, #0x70
+  4006dc:      	and	w4, w4, #0x3f
+  4006e0:      	add	x2, x1, #0x20
+  4006e4:      	ldp	x29, x30, [sp], #0x10
+  4006e8:      	ldrb	w1, [x1, #0x11]
+  4006ec:      	ldr	w2, [x2, w4, sxtw #2]
+  4006f0:      	add	w0, w1, w0
+  4006f4:      	add	w0, w0, w2
+  4006f8:      	ret
+  4006fc:      	adrp	x0, 0x400000 <ext_put+0x400000>
+  400700:      	add	x0, x0, #0x728
+  400704:      	bl	0x4004c0 <ext_put@plt>
+  400708:      	mov	w0, #0x2                // =2
+  40070c:      	bl	0x4004a0 <ext_exit@plt>
+
+0000000000400710 <_start>:
+  400710:      	stp	x29, x30, [sp, #-0x10]!
+  400714:      	mov	x1, #0x0                // =0
+  400718:      	mov	w0, #0x1                // =1
+  40071c:      	mov	x29, sp
+  400720:      	bl	0x4004e0 <main>
+  400724:      	bl	0x4004a0 <ext_exit@plt>

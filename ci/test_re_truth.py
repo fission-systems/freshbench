@@ -102,9 +102,18 @@ class TwoLinks(unittest.TestCase):
                 "m['main'].__globals__['IMAGE_WRAPPER_DIR'] = sys.argv[2]; "
                 "sys.argv = sys.argv[3:]; sys.exit(m['main']())"
             )
-            subprocess.run([sys.executable, "-c", code, str(ROOT / "ci" / "re_truth_fbcc.py"), str(lib),
-                            str(d / "bin" / "aarch64-linux-gnu-gcc"), "-o", "prog", "a.o"],
-                           cwd=d, env=env, check=True)
+            def wrap(*args):
+                subprocess.run([sys.executable, "-c", code, str(ROOT / "ci" / "re_truth_fbcc.py"),
+                                str(lib), str(d / "bin" / "aarch64-linux-gnu-gcc"), *args],
+                               cwd=d, env=env, check=True)
+
+            # a compile runs once, unchanged
+            wrap("-c", "a.c", "-o", "a.o")
+            calls = [json.loads(line) for line in record.read_text().splitlines()]
+            self.assertEqual(calls, [["aarch64-linux-gnu-gcc", ["-c", "a.c", "-o", "a.o"], True]])
+            record.unlink()
+            # a link runs twice
+            wrap("-o", "prog", "a.o")
             calls = [json.loads(line) for line in record.read_text().splitlines()]
             self.assertEqual(len(calls), 2)
             self.assertEqual(calls[0], ["aarch64-linux-gnu-gcc", ["-o", "prog", "a.o"], True])
