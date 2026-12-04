@@ -2,8 +2,9 @@
 
 Status:
 
-* **Proposal, not decided.** The owner asked for this draft. The owner decides; this RFC
-  recommends ([section 9](#9-decisions-requested)).
+* **Accepted in part (2026-12-04); D4–D6, D9 pending collection of a66f087e1.** The owner
+  approved the recommendations on D1, D2, D3, D7, D8, D10 and D11 ("추천대로 승인", "approve as
+  recommended"; see the decision log at the top of [section 9](#9-decisions-requested)).
 * **Nothing is implemented, and nothing may be until sweep `a66f087e1-47254699726` is
   collected** (policy P1, agreed 2026-12-04, [section 8](#8-timing-p1-pre-registration-and-earlier-decisions)).
   This change is one Markdown file plus a one-line factual correction in `ci/AGENTS.md` (section
@@ -630,35 +631,62 @@ may be queued.
 
 ## 9. Decisions requested
 
+### Decision log
+
+**2026-12-04.** The owner answered this RFC with "추천대로 승인" ("approve as recommended"). The
+review session relayed the answer. It covers the items requested now (section 8.1):
+
+* **D1, decided (a):** decide after `a66f087e1` is collected.
+* **D2, decided (a):** the reading rule of section 4 as written: the 240-minute shard target, the
+  3,600 s conservative ceiling for cut or unreached binaries, and N ≤ 13. It is now
+  pre-registered; it reads cost, cut and failure fields only, never scores (section 8.2).
+* **D3, decided (a):** option A under R1 or R2. This explicitly approves reversing the earlier
+  "예, 4-shard" decision (aa6c039, #114) for ARMv7 if N\* > 4.
+* **D7, decided:** option C (removing rev.ng) is rejected.
+* **D8, decided:** option D (accepting refusals) is rejected.
+* **D10, decided (a), as a proposal:** a declaration, if one is ever made, is re-measured at each
+  rev.ng pin, adapter or harness change. The internal rev.ng-only run that does this needs its
+  own owner-approved dispatch.
+* **D11, decided (a):** section 4's rule applies to every (tool, arch, track) that `a66f087e1`
+  cuts, **angr and borer boundaries included** (section 7.1: their CDP8 boundary jobs also ran to
+  the deadline in both recent sweeps, so excluding rev.ng alone would not make a sweep
+  publishable).
+* **Still deferred until `a66f087e1` is collected (P1): D4, D5, D6 and D9.**
+
+Nothing is implemented by this decision. Every implementation it leads to still waits for
+`a66f087e1` (section 8.1).
+
+### Items
+
 Each item has options and a recommendation. Numbers are for reference in review.
 
-| item | subject | when |
+| item | subject | status |
 |---|---|---|
-| D1 | when to decide | now |
-| D2 | the reading rule of section 4 | now |
-| D3 | option A if R1/R2 (may reverse the 4-shard decision) | now |
+| D1 | when to decide | decided 2026-12-04: (a) |
+| D2 | the reading rule of section 4 | decided 2026-12-04: (a), pre-registered |
+| D3 | option A if R1/R2 (may reverse the 4-shard decision) | decided 2026-12-04: (a), reversal approved if N\* > 4 |
 | D4 | what to do if R3 | after `a66f087e1` is collected |
 | D5 | B's report form | after `a66f087e1` is collected |
 | D6 | B's mechanism (registry field, gate class) | after `a66f087e1` is collected |
-| D7 | option C | now |
-| D8 | option D | now |
+| D7 | option C | decided 2026-12-04: rejected |
+| D8 | option D | decided 2026-12-04: rejected |
 | D9 | gate check that every sweep tool has rows | after `a66f087e1` is collected |
-| D10 | revisiting a declaration | now, as a proposal (its internal run needs an approved dispatch) |
-| D11 | the same rule for every tool | now |
+| D10 | revisiting a declaration | decided 2026-12-04: (a), as a proposal (its internal run needs an approved dispatch) |
+| D11 | the same rule for every tool | decided 2026-12-04: (a) |
 
-**D1. When to decide.**
+**D1. When to decide.** *Decided (a), 2026-12-04.*
 (a) After `a66f087e1` is collected, by section 4. (b) Now, from the refused sweeps.
 *Recommend (a).* The refused sweeps failed for fixed infrastructure reasons (3.2), and the fixes
 for cost have not run yet (3.4).
 
-**D2. The reading rule.**
+**D2. The reading rule.** *Decided (a), 2026-12-04; pre-registered.*
 (a) Accept section 4 as written: 240-minute shard target, conservative 3,600 s for cut or unreached
 binaries, N ≤ 13. (b) The same with another target or margin, set now. (c) Decide the rule after
 seeing the timings.
 *Recommend (a), or (b) if the owner prefers another margin.* (c) is rejected: choosing the rule
 after the numbers is the fitting risk D8 of `rfc-re-tool-tracks.md` rules out.
 
-**D3. If R1 or R2: option A.**
+**D3. If R1 or R2: option A.** *Decided (a), 2026-12-04, including the 4-shard reversal if N\* > 4.*
 (a) Keep rev.ng on ARMv7. Under R1, keep 4 shards and add the measured costs with the next change
 that makes rev.ng's reuse cold anyway. Under R2, regenerate `ci/shard_costs.json` from `a66f087e1`
 for every arch and set ARMv7 shards to N\*, in one reviewed PR after P1. **If N\* > 4, this
@@ -689,11 +717,11 @@ sweep's tag; a typed gate class `declared_not_run` that refuses any row of a dec
 *Recommend (a).* (b) is not pre-registered and not reviewable. (c) is the silent absence that
 `AGENTS.md` forbids.
 
-**D7. Option C.**
+**D7. Option C.** *Decided 2026-12-04: rejected.*
 *Recommend rejecting it now.* Revisit only if E4 shows rev.ng cannot fit on x86_64, i686 or
 aarch64 either. Even then, B per architecture is preferable to removing the tool.
 
-**D8. Option D.**
+**D8. Option D.** *Decided 2026-12-04: rejected.*
 *Recommend rejecting it* (section 5.4), unless `a66f087e1` passes the gate, in which case D3 (a)
 already holds.
 
@@ -702,14 +730,14 @@ already holds.
 rows and boundary rows, unless a declaration covers the pair. (b) Leave it.
 *Recommend (a).* It is needed for B and is a fairness check on its own.
 
-**D10. Revisiting a declaration (only if B).** *A proposal: its internal run needs an
-owner-approved dispatch.*
+**D10. Revisiting a declaration (only if B).** *Decided (a), 2026-12-04, as a proposal: its
+internal run needs its own owner-approved dispatch.*
 (a) A declaration is re-measured whenever rev.ng's pin, adapter or the harness changes, by an
 internal rev.ng-only run (`sweep.yml` input `tools: ["revng"]`), read for cost only and never
 published. It is lifted if section 4 then gives N\* ≤ 13. (b) It stays until M2.
 *Recommend (a).* It keeps the exclusion tied to a measured cost, not to a past decision.
 
-**D11. The same rule for every tool (7.1).**
+**D11. The same rule for every tool (7.1).** *Decided (a), 2026-12-04.*
 (a) Section 4 applies to every (tool, arch, track) that `a66f087e1` cuts, angr and borer boundaries
 included. The remedy order is the same: costs, then shards, then a declaration. (b) Treat rev.ng
 alone.
