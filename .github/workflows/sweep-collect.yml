@@ -190,7 +190,7 @@ jobs:
             fi
             if [ "$deployed" = success ]; then
               title="$LABEL sweep $ID: published"
-              next="The gate passed and the dashboard shows these runs: https://${GITHUB_REPOSITORY_OWNER}.github.io/${R#*/}/${SITE_PATH} (pages $page). \`ci/leaderboard_runs.json\` is not changed by a sweep."
+              next="The gate passed and the dashboard shows these runs: https://bench.fission-systems.dev/${SITE_PATH} (pages $page). \`ci/leaderboard_runs.json\` is not changed by a sweep."
             else
               title="$LABEL sweep $ID: gate passed, publish failed"
               next="The gate passed but the dashboard was not updated (pages ${page:-run}: deploy $deployed). Re-run the failed jobs of that run, or dispatch pages.yml with these runs and deploy=true."
