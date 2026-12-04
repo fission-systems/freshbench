@@ -1246,7 +1246,7 @@ fn apply_rules(m: &Model, dw: &Dwarf, mut d: Derived) -> Derived {
             cu_of
                 .get(&d.funcs.list[i].start)
                 .and_then(|cu| dw.producers.get(cu))
-                .is_none_or(|p| !p.contains("clang"))
+                .is_none_or(|p| !p.contains("clang version"))
         })
         .collect();
     for r in m.relocs.iter().filter(|r| r.code) {
@@ -1277,16 +1277,28 @@ fn apply_rules(m: &Model, dw: &Dwarf, mut d: Derived) -> Derived {
             // x86-64: a PC32 is an address unless the instruction is a call or
             // a jump; GNU as writes PC32 against a section symbol for a call to
             // a local function in another section (.text.startup, .text.unlikely)
-            Class::Pc if arch == Arch::X86_64 && role != Some(X86Role::Memory) => match role {
-                Some(X86Role::Call) | Some(X86Role::Jump) => {
-                    add_branch(&mut d, m, caller, r, sym, x86_kind);
+            // (`call *fp(%rip)`, `ff 15`/`ff 25`, reads the pointer at `fp`: a
+            // memory reference to fp, the callee unknown)
+            Class::Pc
+                if arch == Arch::X86_64
+                    && !matches!(
+                        role,
+                        Some(X86Role::Memory)
+                            | Some(X86Role::IndirectCall)
+                            | Some(X86Role::IndirectJump)
+                    ) =>
+            {
+                match role {
+                    Some(X86Role::Call) | Some(X86Role::Jump) => {
+                        add_branch(&mut d, m, caller, r, sym, x86_kind);
+                    }
+                    _ => {
+                        d.ambiguous
+                            .push((caller, "opcode_unknown".into(), Vec::new()));
+                        flag_callgraph(&mut d, caller, "opcode_unknown");
+                    }
                 }
-                _ => {
-                    d.ambiguous
-                        .push((caller, "opcode_unknown".into(), Vec::new()));
-                    flag_callgraph(&mut d, caller, "opcode_unknown");
-                }
-            },
+            }
             // a call through the GOT (-fno-plt): on x86 the ModRM says call or jmp
             Class::GotSym if !sym.defined => {
                 if sym.name.is_empty() {
@@ -3255,8 +3267,10 @@ mod tests {
             tables: None,
             jt_sizes_mismatches: Vec::new(),
             names: Default::default(),
+            // no producer: functions without DWARF
             subprograms: [0x1000u64, 0x1010]
                 .iter()
+                .filter(|_| !producer.is_empty())
                 .map(|&a| crate::dwarf::Subprogram {
                     die_offset: a,
                     cu_offset: 0,
@@ -3653,6 +3667,60 @@ mod tests {
             refs(&t),
             vec![("0x1000".into(), "object".into(), Some("obj".into()))]
         );
+    }
+
+    /// The anchor rule's producer test: a unit is clang's only when its
+    /// producer says "clang version" (a GCC unit may name a clang path in its
+    /// flags); a function without DWARF may be GCC's.
+    #[test]
+    fn anchor_producers_are_read_strictly() {
+        use object::elf::*;
+        let r = || {
+            vec![rel(
+                0x1004,
+                R_AARCH64_ADD_ABS_LO12_NC,
+                2,
+                Some(6),
+                None,
+                true,
+            )]
+        };
+        let anchored = |producer: &str| {
+            let t = finish(
+                &derived_by(Arch::Aarch64, r(), true, Vec::new(), producer),
+                "sha",
+                None,
+            );
+            t.xrefs
+                .ambiguous
+                .iter()
+                .any(|a| a.reason == "section_anchor")
+        };
+        assert!(anchored("GNU C17 14.2.0 -O2 -I/usr/lib/clang/22/include"));
+        assert!(!anchored("Homebrew clang version 22.1.8"));
+        // no DIE: what built the function is unknown
+        assert!(anchored(""));
+    }
+
+    /// LOW 3: `call *fp(%rip)` (ff 15) through a PC32 reads the pointer `fp`:
+    /// a reference to `fp`, no edge, nothing incomplete.
+    #[test]
+    fn an_indirect_call_through_memory_is_a_reference_to_the_pointer() {
+        use object::elf::*;
+        let fp = vec![sym("fp", 0x2010, 8, STT_OBJECT, STB_LOCAL)];
+        for before in [[0xff, 0x15], [0xff, 0x25]] {
+            let r = vec![rel_after(
+                rel(0x1006, R_X86_64_PC32, 4, Some(-4), None, true),
+                before,
+            )];
+            let t = finish(&derived_for(Arch::X86_64, r, true, fp.clone()), "sha", None);
+            assert_eq!(
+                refs(&t),
+                vec![("0x1000".into(), "object".into(), Some("fp".into()))]
+            );
+            assert!(t.callgraph.edges.is_empty());
+            assert!(t.functions[0].truth_incomplete.is_empty());
+        }
     }
 
     /// MEDIUM 5: every candidate must be in the one object: `lea x+3(%rip)`

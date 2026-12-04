@@ -29,9 +29,15 @@ def wanted(manifest_lines, project, arch):
         e = json.loads(line)
         if e.get("project") != project or e.get("arch") != arch:
             continue
-        top = e["path"].split("/", 1)[0]
-        if (top, e.get("kind")) in (("binaries", "binary"), ("stripped", "stripped")):
-            out.append((e["path"], e["sha256"]))
+        path = e["path"]
+        parts = path.split("/")
+        # <top>/<build>/<project>/<binary>, nothing that leaves <dest> (an absolute path has an
+        # empty first part)
+        if (len(parts) != 4 or "\\" in path
+                or any(p in ("", ".", "..") for p in parts) or parts[2] != project):
+            continue
+        if (parts[0], e.get("kind")) in (("binaries", "binary"), ("stripped", "stripped")):
+            out.append((path, e["sha256"]))
     return sorted(out)
 
 

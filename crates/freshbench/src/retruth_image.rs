@@ -36,6 +36,14 @@ const SHT_RELA: u32 = 4;
 const SHT_REL: u32 = 9;
 const SHT_NOBITS: u32 = 8;
 const SHN_LORESERVE: u16 = 0xff00;
+const STB_LOCAL: u8 = 0;
+const STB_WEAK: u8 = 2;
+const STT_NOTYPE: u8 = 0;
+const STT_OBJECT: u8 = 1;
+const STT_SECTION: u8 = 3;
+#[cfg(test)]
+const STT_FUNC_LOCAL: u8 = 2;
+const NT_GNU_BUILD_ID: u64 = 3;
 
 /// A section header.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -213,12 +221,24 @@ impl<'a> RawElf<'a> {
     }
 
     /// The file range of the build-id descriptor.
+    /// The file range of the build-id descriptor: only a well-formed GNU build-id note
+    /// (name "GNU\0", type NT_GNU_BUILD_ID) whose descriptor lies inside its own section, so
+    /// a crafted size cannot blank other bytes.
     fn build_id_desc(&self) -> Option<(usize, usize)> {
         let s = self.section(".note.gnu.build-id")?;
         let namesz = rd(self.data, s.offset, 4).ok()?;
         let descsz = rd(self.data, s.offset + 4, 4).ok()?;
-        let start = s.offset + 12 + namesz.div_ceil(4) * 4;
-        Some((start as usize, (start + descsz) as usize))
+        let typ = rd(self.data, s.offset + 8, 4).ok()?;
+        let name = self
+            .data
+            .get((s.offset + 12) as usize..(s.offset + 16) as usize)?;
+        if namesz != 4 || name != b"GNU\0" || typ != NT_GNU_BUILD_ID {
+            return None;
+        }
+        let start = s.offset + 16;
+        let end = start.checked_add(descsz)?;
+        (end <= s.offset + s.size && end as usize <= self.data.len())
+            .then_some((start as usize, end as usize))
     }
 
     /// (file offset of st_shndx, st_shndx) of each `.dynsym` entry.
@@ -334,12 +354,23 @@ pub fn load_image_differences(reference: &[u8], copy: &[u8]) -> Result<(Vec<Stri
         }
     }
 
-    // allocated sections by name: the non-empty ones on both sides, alike
+    // allocated sections by name: the non-empty ones on both sides, alike; two sections of
+    // one name are the first and the second of that name, in index order
     let alloc = |e: &RawElf| -> BTreeMap<String, Shdr> {
+        let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
         e.sections
             .iter()
             .filter(|s| s.flags & SHF_ALLOC != 0 && s.size > 0)
-            .map(|s| (s.name.clone(), s.clone()))
+            .map(|s| {
+                let n = seen.entry(s.name.as_str()).or_insert(0);
+                *n += 1;
+                let key = if *n == 1 {
+                    s.name.clone()
+                } else {
+                    format!("{} (#{n})", s.name)
+                };
+                (key, s.clone())
+            })
             .collect()
     };
     let (ra, ca) = (alloc(&r), alloc(&c));
@@ -412,18 +443,25 @@ pub fn load_image_differences(reference: &[u8], copy: &[u8]) -> Result<(Vec<Stri
 }
 
 /// `.symtab` of the relocation copy against M1's unstripped file: every M1 symbol (name, value,
-/// size, type, bind) must be in the copy as often; the copy may add only local symbols that name
-/// no extent or are the assembler's: section symbols, local symbols of size 0 (crtbegin's
-/// `__TMC_LIST__` in the empty `.tm_clone_table` that `--emit-relocs` keeps, measured on a real M1
-/// rebuild) and local `.L...` labels the relocations need, and undefined symbols (a weak
-/// reference the plain link dropped because nothing it kept named it: crtbegin's
-/// `_ITM_registerTMCloneTable`); none of these defines anything a tool is scored on.
+/// size, type, bind, defined) must be in the copy as often. The copy may add only what names
+/// nothing a tool is scored on:
+/// - section symbols;
+/// - local NOTYPE or OBJECT symbols of size 0 in a section that is empty or that the M1 file
+///   does not have (crtbegin's `__TMC_LIST__` in the empty `.tm_clone_table` that
+///   `--emit-relocs` keeps, measured on a real M1 rebuild);
+/// - local NOTYPE or OBJECT `.L...` labels the relocations need (clang's `.L.str`);
+/// - undefined WEAK symbols (a weak reference the plain link dropped: crtbegin's
+///   `_ITM_registerTMCloneTable`).
+///
+/// A function, a global or an undefined non-weak symbol only in the copy is refused.
 pub fn symtab_differences(m1: &[u8], copy: &[u8]) -> Result<Vec<String>> {
-    use object::{Object, ObjectSymbol, ObjectSymbolTable};
+    use object::{Object, ObjectSection, ObjectSymbol, ObjectSymbolTable};
     type Key = (String, u64, u64, u8, u8, bool);
-    let entries = |d: &[u8]| -> Result<BTreeMap<Key, u32>> {
+    /// a symbol's key, and (name, size) of its section in its file
+    type Entry = (Key, Option<(String, u64)>);
+    let entries = |d: &[u8]| -> Result<Vec<Entry>> {
         let f = object::File::parse(d)?;
-        let mut out = BTreeMap::new();
+        let mut out = Vec::new();
         if let Some(t) = f.symbol_table() {
             for s in t.symbols() {
                 if s.index().0 == 0 {
@@ -433,6 +471,10 @@ pub fn symtab_differences(m1: &[u8], copy: &[u8]) -> Result<Vec<String>> {
                     object::SymbolFlags::Elf { st_info, .. } => (st_info & 0xf, st_info >> 4),
                     _ => (0, 0),
                 };
+                let sec = s
+                    .section_index()
+                    .and_then(|i| f.section_by_index(i).ok())
+                    .map(|x| (x.name().unwrap_or("").to_string(), x.size()));
                 let k = (
                     s.name().unwrap_or("").to_string(),
                     s.address(),
@@ -441,12 +483,24 @@ pub fn symtab_differences(m1: &[u8], copy: &[u8]) -> Result<Vec<String>> {
                     bind,
                     s.is_undefined(),
                 );
-                *out.entry(k).or_insert(0) += 1;
+                out.push((k, sec));
             }
         }
         Ok(out)
     };
-    let (a, b) = (entries(m1)?, entries(copy)?);
+    let (ea, eb) = (entries(m1)?, entries(copy)?);
+    let m1_sections: Vec<String> = object::File::parse(m1)?
+        .sections()
+        .map(|x| x.name().unwrap_or("").to_string())
+        .collect();
+    let count = |e: &[Entry]| {
+        let mut m: BTreeMap<Key, u32> = BTreeMap::new();
+        for (k, _) in e {
+            *m.entry(k.clone()).or_insert(0) += 1;
+        }
+        m
+    };
+    let (a, b) = (count(&ea), count(&eb));
     let mut diffs = Vec::new();
     for (k, &n) in &a {
         let m = b.get(k).copied().unwrap_or(0);
@@ -457,18 +511,35 @@ pub fn symtab_differences(m1: &[u8], copy: &[u8]) -> Result<Vec<String>> {
             ));
         }
     }
-    for (k, &n) in &b {
-        let m = a.get(k).copied().unwrap_or(0);
-        if n > m {
-            let (name, _, size, typ, bind, undefined) = k;
-            let allowed =
-                *undefined || (*bind == 0 && (*typ == 3 || *size == 0 || name.starts_with(".L")));
-            if !allowed {
-                diffs.push(format!(
-                    ".symtab: {name} ({:#x}, {}) only in the copy",
-                    k.1, k.2
-                ));
+    let mut extra = a.clone();
+    for (k, sec) in &eb {
+        // the copy's symbols beyond M1's, one by one
+        if let Some(n) = extra.get_mut(k) {
+            if *n > 0 {
+                *n -= 1;
+                continue;
             }
+        }
+        let (name, _, size, typ, bind, undefined) = k;
+        let local_data = *bind == STB_LOCAL && matches!(*typ, STT_NOTYPE | STT_OBJECT);
+        let allowed = if *undefined {
+            *bind == STB_WEAK
+        } else if (*bind == STB_LOCAL && *typ == STT_SECTION)
+            || (local_data && name.starts_with(".L"))
+        {
+            true
+        } else if local_data && *size == 0 {
+            // in an empty section, or one the M1 file does not have
+            sec.as_ref()
+                .is_some_and(|(n, sz)| *sz == 0 || !m1_sections.contains(n))
+        } else {
+            false
+        };
+        if !allowed {
+            diffs.push(format!(
+                ".symtab: {name} ({:#x}, {}, type {typ}, bind {bind}) only in the copy",
+                k.1, k.2
+            ));
         }
     }
     Ok(diffs)
@@ -727,6 +798,118 @@ mod tests {
         let at = shoff + dynsym * 64 + 40;
         other[at..at + 4].copy_from_slice(&(pos(".comment") as u32 + 100).to_le_bytes());
         assert!(diffs(&p, &other).iter().any(|d| d.contains("sh_link")));
+    }
+
+    /// File offset of the 64-bit `.symtab` entry named `name`.
+    fn sym_entry(d: &[u8], name: &str) -> usize {
+        let e = RawElf::parse(d).unwrap();
+        let st = section(&e, ".symtab").clone();
+        let strtab = &e.sections[st.link as usize];
+        (1..st.size / 24)
+            .map(|i| (st.offset + i * 24) as usize)
+            .find(|&o| {
+                let n = (strtab.offset + rd(d, o as u64, 4).unwrap()) as usize;
+                d[n..].starts_with(name.as_bytes()) && d[n + name.len()] == 0
+            })
+            .unwrap_or_else(|| panic!("no symbol {name}"))
+    }
+
+    /// The copy may add crtbegin's `__TMC_LIST__` (local, size 0, in the empty
+    /// `.tm_clone_table`) and weak undefined references; not a size-0 local
+    /// function, not a size-0 local in a section M1 has with bytes, not an
+    /// undefined global.
+    #[test]
+    fn only_symbols_that_name_nothing_may_be_added() {
+        let (p, c) = (fixture("gcc-x86_64.plain.elf"), fixture("gcc-x86_64.elf"));
+        let tmc = sym_entry(&c, "__TMC_LIST__");
+        assert_eq!(
+            c[tmc + 4] & 0xf,
+            STT_OBJECT,
+            "the real shape: a local object"
+        );
+        assert!(symtab_differences(&p, &c).unwrap().is_empty());
+        // a size-0 local function at main
+        let main = sym_entry(&c, "main");
+        let mut f = c.clone();
+        f[tmc + 4] = STT_FUNC_LOCAL;
+        let v = f[main + 8..main + 16].to_vec();
+        f[tmc + 8..tmc + 16].copy_from_slice(&v);
+        let d = symtab_differences(&p, &f).unwrap();
+        assert!(d.iter().any(|x| x.contains("__TMC_LIST__")), "{d:?}");
+        // a size-0 local object moved into .text, which M1 has with bytes
+        let text = RawElf::parse(&c)
+            .unwrap()
+            .sections
+            .iter()
+            .position(|s| s.name == ".text")
+            .unwrap() as u16;
+        let mut t = c.clone();
+        t[tmc + 6..tmc + 8].copy_from_slice(&text.to_le_bytes());
+        let d = symtab_differences(&p, &t).unwrap();
+        assert!(d.iter().any(|x| x.contains("__TMC_LIST__")), "{d:?}");
+        // an undefined weak extra made global
+        let itm = sym_entry(&c, "_ITM_registerTMCloneTable");
+        assert_eq!(c[itm + 4] >> 4, STB_WEAK);
+        let mut g = c.clone();
+        g[itm + 4] = (1 << 4) | (c[itm + 4] & 0xf);
+        let d = symtab_differences(&p, &g).unwrap();
+        assert!(
+            d.iter().any(|x| x.contains("_ITM_registerTMCloneTable")),
+            "{d:?}"
+        );
+    }
+
+    /// A build-id note's descriptor is zeroed only when the note is a GNU
+    /// build-id inside its own section: a crafted size reaching .text in both
+    /// files hides nothing.
+    #[test]
+    fn a_crafted_build_id_size_does_not_blank_code() {
+        let p = fixture("x86_64.plain.elf");
+        let e = RawElf::parse(&p).unwrap();
+        let note = section(&e, ".note.gnu.build-id").offset as usize;
+        let text = section(&e, ".text").offset as usize;
+        assert!(note < text);
+        // descsz up to past the first byte of .text, in both files
+        let mut crafted = p.clone();
+        let descsz = (text + 16 - (note + 16)) as u32;
+        crafted[note + 4..note + 8].copy_from_slice(&descsz.to_le_bytes());
+        let mut changed = crafted.clone();
+        changed[text + 1] ^= 0xff;
+        let d = diffs(&crafted, &changed);
+        assert!(!d.is_empty(), "a .text change hidden by the build-id note");
+        // and a note that is not GNU's build id is compared as it is
+        let mut other = p.clone();
+        other[note + 8] = 4;
+        assert!(RawElf::parse(&other).unwrap().build_id_desc().is_none());
+    }
+
+    /// Two allocated sections of one name are both compared (not only the last).
+    #[test]
+    fn duplicate_section_names_are_all_compared() {
+        let p = fixture("x86_64.plain.elf");
+        let e = RawElf::parse(&p).unwrap();
+        let shoff = rd(&p, 40, 8).unwrap() as usize;
+        let pos = |n: &str| e.sections.iter().position(|s| s.name == n).unwrap();
+        let (plt, text) = (pos(".plt"), pos(".text"));
+        assert!(plt < text);
+        // name .plt ".text" in both files
+        let rename = |d: &[u8]| {
+            let mut x = d.to_vec();
+            let name = d[shoff + text * 64..shoff + text * 64 + 4].to_vec();
+            x[shoff + plt * 64..shoff + plt * 64 + 4].copy_from_slice(&name);
+            x
+        };
+        let (r, mut c) = (rename(&p), rename(&p));
+        assert!(diffs(&r, &c).is_empty());
+        // the first ".text" (the old .plt) gets another alignment in the copy
+        let at = shoff + plt * 64 + 48;
+        c[at] ^= 0x40;
+        let d = diffs(&r, &c);
+        assert!(
+            d.iter()
+                .any(|x| x.starts_with("section .text") && x.contains("addralign")),
+            "{d:?}"
+        );
     }
 
     #[test]

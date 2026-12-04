@@ -198,6 +198,17 @@ class Fetch(unittest.TestCase):
         self.assertEqual(fetch.wanted(lines, "p", "x86_64"),
                          [("binaries/gcc-O0/p/a", "1"), ("stripped/gcc-O0/p/a", "2")])
 
+    def test_no_path_leaves_the_destination(self):
+        def line(path, project="p"):
+            return json.dumps({"path": path, "sha256": "1", "kind": "binary", "project": project,
+                               "arch": "x86_64"})
+        bad = ["binaries/gcc-O0/p/../../../etc/x", "binaries/../p/x/y", "/binaries/gcc-O0/p/x",
+               "binaries/gcc-O0/p/sub/x", "binaries/gcc-O0/p/..", "binaries/gcc-O0/p/.",
+               "binaries/gcc-O0//x", "binaries/gcc-O0/q/x", "binaries/gcc-O0/p/a\\b"]
+        self.assertEqual(fetch.wanted([line(b) for b in bad], "p", "x86_64"), [])
+        self.assertEqual(fetch.wanted([line("binaries/gcc-O0/p/x")], "p", "x86_64"),
+                         [("binaries/gcc-O0/p/x", "1")])
+
     def test_the_url_is_the_pinned_revision(self):
         self.assertEqual(fetch.url("abc", "binaries/b/p/x"),
                          "https://huggingface.co/datasets/sjkim1127/freshbench-v2/resolve/abc/m1/binaries/b/p/x")

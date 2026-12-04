@@ -744,6 +744,72 @@ fn a_relocation_copy_that_differs_or_is_missing_is_refused() {
     assert_eq!(reason(by["missing"]), "relocs_copy_missing");
 }
 
+/// The file range of a section.
+fn section_range(d: &[u8], name: &str) -> std::ops::Range<usize> {
+    use object::{Object, ObjectSection};
+    let f = object::File::parse(d).unwrap();
+    let (off, size) = f.section_by_name(name).unwrap().file_range().unwrap();
+    off as usize..(off + size) as usize
+}
+
+/// The copy's `.symtab` is compared with M1's unstripped file, inside
+/// `build`: a copy with one symbol value changed (the load image untouched)
+/// is refused.
+#[test]
+fn a_copy_with_another_symbol_table_is_refused() {
+    let plain = fixture("x86_64.plain.elf");
+    let mut copy = fixture("x86_64.elf");
+    // st_value of the first defined function symbol of .symtab (Elf64_Sym)
+    let st = section_range(&copy, ".symtab");
+    let entry = (st.start + 24..st.end)
+        .step_by(24)
+        .find(|&o| copy[o + 4] & 0xf == 2 && copy[o + 6..o + 8] != [0, 0])
+        .unwrap();
+    copy[entry + 8] ^= 1;
+    let bins = vec![Bin {
+        name: "b",
+        plain,
+        copy: Some(copy),
+        stripped: None,
+    }];
+    let Some(c) = corpus("x86_64", bins) else {
+        return;
+    };
+    let p = &build_into(&c, "x86_64", "out", "x86_64")[0];
+    let b = by_name(p)["b"];
+    assert_eq!(reason(b), "relocs_copy_differs");
+    assert!(b
+        .refused
+        .as_ref()
+        .unwrap()
+        .detail
+        .iter()
+        .any(|d| d.starts_with(".symtab")));
+}
+
+/// The copy's identity DWARF is compared with M1's unstripped file: one
+/// changed `.debug_info` byte (not loaded, so the load image is equal) is
+/// refused as `dwarf_mismatch`.
+#[test]
+fn a_copy_with_other_identity_dwarf_is_refused() {
+    let plain = fixture("x86_64.plain.elf");
+    let mut copy = fixture("x86_64.elf");
+    let info = section_range(&copy, ".debug_info");
+    copy[info.start + 20] ^= 1;
+    let bins = vec![Bin {
+        name: "b",
+        plain,
+        copy: Some(copy),
+        stripped: None,
+    }];
+    let Some(c) = corpus("x86_64", bins) else {
+        return;
+    };
+    let p = &build_into(&c, "x86_64", "out", "x86_64")[0];
+    let b = by_name(p)["b"];
+    assert_eq!(reason(b), "dwarf_mismatch", "{:?}", b.refused);
+}
+
 /// One bad binary refuses that binary (`unreadable`), never the pack.
 #[test]
 fn one_unreadable_binary_does_not_stop_the_pack() {

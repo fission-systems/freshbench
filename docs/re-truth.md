@@ -41,7 +41,8 @@ revision`; `projects` and `arches` narrow it; by default it is 20 projects x 4 a
 rebuild jobs, plus a plan, a build of `freshbench` and a report job).
 
 Each job fetches its M1 `binaries/` and `stripped/` files from the dataset at the pinned revision
-and checks every one against the manifest ([`ci/re_truth_fetch.py`](../ci/re_truth_fetch.py),
+(only `<top>/<build>/<project>/<binary>` paths of its own project: no `..`, no absolute path) and
+checks every one against the manifest ([`ci/re_truth_fetch.py`](../ci/re_truth_fetch.py),
 standard library only), then runs [`ci/re_truth_rebuild.sh`](../ci/re_truth_rebuild.sh): the clone,
 image and `build_project` calls of `ci/qualify_arch.sh`, so the compile commands and the plain
 links are M1's. [`ci/re_truth_fbcc.py`](../ci/re_truth_fbcc.py) is mounted over the image's compiler
@@ -79,17 +80,24 @@ architecture and build:
    * the ELF header equal except `e_shoff`, `e_shnum` and `e_shstrndx`;
    * the program header table byte for byte;
    * every byte of every PT_LOAD, PT_DYNAMIC, PT_NOTE, PT_TLS and PT_GNU_RELRO range, gaps
-     included, after two normalizations: the 20-byte descriptor of `.note.gnu.build-id` is zeroed
-     (the note header is compared), and `.dynsym` is compared entry by entry with `st_shndx` in
+     included, after two normalizations: the descriptor of `.note.gnu.build-id` is zeroed (the note
+     header is compared, and only a GNU build-id note, name `GNU\0`, type NT_GNU_BUILD_ID, whose
+     descriptor lies inside its own section, is normalized at all, so a crafted size cannot blank
+     code), and `.dynsym` is compared entry by entry with `st_shndx` in
      [1, SHN_LORESERVE) mapped to the name of its section on each side, special indices (UNDEF,
      ABS, COMMON, XINDEX) as they are;
    * every non-empty SHF_ALLOC section on both sides by name, with equal type, flags, address,
      size, alignment and entry size, `sh_link` and a section-index `sh_info` by the name of the
-     section they name; an empty allocated section may exist on one side only (crtbegin's
-     `.tm_clone_table`, which `--emit-relocs` keeps);
-   * the copy's `.symtab` against M1's unstripped `.symtab` by name, value, size, type and bind:
-     every M1 symbol in the copy as often, and the copy adding only what `--emit-relocs` keeps
-     for its relocations (local section symbols, local `.L` labels, nameless locals).
+     section they name; two sections of one name are paired in index order; an empty allocated
+     section may exist on one side only (crtbegin's `.tm_clone_table`, which `--emit-relocs`
+     keeps);
+   * the copy's `.symtab` against M1's unstripped `.symtab` by name, value, size, type, bind and
+     definedness: every M1 symbol in the copy as often, and the copy adding only what names nothing
+     a tool is scored on: section symbols; local NOTYPE/OBJECT symbols of size 0 in a section that
+     is empty or that M1's file does not have (crtbegin's `__TMC_LIST__` in the kept empty
+     `.tm_clone_table`); local NOTYPE/OBJECT `.L...` labels (clang's `.L.str`); undefined WEAK
+     symbols (crtbegin's `_ITM_registerTMCloneTable`). A function, a global or an undefined
+     non-weak symbol only in the copy is refused.
 
    Any difference: `relocs_copy_differs`, naming the header field, program header, segment offset,
    section, `.dynsym` entry or symbol. A missing copy: `relocs_copy_missing`.
@@ -97,7 +105,13 @@ architecture and build:
    `.debug_rnglists`, `.debug_ranges`, `.debug_line`, `.debug_loclists`, `.debug_loc`) must be
    M1's unstripped file's: else `dwarf_mismatch`. `.debug_str` may differ (clang's
    `-grecord-command-line` records the link flag of a compile-and-link command; no DIE moves).
-4. The truth is read from the relocation copy only. A rebuild that is missing is `not_rebuilt`; a
+4. The truth is read from the relocation copy only. **Its relocations are compared with nothing**:
+   the plain link and M1's file have none. Rule (b) proves the copy's load image, symbol table and
+   identity DWARF are M1's, so the truth is about the binary every tool saw; it does not prove the
+   relocations are the ones the toolchain would write. A build system that edits a relocation
+   section after the link (the project's own code runs in the build) can falsify the truth without
+   any check noticing. The images are pinned and the build is offline and confined, which bounds
+   who could, but this is a trust in the corpus projects' build systems, not a verified property. A rebuild that is missing is `not_rebuilt`; a
    copy with no code relocations is `no_relocations`; any other failure of one binary (a strip,
    the disassembler, a missing M1 file) is `unreadable` for that binary and the pack is written.
 
@@ -174,8 +188,9 @@ the Cargo.lock entries of `object` and `gimli`.
   5.3's "a PC32 to a function is an address" is false for local callees. The two bytes before
   the relocated field say what the instruction is (`e8` call, `e9`/`0f 8x` jump, `ff /2`/`ff /4`
   an indirect call/jump through memory, a ModRM with a 32-bit displacement a memory operand); an
-  x86 edge's kind comes from them; anything else is `opcode_unknown`: ambiguous, and the caller is
-  `truth_incomplete`. A jump into the caller's own body (its cold part) is a branch, not an
+  x86 edge's kind comes from them; a `PC32` behind `ff 15`/`ff 25` (`call *fp(%rip)`) reads the
+  pointer `fp`: a reference to `fp`, no edge (the callee is unknown); anything else is
+  `opcode_unknown`: ambiguous, and the caller is `truth_incomplete`. A jump into the caller's own body (its cold part) is a branch, not an
   edge. A call through the GOT (`-fno-plt`) is an edge to the import on x86 (`ff /2`, `ff /4`); on
   AArch64/ARM a GOT load of an import may be a call and flags the caller. A call to an IFUNC
   symbol reaches its resolver, not the function run: no edge, the caller is flagged (`ifunc`).
@@ -200,7 +215,8 @@ the Cargo.lock entries of `object` and `gimli`.
   GCC (not clang) addresses a block of statics on AArch64 and ARM through an anchor
   (`.LANCHOR0`, or the section symbol) and reaches the object by a displacement in a later
   instruction, so a reference through a section symbol or an anchor label from a unit whose
-  `DW_AT_producer` is not clang's (or from a function without DWARF) is `section_anchor`. ARM
+  `DW_AT_producer` does not say `clang version` (or from a function without DWARF) is
+  `section_anchor`. ARM
   MOVW/MOVT through a section symbol are paired by the register they write. Labels are local
   symbols only: a global symbol without a size (`__bss_start`, `_edata`) names nothing. Unwind and
   exception sections (`.eh_frame`, `.ARM.exidx`, ...) and data-to-data relocations are not
