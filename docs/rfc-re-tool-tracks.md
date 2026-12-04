@@ -4,6 +4,24 @@ Status: **proposal, not implemented.** No scoring code, adapter or workflow chan
 Owner approval of the Decisions section (below) is required before any track is built.
 Date of the measurements quoted here: 2026-12-03.
 
+Implementation status: accepted 2026-12-03 (all of D1-D15). Phase 1 (the analysis export
+envelope, `tracks` declarations) is in `export.rs` (PR #104). Phase 2 (truth) is `freshbench
+re-truth` and the manual `re-truth.yml` rebuild, documented in [`re-truth.md`](re-truth.md); the
+rebuild has not been dispatched. Corrections found while building it:
+
+* **7.2's identity premise is replaced** (owner decision (b), 2026-12-04): with GNU ld 2.44 an
+  `--emit-relocs` link does not strip to the plain link's bytes (inserted `.rela.*` headers move
+  the section indices `.dynsym`'s `st_shndx` keeps; an empty `.tm_clone_table` is kept). Every
+  binary is linked twice; the plain link must strip to M1's stripped sha256, and the relocation
+  copy must be the plain link's load image after naming those differences (`re-truth.md`).
+* **5.3's "a PC32 to a function is an address" is false for local callees on x86-64**: GNU as
+  writes `R_X86_64_PC32` against a section symbol for a call to a static function in another
+  section (`.text.startup`, `.text.unlikely`); the call or jump opcode before the field decides.
+* **5.5's `S + A` is not the target of an x86-64 RIP-relative reference through a section
+  symbol** (`S + A + 4 + k`, `k` the size of a trailing immediate): placed only when every
+  candidate lies in one object, else `ambiguous`. GCC's section anchors on AArch64/ARM hide the
+  object behind a later displacement: such references are `ambiguous` too.
+
 Related: [`docs/rfc-multilang-corpus.md`](rfc-multilang-corpus.md) (separate, concurrent RFC on
 languages beyond C). Tracks here are specified for C first. Where the two interact it is noted
 under "Interaction with the multi-language RFC".

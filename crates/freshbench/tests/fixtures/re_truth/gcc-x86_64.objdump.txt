@@ -1,0 +1,168 @@
+
+gcc-x86_64.elf:	file format elf64-x86-64
+
+Disassembly of section .plt:
+
+00000000004003b0 <.plt>:
+  4003b0:      	pushq	0x1c3a(%rip)            # 0x401ff0 <_GLOBAL_OFFSET_TABLE_+0x8>
+  4003b6:      	jmpq	*0x1c3c(%rip)           # 0x401ff8 <_GLOBAL_OFFSET_TABLE_+0x10>
+  4003bc:      	nopl	(%rax)
+
+00000000004003c0 <ext_exit@plt>:
+  4003c0:      	jmpq	*0x1c3a(%rip)           # 0x402000 <_GLOBAL_OFFSET_TABLE_+0x18>
+  4003c6:      	pushq	$0x0
+  4003cb:      	jmp	0x4003b0 <.plt>
+
+00000000004003d0 <ext_put@plt>:
+  4003d0:      	jmpq	*0x1c32(%rip)           # 0x402008 <_GLOBAL_OFFSET_TABLE_+0x20>
+  4003d6:      	pushq	$0x1
+  4003db:      	jmp	0x4003b0 <.plt>
+
+Disassembly of section .text:
+
+00000000004003e0 <main>:
+  4003e0:      	pushq	%rbp
+  4003e1:      	pushq	%rbx
+  4003e2:      	movl	%edi, %ebx
+  4003e4:      	subq	$0x8, %rsp
+  4003e8:      	callq	0x400540 <set_all>
+  4003ed:      	callq	0x400500 <helper>
+  4003f2:      	movl	%eax, %ebp
+  4003f4:      	callq	0x400570 <checked>
+  4003f9:      	movl	%ebx, %edi
+  4003fb:      	addl	%eax, %ebp
+  4003fd:      	callq	0x400520 <touch_far>
+  400402:      	addq	$0x8, %rsp
+  400406:      	leal	0x1(%rbp,%rax), %eax
+  40040a:      	popq	%rbx
+  40040b:      	popq	%rbp
+  40040c:      	retq
+  40040d:      	nopl	(%rax)
+
+0000000000400410 <deregister_tm_clones>:
+  400410:      	movl	$0x402018, %eax         # imm = 0x402018
+  400415:      	cmpq	$0x402018, %rax         # imm = 0x402018
+  40041b:      	je	0x400430 <deregister_tm_clones+0x20>
+  40041d:      	movl	$0x0, %eax
+  400422:      	testq	%rax, %rax
+  400425:      	je	0x400430 <deregister_tm_clones+0x20>
+  400427:      	movl	$0x402018, %edi         # imm = 0x402018
+  40042c:      	jmpq	*%rax
+  40042e:      	nop
+  400430:      	retq
+  400431:      	nopw	%cs:(%rax,%rax)
+  40043c:      	nopl	(%rax)
+
+0000000000400440 <register_tm_clones>:
+  400440:      	movl	$0x402018, %esi         # imm = 0x402018
+  400445:      	subq	$0x402018, %rsi         # imm = 0x402018
+  40044c:      	movq	%rsi, %rax
+  40044f:      	shrq	$0x3f, %rsi
+  400453:      	sarq	$0x3, %rax
+  400457:      	addq	%rax, %rsi
+  40045a:      	sarq	%rsi
+  40045d:      	je	0x400470 <register_tm_clones+0x30>
+  40045f:      	movl	$0x0, %eax
+  400464:      	testq	%rax, %rax
+  400467:      	je	0x400470 <register_tm_clones+0x30>
+  400469:      	movl	$0x402018, %edi         # imm = 0x402018
+  40046e:      	jmpq	*%rax
+  400470:      	retq
+  400471:      	nopw	%cs:(%rax,%rax)
+  40047c:      	nopl	(%rax)
+
+0000000000400480 <__do_global_dtors_aux>:
+  400480:      	endbr64
+  400484:      	cmpb	$0x0, 0x1b95(%rip)      # 0x402020 <completed.1>
+  40048b:      	jne	0x4004b8 <__do_global_dtors_aux+0x38>
+  40048d:      	pushq	%rbp
+  40048e:      	movq	%rsp, %rbp
+  400491:      	callq	0x400410 <deregister_tm_clones>
+  400496:      	movl	$0x0, %eax
+  40049b:      	testq	%rax, %rax
+  40049e:      	je	0x4004aa <__do_global_dtors_aux+0x2a>
+  4004a0:      	movl	$0x4005e0, %edi         # imm = 0x4005E0
+  4004a5:      	callq	0x0 <ext_put>
+  4004aa:      	movb	$0x1, 0x1b6f(%rip)      # 0x402020 <completed.1>
+  4004b1:      	popq	%rbp
+  4004b2:      	retq
+  4004b3:      	nopl	(%rax,%rax)
+  4004b8:      	retq
+  4004b9:      	nopl	(%rax)
+
+00000000004004c0 <frame_dummy>:
+  4004c0:      	endbr64
+  4004c4:      	movl	$0x0, %eax
+  4004c9:      	testq	%rax, %rax
+  4004cc:      	je	0x4004f0 <frame_dummy+0x30>
+  4004ce:      	pushq	%rbp
+  4004cf:      	movl	$0x402040, %esi         # imm = 0x402040
+  4004d4:      	movl	$0x4005e0, %edi         # imm = 0x4005E0
+  4004d9:      	movq	%rsp, %rbp
+  4004dc:      	callq	0x0 <ext_put>
+  4004e1:      	popq	%rbp
+  4004e2:      	jmp	0x400440 <register_tm_clones>
+  4004e7:      	nopw	(%rax,%rax)
+  4004f0:      	jmp	0x400440 <register_tm_clones>
+  4004f5:      	nopw	%cs:(%rax,%rax)
+  4004ff:      	nop
+
+0000000000400500 <helper>:
+  400500:      	movsbl	0x1ca1(%rip), %edx      # 0x4021a8 <x>
+  400507:      	leal	(%rdi,%rdi,2), %eax
+  40050a:      	addl	%edx, %eax
+  40050c:      	addl	0x1c8e(%rip), %eax      # 0x4021a0 <a_first>
+  400512:      	retq
+  400513:      	nopw	%cs:(%rax,%rax)
+  40051e:      	nop
+
+0000000000400520 <touch_far>:
+  400520:      	movl	0x1b5a(%rip), %eax      # 0x402080 <a_far>
+  400526:      	addl	%edi, %eax
+  400528:      	movl	%eax, 0x1b52(%rip)      # 0x402080 <a_far>
+  40052e:      	retq
+  40052f:      	nop
+
+0000000000400530 <past_x>:
+  400530:      	movl	$0x4021ab, %eax         # imm = 0x4021AB
+  400535:      	retq
+  400536:      	nopw	%cs:(%rax,%rax)
+
+0000000000400540 <set_all>:
+  400540:      	movl	%edi, %eax
+  400542:      	movb	%dil, 0x1c60(%rip)      # 0x4021a9 <x+0x1>
+  400549:      	andl	$0x3f, %eax
+  40054c:      	movb	%dil, 0x1c53(%rip)      # 0x4021a6 <y+0x2>
+  400553:      	movl	%edi, 0x1c47(%rip)      # 0x4021a0 <a_first>
+  400559:      	movl	%edi, 0x4020a0(,%rax,4)
+  400560:      	retq
+  400561:      	nopw	%cs:(%rax,%rax)
+  40056c:      	nopl	(%rax)
+
+0000000000400570 <checked>:
+  400570:      	subq	$0x8, %rsp
+  400574:      	testl	%edi, %edi
+  400576:      	js	0x4005a0 <checked+0x30>
+  400578:      	callq	0x400500 <helper>
+  40057d:      	andl	$0x3f, %edi
+  400580:      	movl	%eax, %edx
+  400582:      	movsbl	0x1c1c(%rip), %eax      # 0x4021a5 <y+0x1>
+  400589:      	addl	%edx, %eax
+  40058b:      	addl	0x4020a0(,%rdi,4), %eax
+  400592:      	addq	$0x8, %rsp
+  400596:      	retq
+  400597:      	nopw	(%rax,%rax)
+  4005a0:      	movl	$0x4005d7, %edi         # imm = 0x4005D7
+  4005a5:      	callq	0x4003d0 <ext_put@plt>
+  4005aa:      	movl	$0x2, %edi
+  4005af:      	callq	0x4003c0 <ext_exit@plt>
+  4005b4:      	nopw	%cs:(%rax,%rax)
+  4005bf:      	nop
+
+00000000004005c0 <_start>:
+  4005c0:      	movl	$0x1, %edi
+  4005c5:      	subq	$0x8, %rsp
+  4005c9:      	xorl	%esi, %esi
+  4005cb:      	callq	0x4003e0 <main>
+  4005d0:      	movl	%eax, %edi
+  4005d2:      	callq	0x4003c0 <ext_exit@plt>

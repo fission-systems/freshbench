@@ -1,0 +1,450 @@
+{
+  "arch": "armv7",
+  "audit": {
+    "callers": 5,
+    "status": "done",
+    "truth_incomplete": [
+      {
+        "function": "0x10268",
+        "missing": [
+          "0x102ee"
+        ]
+      },
+      {
+        "function": "0x10330",
+        "missing": [
+          "0x102ee"
+        ]
+      },
+      {
+        "function": "0x1037c",
+        "missing": [
+          "0x103c4"
+        ]
+      }
+    ]
+  },
+  "callgraph": {
+    "address_taken": [
+      "0x1025c",
+      "0x10260",
+      "0x10264"
+    ],
+    "dwarf_call_sites": 4,
+    "edges": [
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "reloc"
+        ],
+        "from": "0x10268",
+        "kind": "tail",
+        "to": "0x1025c"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x10268",
+        "kind": "call",
+        "to": "0x10260"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x10268",
+        "kind": "call",
+        "to": "0x10264"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "plt_jump_slot",
+          "reloc"
+        ],
+        "from": "0x10268",
+        "import": "ext_put",
+        "kind": "tail"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "reloc"
+        ],
+        "from": "0x102fe",
+        "kind": "tail",
+        "to": "0x1025c"
+      },
+      {
+        "evidence": [
+          "plt_jump_slot",
+          "reloc"
+        ],
+        "from": "0x1031c",
+        "import": "ext_exit",
+        "kind": "call"
+      },
+      {
+        "evidence": [
+          "plt_jump_slot",
+          "reloc"
+        ],
+        "from": "0x1031c",
+        "import": "ext_put",
+        "kind": "call"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x10330",
+        "kind": "call",
+        "to": "0x10268"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x10330",
+        "kind": "call",
+        "to": "0x102fe"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x10330",
+        "kind": "call",
+        "to": "0x10304"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x10330",
+        "kind": "call",
+        "to": "0x1031c"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x10330",
+        "kind": "call",
+        "to": "0x1037c"
+      },
+      {
+        "evidence": [
+          "plt_jump_slot",
+          "reloc"
+        ],
+        "from": "0x10330",
+        "import": "ext_exit",
+        "kind": "call"
+      },
+      {
+        "evidence": [
+          "plt_jump_slot",
+          "reloc"
+        ],
+        "from": "0x1037c",
+        "import": "ext_put",
+        "kind": "call"
+      }
+    ]
+  },
+  "functions": [
+    {
+      "dies": 1,
+      "entry": "0x1025c",
+      "identity": "fe66908baa058c00219119b73bafd69b6991c94806e71de166d30931941bae10:0x1025c:0xec",
+      "indirect_call_sites": 0,
+      "names": [
+        "add"
+      ],
+      "parts": [
+        [
+          "0x1025c",
+          "0x10260"
+        ]
+      ],
+      "project": true
+    },
+    {
+      "dies": 1,
+      "entry": "0x10260",
+      "identity": "fe66908baa058c00219119b73bafd69b6991c94806e71de166d30931941bae10:0x10260:0x10f",
+      "indirect_call_sites": 0,
+      "names": [
+        "sub"
+      ],
+      "parts": [
+        [
+          "0x10260",
+          "0x10264"
+        ]
+      ],
+      "project": true
+    },
+    {
+      "dies": 1,
+      "entry": "0x10264",
+      "identity": "fe66908baa058c00219119b73bafd69b6991c94806e71de166d30931941bae10:0x10264:0x132",
+      "indirect_call_sites": 0,
+      "names": [
+        "mul"
+      ],
+      "parts": [
+        [
+          "0x10264",
+          "0x10268"
+        ]
+      ],
+      "project": true
+    },
+    {
+      "dies": 1,
+      "entry": "0x10268",
+      "identity": "fe66908baa058c00219119b73bafd69b6991c94806e71de166d30931941bae10:0x10268:0x155",
+      "indirect_call_sites": 0,
+      "names": [
+        "classify"
+      ],
+      "parts": [
+        [
+          "0x10268",
+          "0x102ee"
+        ]
+      ],
+      "project": true,
+      "truth_incomplete": [
+        "callgraph"
+      ]
+    },
+    {
+      "dies": 1,
+      "entry": "0x102ee",
+      "identity": "fe66908baa058c00219119b73bafd69b6991c94806e71de166d30931941bae10:0x102ee:0x18e",
+      "indirect_call_sites": 0,
+      "names": [
+        "twice"
+      ],
+      "parts": [
+        [
+          "0x102ee",
+          "0x102fe"
+        ]
+      ],
+      "project": true
+    },
+    {
+      "dies": 1,
+      "entry": "0x102fe",
+      "identity": "fe66908baa058c00219119b73bafd69b6991c94806e71de166d30931941bae10:0x102fe:0x1a7",
+      "indirect_call_sites": 0,
+      "names": [
+        "tail_add"
+      ],
+      "parts": [
+        [
+          "0x102fe",
+          "0x10304"
+        ]
+      ],
+      "project": true
+    },
+    {
+      "dies": 1,
+      "entry": "0x10304",
+      "identity": "fe66908baa058c00219119b73bafd69b6991c94806e71de166d30931941bae10:0x10304:0x1c7",
+      "indirect_call_sites": 0,
+      "names": [
+        "apply"
+      ],
+      "parts": [
+        [
+          "0x10304",
+          "0x1031c"
+        ]
+      ],
+      "project": true
+    },
+    {
+      "dies": 1,
+      "entry": "0x1031c",
+      "identity": "fe66908baa058c00219119b73bafd69b6991c94806e71de166d30931941bae10:0x1031c:0x1f2",
+      "indirect_call_sites": 0,
+      "names": [
+        "die"
+      ],
+      "parts": [
+        [
+          "0x1031c",
+          "0x10330"
+        ]
+      ],
+      "project": true
+    },
+    {
+      "dies": 1,
+      "entry": "0x10330",
+      "identity": "fe66908baa058c00219119b73bafd69b6991c94806e71de166d30931941bae10:0x10330:0x207",
+      "indirect_call_sites": 0,
+      "names": [
+        "_start"
+      ],
+      "parts": [
+        [
+          "0x10330",
+          "0x1037c"
+        ]
+      ],
+      "project": true,
+      "truth_incomplete": [
+        "callgraph"
+      ]
+    },
+    {
+      "dies": 1,
+      "entry": "0x1037c",
+      "identity": "fe66908baa058c00219119b73bafd69b6991c94806e71de166d30931941bae10:0x1037c:0x26d",
+      "names": [
+        "o0_caller"
+      ],
+      "parts": [
+        [
+          "0x1037c",
+          "0x103c4"
+        ]
+      ],
+      "project": true,
+      "truth_incomplete": [
+        "callgraph"
+      ]
+    },
+    {
+      "dies": 1,
+      "entry": "0x103c4",
+      "identity": "fe66908baa058c00219119b73bafd69b6991c94806e71de166d30931941bae10:0x103c4:0x288",
+      "names": [
+        "s_helper"
+      ],
+      "parts": [
+        [
+          "0x103c4",
+          "0x103de"
+        ]
+      ],
+      "project": true
+    }
+  ],
+  "jumptables": {
+    "reason": "armv7: no relocation gives a jump table's targets (RFC 5.4)",
+    "status": "not_measured",
+    "tables": []
+  },
+  "xrefs": {
+    "refs": [
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x10268",
+        "kind": "object",
+        "name": ".L.str.1",
+        "to": "0x103e5"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x10268",
+        "kind": "object",
+        "name": ".L.str.2",
+        "to": "0x103e9"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x10268",
+        "kind": "object",
+        "name": "s_hits",
+        "to": "0x12014"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x10268",
+        "kind": "object",
+        "name": "g_total",
+        "to": "0x12018"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x102ee",
+        "kind": "object",
+        "name": "s_hits",
+        "to": "0x12014"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x10304",
+        "kind": "object",
+        "name": "ops",
+        "to": "0x10400"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x1031c",
+        "kind": "object",
+        "name": ".L.str.3",
+        "to": "0x103ed"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x10330",
+        "kind": "object",
+        "name": "g_total",
+        "to": "0x12018"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x1037c",
+        "kind": "object",
+        "name": ".L.str",
+        "to": "0x103f3"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x1037c",
+        "kind": "object",
+        "name": "s_count",
+        "to": "0x1201c"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x103c4",
+        "kind": "object",
+        "name": "s_count",
+        "to": "0x1201c"
+      }
+    ]
+  }
+}
