@@ -121,8 +121,9 @@ change is a benchmark change.
     any such row makes the gate refuse the whole leaderboard (`ci/leaderboard_gate.py`): it is never the tool's
     failure. `reuse-mark-kills` leaves a binary that ran alone (`jobs` 1 in its timing) reusable. Never raise
     the limits or change J for this. The boundary track does not rerun alone yet.
-- **Shards**: a tool entry with `"shards": {"<arch>": N}` (revng: 4 on every arch; armv7 since a3615ac00, x86_64/i686/aarch64 by the owner
-  on 2026-12-03 with the solo rerun) runs that arch in N jobs per (project, build) job
+- **Shards**: a tool entry with `"shards": {"<arch>": N}` (revng: 4 on every arch; armv7 since 2d643fb on 2026-12-03,
+  x86_64/i686/aarch64 by the owner on 2026-12-03 with the solo rerun; earlier sweeps, `a3615ac00` and
+  `6c8f06a2f` included, ran it unsharded) runs that arch in N jobs per (project, build) job
   (`freshbench decompile|boundaries|rescore --shard KofN`). It is for a tool whose work does not fit the
   290-minute job deadline; reuse keys are per binary and do not mention the shard. Artifacts are named
   `...-sKofN`. **Which shard holds a binary is balanced by pinned cost** (owner decision 2026-12-03): the
