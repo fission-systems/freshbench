@@ -13,8 +13,10 @@
 #   site-src/rows/            every rows/<tool>.jsonl, named uniquely
 #   corpus-data/<subtree>/    the corpus's pinned truth (no binaries or source files)
 #   meta.json                 page metadata from the runs' own provenance
-# It exits 3 when the runs' provenance or the gate refuses them, and with another non-zero status
-# when it could not get that far (a download failed). Needs GH_TOKEN and
+# It exits 3 when the runs' provenance or the gate refuses them, or when a run is over (failure,
+# cancelled, timed_out, skipped) and left no artifact: it never will, so that is an answer, and
+# the reason names the runs. With another non-zero status it could not get that far (a download
+# failed, or a run's state could not be read): try again later. Needs GH_TOKEN and
 # GITHUB_REPOSITORY. It may run from any directory: its scripts and pins are
 # taken from the checkout it is in.
 set -euo pipefail
@@ -30,10 +32,21 @@ mkdir -p site-src/rows
 # decompiled text (results/**/records.jsonl.gz): 83% of an evaluate artifact's
 # bytes, read by nothing here. Collecting a whole sweep this way moves about a sixth of the bytes
 # that `gh run download` did, which is what ran into the account's egress limit.
+dead=""
 for id in $(jq -r '.[]' <<< "$runs"); do
+  rc=0
   python "$here/ci/fetch_artifacts.py" --repo "$GITHUB_REPOSITORY" --run "$id" --out "dl/$id" \
-    --pattern 'eval-*' --pattern 'bound-*' --skip '*records.jsonl.gz'
+    --pattern 'eval-*' --pattern 'bound-*' --skip '*records.jsonl.gz' || rc=$?
+  case "$rc" in
+    0) ;;
+    3) dead="$dead $id" ;;   # over without a result: the gate cannot be satisfied by waiting
+    *) exit "$rc" ;;
+  esac
 done
+if [ -n "$dead" ]; then
+  echo "error: publication refused: evaluate run(s)$dead completed as failure, cancelled, timed_out or skipped and uploaded no eval-*/bound-* artifact"
+  exit 3
+fi
 find dl -path '*/rows/*.jsonl' | sort | while read -r f; do
   cp "$f" "site-src/rows/$(echo "$f" | tr '/' '_')"
 done
