@@ -5,17 +5,18 @@ from pathlib import Path
 from ci.publication_nav import MARKER, inject
 
 
-def site(t, sample=None):
+def site(t, sample=None, tracks=None):
     root = Path(t)
     for lang in ("", "ko/", "zh/"):
         for section in ("", "dedup/"):
             p = root / f"{lang}{section}index.html"
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(f"<main>{MARKER}\n<p>x</p></main>")
-    for lang in sample or []:
-        p = root / lang / "sample" / "index.html"
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("x")
+    for name, langs in (("sample", sample), ("tracks", tracks)):
+        for lang in langs or []:
+            p = root / lang / name / "index.html"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("x")
     return root
 
 
@@ -51,11 +52,26 @@ class PublicationNav(unittest.TestCase):
             zd = (root / "zh" / "dedup" / "index.html").read_text()
             self.assertIn('<a href="../../sample/index.html">样本集（不是排名）（英文）</a>', zd)
 
+    def test_the_re_tool_tracks_are_a_tab_of_both_populations_in_every_language(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = site(t, sample=[""], tracks=["", "ko", "zh"])
+            inject(root)
+            self.assertTrue((root / "index.html").read_text().endswith(
+                '<a href="sample/index.html">Sample set (not a ranking)</a> · '
+                '<a href="tracks/index.html">RE tool tracks</a></nav>\n<p>x</p></main>'))
+            self.assertIn('<a href="../tracks/index.html">RE tool tracks</a></nav>',
+                          (root / "dedup" / "index.html").read_text())
+            self.assertIn('<a href="tracks/index.html">RE 도구 트랙</a></nav>',
+                          (root / "ko" / "index.html").read_text())
+            self.assertIn('<a href="../tracks/index.html">逆向工具赛道</a></nav>',
+                          (root / "zh" / "dedup" / "index.html").read_text())
+
     def test_without_a_section_there_is_no_sample_link_and_a_missing_marker_fails(self):
         with tempfile.TemporaryDirectory() as t:
             root = site(t)
             inject(root)
             self.assertNotIn("sample", (root / "zh" / "index.html").read_text())
+            self.assertNotIn("tracks", (root / "index.html").read_text())
             with self.assertRaises(ValueError):
                 inject(root)  # the marker is gone now
 

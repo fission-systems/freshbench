@@ -9,6 +9,9 @@ to the same view in the same language. Corpora are never pooled: each has its
 own pages (ci/corpus_pages.py). The navs replace the `<!-- publication-nav -->`
 marker of each index.html, in the page's language (ci/site_i18n.py); links never
 depend on an absolute site URL, and a corpus label is never translated.
+When `freshbench report --tracks` wrote a corpus's RE tool tracks
+(<site_path>tracks/), its pages also link to them: a tab beside the
+decompilation tables, never merged into them, and never to another corpus's.
 
     publication_nav.py SITE [TABLES]
 
@@ -34,11 +37,13 @@ def m1_alone(corpora_dir=corpora.CORPORA):
     return [{"corpus": meta["id"], "label": meta["label"], "site_path": meta["site_path"]}]
 
 
-def nav(table, site, lang, section, label="M1", sample=True, dedup=False):
+def nav(table, site, lang, section, label="M1", sample=True, dedup=False, tracks=None):
     """The population nav of one page: `section` is the page's directory from the
     site root (`""`, `dedup`, `<id>/`, `<id>/dedup`), `dedup` whether the page is
     the deduplicated view (said by the caller that writes it, never read from the
-    path: a corpus id may end in "dedup"); `label` the corpus's."""
+    path: a corpus id may end in "dedup"); `label` the corpus's; `tracks` the
+    directory of the corpus's RE tool tracks from the site root (linked only
+    when its page exists)."""
     t = lambda key, *a: i18n.t(table, lang, key, *a)  # noqa: E731
     all_rows = t("all_rows", html.escape(label))
     json_link = f'<a href="{i18n.shared(lang, section, "summary.json")}">JSON</a>'
@@ -49,6 +54,10 @@ def nav(table, site, lang, section, label="M1", sample=True, dedup=False):
         parts = [f'<a href="../index.html">{all_rows}</a>', f"<b>{t('deduplicated')}</b>", json_link]
     # a link only: the sample set has its own page and no number of it is on these
     link = i18n.link_to_section(table, site, lang, section, i18n.SAMPLE, "sample_link") if sample else None
+    if link:
+        parts.append(link)
+    # the corpus's own RE tool tracks (`freshbench report --tracks`), when written
+    link = i18n.link_to_section(table, site, lang, section, tracks, "tracks_link") if tracks else None
     if link:
         parts.append(link)
     return f'<nav class="section-nav" aria-label="{t("population")}">' + " · ".join(parts) + "</nav>"
@@ -81,7 +90,8 @@ def inject(site, table=None, tables=None, corpora_dir=corpora.CORPORA):
                 if MARKER not in page:
                     raise ValueError(f"{p} has no {MARKER}")
                 navs = switcher(table, lang, tables, t["corpus"], view) + nav(
-                    table, site, lang, section, meta["label"], bool(meta.get("sample_section")), dedup=bool(view))
+                    table, site, lang, section, meta["label"], bool(meta.get("sample_section")), dedup=bool(view),
+                    tracks=t["site_path"] + i18n.TRACKS)
                 p.write_text(page.replace(MARKER, navs, 1))
 
 
