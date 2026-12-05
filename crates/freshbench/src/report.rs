@@ -692,6 +692,8 @@ pub fn num(x: u64) -> String {
 
 const CSS: &str = include_str!("report.css");
 const THEME_JS: &str = include_str!("report-theme.js");
+/// The mark in the report pages' top bar: the same file the landing page serves as logo.svg.
+const LOGO: &str = include_str!("../../../assets/logo.svg");
 
 fn page(title: &str, meta: &Meta, body: &str, at: &Place, file: &str) -> String {
     let l = at.lang;
@@ -712,7 +714,7 @@ fn page(title: &str, meta: &Meta, body: &str, at: &Place, file: &str) -> String 
     format!(
         "<!doctype html>\n<html lang={lang}><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">\
 <title>{t}</title>{alternates}<style>{CSS}</style></head><body>\n\
-<header class=topbar><div class=shell><a class=brand href=\"index.html\"><span class=brand-mark aria-hidden=true>[f]</span>freshbench</a>\
+<header class=topbar><div class=shell><a class=brand href=\"index.html\"><span class=brand-mark aria-hidden=true>{LOGO}</span>freshbench</a>\
 <nav aria-label=\"{primary}\"><a href=\"index.html\">{leaderboard}</a><a href=\"#provenance\">{provenance}</a><a href=\"#methodology\">{methodology}</a></nav>\
 <div class=end>{switcher}<a href=\"https://github.com/fission-systems/freshbench\">GitHub</a>{theme}</div></div></header>\n\
 <main class=shell><p class=eyebrow>{eyebrow}</p><h1>{t}</h1><p class=sub>{corpus}</p>{lang_note}\n\
@@ -809,7 +811,7 @@ pub fn section_page_named(
     format!(
         "<!doctype html>\n<html lang={lang}><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">\
 <title>{t}</title>{alternates}<style>{CSS}</style></head><body>\n\
-<header class=topbar><div class=shell><a class=brand href=\"../index.html\"><span class=brand-mark aria-hidden=true>[f]</span>freshbench</a>\
+<header class=topbar><div class=shell><a class=brand href=\"../index.html\"><span class=brand-mark aria-hidden=true>{LOGO}</span>freshbench</a>\
 <nav aria-label=\"{primary}\"><a href=\"../index.html\">{leaderboard}</a><a href=\"index.html\" aria-current=page>{section}</a></nav>\
 <div class=end>{switcher}<a href=\"https://github.com/fission-systems/freshbench\">GitHub</a>{theme}</div></div></header>\n\
 <main class=shell>{body}\n\
@@ -2738,6 +2740,8 @@ mod tests {
         let s = summarize(&table(), 20);
         let html = render_index(&s, &Meta::default());
         assert!(html.contains("class=topbar"));
+        // the top bar carries the logo itself, not a text stand-in
+        assert!(html.contains("<span class=brand-mark aria-hidden=true><svg"));
         assert!(html.contains("data-theme-toggle"));
         assert!(html.contains("class=table-scroll tabindex=0"));
         assert!(html.contains("id=main-metrics"));

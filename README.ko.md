@@ -2,11 +2,21 @@
   <img src="assets/logo.svg" width="112" height="112" alt="FreshBench 로고: 눈금이 이진수처럼 읽히는 자 위에서, 중괄호 사이로 새싹이 자라는 모양">
 </p>
 
+<h1 align="center">FreshBench</h1>
+
 <p align="center"><a href="README.md">English</a> | <b>한국어</b> | <a href="README.zh-CN.md">简体中文</a></p>
 
-# FreshBench
+<p align="center"><b>디컴파일러가 흔히 튜닝되는 코퍼스 바깥에서 고른 최근 C 프로그램으로 만든 정적 디컴파일러 벤치마크.</b><br>
+평가 행 285,875개 · 오픈소스 C 프로젝트 20개 · x86-64, i686, AArch64, ARMv7 · GCC와 Clang</p>
 
-[![test](https://github.com/fission-systems/freshbench/actions/workflows/test.yml/badge.svg)](https://github.com/fission-systems/freshbench/actions/workflows/test.yml)
+<p align="center">
+  <a href="https://github.com/fission-systems/freshbench/actions/workflows/test.yml"><img src="https://github.com/fission-systems/freshbench/actions/workflows/test.yml/badge.svg" alt="test"></a>
+  <a href="https://bench.fission-systems.dev"><img src="https://img.shields.io/badge/leaderboard-bench.fission--systems.dev-1f9d55" alt="Leaderboard: bench.fission-systems.dev"></a>
+  <a href="https://huggingface.co/datasets/sjkim1127/freshbench-v2"><img src="https://img.shields.io/badge/dataset-Hugging_Face-0f766e" alt="Dataset on Hugging Face"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
+</p>
+
+<p align="center"><b><a href="https://bench.fission-systems.dev">리더보드</a></b> · <b><a href="#동작-방식">동작 방식</a></b> · <b><a href="corpus/m1/README.md">M1 코퍼스</a></b> · <b><a href="https://huggingface.co/datasets/sjkim1127/freshbench-v2">데이터셋</a></b> · <b><a href="https://github.com/fission-systems/freshbench/issues">이슈</a></b></p>
 
 FreshBench는 정적 디컴파일러 벤치마크입니다. 디컴파일러의 출력이 원래 C 함수와
 얼마나 가까운지 측정하고, 각 디컴파일러가 어디를 개선할 수 있는지 보여 줍니다.

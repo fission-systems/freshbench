@@ -2,11 +2,21 @@
   <img src="assets/logo.svg" width="112" height="112" alt="FreshBench 标志：一株嫩芽在花括号之间，从一把刻度可读作二进制位的尺子上长出">
 </p>
 
+<h1 align="center">FreshBench</h1>
+
 <p align="center"><a href="README.md">English</a> | <a href="README.ko.md">한국어</a> | <b>简体中文</b></p>
 
-# FreshBench
+<p align="center"><b>基于近期 C 程序的静态反编译器基准；这些程序选自反编译器通常用来调优的语料库之外。</b><br>
+285,875 个评测行 · 20 个开源 C 项目 · x86-64、i686、AArch64、ARMv7 · GCC 与 Clang</p>
 
-[![test](https://github.com/fission-systems/freshbench/actions/workflows/test.yml/badge.svg)](https://github.com/fission-systems/freshbench/actions/workflows/test.yml)
+<p align="center">
+  <a href="https://github.com/fission-systems/freshbench/actions/workflows/test.yml"><img src="https://github.com/fission-systems/freshbench/actions/workflows/test.yml/badge.svg" alt="test"></a>
+  <a href="https://bench.fission-systems.dev"><img src="https://img.shields.io/badge/leaderboard-bench.fission--systems.dev-1f9d55" alt="Leaderboard: bench.fission-systems.dev"></a>
+  <a href="https://huggingface.co/datasets/sjkim1127/freshbench-v2"><img src="https://img.shields.io/badge/dataset-Hugging_Face-0f766e" alt="Dataset on Hugging Face"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
+</p>
+
+<p align="center"><b><a href="https://bench.fission-systems.dev">排行榜</a></b> · <b><a href="#工作原理">工作原理</a></b> · <b><a href="corpus/m1/README.md">M1 语料库</a></b> · <b><a href="https://huggingface.co/datasets/sjkim1127/freshbench-v2">数据集</a></b> · <b><a href="https://github.com/fission-systems/freshbench/issues">问题反馈</a></b></p>
 
 FreshBench 是一个静态反编译器基准。它衡量反编译器的输出与原始 C 函数有多接近，并指出每个
 反编译器可以在哪里改进。它不衡量输出是否正确。
