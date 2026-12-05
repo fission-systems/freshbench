@@ -277,7 +277,8 @@ class ReservedIdsTest(unittest.TestCase):
         from ci import site_i18n
         self.assertEqual({d for _, d, _, _ in site_i18n.LANGS if d}
                          | {site_i18n.DEDUP, site_i18n.SAMPLE, site_i18n.TRACKS}
-                         | set(site_i18n.LANDING_FILES) | set(site_i18n.SPEED_FILES), set(reserved))
+                         | set(site_i18n.LANDING_FILES) | set(site_i18n.SPEED_FILES)
+                         | set(site_i18n.SEARCH_FILES), set(reserved))
         # the committed corpora and an ordinary id are not among them
         for cid in corpora.available() + ["m2-cpp", "foo-dedup"]:
             corpora.directory(cid)

@@ -58,6 +58,10 @@ jobs:
       - name: landing page and section
         if: steps.guard.outputs.ok == 'true'
         run: python3 ci/assemble_landing.py sample-site
+      - name: robots.txt, sitemap.xml and the IndexNow key
+        if: steps.guard.outputs.ok == 'true'
+        env: { BASE_URL: "${{ steps.pages.outputs.base_url }}" }
+        run: python3 ci/search_files.py sample-site "$BASE_URL"
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         if: steps.guard.outputs.ok == 'true'
         with: { path: sample-site }
