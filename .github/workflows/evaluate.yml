@@ -184,9 +184,9 @@ jobs:
       # artifact from the first attempt. With 1 day every armv7 revng rerun of
       # sweep a3615ac00 failed at this download, and the gate refused the sweep.
       - if: contains(inputs.tools, 'revng')
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: revng-dist, path: revng-dist, compression-level: 0, retention-days: 7 }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bins
           path: |
@@ -371,7 +371,7 @@ jobs:
             --corpus-id "$CORPUS" --corpus-manifest-sha256 "$(python3 ci/corpora.py field "$CORPUS" manifest_sha256)" \
             $([ "$INTERNAL" = true ] && echo --internal) \
             --reuse-entries "$RUNNER_TEMP/up" --out "$RUNNER_TEMP/up/provenance.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: "${{ inputs.track == 'boundaries' && 'bound' || 'eval' }}-${{ matrix.project }}-${{ inputs.arch }}-${{ matrix.tool }}${{ matrix.build != '' && format('-{0}', matrix.build) || '' }}${{ matrix.shard != '' && format('-s{0}', matrix.shard) || '' }}", path: "${{ runner.temp }}/up", retention-days: 90 }
   # The last job of a sweep's run asks for collection itself: the hourly
