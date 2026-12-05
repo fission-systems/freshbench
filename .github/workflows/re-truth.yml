@@ -69,7 +69,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
       - run: cargo build --release --locked -p freshbench
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: re-truth-freshbench-bin, path: target/release/freshbench, retention-days: 7 }
   rebuild:
     needs: [plan, freshbench]
@@ -108,7 +108,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rt/upload"
           # logs/ is the script's own; build.json only as tar stores it (a link as a link)
           (cd "$RUNNER_TEMP/rt" && tar -czf upload/buildlogs.tgz logs/*.log builds/*/build.json 2>/dev/null || true)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: "re-truth-${{ matrix.project }}-${{ matrix.arch }}"
@@ -137,5 +137,5 @@ jobs:
           expect=(--manifest corpus/m1/manifest.jsonl.gz --matrix "$RT_MATRIX")
           "$RUNNER_TEMP/fb/freshbench" re-truth report "$RUNNER_TEMP/all" "${expect[@]}" > "$RUNNER_TEMP/report/report.json"
           "$RUNNER_TEMP/fb/freshbench" re-truth report "$RUNNER_TEMP/all" "${expect[@]}" --markdown | tee "$RUNNER_TEMP/report/report.md" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: re-truth-report, path: "${{ runner.temp }}/report", retention-days: 90 }
