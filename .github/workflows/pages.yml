@@ -140,6 +140,10 @@ jobs:
       - name: assemble landing page
         if: steps.guard.outputs.publish == 'true'
         run: python3 ci/assemble_landing.py bootstrap-site
+      - name: robots.txt, sitemap.xml and the IndexNow key
+        if: steps.guard.outputs.publish == 'true'
+        env: { BASE_URL: "${{ steps.pages.outputs.base_url }}" }
+        run: python3 ci/search_files.py bootstrap-site "$BASE_URL"
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         if: steps.guard.outputs.publish == 'true'
         with: { path: bootstrap-site }
@@ -161,6 +165,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.tables != '[]' && needs.plan.outputs.tables != ''
     runs-on: ubuntu-24.04
+    # pages: read only for configure-pages, the site's address in its sitemap
+    permissions: { contents: read, actions: read, pages: read }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -222,6 +228,13 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: needs.plan.outputs.deploy == 'true'
         with: { name: pages-tables, path: tables.json, retention-days: 90, if-no-files-found: error }
+      - id: pages
+        if: needs.plan.outputs.deploy == 'true'
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
+      - name: robots.txt, sitemap.xml and the IndexNow key
+        if: needs.plan.outputs.deploy == 'true'
+        env: { BASE_URL: "${{ steps.pages.outputs.base_url }}" }
+        run: python3 ci/search_files.py site "$BASE_URL"
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         if: needs.plan.outputs.deploy == 'true'
         with: { path: site }

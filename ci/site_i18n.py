@@ -41,6 +41,9 @@ LANDING_FILES = {"index.html": "site-bootstrap/index.template.html",
                  "logo.svg": "assets/logo.svg"}
 # what ci/corpus_pages.py writes beside a ranking: the speed tables
 SPEED_FILES = ("speed.md", "speed.json")
+# what ci/search_files.py writes at the root of every deployed site (and the
+# IndexNow key file, named by its key)
+SEARCH_FILES = ("robots.txt", "sitemap.xml")
 
 
 def site_root_names():
@@ -51,6 +54,7 @@ def site_root_names():
     names[TRACKS] = "RE tool tracks section"
     names.update({f: "landing page file" for f in LANDING_FILES})
     names.update({f: "speed table" for f in SPEED_FILES})
+    names.update({f: "search engine file" for f in SEARCH_FILES})
     return names
 
 
