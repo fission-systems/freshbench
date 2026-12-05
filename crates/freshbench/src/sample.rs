@@ -2276,10 +2276,14 @@ mod tests {
             assert!(html.contains(needle), "page lacks {needle}");
         }
         // no leaderboard content: no rank column, no Pareto chart, no gap pages
+        // (the page from the top bar's end on: the bar's logo is an <svg> too)
         let body = html
             .split("</style>")
             .nth(1)
             .unwrap()
+            .split_once("</header>")
+            .unwrap()
+            .1
             .split("<script>")
             .next()
             .unwrap();

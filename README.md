@@ -2,11 +2,21 @@
   <img src="assets/logo.svg" width="112" height="112" alt="FreshBench logo: a sprout between curly braces, growing from a ruler whose ticks read as binary digits">
 </p>
 
+<h1 align="center">FreshBench</h1>
+
 <p align="center"><b>English</b> | <a href="README.ko.md">한국어</a> | <a href="README.zh-CN.md">简体中文</a></p>
 
-# FreshBench
+<p align="center"><b>A static decompiler benchmark on recent C programs, chosen to lie outside the corpora decompilers are usually tuned on.</b><br>
+285,875 evaluation rows · 20 open-source C projects · x86-64, i686, AArch64, ARMv7 · GCC and Clang</p>
 
-[![test](https://github.com/fission-systems/freshbench/actions/workflows/test.yml/badge.svg)](https://github.com/fission-systems/freshbench/actions/workflows/test.yml)
+<p align="center">
+  <a href="https://github.com/fission-systems/freshbench/actions/workflows/test.yml"><img src="https://github.com/fission-systems/freshbench/actions/workflows/test.yml/badge.svg" alt="test"></a>
+  <a href="https://bench.fission-systems.dev"><img src="https://img.shields.io/badge/leaderboard-bench.fission--systems.dev-1f9d55" alt="Leaderboard: bench.fission-systems.dev"></a>
+  <a href="https://huggingface.co/datasets/sjkim1127/freshbench-v2"><img src="https://img.shields.io/badge/dataset-Hugging_Face-0f766e" alt="Dataset on Hugging Face"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
+</p>
+
+<p align="center"><b><a href="https://bench.fission-systems.dev">Leaderboard</a></b> · <b><a href="#how-it-works">How it works</a></b> · <b><a href="corpus/m1/README.md">Corpus M1</a></b> · <b><a href="https://huggingface.co/datasets/sjkim1127/freshbench-v2">Dataset</a></b> · <b><a href="https://github.com/fission-systems/freshbench/issues">Issues</a></b></p>
 
 FreshBench is a static decompiler benchmark. It measures how close a decompiler's
 output is to the original C function, and it shows each decompiler where it can
