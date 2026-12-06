@@ -1193,22 +1193,57 @@ pub fn site(
     // words around them differ (`crate::i18n`)
     let page = |l: Lang| -> String {
         let mut b = String::new();
-        let _ = write!(
+        // the leaderboard's layout: heading, the stat cards, a status line,
+        // then the callouts that say what the page is not
+        let _ = writeln!(
             b,
-            "<p class=eyebrow>{}</p><h1 id=sample-label>{}</h1>\n\
-             <div class=note role=note><p>{}</p></div>\n",
+            "<header><p class=eyebrow>{}</p><h1 id=sample-label>{}</h1><p class=sub>{}</p></header>",
             tx::EYEBROW.get(l),
             esc(&banner_in(s, l)),
-            tx::INTRO.fill(
+            tx::LEDE.fill(
                 l,
                 &[
                     &num(s.header.rows as u64),
                     &num(s.header.binaries as u64),
                     &num(s.header.projects as u64),
-                    README_URL,
-                    BIAS_URL,
                 ]
             ),
+        );
+        b += "<div class=stats>";
+        for (label, v) in [
+            (tx::STAT_ROWS, num(table.len() as u64)),
+            (
+                tx::STAT_DISTINCT,
+                // the header's count holds for the whole sample only
+                if left_out == 0 {
+                    num(s.header.distinct_functions as u64)
+                } else {
+                    "partial".into()
+                },
+            ),
+            (
+                tx::STAT_BUILDS,
+                num(table
+                    .keys()
+                    .map(|k| k.build())
+                    .collect::<BTreeSet<_>>()
+                    .len() as u64),
+            ),
+            (tx::STAT_COMMON, num(sum.common_rows)),
+        ] {
+            let _ = write!(
+                b,
+                "<div class=stat><span>{}</span><strong>{v}</strong></div>",
+                label.get(l)
+            );
+        }
+        b += "</div>\n";
+        let _ = writeln!(
+            b,
+            "<p class=statusline><span class=dot aria-hidden=true></span>{}</p>\n\
+             <div class=note role=note>{}</div>",
+            tx::STATUS.get(l),
+            tx::INTRO.fill(l, &[README_URL, BIAS_URL]),
         );
         if left_out > 0 {
             let _ = writeln!(
@@ -1262,42 +1297,24 @@ pub fn site(
                 tx::SKIPPED.fill(l, &[&esc(&info.others.skipped.join("; "))])
             );
         }
-        let _ = writeln!(b, "<p class=mute>{}</p>", tx::NOTATION.get(l));
         for n in policy_notes {
             let _ = writeln!(b, "<p class=mute>{}</p>", esc(n));
         }
-        b += "<div class=stats>";
-        for (label, v) in [
-            (tx::STAT_ROWS, num(table.len() as u64)),
-            (
-                tx::STAT_DISTINCT,
-                // the header's count holds for the whole sample only
-                if left_out == 0 {
-                    num(s.header.distinct_functions as u64)
-                } else {
-                    "partial".into()
-                },
-            ),
-            (
-                tx::STAT_BUILDS,
-                num(table
-                    .keys()
-                    .map(|k| k.build())
-                    .collect::<BTreeSet<_>>()
-                    .len() as u64),
-            ),
-            (tx::STAT_COMMON, num(sum.common_rows)),
-        ] {
-            let _ = write!(
-                b,
-                "<div class=stat><span>{}</span><strong>{v}</strong></div>",
-                label.get(l)
-            );
-        }
-        b += "</div>\n";
+        let _ = writeln!(
+            b,
+            "<nav class=section-nav aria-label=\"{}\"><a href=#rerun>{}</a><a href=#rescored>{}</a><a href=#biases>{}</a><a href=#provenance>{}</a><a href=#notation>{}</a></nav>",
+            tx::PAGE_SECTIONS.get(l),
+            tx::RERUN_H.get(l),
+            tx::RESCORED_H.get(l),
+            tx::BIASES_H.get(l),
+            crate::i18n::common::PROVENANCE.get(l),
+            tx::NOTATION_H.get(l),
+        );
 
-        let mut table_head = String::from("<table><tr>");
-        for h in [
+        // text columns (version, origin) read left to right; numbers stay
+        // right-aligned in the theme's monospace
+        let mut table_head = String::from("<table><thead><tr>");
+        for (i, h) in [
             tx::TH_TOOL,
             tx::TH_VERSION,
             tx::TH_FROM,
@@ -1306,10 +1323,14 @@ pub fn site(
             tx::TH_MEAN,
             tx::TH_MEDIAN,
             tx::TH_COMMON,
-        ] {
-            let _ = write!(table_head, "<th>{}</th>", h.get(l));
+        ]
+        .iter()
+        .enumerate()
+        {
+            let class = if matches!(i, 1 | 2) { " class=ex" } else { "" };
+            let _ = write!(table_head, "<th scope=col{class}>{}</th>", h.get(l));
         }
-        table_head += "</tr>";
+        table_head += "</tr></thead><tbody>";
         let tool_cells = |t: &str| -> String {
             let o = sum.overall.get(t).cloned().unwrap_or_default();
             let d = sum.distance.get(t).cloned().unwrap_or_default();
@@ -1367,7 +1388,7 @@ pub fn site(
                 };
                 let _ = write!(
                 b,
-                "<tr><td>{}</td><td><code>{}</code></td><td>workflow run {}, {}<br><span class=mute>freshbench <code>{}</code></span></td>{}</tr>",
+                "<tr><td>{}</td><td class=ex><code>{}</code></td><td class=ex>workflow run {}, {}<br><span class=mute>freshbench <code>{}</code></span></td>{}</tr>",
                 esc(t),
                 esc(&r.version),
                 esc(&info.run_id),
@@ -1376,13 +1397,13 @@ pub fn site(
                 tool_cells(t)
             );
             }
-            b += "</table>";
+            b += "</tbody></table>";
         }
 
         // outputs of an earlier sweep, rescored
         let _ = write!(
             b,
-            "<h2 id=rescored>{}</h2><p class=mute>{}</p>",
+            "<h2 id=rescored>{}</h2><div class=note role=note>{}</div>",
             tx::RESCORED_H.get(l),
             tx::RESCORED_P.get(l)
         );
@@ -1408,7 +1429,7 @@ pub fn site(
                     .collect();
                 let _ = write!(
                 b,
-                "<tr><td>{}</td><td><code>{}</code></td><td>sweep evaluate run{} {}<br><span class=mute>outputs for {} of the {} sample binaries; freshbench {}</span></td>{}</tr>",
+                "<tr><td>{}</td><td class=ex><code>{}</code></td><td class=ex>sweep evaluate run{} {}<br><span class=mute>outputs for {} of the {} sample binaries; freshbench {}</span></td>{}</tr>",
                 esc(t),
                 esc(&i.tool_version),
                 if i.evaluate_runs.len() == 1 { "" } else { "s" },
@@ -1425,7 +1446,7 @@ pub fn site(
                 tool_cells(t)
             );
             }
-            b += "</table>";
+            b += "</tbody></table>";
         }
         let _ = write!(
             b,
@@ -1443,7 +1464,8 @@ pub fn site(
         // what the sample over-weights, from its own rows
         let _ = write!(
             b,
-            "<h2 id=biases>{}</h2><p>{}</p><table><tr><th>{}</th><th>{}</th><th>{}</th></tr>",
+            "<h2 id=biases>{}</h2><div class=note role=note>{}</div>\
+             <table><thead><tr><th scope=col>{}</th><th scope=col>{}</th><th scope=col>{}</th></tr></thead><tbody>",
             tx::BIASES_H.get(l),
             tx::BIASES_P.fill(l, &[BIAS_URL]),
             tx::TH_BAND.get(l),
@@ -1467,7 +1489,7 @@ pub fn site(
                 100.0 * n as f64 / s.rows.len().max(1) as f64
             );
         }
-        b += "</table>";
+        b += "</tbody></table>";
 
         let h = &s.header;
         let _ = write!(
@@ -1503,6 +1525,13 @@ pub fn site(
             prov = crate::i18n::common::PROVENANCE.get(l),
             back = tx::BACK.get(l),
             results = Place::new(l, SECTION_DIR).data("results.json"),
+        );
+        // the English words inside the cells, explained in the page's language
+        let _ = write!(
+            b,
+            "\n<details class=note id=notation><summary>{}</summary><p>{}</p></details>",
+            tx::NOTATION_H.get(l),
+            tx::NOTATION.get(l)
         );
         b
     };
@@ -2363,6 +2392,77 @@ mod tests {
         // the JSON keeps the English label: it is data, not a page
         let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
         assert_eq!(json["label"], banner(&s));
+    }
+
+    /// The page wears the leaderboard's layout (the landing page's nav, stat
+    /// cards first, a status line, callouts, tables with column headers) and
+    /// still says every caveat: not a ranking, alphabetical order, not M1's
+    /// numbers, nothing enters the official table, rescored rows are not like
+    /// for like, and how to read the cells.
+    #[test]
+    fn the_section_has_the_leaderboard_layout_and_keeps_every_caveat() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha", "zulu"], 8);
+        let others: BTreeMap<_, _> = [("zulu".to_string(), imported("1.2.3"))].into();
+        let files = site(&table, 0, &[], &s, &others, &info()).unwrap();
+        let html = String::from_utf8(files["index.html"].clone()).unwrap();
+        // the landing page's primary nav, this section current
+        for link in [
+            "<a href=\"../index.html\">Leaderboard</a>",
+            "<a href=\"../index.html#corpus\">Corpus</a>",
+            "<a href=\"../index.html#methodology\">Methodology</a>",
+            "<a href=\"index.html\" aria-current=page>Sample set (not a ranking)</a>",
+        ] {
+            assert!(html.contains(link), "nav lacks {link}");
+        }
+        let at = |needle: &str| {
+            html.find(needle)
+                .unwrap_or_else(|| panic!("page lacks {needle}"))
+        };
+        // heading, stat cards, status line, then the callout
+        assert!(at("id=sample-label") < at("<div class=stats>"));
+        assert!(at("<div class=stats>") < at("class=statusline"));
+        assert!(at("class=statusline") < at("This is not the leaderboard and not a ranking."));
+        assert!(at("class=section-nav") < at("id=rerun"));
+        // the tables have column headers; text columns read left to right
+        assert!(
+            html.contains("<thead><tr><th scope=col>tool</th><th scope=col class=ex>version</th>")
+        );
+        assert!(html.contains("<td class=ex><code>24ecf5b2cff1</code></td>"));
+        // run on the sample, rescored, size bands (provenance is a key/value table)
+        assert_eq!(html.matches("<thead>").count(), 3);
+        // every caveat, in callouts
+        for caveat in [
+            "not a ranking",
+            "Tools are listed alphabetically, not by score.",
+            "the sample's numbers are not M1's",
+            "Nothing here enters the official table, its ranking or its Pareto chart.",
+            "Rows are chosen without any tool's output or score, but not to resemble M1",
+            "<div class=note role=note><p><b>Not like for like with the table above.</b>",
+            "up to 300",
+            "never read them as an estimate of M1",
+            "Compare tools on the same rows, or one tool against its own earlier run.",
+            "<details class=note id=notation><summary>How to read the table cells</summary>",
+        ] {
+            assert!(html.contains(caveat), "page lacks {caveat}");
+        }
+        assert!(html.contains(tx::NOTATION.get(Lang::En)));
+        for (n, words) in [
+            (
+                "ko/index.html",
+                ["순위 아님", "알파벳순", "M1의 수치가 아닙니다"],
+            ),
+            (
+                "zh/index.html",
+                ["不是排名", "按字母顺序排列", "不是 M1 的数字"],
+            ),
+        ] {
+            let p = String::from_utf8(files[n].clone()).unwrap();
+            for w in words {
+                assert!(p.contains(w), "{n} lacks {w}");
+            }
+            assert!(p.contains("../index.html#corpus") && p.contains("class=statusline"));
+        }
     }
 
     #[test]

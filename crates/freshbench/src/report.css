@@ -12,3 +12,5 @@ main.shell{padding-top:36px;padding-bottom:48px}.eyebrow{font:500 12px var(--mon
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
 /* language switcher (crate::i18n, ci/site_i18n.py) and CJK line breaking */
 .topbar .end nav.lang-switch{width:auto;order:0;gap:10px}.lang-switch a[aria-current=page]{color:var(--fg);font-weight:600}:lang(ko){word-break:keep-all}
+/* compact callouts (a lead line, then a short list) and the text columns of a numeric table */
+.note>:first-child{margin-top:0}.note>:last-child{margin-bottom:0}.note p{margin:0 0 8px}.note ul{margin:6px 0 8px;padding-left:20px;max-width:80ch}.note li{margin:3px 0}.statusline{max-width:none}th.ex{text-align:left}@media(max-width:760px){td.ex{min-width:18ch}}

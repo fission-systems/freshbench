@@ -238,6 +238,7 @@ pub mod common {
         LANGUAGE: "Language", "언어", "语言";
         PRIMARY: "Primary", "주 메뉴", "主导航";
         LEADERBOARD: "Leaderboard", "리더보드", "排行榜";
+        CORPUS: "Corpus", "코퍼스", "语料库";
         THEME: "Theme", "테마", "主题";
         LIGHT_MODE: "Light mode", "라이트 모드", "浅色模式";
         DARK_MODE: "Dark mode", "다크 모드", "深色模式";
@@ -749,22 +750,30 @@ pub mod sample {
             "Sample set ({0}: {1} rows, {2} distinct functions, {3} builds) \u{2014} not a ranking",
             "샘플 세트 ({0}: 행 {1}개, 서로 다른 함수 {2}개, 빌드 {3}개) \u{2014} 순위가 아닙니다",
             "样本集（{0}：{1} 行，{2} 个不同函数，{3} 个构建）\u{2014} 不是排名";
+        LEDE:
+            "A small, fixed part of M1 ({0} rows in {1} binaries of {2} projects) for checking a tool in minutes.",
+            "도구를 몇 분 안에 점검하기 위한 M1의 작은 고정된 일부입니다({2}개 프로젝트의 바이너리 {1}개에 있는 행 {0}개).",
+            "M1 中一个固定的小子集（{2} 个项目的 {1} 个二进制文件中的 {0} 行），用于在几分钟内检查一个工具。";
+        STATUS:
+            "not a ranking \u{00b7} tools in alphabetical order \u{00b7} these numbers are not M1's",
+            "순위 아님 \u{00b7} 도구는 알파벳순 \u{00b7} 이 수치는 M1의 수치가 아님",
+            "不是排名 \u{00b7} 工具按字母顺序排列 \u{00b7} 这些数字不是 M1 的";
         INTRO:
-            "<b>This is not the leaderboard and not a ranking.</b> The sample set is a small, fixed part of M1 \
-    ({0} rows in {1} binaries of {2} projects) for checking a tool in minutes. Its rows are chosen without any tool's output or score, \
-    but not to resemble M1: its numbers are not M1's, and nothing here enters the official table, its ranking or its Pareto chart. \
-    Tools are listed alphabetically, not by score. \
-    <a href=\"../index.html\">Official leaderboard</a> \u{00b7} <a href=\"{3}\">How the sample is made</a> \u{00b7} <a href=\"{4}\">Biases to know before reading a number</a>.",
-            "<b>이 페이지는 리더보드가 아니며 순위도 아닙니다.</b> 샘플 세트는 도구를 몇 분 안에 점검하기 위한 M1의 작은 고정된 일부입니다\
-    ({2}개 프로젝트의 바이너리 {1}개에 있는 행 {0}개). 행은 어떤 도구의 출력이나 점수도 보지 않고 고르지만, \
-    M1을 닮도록 고른 것은 아닙니다: 이곳의 수치는 M1의 수치가 아니며, 여기의 어떤 것도 공식 표, 그 순위, 그 파레토 차트에 들어가지 않습니다. \
-    도구는 점수순이 아니라 알파벳순으로 나열합니다. \
-    <a href=\"../index.html\">공식 리더보드</a> \u{00b7} <a href=\"{3}\">샘플을 만드는 방법</a> \u{00b7} <a href=\"{4}\">수치를 읽기 전에 알아야 할 편향</a>.",
-            "<b>这不是排行榜，也不是排名。</b>样本集是 M1 中一个固定的小子集\
-    （{2} 个项目的 {1} 个二进制文件中的 {0} 行），用于在几分钟内检查一个工具。这些行的选取没有参考任何工具的输出或分数，\
-    但也不是为了与 M1 相似：这里的数字不是 M1 的数字，这里的任何内容都不会进入官方表格、其排名或其帕累托图。\
-    工具按字母顺序排列，而不是按分数。\
-    <a href=\"../index.html\">官方排行榜</a> \u{00b7} <a href=\"{3}\">样本如何生成</a> \u{00b7} <a href=\"{4}\">阅读数字前需要了解的偏差</a>。";
+            "<p><b>This is not the leaderboard and not a ranking.</b></p><ul>\
+    <li>Rows are chosen without any tool's output or score, but not to resemble M1: the sample's numbers are not M1's.</li>\
+    <li>Nothing here enters the official table, its ranking or its Pareto chart.</li>\
+    <li>Tools are listed alphabetically, not by score.</li></ul>\
+    <p><a href=\"../index.html\">Official leaderboard</a> \u{00b7} <a href=\"{0}\">How the sample is made</a> \u{00b7} <a href=\"{1}\">Biases to know before reading a number</a></p>",
+            "<p><b>이 페이지는 리더보드가 아니며 순위도 아닙니다.</b></p><ul>\
+    <li>행은 어떤 도구의 출력이나 점수도 보지 않고 고르지만, M1을 닮도록 고른 것은 아닙니다: 샘플의 수치는 M1의 수치가 아닙니다.</li>\
+    <li>여기의 어떤 것도 공식 표, 그 순위, 그 파레토 차트에 들어가지 않습니다.</li>\
+    <li>도구는 점수순이 아니라 알파벳순으로 나열합니다.</li></ul>\
+    <p><a href=\"../index.html\">공식 리더보드</a> \u{00b7} <a href=\"{0}\">샘플을 만드는 방법</a> \u{00b7} <a href=\"{1}\">수치를 읽기 전에 알아야 할 편향</a></p>",
+            "<p><b>这不是排行榜，也不是排名。</b></p><ul>\
+    <li>这些行的选取没有参考任何工具的输出或分数，但也不是为了与 M1 相似：样本的数字不是 M1 的数字。</li>\
+    <li>这里的任何内容都不会进入官方表格、其排名或其帕累托图。</li>\
+    <li>工具按字母顺序排列，而不是按分数。</li></ul>\
+    <p><a href=\"../index.html\">官方排行榜</a> \u{00b7} <a href=\"{0}\">样本如何生成</a> \u{00b7} <a href=\"{1}\">阅读数字前需要了解的偏差</a></p>";
         PARTIAL:
             "<b>Partial.</b> {0} of {1} sample rows are left out for every tool because a tool shown has no output for their binary; the {2} rows left are the same for all tools.",
             "<b>부분 결과.</b> 표시된 도구 중 하나가 해당 바이너리에 대한 출력이 없어 샘플 행 {1}개 중 {0}개를 모든 도구에서 제외했습니다. 남은 {2}개 행은 모든 도구에 같습니다.",
@@ -802,21 +811,21 @@ pub mod sample {
         NO_RERUN: "No tool was run on the sample in this publication.", "이번 게시에서는 샘플에서 실행한 도구가 없습니다.", "本次发布中没有在样本上运行任何工具。";
         RESCORED_H: "Rescored from sweep outputs", "스윕 출력을 다시 채점", "基于全量运行输出重新评分";
         RESCORED_P:
-            "<b>Not like for like with the table above.</b> These tools were not run on the sample. \
-    Their outputs for the sample's binaries come from a full-M1 sweep, whose jobs asked for every selected function of the binary (up to 300), \
-    not the sample's ~20 addresses; a tool's output for one function can depend on which others were requested. Only the scoring was redone, \
-    by the scorer shown below, so every row on this page has one scorer. The date is that of the sweep's evaluate run; \
-    the run's own provenance.json says when a job took an output from an earlier run.",
-            "<b>위 표와 같은 조건이 아닙니다.</b> 이 도구들은 샘플에서 실행하지 않았습니다. \
-    샘플 바이너리에 대한 출력은 M1 전체 스윕에서 가져왔으며, 그 작업은 샘플의 약 20개 주소가 아니라 바이너리에서 선택된 모든 함수(최대 300개)를 요청했습니다. \
-    한 함수에 대한 도구의 출력은 함께 요청한 다른 함수에 따라 달라질 수 있습니다. 채점만 다시 했으며, \
-    아래에 표시한 채점기가 했으므로 이 페이지의 모든 행은 하나의 채점기를 갖습니다. 날짜는 스윕의 evaluate 실행 날짜입니다. \
-    어떤 작업이 이전 실행의 출력을 가져왔는지는 그 실행의 provenance.json에 있습니다.",
-            "<b>与上表不是同等条件。</b>这些工具没有在样本上运行。\
-    它们对样本二进制文件的输出来自一次完整的 M1 全量运行，其作业请求的是二进制文件中所有入选函数（最多 300 个），\
-    而不是样本的约 20 个地址；工具对某个函数的输出可能取决于同时请求了哪些其他函数。只重新做了评分，\
-    由下方所示的评分器完成，因此本页每一行都只有一个评分器。日期是该全量运行中 evaluate 运行的日期；\
-    作业何时从更早的运行中取用输出，见该运行自己的 provenance.json。";
+            "<p><b>Not like for like with the table above.</b> These tools were not run on the sample.</p><ul>\
+    <li>Their outputs for the sample's binaries come from a full-M1 sweep, whose jobs asked for every selected function of the binary (up to 300), \
+    not the sample's ~20 addresses; a tool's output for one function can depend on which others were requested.</li>\
+    <li>Only the scoring was redone, by the scorer shown below, so every row on this page has one scorer.</li>\
+    <li>The date is that of the sweep's evaluate run; the run's own provenance.json says when a job took an output from an earlier run.</li></ul>",
+            "<p><b>위 표와 같은 조건이 아닙니다.</b> 이 도구들은 샘플에서 실행하지 않았습니다.</p><ul>\
+    <li>샘플 바이너리에 대한 출력은 M1 전체 스윕에서 가져왔으며, 그 작업은 샘플의 약 20개 주소가 아니라 바이너리에서 선택된 모든 함수(최대 300개)를 요청했습니다. \
+    한 함수에 대한 도구의 출력은 함께 요청한 다른 함수에 따라 달라질 수 있습니다.</li>\
+    <li>채점만 다시 했으며, 아래에 표시한 채점기가 했으므로 이 페이지의 모든 행은 하나의 채점기를 갖습니다.</li>\
+    <li>날짜는 스윕의 evaluate 실행 날짜입니다. 어떤 작업이 이전 실행의 출력을 가져왔는지는 그 실행의 provenance.json에 있습니다.</li></ul>",
+            "<p><b>与上表不是同等条件。</b>这些工具没有在样本上运行。</p><ul>\
+    <li>它们对样本二进制文件的输出来自一次完整的 M1 全量运行，其作业请求的是二进制文件中所有入选函数（最多 300 个），\
+    而不是样本的约 20 个地址；工具对某个函数的输出可能取决于同时请求了哪些其他函数。</li>\
+    <li>只重新做了评分，由下方所示的评分器完成，因此本页每一行都只有一个评分器。</li>\
+    <li>日期是该全量运行中 evaluate 运行的日期；作业何时从更早的运行中取用输出，见该运行自己的 provenance.json。</li></ul>";
         NO_IMPORTED: "No sweep outputs were imported in this publication.", "이번 게시에서는 가져온 스윕 출력이 없습니다.", "本次发布没有导入任何全量运行输出。";
         WHY: "Why: {0}.", "이유: {0}.", "原因：{0}。";
         INTERVALS:
@@ -828,21 +837,24 @@ pub mod sample {
     它们描述的是样本的 {1} 行，而不是 M1。评分器 <code>{2}</code>。";
         BIASES_H: "What the sample is biased towards", "샘플의 편향", "样本的偏向";
         BIASES_P:
-            "Quotas per source size band and the choice of each build's largest binary \
-    (at least 60 selected functions) make the sample harder and larger than M1: its perfect rate and mean distance are not M1's. Compare tools \
-    on the same rows, or one tool against its own earlier run; never read it as an estimate of M1. \
-    The README states M1's band shares next to the sample's and the other biases (large programs, absent projects, few rows per binary): \
-    <a href=\"{0}\">README, sample-set biases</a>.",
-            "소스 크기 구간별 할당량과 각 빌드에서 가장 큰 바이너리(선택된 함수 60개 이상)를 고르는 방식 때문에 \
-    샘플은 M1보다 어렵고 큽니다: 샘플의 완전 일치율과 평균 거리는 M1의 값이 아닙니다. 도구는 \
-    같은 행에서 비교하거나 한 도구를 자신의 이전 실행과 비교하십시오. 결코 M1의 추정치로 읽지 마십시오. \
-    README에는 M1의 구간별 비율과 샘플의 비율, 그리고 다른 편향(큰 프로그램, 빠진 프로젝트, 바이너리당 적은 행 수)이 나와 있습니다: \
-    <a href=\"{0}\">README, 샘플 세트의 편향</a>.",
-            "按源码规模区间的配额，以及每个构建选取最大二进制文件（至少 60 个入选函数）的做法，\
-    使样本比 M1 更难、更大：它的完全一致率和平均距离不是 M1 的。请在相同的行上\
-    比较工具，或将一个工具与它自己之前的运行比较；绝不要把它当作对 M1 的估计。\
-    README 列出了 M1 与样本各区间的占比以及其他偏差（大型程序、缺席的项目、每个二进制文件的行数少）：\
-    <a href=\"{0}\">README，样本集的偏差</a>。";
+            "<p>Quotas per source size band and the choice of each build's largest binary \
+    (at least 60 selected functions) make the sample harder and larger than M1.</p><ul>\
+    <li>Its perfect rate and mean distance are not M1's: never read them as an estimate of M1.</li>\
+    <li>Compare tools on the same rows, or one tool against its own earlier run.</li>\
+    <li>The README states M1's band shares next to the sample's and the other biases (large programs, absent projects, few rows per binary): \
+    <a href=\"{0}\">README, sample-set biases</a>.</li></ul>",
+            "<p>소스 크기 구간별 할당량과 각 빌드에서 가장 큰 바이너리(선택된 함수 60개 이상)를 고르는 방식 때문에 \
+    샘플은 M1보다 어렵고 큽니다.</p><ul>\
+    <li>샘플의 완전 일치율과 평균 거리는 M1의 값이 아닙니다: 결코 M1의 추정치로 읽지 마십시오.</li>\
+    <li>도구는 같은 행에서 비교하거나 한 도구를 자신의 이전 실행과 비교하십시오.</li>\
+    <li>README에는 M1의 구간별 비율과 샘플의 비율, 그리고 다른 편향(큰 프로그램, 빠진 프로젝트, 바이너리당 적은 행 수)이 나와 있습니다: \
+    <a href=\"{0}\">README, 샘플 세트의 편향</a>.</li></ul>",
+            "<p>按源码规模区间的配额，以及每个构建选取最大二进制文件（至少 60 个入选函数）的做法，\
+    使样本比 M1 更难、更大。</p><ul>\
+    <li>它的完全一致率和平均距离不是 M1 的：绝不要把它们当作对 M1 的估计。</li>\
+    <li>请在相同的行上比较工具，或将一个工具与它自己之前的运行比较。</li>\
+    <li>README 列出了 M1 与样本各区间的占比以及其他偏差（大型程序、缺席的项目、每个二进制文件的行数少）：\
+    <a href=\"{0}\">README，样本集的偏差</a>。</li></ul>";
         TH_BAND: "source CFG size band", "소스 CFG 크기 구간", "源码 CFG 规模区间";
         TH_SAMPLE_ROWS: "sample rows", "샘플 행", "样本行数";
         TH_SHARE: "share of the sample", "샘플 내 비율", "占样本的比例";
@@ -853,6 +865,8 @@ pub mod sample {
         P_SCORER: "scorer", "채점기", "评分器";
         P_SWEEP: "sweep of the imported outputs", "가져온 출력의 스윕", "导入输出所属的全量运行";
         BACK: "\u{2190} Official leaderboard", "\u{2190} 공식 리더보드", "\u{2190} 官方排行榜";
+        PAGE_SECTIONS: "Sections of this page", "이 페이지의 섹션", "本页各节";
+        NOTATION_H: "How to read the table cells", "표 셀을 읽는 법", "如何阅读表格单元格";
         NOTATION:
             "Notation inside table cells is the same in every language, so the cells are identical across translations: \
     <code>workflow run</code> the workflow run that ran the tool on the sample; <code>sweep evaluate run</code> the sweep's evaluate run an output \
@@ -1093,6 +1107,11 @@ mod tests {
             assert!(sample::BANNER.get(l).contains(word));
         }
         assert!(sample::NAV.get(Lang::Ko).contains("순위 아님"));
+        // the sample page's status line and callout say it too
+        assert!(sample::STATUS.get(Lang::Ko).contains("순위 아님"));
+        assert!(sample::STATUS.get(Lang::Zh).contains("不是排名"));
+        assert!(sample::INTRO.get(Lang::Ko).contains("순위도 아닙니다"));
+        assert!(sample::INTRO.get(Lang::Zh).contains("也不是排名"));
         assert!(report::METHOD_BODY
             .get(Lang::Ko)
             .contains("정확성은 측정하지 않습니다"));
