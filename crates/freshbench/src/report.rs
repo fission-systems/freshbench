@@ -717,7 +717,7 @@ fn page(title: &str, meta: &Meta, body: &str, at: &Place, file: &str) -> String 
 <header class=topbar><div class=shell><a class=brand href=\"index.html\"><span class=brand-mark aria-hidden=true>{LOGO}</span>freshbench</a>\
 <nav aria-label=\"{primary}\"><a href=\"index.html\">{leaderboard}</a><a href=\"#provenance\">{provenance}</a><a href=\"#methodology\">{methodology}</a></nav>\
 <div class=end>{switcher}<a href=\"https://github.com/fission-systems/freshbench\">GitHub</a>{theme}</div></div></header>\n\
-<main class=shell><p class=eyebrow>{eyebrow}</p><h1>{t}</h1><p class=sub>{corpus}</p>{lang_note}\n\
+<main class=shell><p class=eyebrow>{eyebrow}</p><h1>{t}</h1><p class=sub id=corpus>{corpus}</p>{lang_note}\n\
 <!-- publication-nav -->\n\
 <details class=note id=methodology><summary>{method_summary}</summary><p>{method_body}</p></details>\n\
 {body}\n<h2 id=provenance>{provenance}</h2><div class=table-scroll tabindex=0 role=region aria-label=\"{provenance_table}\"><table>{pins}</table></div><ul>{notes}</ul>\n\
@@ -812,7 +812,8 @@ pub fn section_page_named(
         "<!doctype html>\n<html lang={lang}><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">\
 <title>{t}</title>{alternates}<style>{CSS}</style></head><body>\n\
 <header class=topbar><div class=shell><a class=brand href=\"../index.html\"><span class=brand-mark aria-hidden=true>{LOGO}</span>freshbench</a>\
-<nav aria-label=\"{primary}\"><a href=\"../index.html\">{leaderboard}</a><a href=\"index.html\" aria-current=page>{section}</a></nav>\
+<nav aria-label=\"{primary}\"><a href=\"../index.html\">{leaderboard}</a><a href=\"../index.html#corpus\">{corpus}</a>\
+<a href=\"../index.html#methodology\">{methodology}</a><a href=\"index.html\" aria-current=page>{section}</a></nav>\
 <div class=end>{switcher}<a href=\"https://github.com/fission-systems/freshbench\">GitHub</a>{theme}</div></div></header>\n\
 <main class=shell>{body}\n\
 <footer>{footer}</footer>\n</main><script>{THEME_JS}</script></body></html>\n",
@@ -824,6 +825,8 @@ pub fn section_page_named(
         theme = theme_button(l),
         primary = common::PRIMARY.get(l),
         leaderboard = common::LEADERBOARD.get(l),
+        corpus = common::CORPUS.get(l),
+        methodology = tr::METHODOLOGY.get(l),
     )
 }
 
