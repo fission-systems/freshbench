@@ -66,7 +66,9 @@ change is a benchmark change.
   with the refusal. The issue says "published" only once the pages deploy succeeded. A tool whose
   registry entry has `"decompile": false` (no evidence to score) runs in the boundary track only; one with `"sweep": false` is left out of sweeps. Manifold has
   it: rustc needs ~14 GB for its crate, and on a 16 GB runner the build is killed (with 16 GB of
-  swap, the runner was lost after 50 minutes).
+  swap, the runner was lost after 50 minutes). rev.ng has it too (owner, 2026-12-08): it took 82% of the
+  finished job-hours of sweep `a66f087e1` (972 of 1,182) and kept that sweep running for days; it stays
+  registered, with its shards, for a run dispatched by hand.
 - **r2sleigh's environment** is the inputs of its build (`ci/r2sleigh_build_info.sh`: pinned commit, Cargo.lock,
   rustc, cargo, C++ compiler), not the bytes of `r2s`: that build is not bit-reproducible and its output does not
   depend on the bits (identical on 3 builds). A toolchain or lock change is a new environment.
@@ -121,7 +123,7 @@ change is a benchmark change.
     any such row makes the gate refuse the whole leaderboard (`ci/leaderboard_gate.py`): it is never the tool's
     failure. `reuse-mark-kills` leaves a binary that ran alone (`jobs` 1 in its timing) reusable. Never raise
     the limits or change J for this. The boundary track does not rerun alone yet.
-- **Shards**: a tool entry with `"shards": {"<arch>": N}` (revng: 4 on every arch; armv7 since 2d643fb on 2026-12-03,
+- **Shards**: a tool entry with `"shards": {"<arch>": N}` (revng, out of sweeps since 2026-12-08: 4 on every arch; armv7 since 2d643fb on 2026-12-03,
   x86_64/i686/aarch64 by the owner on 2026-12-03 with the solo rerun; earlier sweeps, `a3615ac00` and
   `6c8f06a2f` included, ran it unsharded) runs that arch in N jobs per (project, build) job
   (`freshbench decompile|boundaries|rescore --shard KofN`). It is for a tool whose work does not fit the
