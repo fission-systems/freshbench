@@ -86,9 +86,9 @@ class SweepPlanTest(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         reg = json.loads((root / "ci/tools.json").read_text())
         slices = plan(population(root / "corpus/m1/manifest.jsonl.gz"), reg, ["ComposersDesktop__CDP8"])
-        # 16, and on every arch the runs of revng (sharded) beside the others':
-        # 2 tracks x (ordinary projects, CDP8) each
-        self.assertEqual(len(slices), 16 + 4 * 4)
+        # 4 archs x 2 tracks x (ordinary projects, CDP8); rev.ng is out of
+        # sweeps (`"sweep": false`), so no sharded runs beside them
+        self.assertEqual(len(slices), 16)
         self.assertEqual(sum(s["max_parallel"] for s in slices), TOTAL_PARALLEL)
         for s in slices:
             self.assertLessEqual(len(s["tools"]) * len(s["projects"]) * len(s["builds"]) * len(s["shards"]), 256)
@@ -172,24 +172,22 @@ class ShardedToolTest(unittest.TestCase):
         self.assertEqual(w, {"armv7 decompile CDP8 revng": 30.0, "armv7 decompile P revng": 130.0,
                              "armv7 decompile Q kuna": 1.0})
 
-    def test_checked_in_registry_shards_revng_on_every_arch_inside_the_matrix_limit(self):
-        # owner decision 2026-12-03: rev.ng in 4 shards on every architecture
-        # (armv7 since a3615ac00; x86_64, i686 and aarch64 with the solo rerun)
+    def test_checked_in_registry_keeps_revng_out_of_sweeps(self):
+        # owner decision 2026-12-08: rev.ng is left out of sweeps. It took 82% of
+        # the job-hours of sweep a66f087e1 (972 of 1,182 finished hours) and kept
+        # it running for days. It stays registered, with its 4 shards per arch
+        # (owner decision 2026-12-03), for a run dispatched by hand.
         root = Path(__file__).resolve().parent.parent
         reg = json.loads((root / "ci/tools.json").read_text())
+        self.assertIs(reg["revng"]["sweep"], False)
         self.assertEqual(reg["revng"]["shards"], {"x86_64": 4, "i686": 4, "aarch64": 4, "armv7": 4})
+        self.assertNotIn("revng", tools_for(reg, "decompile"))
+        self.assertNotIn("revng", tools_for(reg, "boundaries"))
         slices = plan(population(root / "corpus/m1/manifest.jsonl.gz"), reg, ["ComposersDesktop__CDP8"])
-        revng = [s for s in slices if s["tools"] == ["revng"]]
-        self.assertEqual({(s["arch"], s["track"]) for s in revng},
-                         {(a, t) for a in ("x86_64", "i686", "aarch64", "armv7") for t in ("decompile", "boundaries")})
-        for s in revng:
-            self.assertEqual(s["shards"], ["0of4", "1of4", "2of4", "3of4"])
-        # every other tool runs unsharded, beside the others
         for s in slices:
-            if s["tools"] != ["revng"]:
-                self.assertNotIn("revng", s["tools"])
-                self.assertEqual(s["shards"], [""])
-        for s in slices:
+            self.assertNotIn("revng", s["tools"])
+            # no other tool is sharded, so every run is unsharded
+            self.assertEqual(s["shards"], [""])
             self.assertLessEqual(len(s["tools"]) * len(s["projects"]) * len(s["builds"]) * len(s["shards"]), 256)
         self.assertEqual(sum(s["max_parallel"] for s in slices), TOTAL_PARALLEL)
 
