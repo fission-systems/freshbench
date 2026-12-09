@@ -787,7 +787,9 @@ pub mod sample {
             "<b>이번 실행에는 다른 도구들의 출력이 없었습니다</b>: {0}. 이 섹션은 샘플에서 실행한 도구만 보여 줍니다.",
             "<b>本次运行没有可用的其他工具输出</b>：{0}。本节只展示在样本上运行的工具。";
         NO_REASON: "no reason recorded", "기록된 이유 없음", "未记录原因";
-        SKIPPED: "Newer sweeps passed over: {0}.", "건너뛴 더 새로운 스윕: {0}.", "被跳过的较新全量运行：{0}。";
+        SKIPPED: "{0} newer sweeps passed over", "건너뛴 더 새로운 스윕 {0}개", "被跳过的较新全量运行：{0} 次";
+        TITLE: "Sample set", "샘플 세트", "样本集";
+        TAG: "not a ranking", "순위 아님", "不是排名";
         STAT_ROWS: "Rows", "행", "行数";
         STAT_DISTINCT: "Distinct functions", "서로 다른 함수", "不同函数数";
         STAT_BUILDS: "Builds", "빌드", "构建数";
