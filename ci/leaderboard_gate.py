@@ -321,6 +321,8 @@ def validate_rows(rows, expected, registry, count_files=False, identities=None, 
                     continue
                 row = json.loads(line)
                 tool = row["tool"]
+                require(row.get("failure") != "adapter",
+                        f"{file}: unreadable adapter output for {tool}")
                 require(tool in registry, f"unknown tool: {tool}")
                 require(not registry[tool].get("llm", False), f"LLM tool in a ranking: {tool}")
                 require(row.get("language", "c") == language,
@@ -625,6 +627,9 @@ def validate_boundaries(dirs, binaries, registry):
                     # their completeness gates nothing
                     if registry[tool].get("boundaries", True) is False:
                         continue
+                    require(not any(marker in (row.get("error") or "") for marker in
+                                    ("output is not JSON", "adapter wrote no output")),
+                            f"{file}:{n}: unreadable adapter output for {tool} {variant}")
                     require(variant in VARIANTS, f"{file}:{n}: unknown variant {variant}")
                     key = tuple(row[field] for field in BINARY_FIELDS)
                     require(key in binaries, f"{file}:{n}: unexpected binary {key}")

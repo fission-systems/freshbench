@@ -15,7 +15,7 @@
 //! printed is recorded as-is; scoring happens later (`rescore`).
 
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -176,19 +176,56 @@ pub fn run_measured(cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8>, S
     run_timed(cmd, timeout).map(|(ok, out, err, usage, _)| (ok, out, err, usage))
 }
 
-/// [`run_measured`], and whether FreshBench stopped the process at `timeout`
-/// (`true`): known from the harness's own clock, never from what the tool printed.
-fn run_timed(mut cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8>, String, Usage, bool)> {
+/// Uniform per-file limit for captured tool results and diagnostics.
+const MAX_OUTPUT_BYTES: u64 = 256 * 1024 * 1024;
+
+fn read_output(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    std::fs::File::open(path)?
+        .take(limit + 1)
+        .read_to_end(&mut out)?;
+    if out.len() as u64 > limit {
+        bail!("{NOT_JSON}: output exceeds {limit} bytes");
+    }
+    Ok(out)
+}
+
+/// [`run_measured`], plus whether the harness stopped the process at its timeout.
+fn run_timed(cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8>, String, Usage, bool)> {
+    run_captured(cmd, timeout, None, MAX_OUTPUT_BYTES)
+}
+
+/// Script adapters return their result in --out, not stdout. Monitor that
+/// file too, and do not keep their incidental stdout. Polling limits disk
+/// growth (not a hard disk quota); bounded reads enforce the memory limit.
+fn run_captured(
+    mut cmd: Command,
+    timeout: Duration,
+    extra: Option<&Path>,
+    limit: u64,
+) -> Result<(bool, Vec<u8>, String, Usage, bool)> {
     let dir = tempfile::tempdir()?;
     let (out_p, err_p) = (dir.path().join("out"), dir.path().join("err"));
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     #[cfg(target_os = "linux")]
     prefer_as_oom_victim(&mut cmd);
+    let stdout = if extra.is_some() {
+        Stdio::null()
+    } else {
+        Stdio::from(std::fs::File::create(&out_p)?)
+    };
+    let oversized = || {
+        [Some(out_p.as_path()), Some(err_p.as_path()), extra]
+            .into_iter()
+            .flatten()
+            .any(|p| std::fs::metadata(p).is_ok_and(|m| m.len() > limit))
+    };
+    let mut exceeded = false;
     #[allow(unused_mut)]
     let mut child = cmd
         .stdin(Stdio::null())
-        .stdout(std::fs::File::create(&out_p)?)
+        .stdout(stdout)
         .stderr(std::fs::File::create(&err_p)?)
         .spawn()
         .context("spawn")?;
@@ -201,7 +238,8 @@ fn run_timed(mut cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8>, Stri
             (usage.cpu_s, usage.max_rss_mb) = (cpu, rss);
             break Some(s);
         }
-        if start.elapsed() > timeout {
+        exceeded = oversized();
+        if exceeded || start.elapsed() > timeout {
             kill_group(child.id());
             if let Some((_, cpu, rss)) = reap(child.id(), true) {
                 (usage.cpu_s, usage.max_rss_mb) = (cpu, rss);
@@ -215,7 +253,8 @@ fn run_timed(mut cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8>, Stri
         if let Some(s) = child.try_wait()? {
             break Some(s);
         }
-        if start.elapsed() > timeout {
+        exceeded = oversized();
+        if exceeded || start.elapsed() > timeout {
             let _ = child.kill();
             let _ = child.wait();
             break None;
@@ -223,8 +262,26 @@ fn run_timed(mut cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8>, Stri
         std::thread::sleep(Duration::from_millis(20));
     };
     usage.wall_s = start.elapsed().as_secs_f64();
-    let out = std::fs::read(&out_p)?;
-    let err = String::from_utf8_lossy(&std::fs::read(&err_p)?).into_owned();
+    if exceeded || oversized() {
+        return Ok((
+            false,
+            vec![],
+            format!("{NOT_JSON}: output exceeds {limit} bytes"),
+            usage,
+            false,
+        ));
+    }
+    let out = if extra.is_some() {
+        vec![]
+    } else {
+        read_output(&out_p, limit)?
+    };
+    let mut file = std::fs::File::open(&err_p)?;
+    let len = file.metadata()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(8000)))?;
+    let mut bytes = Vec::new();
+    file.take(8000).read_to_end(&mut bytes)?;
+    let err = String::from_utf8_lossy(&bytes);
     let tail = err
         .chars()
         .rev()
@@ -263,6 +320,23 @@ impl std::fmt::Display for HarnessTimeout {
 }
 
 impl std::error::Error for HarnessTimeout {}
+
+/// Reject ambiguous or foreign answers before they can enter a bisection's
+/// shared result map. The contract allows exactly one answer per address.
+fn insert_answer(
+    m: &mut BTreeMap<u64, Result<Got, String>>,
+    addrs: &[u64],
+    a: u64,
+    answer: Result<Got, String>,
+) -> Result<()> {
+    if addrs.binary_search(&a).is_err() {
+        bail!("{NOT_JSON}: unrequested address {a:#x}");
+    }
+    if m.insert(a, answer).is_some() {
+        bail!("{NOT_JSON}: duplicate address {a:#x}");
+    }
+    Ok(())
+}
 
 /// address -> (code or error) for one call of the tool on `addrs`.
 fn call(
@@ -310,14 +384,15 @@ fn call(
             }
             let v: serde_json::Value =
                 serde_json::from_slice(&out).context(format!("fission_cli {NOT_JSON}"))?;
-            let items = match &v {
-                serde_json::Value::Array(a) => a.clone(),
-                serde_json::Value::Object(o) => o
-                    .get("functions")
-                    .or_else(|| o.get("results"))
-                    .and_then(|x| x.as_array().cloned())
-                    .unwrap_or_default(),
-                _ => vec![],
+            let items = match v {
+                serde_json::Value::Array(a) => a,
+                serde_json::Value::Object(mut o) => {
+                    match o.remove("functions").or_else(|| o.remove("results")) {
+                        Some(serde_json::Value::Array(a)) => a,
+                        _ => bail!("fission_cli {NOT_JSON}: missing results array"),
+                    }
+                }
+                _ => bail!("fission_cli {NOT_JSON}: expected results array"),
             };
             let mut m = BTreeMap::new();
             for it in items {
@@ -326,21 +401,16 @@ fn call(
                     .and_then(|a| a.as_str())
                     .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
                 else {
-                    continue;
+                    bail!("fission_cli {NOT_JSON}: invalid address");
                 };
-                match it.get("code").and_then(|c| c.as_str()) {
-                    Some(code) => m.insert(
-                        a,
-                        Ok((code.to_string(), crate::evidence::Evidence::from_json(&it))),
-                    ),
-                    None => m.insert(
-                        a,
-                        Err(it
-                            .get("error")
-                            .map(|e| e.to_string())
-                            .unwrap_or_else(|| "no code".into())),
-                    ),
+                let answer = match it.get("code").and_then(|c| c.as_str()) {
+                    Some(code) => Ok((code.to_string(), crate::evidence::Evidence::from_json(&it))),
+                    None => Err(it
+                        .get("error")
+                        .map(|e| e.to_string())
+                        .unwrap_or_else(|| "no code".into())),
                 };
+                insert_answer(&mut m, addrs, a, answer)?;
             }
             Ok(m)
         }
@@ -356,7 +426,8 @@ fn call(
                 .arg(format!("{base:#x}"))
                 .arg("--out")
                 .arg(&outf);
-            let (ok, _, err, u, timed_out) = run_timed(c, timeout)?;
+            let (ok, _, err, u, timed_out) =
+                run_captured(c, timeout, Some(&outf), MAX_OUTPUT_BYTES)?;
             stats.usage.add(&u);
             if timed_out {
                 return Err(HarnessTimeout(format!("{ADAPTER_FAILED}: {err}")).into());
@@ -376,18 +447,24 @@ fn call(
                 timed_out: bool,
             }
             let mut m = BTreeMap::new();
-            for line in std::fs::read_to_string(&outf).context(NO_OUTPUT)?.lines() {
+            let bytes = read_output(&outf, MAX_OUTPUT_BYTES).context(NO_OUTPUT)?;
+            let text = std::str::from_utf8(&bytes).context(NOT_JSON)?;
+            let mut timeouts = 0;
+            for line in text.lines() {
                 if line.trim().is_empty() {
                     continue;
                 }
-                let raw: serde_json::Value = serde_json::from_str(line)?;
-                let l: Line = serde_json::from_value(raw.clone())?;
-                let a = u64::from_str_radix(l.address.trim_start_matches("0x"), 16)?;
+                let raw: serde_json::Value = serde_json::from_str(line).context(NOT_JSON)?;
+                let l: Line = serde_json::from_value(raw.clone()).context(NOT_JSON)?;
+                let a = u64::from_str_radix(l.address.trim_start_matches("0x"), 16)
+                    .context(NOT_JSON)?;
                 let no_code = l.code.as_deref().is_none_or(|c| c.trim().is_empty());
                 if l.timed_out && no_code {
-                    stats.timeouts += 1;
+                    timeouts += 1;
                 }
-                m.insert(
+                insert_answer(
+                    &mut m,
+                    addrs,
                     a,
                     match l.code {
                         Some(c) if !c.trim().is_empty() => {
@@ -395,8 +472,9 @@ fn call(
                         }
                         _ => Err(l.error.unwrap_or_else(|| "no code".into())),
                     },
-                );
+                )?;
             }
+            stats.timeouts += timeouts;
             Ok(m)
         }
     }
@@ -923,11 +1001,12 @@ pub fn list_functions_export(tool: &Tool, binary: &Path, timeout: Duration) -> R
                 .arg(format!("{:#x}", elf_base(&data)?))
                 .arg("--out")
                 .arg(&outf);
-            let (ok, _, err, usage) = run_measured(c, timeout)?;
+            let (ok, _, err, usage, _) = run_captured(c, timeout, Some(&outf), MAX_OUTPUT_BYTES)?;
             if !ok {
                 bail!("{ADAPTER_FAILED}: {err}");
             }
-            let text = std::fs::read_to_string(&outf).context(NO_OUTPUT)?;
+            let text = String::from_utf8(read_output(&outf, MAX_OUTPUT_BYTES).context(NO_OUTPUT)?)
+                .context(NOT_JSON)?;
             // a line of the function list that does not parse is output the
             // harness cannot read: never the tool's result, never reused
             let (found, export) = crate::export::parse_listing(&text)
@@ -1122,6 +1201,57 @@ mod tests {
         assert!(!ok && err.starts_with("timeout"));
         assert_eq!(out, b"hi\n");
         assert!(t.elapsed() < Duration::from_secs(3));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn malformed_address_sets_never_become_answers() {
+        for lines in [
+            r#"{"address":"0x10","code":"first"}
+{"address":"0x10","code":"last"}"#,
+            r#"{"address":"0x10","code":null,"timed_out":true}
+{"address":"0x20","code":"foreign"}"#,
+        ] {
+            let tool = Tool::Script {
+                name: "fake".into(),
+                command: vec!["sh".into(), "-c".into(),
+                    format!("while [ $# -gt 0 ]; do if [ \"$1\" = --out ]; then printf '%s\\n' '{lines}' > \"$2\"; fi; shift 2; done"),
+                    "adapter".into()],
+            };
+            let mut stats = CallStats::default();
+            let error = call(
+                &tool,
+                Path::new("unused"),
+                &[0x10],
+                0,
+                Duration::from_secs(5),
+                &mut stats,
+            )
+            .unwrap_err();
+            assert!(format!("{error:#}").contains(NOT_JSON));
+            assert_eq!(stats.timeouts, 0);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_limits_stop_processes_and_bound_reads() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("answers");
+        let mut c = Command::new("sh");
+        c.args(["-c", "printf 123456789 > \"$1\"; sleep 10", "adapter"])
+            .arg(&p);
+        let (ok, out, err, usage, timed_out) =
+            run_captured(c, Duration::from_secs(5), Some(&p), 8).unwrap();
+        assert!(!ok && !timed_out && out.is_empty());
+        assert!(err.contains(NOT_JSON));
+        assert!(usage.wall_s < 5.0);
+        assert!(read_output(&p, 8).is_err());
+        assert_eq!(read_output(&p, 9).unwrap(), b"123456789");
+        let mut c = Command::new("sh");
+        c.args(["-c", "printf 123456789"]);
+        let (ok, _, err, _, timed_out) = run_captured(c, Duration::from_secs(5), None, 8).unwrap();
+        assert!(!ok && !timed_out && err.contains(NOT_JSON));
     }
 
     #[test]
