@@ -32,12 +32,12 @@ class GhidraJdkCheckTest(unittest.TestCase):
         (home / "bin").mkdir(parents=True)
         java = home / "bin" / "java"
         # LaunchSupport prints the JDK home it picks last (warnings before it)
-        java.write_text('#!/bin/sh\nprintf "%s\\n" "$STUB_ANSWER"\n')
+        java.write_text('#!/bin/sh\nprintf "%s\\n" "$STUB_ANSWER"\nexit "${STUB_RC:-0}"\n')
         java.chmod(0o755)
         return home
 
-    def run_check(self, answer, java_home=None):
-        env = {**os.environ, "JAVA_HOME": str(java_home or self.pinned), "STUB_ANSWER": answer}
+    def run_check(self, answer, java_home=None, rc=0):
+        env = {**os.environ, "JAVA_HOME": str(java_home or self.pinned), "STUB_ANSWER": answer, "STUB_RC": str(rc)}
         return subprocess.run([str(CHECK), str(self.ghidra)], env=env, capture_output=True, text=True)
 
     def test_the_pinned_jdk_passes(self):
@@ -60,6 +60,14 @@ class GhidraJdkCheckTest(unittest.TestCase):
     def test_no_jdk_found_fails(self):
         r = self.run_check("WARNING: JAVA_HOME environment specifies unsupported java version: x")
         self.assertNotEqual(r.returncode, 0)
+
+    def test_no_supported_jdk_anywhere_fails_with_the_reason(self):
+        # LaunchSupport exits 1 when no JDK on the machine is supported (Ghidra 12.2
+        # with only JDK 21 installed); the diagnosis must still be printed
+        r = self.run_check("WARNING: JAVA_HOME environment specifies unsupported java version: x", rc=1)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("would not run on JAVA_HOME", r.stderr)
+        self.assertIn("Java 25 or later", r.stderr)
 
     def test_setup_tool_checks_before_ghidra_is_offered(self):
         setup = (ROOT / "ci" / "setup_tool.sh").read_text()

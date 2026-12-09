@@ -12,7 +12,9 @@
 set -euo pipefail
 g="$1"
 : "${JAVA_HOME:?JAVA_HOME is not set}"
-picked=$("$JAVA_HOME/bin/java" -cp "$g/support/LaunchSupport.jar" LaunchSupport "$g" -jdk_home 2>&1 | tail -1)
+# LaunchSupport exits 1 when no JDK on the machine is supported: that is a
+# refusal too, and the reason below must still be printed
+picked=$("$JAVA_HOME/bin/java" -cp "$g/support/LaunchSupport.jar" LaunchSupport "$g" -jdk_home 2>&1 | tail -1 || true)
 want=$(readlink -f "$JAVA_HOME")
 if [ -z "$picked" ] || [ ! -d "$picked" ] || [ "$(readlink -f "$picked")" != "$want" ]; then
   min=$(sed -n 's/^application\.java\.min=//p' "$g/Ghidra/application.properties" 2>/dev/null || true)
