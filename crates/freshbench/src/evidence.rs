@@ -219,29 +219,19 @@ impl Starts {
                 }
             }
             _ => {
-                let state_at = |a: u64| {
-                    regions
-                        .iter()
-                        .take_while(|(r, _)| *r <= a)
-                        .last()
-                        .map(|(_, s)| *s)
-                };
-                let next_change = |a: u64| {
-                    regions
-                        .iter()
-                        .map(|(r, _)| *r)
-                        .find(|r| *r > a)
-                        .unwrap_or(high)
-                        .min(high)
-                };
+                // The mapping list is sorted. Find the last state at
+                // or before pc and the next change in one binary search,
+                // instead of scanning the whole section twice per region.
                 let half = |a: u64| -> Option<u16> {
                     let o = usize::try_from(a.checked_sub(low)?).ok()?;
                     Some(u16::from_le_bytes([*code.get(o)?, *code.get(o + 1)?]))
                 };
                 let mut pc = low;
                 while pc < high {
-                    let end = next_change(pc);
-                    match state_at(pc) {
+                    let i = regions.partition_point(|(at, _)| *at <= pc);
+                    let end = regions.get(i).map_or(high, |(at, _)| (*at).min(high));
+                    let state = i.checked_sub(1).map(|prev| regions[prev].1);
+                    match state {
                         None | Some(Region::Data) => pc = end,
                         Some(Region::A32 | Region::A64) => {
                             pc = pc.next_multiple_of(4);
@@ -344,61 +334,113 @@ pub fn starts_in(
     entry: u64,
     parts: Option<&[(u64, u64)]>,
 ) -> Option<Starts> {
-    use object::{Object, ObjectSection, ObjectSymbol};
-    let f = object::File::parse(data).ok()?;
-    let section_of = |a: u64| {
-        f.sections()
-            .find(|s| s.file_range().is_some() && s.address() <= a && a < s.address() + s.size())
-    };
-    let home = section_of(entry)?;
-    // the entry's own bytes are unreadable: no index, as for no section
-    home.data().ok()?;
-    let whole = [(entry, home.address() + home.size())];
-    let parts = parts.unwrap_or(&whole);
-    let arm = matches!(arch, "armv7" | "aarch64");
-    // no mapping symbols: one state for the whole function, from its entry
-    let fallback = || {
-        if arch == "aarch64" {
-            Region::A64
-        } else {
-            // the function symbol says Thumb (odd value) or ARM
-            let thumb = f.symbols().any(|y| y.address() == entry | 1);
-            let a32 = f
-                .symbols()
-                .any(|y| y.address() == entry && y.kind() == object::SymbolKind::Text);
-            if a32 && !thumb {
-                Region::A32
-            } else {
-                Region::T32
+    BinaryStarts::new(data, arch)?.for_function(entry, parts)
+}
+
+/// Parsed ELF and ARM mapping-symbol index shared across every target in a
+/// binary. Symbol enumeration order is retained for equal-address mappings:
+/// the old stable sort/dedup chose the first, not an arbitrary state.
+pub(crate) struct BinaryStarts<'a> {
+    file: object::File<'a>,
+    arch: &'a str,
+    regions: std::collections::HashMap<object::SectionIndex, Vec<(u64, Region)>>,
+    symbol_addresses: std::collections::HashSet<u64>,
+    text_addresses: std::collections::HashSet<u64>,
+}
+
+impl<'a> BinaryStarts<'a> {
+    pub(crate) fn new(data: &'a [u8], arch: &'a str) -> Option<Self> {
+        use object::{Object, ObjectSymbol};
+        let file = object::File::parse(data).ok()?;
+        let mut regions: std::collections::HashMap<object::SectionIndex, Vec<(u64, Region)>> =
+            std::collections::HashMap::new();
+        let mut symbol_addresses = std::collections::HashSet::new();
+        let mut text_addresses = std::collections::HashSet::new();
+        if matches!(arch, "armv7" | "aarch64") {
+            for sym in file.symbols() {
+                if arch == "armv7" {
+                    symbol_addresses.insert(sym.address());
+                    if sym.kind() == object::SymbolKind::Text {
+                        text_addresses.insert(sym.address());
+                    }
+                }
+                if let (Some(section), Some(region)) = (
+                    sym.section_index(),
+                    sym.name().ok().and_then(mapping_region),
+                ) {
+                    regions
+                        .entry(section)
+                        .or_default()
+                        .push((sym.address(), region));
+                }
+            }
+            for v in regions.values_mut() {
+                v.sort_by_key(|(a, _)| *a);
+                v.dedup_by_key(|(a, _)| *a);
             }
         }
-    };
-    let mut all = Vec::new();
-    for &(low, high) in parts {
-        let Some(s) = section_of(low) else { continue };
-        let end = s.address() + s.size();
-        let high = high.min(end).max(low);
-        let Ok(bytes) = s.data() else { continue };
-        let a = (low - s.address()) as usize;
-        let b = ((high - s.address()) as usize).min(bytes.len());
-        let code = &bytes[a.min(b)..b];
-        if !arm {
-            all.push(Starts::new(arch, low, high, code));
-            continue;
-        }
-        let mut regions: Vec<(u64, Region)> = f
-            .symbols()
-            .filter(|y| y.section_index() == Some(s.index()))
-            .filter_map(|y| Some((y.address(), mapping_region(y.name().ok()?)?)))
-            .collect();
-        regions.sort_by_key(|(a, _)| *a);
-        regions.dedup_by_key(|(a, _)| *a);
-        if regions.is_empty() {
-            regions.push((low, fallback()));
-        }
-        all.push(Starts::with_regions(arch, low, high, code, &regions));
+        Some(Self {
+            file,
+            arch,
+            regions,
+            symbol_addresses,
+            text_addresses,
+        })
     }
-    Some(Starts::union(all))
+
+    pub(crate) fn for_function(&self, entry: u64, parts: Option<&[(u64, u64)]>) -> Option<Starts> {
+        use object::{Object, ObjectSection};
+        let f = &self.file;
+        let arch = self.arch;
+        let section_of = |a: u64| {
+            f.sections().find(|s| {
+                s.file_range().is_some() && s.address() <= a && a < s.address() + s.size()
+            })
+        };
+        let home = section_of(entry)?;
+        // the entry's own bytes are unreadable: no index, as for no section
+        home.data().ok()?;
+        let whole = [(entry, home.address() + home.size())];
+        let parts = parts.unwrap_or(&whole);
+        let arm = matches!(arch, "armv7" | "aarch64");
+        // no mapping symbols: one state for the whole function, from its entry
+        let fallback = || {
+            if arch == "aarch64" {
+                Region::A64
+            } else {
+                // the function symbol says Thumb (odd value) or ARM
+                let thumb = self.symbol_addresses.contains(&(entry | 1));
+                let a32 = self.text_addresses.contains(&entry);
+                if a32 && !thumb {
+                    Region::A32
+                } else {
+                    Region::T32
+                }
+            }
+        };
+        let mut all = Vec::new();
+        for &(low, high) in parts {
+            let Some(s) = section_of(low) else { continue };
+            let end = s.address() + s.size();
+            let high = high.min(end).max(low);
+            let Ok(bytes) = s.data() else { continue };
+            let a = (low - s.address()) as usize;
+            let b = ((high - s.address()) as usize).min(bytes.len());
+            let code = &bytes[a.min(b)..b];
+            if !arm {
+                all.push(Starts::new(arch, low, high, code));
+                continue;
+            }
+            let fallback_region = [(low, fallback())];
+            let regions = self
+                .regions
+                .get(&s.index())
+                .map(Vec::as_slice)
+                .unwrap_or(&fallback_region);
+            all.push(Starts::with_regions(arch, low, high, code, regions));
+        }
+        Some(Starts::union(all))
+    }
 }
 
 /// What survived validation.
@@ -654,6 +696,33 @@ mod tests {
         assert!(s.contains(0) && s.contains(4) && !s.contains(8) && !s.contains(12));
         assert_eq!(mapping_region("$d.42"), Some(Region::Data));
         assert_eq!(mapping_region("$tx"), None);
+    }
+
+    #[test]
+    fn shared_instruction_index_matches_one_shot_across_mapping_regions() {
+        let code = [0x01, 0x20, 0x00, 0xf0, 0x00, 0xf8, 0x70, 0x47];
+        let n = 500u64;
+        let maps: Vec<_> = (0..n)
+            .flat_map(|i| [("$t", i * 8), ("$d", i * 8 + 6)])
+            .collect();
+        let elf = arm_elf(object::Architecture::Arm, &code.repeat(n as usize), &maps);
+        let t0 = std::time::Instant::now();
+        let old: Vec<_> = (0..n)
+            .map(|i| starts_in(&elf, "armv7", i * 8, Some(&[(i * 8, i * 8 + 8)])).unwrap())
+            .collect();
+        let one_shot = t0.elapsed();
+        let t0 = std::time::Instant::now();
+        let index = BinaryStarts::new(&elf, "armv7").unwrap();
+        for (i, want) in old.iter().enumerate() {
+            let start = i as u64 * 8;
+            let got = index
+                .for_function(start, Some(&[(start, start + 8)]))
+                .unwrap();
+            assert_eq!(got.parts(), want.parts());
+            assert_eq!(got.addresses(), want.addresses());
+            assert_eq!(got.addresses(), [start, start + 2]);
+        }
+        eprintln!("synthetic {n} ARM functions: repeated setup {one_shot:?}; shared setup and lookup {:?}", t0.elapsed());
     }
 
     /// M2-D18: a function split into a hot and a cold part (`split` of

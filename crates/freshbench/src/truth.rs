@@ -1008,13 +1008,22 @@ fn binary_truth(root: &Path, rel: &str, ts: &[&Target]) -> Result<BinaryTruth> {
         .with_context(|| format!("truth: dynamic symbols of {}", p.display()))?;
     let symbols = crate::identity::function_symbols(&data)
         .with_context(|| format!("truth: symbols of {}", p.display()))?;
+    let indexes: BTreeMap<_, _> = ts
+        .iter()
+        .map(|t| t.key.arch.as_str())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|arch| {
+            crate::evidence::BinaryStarts::new(&data, arch).map(|index| (arch, index))
+        })
+        .collect();
     let mut per = Vec::new();
     for t in ts {
         let address = t.address.unwrap_or(0);
         let (id, hit, how) = dataset::resolve_target(&subs, t, &p)?;
         let starts = t.address.and_then(|low| {
             let parts = ranges.get(&low).map(Vec::as_slice);
-            let st = crate::evidence::starts_in(&data, &t.key.arch, low, parts)?;
+            let st = indexes.get(t.key.arch.as_str())?.for_function(low, parts)?;
             Some(starts_rec(&st, low))
         });
         // C and C++ symbols (`identity::compiler_clone`); no other language's
