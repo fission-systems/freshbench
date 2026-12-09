@@ -95,6 +95,12 @@ class LeaderboardGateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "infrastructure error on joern_ged"):
             validate_rows(self.rows, self.keys, self.registry)
 
+    def test_llm_excluded(self):
+        self.write("a", self.keys)
+        self.write("llm", self.keys)
+        with self.assertRaisesRegex(ValueError, "LLM tool"):
+            validate_rows(self.rows, self.keys, self.registry)
+
     def test_unreadable_adapter_output_is_not_a_tool_score(self):
         self.write("a", self.keys)
         self.write("b", self.keys)
@@ -104,13 +110,6 @@ class LeaderboardGateTest(unittest.TestCase):
         path.write_text("".join(json.dumps(row) + "\n" for row in records))
         with self.assertRaisesRegex(ValueError, "unreadable adapter output"):
             validate_rows(self.rows, self.keys, self.registry)
-
-    def test_llm_excluded(self):
-        self.write("a", self.keys)
-        self.write("llm", self.keys)
-        with self.assertRaisesRegex(ValueError, "LLM tool"):
-            validate_rows(self.rows, self.keys, self.registry)
-
 
 SHA = "ab" * 32
 
