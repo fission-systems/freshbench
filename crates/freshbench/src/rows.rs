@@ -543,6 +543,12 @@ pub fn parse_row(line: &str) -> Result<Row> {
             "row schema {v} without a function_id"
         );
     }
+    if let Some(status) = row.status {
+        anyhow::ensure!(
+            status == Statuses::derive(&row),
+            "stored metric status disagrees with row evidence"
+        );
+    }
     Ok(row)
 }
 
@@ -1621,6 +1627,19 @@ mod tests {
         let mut nostatus = j;
         nostatus.as_object_mut().unwrap().remove("status");
         assert!(parse_row(&nostatus.to_string()).is_err());
+    }
+
+    #[test]
+    fn contradictory_stored_status_is_refused() {
+        let mut r = native_row();
+        r.outcome = Outcome::NoOutput;
+        r.ged = None;
+        r.finalize_status();
+        let mut j = serde_json::to_value(&r).unwrap();
+        j["row_schema"] = 1.into();
+        assert!(parse_row(&j.to_string()).is_ok());
+        j["status"]["ged"] = "pass".into();
+        assert!(parse_row(&j.to_string()).is_err());
     }
 
     /// A side file measures recompilation: the stored status follows it.

@@ -95,6 +95,25 @@ class LeaderboardGateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "infrastructure error on joern_ged"):
             validate_rows(self.rows, self.keys, self.registry)
 
+    def test_no_output_cannot_claim_perfect_metrics(self):
+        self.write("a", self.keys)
+        self.write("b", self.keys, status=dict(ged="pass", joern_ged="fail",
+                                               types="fail", recompile="fail", strict="fail"))
+        with self.assertRaisesRegex(ValueError, "pass without"):
+            validate_rows(self.rows, self.keys, self.registry)
+
+    def test_recompile_population_uses_output_not_scoring_success(self):
+        self.write("a", self.keys)
+        self.write("b", self.keys)
+        path = self.rows / "a.jsonl"
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        rows[0].update(outcome="unscored", code_sha256="c")
+        rows[1].update(outcome="unscored", code_sha256="clone", tags=["compiler_clone"])
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        required = {}
+        validate_rows(self.rows, self.keys, self.registry, recompile_outputs=required)
+        self.assertEqual(required, {("a", min(self.keys)): "c"})
+
     def test_llm_excluded(self):
         self.write("a", self.keys)
         self.write("llm", self.keys)
@@ -222,6 +241,24 @@ class RecompileGateTest(unittest.TestCase):
         self.side(code_sha256=None)
         with self.assertRaisesRegex(ValueError, "output's hash"):
             self.check()
+
+    def test_required_recompile_coverage_and_output_hash(self):
+        # Only actual non-clone outputs need side files, including outputs
+        # that failed source scoring. A missing file is not a truth gap.
+        required = {("a", k): "c" for k in self.keys}
+        with self.assertRaisesRegex(ValueError, "missing recompile"):
+            validate_recompile(self.rows, self.keys, self.registry, required_outputs=required)
+        self.side()
+        self.assertEqual(validate_recompile(self.rows, self.keys, self.registry,
+                                            required_outputs=required), 2)
+        path = self.rows / "a.recompile.jsonl"
+        lines = path.read_text().splitlines()
+        path.write_text(lines[0] + "\n")
+        with self.assertRaisesRegex(ValueError, "missing recompile"):
+            validate_recompile(self.rows, self.keys, self.registry, required_outputs=required)
+        self.side(code_sha256="stale")
+        with self.assertRaisesRegex(ValueError, "output hash"):
+            validate_recompile(self.rows, self.keys, self.registry, required_outputs=required)
 
     def test_the_gate_calls_it(self):
         main = (Path(__file__).parent / "leaderboard_gate.py").read_text().split("def main():")[1]
@@ -1019,6 +1056,11 @@ class ReuseGateTest(unittest.TestCase):
         e["reusable"] = False
         self.refused("marked unusable", e)
         self.refused("from no run", self.entry(reused_from="not-a-run"))
+
+    def test_one_tool_one_environment(self):
+        self.run_gate(self.entry(reused_from=None), job=0)
+        with self.assertRaisesRegex(ValueError, "two environments"):
+            self.run_gate(self.entry(reused_from=None, env_sha256="different"), job=1)
 
     def test_one_tool_one_adapter_and_harness(self):
         for field in ("adapter_sha256", "harness_sha256"):

@@ -88,6 +88,10 @@ change is a benchmark change.
   run) is refused, fail-closed, so a partial recompile column is never published; a `truth_gap` line (the target
   has no `high_pc`, a property of the target and the same for every tool) is published as not measured, and no
   tool may have a score for that target. Do not relax the coverage refusal, and do not classify by reason text.
+  An entirely absent recompile track is unmeasured (evaluate does not currently run it); once any side
+  file is present, every non-clone row with a nonempty output hash must have a matching side line.
+  The gate refuses missing lines, orphan lines and mismatched hashes. Reuse entries for one tool must
+  agree on their recorded execution environment hash as well as version, adapter and harness.
 - **Memory-cap kills and reuse**: decided per binary in `reuse.rs` (`reusable`, `listing_reusable`), not per job.
   A failed call's text ends with how the process ended (`[signal: 9 (SIGKILL)]`, `[exit status: 137]`); a kill
   is the tool's result only for a binary that ran alone (J=1, rev.ng on armv7); beside other binaries it is never
