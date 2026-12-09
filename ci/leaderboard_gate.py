@@ -28,9 +28,10 @@ import json
 from pathlib import Path
 
 try:
-    from ci import corpora
+    from ci import corpora, language_qualification
 except ImportError:  # run as a script: ci/ is the script's directory
     import corpora
+    import language_qualification
 
 KEY_FIELDS = ("project", "arch", "compiler", "config", "binary", "function")
 # The stable identity a row carries from row schema 2, in its `function_id`
@@ -795,6 +796,9 @@ def main():
                         help="directories holding the jobs' provenance.json")
     parser.add_argument("--sweep-manifests", type=Path, required=True,
                         help="directory with sweep-<id>/sweep.json of every sweep the runs name")
+    parser.add_argument("--qualification-rule", type=Path, default=language_qualification.RULE)
+    parser.add_argument("--pins", type=Path, default=language_qualification.ROOT / "ci/pins.env")
+    parser.add_argument("--qualification-out", type=Path)
     args = parser.parse_args()
     corpora.check_distinct(args.corpora)
     corpus = corpora.load(args.corpus_id, args.corpora)
@@ -818,6 +822,13 @@ def main():
     validate_boundaries(args.boundaries, binaries, registry)
     validate_provenance_present(args.provenance, row_files)
     validate_reuse(args.provenance, facts, registry)
+    if corpus["language"] != "c":
+        audit = language_qualification.validate_publication(
+            corpus, registry, args.corpora, args.pins,
+            language_qualification.read_rule(args.qualification_rule),
+            targets, identities, args.rows, args.provenance, binaries)
+        if args.qualification_out:
+            args.qualification_out.write_bytes(language_qualification.canonical(audit))
     print(f"{corpus['label']} publication gate passed: {corpus['revision']}")
 
 

@@ -327,9 +327,11 @@ class GateTest(unittest.TestCase):
         self.assertRegex(run.stderr, why)
 
     def test_a_second_corpus_is_gated_by_its_own_manifest(self):
-        out = self.passes(self.table(self.m2, "t").gate())
-        self.assertIn("m2-test publication gate passed: " + "r" * 40, out)
-        self.assertIn(f"/{len(self.m2.keys)} rows (0 missing)", out)
+        # The population check still handles a second corpus; #163 adds an
+        # independent language qualification requirement before publication.
+        self.refuses(self.table(self.m2, "t").gate(), "fewer than two qualified sweep tools")
+        targets, *_ = load_population(self.m2.data, self.m2.dir / "manifest.jsonl.gz", self.m2.meta)
+        self.assertEqual(targets, self.m2.keys)
         # its own counts, not M1's: a population that disagrees with them is refused
         for change, why in (({"targets": len(self.m2.keys) + 1}, "unexpected m2-test row count"),
                             ({"truth_files": 3}, "expected 3 m2-test truth files"),
@@ -544,6 +546,11 @@ for lang in ("", "ko", "zh"):
         for c in (self.m1, self.m2):  # what ci/collect_runs.sh leaves
             (work / c.id / "corpus-data").mkdir(parents=True)
             (work / c.id / "corpus-data" / c.id).symlink_to(c.data)
+        audit = {"corpus": self.m2.id, "language": "cpp", "manifest_sha256": self.m2.meta["manifest_sha256"],
+                 "sample_rows": 4, "minimum_percent": 50, "tools": {
+                     t: {"verdict": "meets_threshold", "with_valid_line_mappings": 4, "rows": 4,
+                         "qualification_run": "123"} for t in ("a", "b")}}
+        (work / self.m2.id / "language-qualification.json").write_text(json.dumps(audit))
         site = self.base / "site"
         (site / "sample").mkdir(parents=True)
         (site / "sample" / "index.html").write_text("sample")
@@ -595,6 +602,9 @@ for lang in ("", "ko", "zh"):
         self.assertIn('<a href="../index.html">M1 全部行</a>', zh)
         pages = sorted(site.rglob("index.html"))
         self.assertEqual(len([p for p in pages if "sample" not in p.parts]), 12)  # 2 corpora x 2 views x 3 languages
+        self.assertIn("도구 자격 검증", ko)
+        self.assertNotIn("tool-qualification", root)
+        self.assertIn("Tool qualification (not a ranking)", other)
         # every relative link of every page resolves
         for page in pages:
             for href in __import__("re").findall(r'href="([^"]+\.(?:html|json|md))"', page.read_text()):
@@ -716,7 +726,11 @@ class SweepPlanTest(unittest.TestCase):
         return json.loads(r.stdout)
 
     def test_a_corpus_sweep_has_its_arches_builds_and_split(self):
-        slices = self.run_plan("--corpus", "m2-test")
+        # Test generic matrix construction independently of the new public
+        # sweep qualification gate (fixture has no real qualification).
+        reg = json.loads(self.registry.read_text())
+        pop = population(self.m2.dir / "manifest.jsonl.gz")
+        slices = plan(pop, reg, self.m2.meta["split"], arches=tuple(self.m2.meta["arches"]))
         self.assertEqual(sorted({s["arch"] for s in slices}), ["aarch64", "x86_64"])
         big = [s for s in slices if s["projects"] == ["big"]]
         self.assertEqual(len(big), 4)  # 2 arches x 2 tracks
@@ -726,7 +740,13 @@ class SweepPlanTest(unittest.TestCase):
                                                    "aarch64-gcc-O0", "aarch64-gcc-O2"])
         self.assertTrue(all(s["projects"] in (["big"], ["small"]) for s in slices))
         # an explicit split still wins
-        self.assertTrue(all(s["builds"] == [""] for s in self.run_plan("--corpus", "m2-test", "--split", "[]")))
+        self.assertTrue(all(s["builds"] == [""] for s in plan(
+            pop, reg, [], arches=tuple(self.m2.meta["arches"]))))
+        denied = subprocess.run([sys.executable, str(SWEEP_PLAN), "--corpora", str(self.m2.pins),
+                                 "--registry", str(self.registry), "--corpus", "m2-test"],
+                                capture_output=True, text=True)
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertIn("fewer than two qualified sweep tools", denied.stderr)
 
     def test_arches_outside_the_corpus_are_refused(self):
         pop = population(self.m2.dir / "manifest.jsonl.gz")

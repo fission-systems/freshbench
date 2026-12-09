@@ -480,7 +480,9 @@ What can be said about tool support:
 
 Proposal for the gate: a tool enters a language's table when a qualification run of the sample
 set for that language returns code with valid line mappings for at least a minimum share of
-rows (the number is the owner's, Decision 8), the same shape as `qualify_arch.sh` for C.
+rows (owner-confirmed 50%, Decision 8), the same shape as `qualify_arch.sh` for C.
+See [language qualification and publication](language-qualification.md) for the fixed sample,
+evidence certificate and fail-closed publication gate.
 
 ## 8. Scorer impact and keeping M1 byte-identical
 
@@ -629,7 +631,8 @@ instance.
 (a) every registered tool is run on every language and shows `unsupported` where it fails;
 (b) a tool joins a language's table only after a qualification run passes a minimum share of
 valid-line-mapping outputs.
-**(b)**, with the share set by the owner (*suggested* 50 % of the language's sample set, owner to confirm; no threshold has been set); a tool
+**(b)**, with the share set by the owner (50 % of the language's fixed sample set, confirmed
+2026-12-09 in #163; see [qualification policy](language-qualification.md)); a tool
 that is not run is `not run`, never 0 %.
 
 **9. Corpus sizes.**

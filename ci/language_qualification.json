@@ -1,0 +1,7 @@
+{
+  "format": "freshbench-language-qualification/1",
+  "sample_per_build": 100,
+  "minimum_percent": 50,
+  "owner_approved": true,
+  "decision": "Owner confirmation, 2026-12-09, issue #163: 50% valid line-mapping coverage."
+}

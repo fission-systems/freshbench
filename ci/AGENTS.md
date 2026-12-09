@@ -194,3 +194,18 @@ There is no shell unit-test suite. For a script change, run `bash -n` on every c
 file, then exercise the relevant workflow on one project with the pinned image. If that cannot be
 done, report the check as **Blocked**. Do not claim a qualification or evaluation passed from a
 local syntax check alone.
+
+## New-language qualification (#163)
+
+The owner approved 50% valid line-mapping coverage of a fixed, manifest-ranked
+sample (100 targets per build stratum, or all if smaller).
+`qualify-language.yml` and `ci/language_qualification.py` generate evidence only;
+a passing certificate and maintenance record are pinned by digest in
+`tools.json` per immutable corpus before a language declaration. Missing rows,
+infrastructure errors, and unqualified tools cannot enter a non-C sweep.
+`ci/language_inputs.py` verifies the exact pinned input subset before any
+non-C evaluation; the gate replays the certificate and checks current version,
+scorer, budget, context and full row/timing coverage. C/M1 behavior is not
+changed. See `docs/language-qualification.md`. Never commit raw results or
+declare support from a pilot. `python -m unittest ci.test_language_qualification`
+exercises synthetic evidence and rejection, not actual qualification.
