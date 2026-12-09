@@ -55,7 +55,7 @@ pub const LANG_SCORING: &[(&str, &[&str])] = &[
             "lang/cpp_syntax.rs",
         ],
     ),
-    ("go", &["lang/go.rs", "lang/go_cfg.rs"]),
+    ("go", &["lang/go.rs", "lang/go_cfg.rs", "lang/go_prepare.rs"]),
     ("rust", &["lang/rust.rs"]),
 ];
 

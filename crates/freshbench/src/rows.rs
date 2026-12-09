@@ -64,7 +64,7 @@ pub fn split_build(build: &str) -> Result<(String, String, String)> {
             parts.remove(0);
         }
     }
-    if parts.len() < 2 || !COMPILERS.contains(&parts[0]) {
+    if parts.len() < 2 || (!COMPILERS.contains(&parts[0]) && parts[0] != "gc") {
         bail!("not a build name: {build}");
     }
     Ok((arch.to_string(), parts[0].to_string(), parts[1..].join("-")))
