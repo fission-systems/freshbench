@@ -33,6 +33,8 @@
 # Environment:
 #   FB_JOBS                binaries at once for every tool (default: the run job's table, at most nproc)
 #   FB_TOOL_DEADLINE_MIN   minutes per tool's decompile; what is left is recorded as a timeout
+#   FB_RESUME=1            keep /out: run only the tools named again, in the same sample root,
+#                          and report over all of them (the others' rows and status stay)
 #   FB_HOST_UID/FB_HOST_GID  owner given to /out at the end
 set -uo pipefail
 # The whole script is read before it runs (main, called on the last line): an
@@ -45,7 +47,14 @@ cd "$SRC"
 source ci/pins.env
 
 ncpu=$(nproc)
-logs="$OUT/logs"; rm -rf "$logs" "$OUT/rows" "$OUT/report" "$OUT/status.jsonl" "$OUT/status.json" "$OUT/STATUS.md"
+logs="$OUT/logs"
+if [ "${FB_RESUME:-}" = 1 ] && [ -f "$OUT/root/SAMPLE.json" ]; then
+  # only the tools named are run again; the others' rows, logs and status stay
+  rm -rf "$OUT/report" "$OUT/status.json" "$OUT/STATUS.md"
+else
+  FB_RESUME=""
+  rm -rf "$logs" "$OUT/rows" "$OUT/report" "$OUT/status.jsonl" "$OUT/status.json" "$OUT/STATUS.md"
+fi
 mkdir -p "$logs" "$OUT/rows" "$CACHE"/{bins,src,target,rt}
 # the checkout is another user's: git refuses it without this
 git config --global --add safe.directory '*'
@@ -85,7 +94,10 @@ if ! run_logged "$logs/corpus.log" ci/fetch_sample_corpus.sh "$FB" "$CACHE/data/
   echo "the sample's corpus files could not be fetched or checked; see logs/corpus.log" >&2; exit 1
 fi
 tail -1 "$logs/corpus.log"
-"$FB" sample prepare "$CACHE/data/m1" --sample corpus/m1/sample.jsonl --out "$OUT/root" || exit 1
+# a resumed run keeps the root and the other tools' outputs in it
+if [ -z "$FB_RESUME" ]; then
+  "$FB" sample prepare "$CACHE/data/m1" --sample corpus/m1/sample.jsonl --out "$OUT/root" || exit 1
+fi
 R="$OUT/root"
 
 # ---- build: evaluate.yml's build job, per tool --------------------------------
@@ -232,6 +244,11 @@ decompile() {
 apt_ready=""
 for t in "${tools[@]}"; do
   t0=$(date +%s); stage=""; rc=0
+  # a tool run again replaces everything of its earlier run
+  rm -rf "$OUT/root/results/$t" "$OUT/rows/$t.jsonl" "$logs/$t".*.log
+  if [ -f "$OUT/status.jsonl" ]; then
+    jq -c --arg t "$t" 'select(.tool != $t)' "$OUT/status.jsonl" > "$OUT/status.tmp" && mv "$OUT/status.tmp" "$OUT/status.jsonl"
+  fi
   # a runner has package lists; the image does not keep them (setup_tool.sh and r2dec's build use apt)
   if [ -z "$apt_ready" ] && [[ "$t" =~ ^(r2dec)$ ]]; then apt-get update -q >> "$logs/apt.log" 2>&1; apt_ready=1; fi
   for stage in build setup decompile rescore; do
@@ -250,6 +267,14 @@ for t in "${tools[@]}"; do
     esac
     [ $rc = 0 ] || break
   done
+  # a tool that produced output for no function at all did not run (Ghidra
+  # without a JVM it accepts failed every call): failed, not a row of zeros
+  if [ $rc = 0 ] && [ "$(jq -s 'map(select(.code_sha256 != null)) | length' "$OUT/rows/$t.jsonl")" = 0 ]; then
+    stage=decompile rc=3 log="$logs/$t.decompile.log"
+    { echo "no function of the sample has an output; the first errors:"
+      find "$R/results/$t" -name records.jsonl.gz -exec zcat {} + 2>/dev/null \
+        | jq -r 'select(.error != null) | .error' | head -c 2000; echo; } >> "$log"
+  fi
   secs=$(( $(date +%s) - t0 ))
   if [ $rc = 0 ]; then
     record "$t" ok done 0 "$secs"; say "$t: ok ($((secs / 60)) min)"

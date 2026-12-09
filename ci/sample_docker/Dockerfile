@@ -58,6 +58,22 @@ RUN set -eu \
  && /opt/java/bin/java -version
 ENV JAVA_HOME=/opt/java
 
+# The runner image's own JDK 25, where the runner image keeps it. Ghidra 12.2
+# needs Java 25 (application.java.min=25): it rejects JAVA_HOME, set to the
+# pinned JAVA_VERSION by setup-java, and falls back to a JDK it finds under
+# /usr/lib/jvm. On ubuntu-24.04 runners (image 20261129.29) that is Temurin
+# 25.0.5, which CI's Ghidra therefore runs on although the pins say 21.
+# Mirrored here so Ghidra runs as it does in CI; without it every Ghidra call
+# fails. Temurin 25.0.5+8, the release build of 25.0.5.
+ARG JDK25_URL=https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5_8.tar.gz
+ARG JDK25_SHA256=68982529869257d0ee6b824ec5aa270ff8b118bb438670da0b97ebdab178d7fb
+RUN set -eu \
+ && curl -fsSL -o /tmp/jdk25.tgz "${JDK25_URL}" \
+ && echo "${JDK25_SHA256}  /tmp/jdk25.tgz" | sha256sum -c - \
+ && mkdir -p /usr/lib/jvm/temurin-25-jdk-amd64 \
+ && tar -xzf /tmp/jdk25.tgz -C /usr/lib/jvm/temurin-25-jdk-amd64 --strip-components=1 && rm /tmp/jdk25.tgz \
+ && /usr/lib/jvm/temurin-25-jdk-amd64/bin/java -version
+
 # Rust; a checkout with its own rust-toolchain.toml (r2sleigh) installs that one
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
 RUN set -eu \

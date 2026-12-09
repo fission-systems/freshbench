@@ -13,7 +13,8 @@
 #
 #   FB_DOCKER_BUILD_ARGS  extra `docker build` arguments (e.g. a proxy)
 #   FB_DOCKER_RUN_ARGS    extra `docker run` arguments (e.g. --memory 14g --cpus 4)
-#   FB_JOBS, FB_TOOL_DEADLINE_MIN  passed to inside.sh
+#   FB_JOBS, FB_TOOL_DEADLINE_MIN, FB_RESUME  passed to inside.sh (FB_RESUME=1 runs the tools
+#                         named again in the last run's work directory and keeps the others)
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 out=${FB_SAMPLE_OUT:-$repo/sample-docker}
@@ -26,7 +27,7 @@ docker build --platform linux/amd64 --build-context ci="$repo/ci" ${FB_DOCKER_BU
   -t "$image" "$repo/ci/sample_docker"
 
 env_args=(-e "FB_HOST_UID=$(id -u)" -e "FB_HOST_GID=$(id -g)")
-for v in FB_JOBS FB_TOOL_DEADLINE_MIN; do
+for v in FB_JOBS FB_TOOL_DEADLINE_MIN FB_RESUME; do
   if [ -n "${!v:-}" ]; then env_args+=(-e "$v=${!v}"); fi
 done
 # shellcheck disable=SC2086

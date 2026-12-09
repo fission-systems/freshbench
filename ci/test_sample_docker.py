@@ -117,6 +117,14 @@ class SampleDockerTest(unittest.TestCase):
     def test_a_failed_tool_is_reported_not_dropped(self):
         self.assertIn('record "$t" failed "$stage" "$rc" "$secs"', INSIDE)
         self.assertIn('notes+=(--note "FAILED: $t', INSIDE)
+        # a tool with no output for any function failed; it is not a row of zeros
+        self.assertIn("map(select(.code_sha256 != null)) | length", INSIDE)
+
+    def test_the_runner_images_jdk_25_for_ghidra(self):
+        # Ghidra 12.2 rejects the pinned JAVA_HOME (21) and runs on the runner
+        # image's JDK 25 under /usr/lib/jvm; the image mirrors that
+        self.assertRegex(DOCKERFILE, r"(?m)^ARG JDK25_SHA256=[0-9a-f]{64}$")
+        self.assertIn("/usr/lib/jvm/temurin-25-jdk-amd64", DOCKERFILE)
 
     def test_shell_syntax(self):
         for f in ("inside.sh", "run.sh"):
