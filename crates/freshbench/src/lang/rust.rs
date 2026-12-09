@@ -20,8 +20,8 @@ pub fn tu_truth(
     unreachable!("no source reference for this language in this build")
 }
 
-/// RFC D15's hook (`Language::types_applicable`): true until this language's
-/// rule for aggregate parameters exists.
-pub fn types_applicable(_sig: &crate::types::Signature) -> bool {
-    true
+/// Coarse RFC D15 signature gate. Detailed pinned ABI evidence is required
+/// before the future truth builder enables Rust scoring.
+pub fn types_applicable(sig: &crate::types::Signature) -> bool {
+    super::rust_abi::coarse_applicable(sig)
 }
