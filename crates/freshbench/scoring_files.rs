@@ -109,6 +109,8 @@ pub const NON_SCORING: &[&str] = &[
     "bands.rs",
     "callsites.rs",
     "clones.rs",
+    // D1 source data-flow experiment, own definition id
+    "data_flow.rs",
     // the typed analysis export (tracks) a tool prints beside its function list
     "export.rs",
     "headroom.rs",
@@ -137,10 +139,14 @@ pub const NON_SCORING: &[&str] = &[
     "sample.rs",
     // per-row comparison of two sample runs (the tool-CI action); reads rows only
     "sample_diff.rs",
+    // D5 static verifier, own definition id
+    "semantic_equivalence.rs",
     "shard.rs",
     "speed.rs",
     "sweep.rs",
     "telemetry.rs",
+    // D2 declared layout experiment, own definition id
+    "type_layout.rs",
 ];
 
 /// Crates whose code computes a score: C parsing, DWARF, ELF/object reading,
