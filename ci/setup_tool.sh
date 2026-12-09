@@ -10,6 +10,8 @@ case "$tool" in
     curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors -o "$T/ghidra.zip" "$GHIDRA_URL"
     echo "$GHIDRA_SHA256  $T/ghidra.zip" | sha256sum -c -
     unzip -q "$T/ghidra.zip" -d "$T"
+    # the pinned JDK, or no Ghidra: it would fall back to any JDK it finds
+    "$here/ci/ghidra_jdk_check.sh" "$T/$GHIDRA_DIR"
     echo "GHIDRA_INSTALL_DIR=$T/$GHIDRA_DIR" >> "$GITHUB_ENV"
     echo "FB_ADAPTER=$here/adapters/ghidra/run" >> "$GITHUB_ENV";;
   kuna)
