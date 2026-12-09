@@ -380,10 +380,8 @@ impl Builder<'_> {
                 dest = targets[i + 1];
             }
             targets[i] = self.seq(&body, dest)?;
-            if case.kind() == "default_case" {
-                if default.replace(targets[i]).is_some() {
-                    return Err(Unsupported("duplicate default".into()));
-                }
+            if case.kind() == "default_case" && default.replace(targets[i]).is_some() {
+                return Err(Unsupported("duplicate default".into()));
             }
         }
         self.scopes.pop();
@@ -724,7 +722,9 @@ mod tests {
         let fallthrough =
             graph("switch 1 { case 1: a=false; fallthrough; case 2: return 2 }; return 0");
         assert!(fallthrough.nodes() > 2);
-        let type_switch = graph("var x any; switch x.(type) { case int: return 1; case bool: return 2; default: return 0 }");
+        let type_switch = graph(
+            "var x any; switch x.(type) { case int: return 1; case bool: return 2; default: return 0 }",
+        );
         assert_eq!(type_switch.edges.iter().filter(|(a, _)| *a == 0).count(), 3);
         let select = graph("var ch chan int; select { case <-ch: return 1; default: return 0 }");
         assert_eq!(select.edges.iter().filter(|(a, _)| *a == 0).count(), 2);
