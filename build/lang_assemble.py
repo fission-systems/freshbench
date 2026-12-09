@@ -70,6 +70,8 @@ for slug in slugs:
                     shutil.copy(f"{o}/{sub}/{f}", td)
         if os.path.isdir(f"{o}/i") and os.listdir(f"{o}/i"):
             tar_zst(f"{o}/i", f"{dest}/preprocessed/{b}/{slug}.tar.zst")
+        if lang == "rust" and os.path.isdir(f"{o}/mir") and os.listdir(f"{o}/mir"):
+            tar_zst(f"{o}/mir", f"{dest}/mir/{b}/{slug}.tar.zst")
         if os.path.exists(f"{o}/analysis.json"):
             os.makedirs(f"{dest}/analysis/{b}", exist_ok=True)
             shutil.copy(f"{o}/analysis.json", f"{dest}/analysis/{b}/{slug}.json")
@@ -178,6 +180,8 @@ if lang == "go":
     lines.append("stripped-no-pclntab/<build>/..   as-built stripped with the .gopclntab bytes zeroed and its section header SHT_NULL (RFC 6.3, D10)")
 if lang == "cpp":
     lines.append("preprocessed/<build>/<project>.tar.zst   the -E output of every translation unit (.ii) and tu_log.jsonl's index")
+if lang == "rust" and os.path.isdir(f"{dest}/mir"):
+    lines.append("mir/<build>/<project>.tar.zst   rustc O0 reference MIR, dependency inputs and capture records")
 lines += ["sources/<project>.tar.zst        the built tree (git checkout at the pinned commit + vendor/), sorted, mtime 0",
           "projects/<project>/              licence files, dependencies.json (repo, commit, dependency licences)",
           "analysis/<build>/<project>.json  per-binary DWARF counts, with the list of distinct source functions",
@@ -203,7 +207,7 @@ lines += ["## Notes", ""] + notes + ["",
 open(f"{dest}/README.md", "w").write("\n".join(lines))
 # manifest
 KINDS = [("binaries/", "binary"), ("stripped-no-pclntab/", "stripped_no_pclntab"), ("stripped/", "stripped"),
-         ("sources/", "source_archive"), ("preprocessed/", "preprocessed_archive"), ("projects/", "license"),
+         ("sources/", "source_archive"), ("preprocessed/", "preprocessed_archive"), ("mir/", "mir_archive"), ("projects/", "license"),
          ("builds/", "build_record"), ("analysis/", "analysis"), ("selection/", "selection")]
 rows = []
 for r, _, fs in os.walk(dest):
@@ -221,12 +225,15 @@ for r, _, fs in os.walk(dest):
         if slug:
             e["project"] = slug
             e.update({k: v for k, v in prov[slug].items() if v})
-        if kind in ("binary", "stripped", "stripped_no_pclntab", "build_record") and len(parts) > 1:
+        if kind in ("binary", "stripped", "stripped_no_pclntab", "build_record", "mir_archive") and len(parts) > 1:
             e["build"] = parts[1]
             bj = f"{ROOT}/out/{lang}/{slug}/{parts[1]}/build.json" if slug else None
             if bj and os.path.exists(bj):
                 j = json.load(open(bj))
                 e["flags"] = j.get("flags")
+                if kind == "mir_archive":
+                    e["reference_opt_level"] = "0"
+                    e["target"] = j.get("target")
                 e["compiler_version"] = (j.get("cc_fb_version") or j.get("go_version")
                                          or (j.get("rustc_version") or "").splitlines()[0:1] and j["rustc_version"].splitlines()[0])
         rows.append(e)

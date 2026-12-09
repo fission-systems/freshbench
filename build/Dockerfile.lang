@@ -37,7 +37,7 @@ RUN curl -fsSL -o /tmp/rust.tar.xz "https://static.rust-lang.org/dist/rust-${RUS
     && rm -rf /tmp/rust /tmp/rust.tar.xz && /opt/rust/bin/rustc --version --verbose
 ENV PATH=/usr/local/go/bin:/opt/rust/bin:$PATH GOTOOLCHAIN=local
 COPY fbcc.py /usr/local/bin/fbcc
-COPY build_project.py build_go.py build_rust.py fb_postbuild.py fb_analyze.py /usr/local/bin/
+COPY build_project.py build_go.py build_rust.py rust_mir_capture.py fb_postbuild.py fb_analyze.py /usr/local/bin/
 RUN chmod +x /usr/local/bin/fbcc /usr/local/bin/build_project /usr/local/bin/build_go \
       /usr/local/bin/build_rust /usr/local/bin/fb_postbuild /usr/local/bin/fb_analyze 2>/dev/null; \
     ln -sf build_go.py /usr/local/bin/build_go; ln -sf build_rust.py /usr/local/bin/build_rust; \

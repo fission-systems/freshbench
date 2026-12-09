@@ -19,6 +19,8 @@ Build scripts and proc-macros run at build time (inside `--network none`); no bu
 binary is ever run.
 """
 import json, os, shutil, struct, subprocess, sys, time
+from pathlib import Path
+from rust_mir_capture import pinned, sha
 
 src, cfg, out = sys.argv[1:4]
 OPT = {"O0": "0", "O2": "2", "Os": "s"}[cfg]
@@ -40,6 +42,14 @@ for k in ("CARGO_ENCODED_RUSTFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
 for k, v in prof.items():
     env[f"CARGO_PROFILE_RELEASE_{k}"] = v
 shutil.rmtree(env["CARGO_TARGET_DIR"], ignore_errors=True)
+mir_dir = os.path.abspath(os.path.join(out, "mir"))
+shutil.rmtree(mir_dir, ignore_errors=True)
+os.makedirs(mir_dir)
+version = subprocess.check_output(["rustc", "-Vv"], cwd=work, env=env, text=True)
+if not pinned(version):
+    sys.exit("unsupported compiler for MIR capture: " + version)
+env.update(RUSTC_WRAPPER=str(Path(__file__).with_name("rust_mir_capture.py").resolve()),
+           FB_MIR_ROOT=work, FB_MIR_TARGET=TRIPLE, FB_MIR_DIR=mir_dir)
 steps, ok = [], True
 
 
@@ -58,8 +68,26 @@ def run(cmd, timeout=3000):
     return rc, o
 
 
+# Record the resolved (offline, locked) dependency graph alongside exact rustc
+# invocations. Resolver metadata is informative; per-crate cfg/externs are authoritative.
+meta_rc, metadata = run(["cargo", "metadata", "--format-version", "1", "--offline", "--locked",
+                        "--filter-platform", TRIPLE])
+meta_digest = None
+if meta_rc == 0:
+    meta_path = Path(mir_dir) / "cargo-metadata.json"
+    meta_path.write_text(json.dumps(json.loads(metadata), sort_keys=True, indent=2) + "\n")
+    meta_digest = sha(meta_path)
 rc, _ = run(["cargo", "build", "--release", "--bins", "--workspace", "--offline", "--locked",
              "--target", TRIPLE])
+mir_records, mir_bins = [], set()
+for record in sorted(Path(mir_dir).glob("*/record.json")):
+    item = json.loads(record.read_text())
+    mir_records.append({"path": os.path.relpath(record, out), "sha256": sha(record),
+                        "mir_sha256": item["mir_sha256"]})
+    if "bin" in item["crate_types"] and item["binary_target"]:
+        mir_bins.add(item["binary_target"])
+if rc == 0 and not mir_records:
+    ok = False
 bins = []
 rel = os.path.join(env["CARGO_TARGET_DIR"], TRIPLE, "release")
 if rc == 0:
@@ -72,6 +100,9 @@ if rc == 0:
                     struct.unpack("<H", h[16:18])[0] in (2, 3):
                 shutil.copy2(p, os.path.join(bindir, fn))
                 bins.append({"rel": fn, "file": fn, "size": os.path.getsize(p)})
+missing_mir_bins = sorted({b["file"] for b in bins} - mir_bins)
+if missing_mir_bins:
+    ok = False
 ver = lambda c: subprocess.run(c, capture_output=True, text=True).stdout.strip()
 json.dump({"language": "rust", "compiler": "rustc", "config": cfg,
            "flags": f"opt-level={OPT} " + " ".join(f"{k.lower().replace('_','-')}={v}"
@@ -80,6 +111,9 @@ json.dump({"language": "rust", "compiler": "rustc", "config": cfg,
            "cargo_version": ver(["cargo", "--version"]), "target": TRIPLE,
            "fixed_args": "cargo build --release --bins --workspace --offline --locked --target " + TRIPLE,
            "arch": "x86_64", "success": ok and bool(bins), "steps": steps, "binaries": bins,
-           "work_dir": work},
+           "work_dir": work, "mir_reference": {"opt_level": "0", "cargo_metadata_sha256": meta_digest,
+                                                "status": "complete" if ok and bins else "failed",
+                                                "missing_binary_targets": missing_mir_bins,
+                                                "records": mir_records}},
           open(os.path.join(out, "build.json"), "w"), indent=1)
 print(json.dumps({"config": f"rustc-{cfg}", "ok": ok, "bins": len(bins)}))
