@@ -233,7 +233,7 @@ pub fn parse(text: &str, rustc_version: &str) -> Result<Vec<Body>, String> {
     let mut lines = text.lines().enumerate();
     let mut bodies = Vec::new();
     let mut names = BTreeSet::new();
-    let mut allocations = BTreeSet::new();
+    let mut allocations = BTreeMap::new();
     let mut ctfe = false;
     while let Some((line, header)) = lines.next() {
         if header.is_empty() {
@@ -247,18 +247,23 @@ pub fn parse(text: &str, rustc_version: &str) -> Result<Vec<Body>, String> {
         // Allocation dumps aren't code bodies. Retain no graph for them.
         if let Some((id, rest)) = header.split_once(" (") {
             if id.strip_prefix("alloc").and_then(number).is_some() {
-                if ctfe
-                    || !rest.starts_with("size: ")
-                    || !rest.ends_with(") {")
-                    || !allocations.insert(id)
-                {
-                    return Err(err("invalid or duplicate allocation"));
+                if ctfe || !rest.starts_with("size: ") || !rest.ends_with(") {") {
+                    return Err(err("invalid allocation"));
                 }
+                let mut dump = vec![header];
                 loop {
                     match lines.next() {
                         Some((_, "}")) => break,
-                        Some((_, l)) if l.starts_with("    ") => (),
+                        Some((_, l)) if l.starts_with("    ") => dump.push(l),
                         _ => return Err(err("unterminated allocation")),
+                    }
+                }
+                // rustc repeats the same constant allocation dump after
+                // different bodies (e.g. assert! and debug_assert!). Only
+                // byte-identical repetitions are valid, not conflicts.
+                if let Some(previous) = allocations.insert(id, dump.clone()) {
+                    if previous != dump {
+                        return Err(err("conflicting allocation dump"));
                     }
                 }
                 continue;
@@ -465,6 +470,26 @@ mod tests {
             .iter()
             .any(|b| b.kind == BodyKind::Constant && b.name == "promoted::promoted[0]"));
         assert!(bodies.iter().any(|b| b.name == "closure::{closure#0}"));
+    }
+
+    #[test]
+    fn repeated_allocation_dumps_must_agree() {
+        let text = include_str!("../../tests/fixtures/rust/cfg_yes.mir");
+        assert!(parse(text, &version()).is_ok());
+        let first = text.find("alloc1 (size: 19, align: 1)").unwrap();
+        let second = text[first + 1..]
+            .find("alloc1 (size: 19, align: 1)")
+            .unwrap()
+            + first
+            + 1;
+        let mut conflict = text.to_owned();
+        conflict.replace_range(
+            second..second + "alloc1 (size: 19, align: 1)".len(),
+            "alloc1 (size: 20, align: 1)",
+        );
+        assert!(parse(&conflict, &version())
+            .unwrap_err()
+            .contains("conflicting allocation"));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # Rust MIR reference capture (RFC D2, issue #159)
 
-This is the input layer for the Rust source reference, not a CFG builder or a
-new benchmark metric. `Language::Rust` remains unsupported for scoring.
+This documents the input layer and CFG lowering for the Rust source reference,
+not a new benchmark metric. `Language::Rust` remains unsupported for scoring.
 
 ## Compiler and configuration
 
@@ -69,13 +69,13 @@ must be reported; there is no fallback to a guessed body.
 record and the MIR text. It preserves function signatures, block identifiers,
 statement text in order, terminator class and text, labelled normal
 successors and unwind action. Cleanup blocks and unwind targets are retained
-for the later RFC D2 lowering, not discarded here. Constants/statics and CTFE
+for the separate RFC D2 lowering, not discarded by the parser. Constants/statics and CTFE
 copies are classified separately; allocation dumps are non-code. The parser
 rejects an unknown header/compiler, unknown statement or terminator shape,
 duplicate body/block identifiers and missing or malformed successors. It
 does not attempt expression semantics or support every rustc MIR construct:
 unsupported shapes fail closed for the artifact. Coverage on the entire
-pilot remains a qualification task. No score is enabled by successful parsing.
+pilot remains a qualification task. No score is enabled by successful parsing or lowering.
 
 ## Reproduction
 
@@ -103,3 +103,64 @@ generated input, verifies hashes/flags, repeats the capture byte for byte,
 compares the produced binary with the unwrapped build, and regenerates the
 fixture byte for byte; no target executable is run. With another compiler, the integration
 test explicitly skips, while the parser tests still use the pinned fixture.
+
+## Reference CFG lowering (RFC D2/D4, issue #160)
+
+`lang::rust_cfg::build` accepts an explicitly associated source function
+(`SourceAssociation::Unique`) and returns the shared `cfg::Graph`.
+Missing, ambiguous, compiler-generated, unsupported MIR, non-function/CTFE
+and closure bodies return typed ineligibility, never a substitute graph.
+The future Rust truth builder must establish the unique association from
+the pinned source/build/declaration evidence; this API does not infer it
+from the printed MIR name. Nested closure bodies stay independent and are
+not expanded into the parent graph, and the RFC's closure-row exclusion
+remains in force.
+
+Lowering rules:
+
+| MIR | Reference |
+|---|---|
+| `goto` | Single normal edge |
+| `switchInt` | One edge per distinct normal target |
+| Exhaustive switch's empty `otherwise: unreachable` | Impossible compiler discriminant arm, omitted; other reached `unreachable` forms are unsupported |
+| Returning call or normal drop | Single continuation, no unwind edge |
+| Diverging call (no normal continuation) / direct abort | Edge to EXIT; no callee-name guess |
+| `Assert` terminator | Success edge only (implicit Rust bounds/overflow check) |
+| Explicit panic/assert/debug_assert (when compiled) | Ordinary source switch/call structure retained, including diverging EXIT |
+| Return | Edge to EXIT |
+| Cleanup or unwinder-only path | Excluded; reached unsupported non-cleanup resume/terminate is ineligible |
+
+Empty one-successor glue (including empty return blocks and storage/debug
+bookkeeping) is eliminated; real empty cycles are retained, unreachable
+ordinary blocks are removed, parallel edges are deduplicated and straight
+chains are merged only when the predecessor has one successor and the
+successor has one predecessor, never merging EXIT or into ENTRY. MIR
+block IDs are mapped densely; deterministic DFS renumbering puts ENTRY
+first and EXIT last even if the function never exits. Statement semantics,
+data flow and type fidelity are not inferred by this graph.
+
+`cfg_inputs.rs` and the two compiler-emitted fixtures `cfg_no.mir` and
+`cfg_yes.mir` exercise linear calls, cleanup, loops (including infinite
+loops), exhaustive and nonexhaustive-value matches, `?`, closure
+boundaries, explicit panic/assert/assert_eq and debug_assert, as well as
+implicit overflow/bounds checks. Only the `debug_assert!` graph changes
+between the two builds. The pinned compiler can repeat non-code allocation
+dumps for distinct bodies; identical dumps are accepted, conflicting
+duplicate IDs are rejected. Duplicate function/block IDs remain errors.
+
+Reproduce both artifacts in `crates/freshbench/tests/fixtures/rust`:
+
+```sh
+for checks in no yes; do
+  rustc --crate-name cfg_inputs --crate-type lib --edition 2021 \
+    -C opt-level=0 -C panic=unwind -C overflow-checks=$checks \
+    -C debug-assertions=$checks --emit=mir=cfg_$checks.mir cfg_inputs.rs
+done
+```
+
+Run `cargo test --locked -p freshbench rust_cfg` for golden adjacency,
+graph invariants, differential C microcases, budgeted/exact GED checks
+and ineligibility regressions. The pinned Python integration also checks
+both fixture hashes. GED is a structural distance, not semantic
+equivalence. No corpus-wide truth is built by this PR and production Rust
+scoring remains gated until corpus preparation and truth validation.

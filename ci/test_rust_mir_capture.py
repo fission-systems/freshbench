@@ -102,6 +102,12 @@ class MirCaptureTests(unittest.TestCase):
                             "-C", "debug-assertions=no", f"--emit=mir={out}", "mir_inputs.rs"],
                            cwd=fixture, check=True)
             self.assertEqual(out.read_bytes(), (fixture / "mir_inputs.mir").read_bytes())
+            for checks in ("no", "yes"):
+                subprocess.run([rustc, "--crate-name", "cfg_inputs", "--crate-type", "lib", "--edition", "2021",
+                                "-C", "opt-level=0", "-C", "panic=unwind", "-C", f"overflow-checks={checks}",
+                                "-C", f"debug-assertions={checks}", f"--emit=mir={out}", "cfg_inputs.rs"],
+                               cwd=fixture, check=True)
+                self.assertEqual(out.read_bytes(), (fixture / f"cfg_{checks}.mir").read_bytes())
 
 
 if __name__ == "__main__":
