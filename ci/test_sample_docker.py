@@ -110,9 +110,14 @@ class SampleDockerTest(unittest.TestCase):
         self.assertIn('--tool "$MATRIX_TOOL" ${FB_REUSE:-} --adapter $FB_ADAPTER', WORKFLOW)
 
     def test_default_tools_are_the_registered_decompile_tools(self):
+        # what a sweep runs: rev.ng ("sweep": false) only when named
         self.assertIn(
-            "jq -r 'to_entries[] | select(.value.decompile != false) | .key' ci/tools.json", INSIDE
+            "jq -r 'to_entries[] | select(.value.decompile != false and .value.sweep != false) | .key' ci/tools.json",
+            INSIDE,
         )
+        self.assertIs(TOOLS["revng"].get("sweep"), False)
+        # a registered tool left out is named on the report, never silently absent
+        self.assertIn('notes+=(--note "NOT RUN: $t ($why)', INSIDE)
 
     def test_a_failed_tool_is_reported_not_dropped(self):
         self.assertIn('record "$t" failed "$stage" "$rc" "$secs"', INSIDE)

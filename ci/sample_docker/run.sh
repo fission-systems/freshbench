@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run every registered decompile tool on the sample set in Docker
-# (docs/sample-set.md, "Every tool, in Docker"):
+# Run the decompile tools a sweep runs on the sample set in Docker
+# (docs/sample-set.md, "Every tool, in Docker"); rev.ng only when named:
 #
 #   ci/sample_docker/run.sh [TOOL...]
 #

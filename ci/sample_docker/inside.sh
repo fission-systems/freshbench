@@ -2,7 +2,8 @@
 # The entrypoint of the ci/sample_docker image: every registered decompile tool
 # on the sample set, one after another, in one sample work directory.
 #
-#   inside.sh [TOOL...]     (default: every ci/tools.json entry without "decompile": false)
+#   inside.sh [TOOL...]     (default: the tools a sweep runs, every ci/tools.json entry
+#                            without "decompile": false or "sweep": false; rev.ng only by name)
 #
 # Mounts (ci/sample_docker/run.sh sets them up):
 #   /fb     this checkout, read-only
@@ -63,12 +64,15 @@ say() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 
 # ---- the tools ---------------------------------------------------------------
 if [ $# -gt 0 ]; then tools=("$@")
-else mapfile -t tools < <(jq -r 'to_entries[] | select(.value.decompile != false) | .key' ci/tools.json); fi
+# a resumed run with no tool named runs none: it reports over what is there
+elif [ -n "$FB_RESUME" ]; then tools=()
+# what a sweep runs (sweep.yml): rev.ng ("sweep": false) takes hours, as in sweeps
+else mapfile -t tools < <(jq -r 'to_entries[] | select(.value.decompile != false and .value.sweep != false) | .key' ci/tools.json); fi
 for t in "${tools[@]}"; do
   jq -e --arg t "$t" '.[$t] and .[$t].decompile != false' ci/tools.json >/dev/null \
     || { echo "not a registered decompile tool: $t" >&2; exit 2; }
 done
-say "tools: ${tools[*]}"
+say "tools: ${tools[*]:-none (report only)}"
 
 # status.jsonl: one line per tool, written as soon as the tool ends
 record() {  # tool status stage exit seconds [note]
@@ -290,7 +294,13 @@ done
 
 # ---- report -------------------------------------------------------------------
 jq -s . "$OUT/status.jsonl" > "$OUT/status.json"
-notes=(--note "Every registered decompile tool was run on the sample in one Docker container (ci/sample_docker), one after another, on the same sample root: not a CI run, no outputs reused from earlier runs, and no 14 GB memory cap per tool.")
+notes=(--note "Decompile tools run on the sample in one Docker container (ci/sample_docker), one after another, on the same sample root: not a CI run, no outputs reused from earlier runs, and no 14 GB memory cap per tool.")
+# registered decompile tools this work directory has no run of, and why
+while IFS=$'\t' read -r t sweep; do
+  why="not named for this run"; [ "$sweep" = false ] && why='"sweep": false in ci/tools.json, left out as in sweeps'
+  notes+=(--note "NOT RUN: $t ($why). It has no rows on this page.")
+done < <(jq -r --slurpfile st "$OUT/status.json" 'to_entries[] | select(.value.decompile != false)
+  | select(.key as $k | $st[0] | map(.tool) | index($k) | not) | [.key, (.value.sweep != false | tostring)] | @tsv' ci/tools.json)
 while IFS=$'\t' read -r t stage rc secs; do
   notes+=(--note "FAILED: $t, at $stage (exit $rc after $((secs / 60)) min; logs/$t.$stage.log). It has no rows on this page.")
 done < <(jq -r '.[] | select(.status == "failed") | [.tool, .stage, .exit, .seconds] | @tsv' "$OUT/status.json")
@@ -299,7 +309,7 @@ say "sample report"
 report_rc=${PIPESTATUS[0]}
 
 {
-  echo "# Sample set, every decompile tool"
+  echo "# Sample set, decompile tools in Docker"
   echo
   echo "Not a ranking. $(head -1 corpus/m1/sample.jsonl | jq -r '.sample_set | "\(.rule): \(.rows) rows, \(.binaries) binaries"')."
   echo
@@ -312,6 +322,8 @@ report_rc=${PIPESTATUS[0]}
       [ "$s" = ok ] && l=""
       echo "| $t | $s | $st | $e | $m | $n | $l |"
     done
+  echo
+  for n in "${notes[@]}"; do case "$n" in "NOT RUN: "*) echo "- $n";; esac; done
   echo
   if [ "$report_rc" = 0 ]; then echo "Report: report/index.html (summary in logs/report.log)."
   else echo "No report: \`freshbench sample report\` failed (exit $report_rc; logs/report.log)."; fi

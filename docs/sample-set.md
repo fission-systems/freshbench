@@ -73,9 +73,11 @@ Locally: `freshbench sample site sample-run --info info.json --out DIR`.
 
 ## Every tool, in Docker
 
-`ci/sample_docker/run.sh` runs every registered decompile tool (every `ci/tools.json` entry
-without `"decompile": false`, rev.ng included) on the sample, one after another, in one sample
-work directory, in a `linux/amd64` Ubuntu 24.04 container. It needs only Docker; on Apple
+`ci/sample_docker/run.sh` runs the decompile tools a sweep runs (every `ci/tools.json` entry
+without `"decompile": false` or `"sweep": false`) on the sample, one after another, in one sample
+work directory, in a `linux/amd64` Ubuntu 24.04 container. rev.ng (`"sweep": false`) runs only when
+named; a registered decompile tool that was not run is listed as **NOT RUN** on the report and in
+`STATUS.md`, never left out silently. It needs only Docker; on Apple
 Silicon the container runs under emulation and is several times slower.
 
 ```bash
@@ -86,9 +88,18 @@ ci/sample_docker/run.sh
 ci/sample_docker/run.sh ghidra angr
 ```
 
+`FB_RESUME=1` keeps the last work directory and runs only the tools named again (a failed tool, or
+rev.ng added later); with no tool named it only writes the report again.
+
+```bash
+FB_RESUME=1 ci/sample_docker/run.sh revng
+```
+
 The image (`ci/sample_docker/Dockerfile`) stands in for `evaluate.yml`'s `ubuntu-24.04` runner:
 `ubuntu:24.04` pinned by digest, Python at `PYTHON_VERSION` and the Temurin JVM of `JAVA_VERSION`
-from `ci/pins.env`, and Rust for the source builds. Inside, `inside.sh` does for each tool what
+from `ci/pins.env`, and Rust for the source builds. It also carries the JDK 25 the runner image
+keeps under `/usr/lib/jvm`: Ghidra 12.2 needs Java 25, rejects the pinned `JAVA_HOME` (21) and falls
+back to that JDK, so on CI Ghidra runs on the runner image's Java 25, not on the pinned 21. Inside, `inside.sh` does for each tool what
 the workflow does:
 
 1. *build*: the build job's own commands for the tools built from source (Fission, Unlace,
@@ -115,7 +126,7 @@ to `docker build` and `docker run`, e.g. `--memory 14g` for a per-container memo
 It is not a CI run, and its numbers are sample numbers, never a ranking: no output is reused from
 earlier runs, there is no 14 GB cgroup cap per tool (`ci/capped.sh` needs systemd; the container's
 `--memory` limit applies to everything in it), and there is no job deadline unless
-`FB_TOOL_DEADLINE_MIN` sets one per tool. rev.ng alone can take hours. `ci/test_sample_docker.py`
+`FB_TOOL_DEADLINE_MIN` sets one per tool (CI's is 290 minutes). rev.ng alone can take many hours. `ci/test_sample_docker.py`
 checks that the Docker run keeps following the workflow (OS, pins, build commands, `--jobs` table).
 
 ## A regression gate for your tool
