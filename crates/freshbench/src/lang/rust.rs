@@ -1,8 +1,9 @@
 //! The `rust` source reference.
 //!
-//! Not implemented in this build: `SUPPORTED` is false, so a corpus of this
+//! MIR parsing and reference CFG lowering exist, but corpus preparation and
+//! source association are not qualified: `SUPPORTED` is false, so a corpus of this
 //! language is refused (`Language::ensure_supported`) before anything is scored.
-//! The file exists so that the language's code, when it lands, is outside the
+//! This language's code is outside the
 //! C scorer id's hash domain (`scoring_files.rs`: `LANG_SCORING`).
 
 /// This build can score rows of this language.
