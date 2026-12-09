@@ -164,3 +164,7 @@ and ineligibility regressions. The pinned Python integration also checks
 both fixture hashes. GED is a structural distance, not semantic
 equivalence. No corpus-wide truth is built by this PR and production Rust
 scoring remains gated until corpus preparation and truth validation.
+
+The subsequent #162 schema-2 rebuild records project input hashes and a
+compiler-span replay. See [Rust diagnostic corpus](pilot-rust.md) for the
+source association, selection, verification and diagnostic evaluation path.

@@ -738,6 +738,46 @@ enum SweepCmd {
 
 #[derive(Subcommand)]
 enum PilotCmd {
+    /// Prepare an unpublished Rust diagnostic corpus from a rebuilt, pinned raw pilot.
+    RustPrepare {
+        pilot: PathBuf,
+        #[arg(long, value_parser = parse_sha256)]
+        pin: String,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "zstd")]
+        zstd: String,
+    },
+    /// Verify all prepared Rust files and independently rebuild from the pinned raw pilot.
+    RustVerify {
+        pilot: PathBuf,
+        #[arg(long, value_parser = parse_sha256)]
+        pin: String,
+        #[arg(long)]
+        corpus: PathBuf,
+        #[arg(long, default_value = "zstd")]
+        zstd: String,
+    },
+    /// Unpublished Rust diagnostic decompile/rescore/report; never ranked.
+    RustEvaluate {
+        pilot: PathBuf,
+        #[arg(long, value_parser = parse_sha256)]
+        pin: String,
+        #[arg(long)]
+        corpus: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        adapter: PathBuf,
+        #[arg(long)]
+        tool: String,
+        #[arg(long)]
+        tool_version: String,
+        #[arg(long)]
+        executable: PathBuf,
+        #[arg(long, default_value = "zstd")]
+        zstd: String,
+    },
     /// Select the rows of a C++ pilot, read the source truth of each and write
     /// the corpus at `<out>` (which must not hold another corpus). The pilot is
     /// refused unless its manifest has the pinned sha256 and every file
@@ -2290,6 +2330,53 @@ fn run() -> Result<ExitCode> {
             }
         },
         Cmd::Pilot { action } => match action {
+            PilotCmd::RustPrepare {
+                pilot,
+                pin,
+                out,
+                zstd,
+            } => {
+                let opened = freshbench::lang::rust_prepare::open(&pilot, &pin)?;
+                print_json(&freshbench::lang::rust_prepare::prepare(
+                    &opened, &out, &zstd,
+                )?)?;
+            }
+            PilotCmd::RustVerify {
+                pilot,
+                pin,
+                corpus,
+                zstd,
+            } => {
+                let opened = freshbench::lang::rust_prepare::open(&pilot, &pin)?;
+                freshbench::lang::rust_prepare::verify(&opened, &corpus, &zstd)?;
+                println!("Rust diagnostic corpus verified");
+            }
+            PilotCmd::RustEvaluate {
+                pilot,
+                pin,
+                corpus,
+                out,
+                adapter,
+                tool,
+                tool_version,
+                executable,
+                zstd,
+            } => {
+                let opened = freshbench::lang::rust_prepare::open(&pilot, &pin)?;
+                freshbench::lang::rust_prepare::evaluate(
+                    &opened,
+                    &corpus,
+                    &out,
+                    &freshbench::lang::rust_prepare::DiagnosticOptions {
+                        adapter: &adapter,
+                        tool: &tool,
+                        version: &tool_version,
+                        executable: &executable,
+                        zstd: &zstd,
+                    },
+                )?;
+                println!("unpublished Rust diagnostic report: {}", out.display());
+            }
             PilotCmd::Prepare {
                 pilot,
                 pin,

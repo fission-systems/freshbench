@@ -1,0 +1,52 @@
+{
+  "corpus": "m3-rust",
+  "status": "proposed_before_qualification",
+  "language": "Rust",
+  "candidates": {
+    "github_language": "Rust",
+    "licenses": {
+      "mit": "MIT",
+      "apache-2.0": "Apache-2.0",
+      "bsd-2-clause": "BSD-2-Clause",
+      "bsd-3-clause": "BSD-3-Clause",
+      "isc": "ISC",
+      "zlib": "Zlib",
+      "unlicense": "Unlicense",
+      "0bsd": "0BSD",
+      "bsl-1.0": "BSL-1.0",
+      "mit-0": "MIT-0"
+    },
+    "stars": [
+      50,
+      3000
+    ],
+    "max_size_kb": 51200,
+    "created_on_or_after": "2026-01-01T00:00:00Z",
+    "qualifiers": "fork:false archived:false template:false",
+    "exclude": [
+      "selection/exclude.py",
+      "selection/m1/m1.json"
+    ],
+    "order": "sha256(\"freshbench-v1/\" + full_name.lower())"
+  },
+  "projects": 20,
+  "max_candidates": 200,
+  "arches": [
+    "x86_64",
+    "aarch64"
+  ],
+  "compilers": [
+    "rustc"
+  ],
+  "configs": [
+    "O0",
+    "O2",
+    "Os"
+  ],
+  "o0_min_eligible_functions": 30,
+  "o0_max_eligible_functions": 400,
+  "optimized_min_eligible_functions": 1,
+  "max_rows_per_project_build": 150,
+  "stop": "first 20 qualifiers in pinned candidate hash order; stop at first unfinished verdict; exhaust at 200 or end of snapshot",
+  "build_image_digest": null
+}

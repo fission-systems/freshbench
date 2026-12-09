@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shlex
 import sys
 
 RELEASE = "1.100.1"
@@ -66,6 +67,20 @@ def replay(args, mir, dep):
     return result
 
 
+
+def project_inputs(dep, root):
+    """Exact project-owned files listed by rustc, never a directory scan."""
+    first = dep.read_text().splitlines()[0]
+    _, sep, inputs = first.partition(": ")
+    if not sep:
+        raise ValueError("unrecognized rustc dep-info")
+    result = {}
+    for name in shlex.split(inputs):
+        path = Path(name).resolve()
+        if path.is_relative_to(root) and not path.is_relative_to(root / "vendor"):
+            result[str(path.relative_to(root))] = sha(path)
+    return result
+
 def capture(compiler, args, env):
     root = Path(env["FB_MIR_ROOT"]).resolve()
     manifest = Path(env.get("CARGO_MANIFEST_DIR", "/")).resolve()
@@ -104,7 +119,18 @@ def capture(compiler, args, env):
     mir, dep = directory / "body.mir", directory / "inputs.d"
     reference = replay(args, mir, dep)
     subprocess.run([compiler, *reference], check=True, close_fds=False, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    identity.update(reference_args=reference, mir_sha256=sha(mir), dep_info_sha256=sha(dep),
+    # A second, diagnostic-only replay emits compiler source spans. Never
+    # set bootstrap on Cargo or the original production rustc invocation.
+    spans = directory / "spans.mir"
+    span_dep = directory / "spans.d"
+    span_args = replay(args, spans, span_dep) + ["-Zmir-include-spans=yes"]
+    subprocess.run([compiler, *span_args], env=dict(env, RUSTC_BOOTSTRAP="1"), check=True,
+                   close_fds=False, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    inputs = project_inputs(dep, root)
+    if inputs != project_inputs(span_dep, root) or str(source.relative_to(root)) not in inputs:
+        raise ValueError("reference replay source inputs differ")
+    identity.update(span_args=span_args, span_sha256=sha(spans), span_dep_sha256=sha(span_dep),
+                    project_inputs=inputs, reference_args=reference, mir_sha256=sha(mir), dep_info_sha256=sha(dep),
                     cargo_lock_sha256=sha(root / "Cargo.lock"),
                     manifest_sha256=sha(manifest / "Cargo.toml"))
     # Preserve build-script-generated inputs, with their paths and digests.

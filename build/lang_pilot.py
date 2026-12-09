@@ -169,8 +169,8 @@ def fetch(lang, spec):
     sh(f"rm -rf {src}/.git")  # sources only; the pin is recorded
     m = [f"{src}:/src"]
     if lang == "rust":
-        sh(docker(["sh", "-c", "cd /src && ls Cargo.lock && mkdir -p .cargo && "
-                   "cargo vendor --locked vendor > /tmp/vcfg 2> /tmp/vlog; echo rc=$?; cat /tmp/vlog | tail -5; "
+        sh(docker(["sh", "-c", "set -e; cd /src && ls Cargo.lock && mkdir -p .cargo && "
+                   "cargo vendor --locked vendor > /tmp/vcfg 2> /tmp/vlog || { cat /tmp/vlog; exit 1; }; tail -5 /tmp/vlog; "
                    "printf '%s\\n' \"$(cat /tmp/vcfg)\" > .cargo/config.toml; "
                    "T=x86_64-unknown-linux-gnu; "
                    "cargo tree --offline --locked --workspace --target $T -e normal --prefix none -f '{p}|{l}' "
