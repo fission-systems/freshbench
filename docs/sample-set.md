@@ -99,10 +99,9 @@ FB_RESUME=1 ci/sample_docker/run.sh revng
 
 The image (`ci/sample_docker/Dockerfile`) stands in for `evaluate.yml`'s `ubuntu-24.04` runner:
 `ubuntu:24.04` pinned by digest, Python at `PYTHON_VERSION` and the Temurin JVM of `JAVA_VERSION`
-from `ci/pins.env`, and Rust for the source builds. It also carries the JDK 25 the runner image
-keeps under `/usr/lib/jvm`: Ghidra 12.2 needs Java 25, rejects the pinned `JAVA_HOME` (21) and falls
-back to that JDK, so on CI Ghidra runs on the runner image's Java 25, not on the pinned 21. Inside, `inside.sh` does for each tool what
-the workflow does:
+from `ci/pins.env`, and Rust for the source builds. The pinned JDK is the image's only one, so
+Ghidra runs on it as in CI (`ci/ghidra_jdk_check.sh` refuses any other). Inside, `inside.sh` does
+for each tool what the workflow does:
 
 1. *build*: the build job's own commands for the tools built from source (Fission, Unlace,
    ghidra-rs, r2sleigh, r2dec) and rev.ng's download, at the pins;

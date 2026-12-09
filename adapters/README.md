@@ -53,7 +53,7 @@ of function starts, as any user who knows a function's address would give it.
 
 | tool | adapter | needs |
 |---|---|---|
-| ghidra | `ghidra/run` + `FreshBenchDecompile.java` (the C is rendered from Ghidra's token lines, so line N carries its tokens' addresses; variables from the HighFunction's symbols; list mode: `FreshBenchFunctions.java`) | `GHIDRA_INSTALL_DIR`, JDK 21 |
+| ghidra | `ghidra/run` + `FreshBenchDecompile.java` (the C is rendered from Ghidra's token lines, so line N carries its tokens' addresses; variables from the HighFunction's symbols; list mode: `FreshBenchFunctions.java`) | `GHIDRA_INSTALL_DIR`, JDK 25 (`JAVA_VERSION`; `ci/ghidra_jdk_check.sh`) |
 | kuna | `kuna/run` (`common/kuna_family.py`: `decompile-all --json` with the given starts, which carries Kuna's own line mappings and variables; `decompile --addr --json` for the rest) | `KUNA_BIN` |
 | angr | `angr/run` (line mappings from the codegen position map, arguments from `cfunc.arg_list`, locals with stack offsets) | Python with `angr` |
 | unlace | `unlace/run` (the same `common/kuna_family.py`; list mode: `unlace functions --json`) | `UNLACE_BIN`, `UNLACE_SPECS`; built from the pinned commit, no binary releases |

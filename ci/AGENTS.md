@@ -11,6 +11,10 @@ change is a benchmark change.
 - `ci/angr-constraints.txt` pins every package angr installs; `setup_tool.sh` refuses one not
   listed. Regenerate it (`pip install angr==$ANGR_VERSION; pip freeze --all`) when ANGR_VERSION
   changes: a floating dependency changes angr's reuse key in every job.
+- **Ghidra's JVM** is `JAVA_VERSION` (setup-java's `JAVA_HOME`), and only that: Ghidra's launcher silently
+  falls back to any JDK it finds when it rejects `JAVA_HOME` (with 21 pinned, Ghidra 12.2 ran on the runner
+  image's JDK 25 until 2026-12-09). `ci/ghidra_jdk_check.sh` (called by `setup_tool.sh`) stops the job unless
+  Ghidra's LaunchSupport picks `JAVA_HOME`. A Ghidra pin that needs a newer Java changes `JAVA_VERSION` with it.
 - `ci/tools.json` is the publishable-tool registry. A new tool needs a maintained upstream
   repository, a working adapter, an evaluation path and a registration entry. LLM-based
   decompilers are not added to the public ranking.

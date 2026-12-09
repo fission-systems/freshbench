@@ -47,7 +47,7 @@ class SampleDockerTest(unittest.TestCase):
         # Python: installed at pins.env's PYTHON_VERSION, read from the file itself
         self.assertIn("COPY --from=ci pins.env /etc/freshbench/pins.env", DOCKERFILE)
         self.assertIn('uv python install "${PYTHON_VERSION}"', DOCKERFILE)
-        # Java: the Temurin build JAVA_VERSION names (21.0.13+9.0.LTS)
+        # Java: the Temurin build JAVA_VERSION names (e.g. 25.0.5+8.0.LTS)
         m = re.match(r"^(\d+)\.(\d+)\.(\d+)\+(\d+)", p["JAVA_VERSION"])
         major, minor, patch, build = m.groups()
         url = re.search(r"(?m)^ARG JDK_URL=(\S+)$", DOCKERFILE).group(1)
@@ -125,11 +125,13 @@ class SampleDockerTest(unittest.TestCase):
         # a tool with no output for any function failed; it is not a row of zeros
         self.assertIn("map(select(.code_sha256 != null)) | length", INSIDE)
 
-    def test_the_runner_images_jdk_25_for_ghidra(self):
-        # Ghidra 12.2 rejects the pinned JAVA_HOME (21) and runs on the runner
-        # image's JDK 25 under /usr/lib/jvm; the image mirrors that
-        self.assertRegex(DOCKERFILE, r"(?m)^ARG JDK25_SHA256=[0-9a-f]{64}$")
-        self.assertIn("/usr/lib/jvm/temurin-25-jdk-amd64", DOCKERFILE)
+    def test_the_pinned_jdk_is_the_only_one(self):
+        # Ghidra falls back to any supported JDK under /usr/lib/jvm when it
+        # rejects JAVA_HOME; ci/ghidra_jdk_check.sh refuses that, and the image
+        # carries no second JDK it could fall back to
+        self.assertRegex(DOCKERFILE, r"(?m)^ENV JAVA_HOME=/opt/java$")
+        self.assertNotIn("/usr/lib/jvm", DOCKERFILE)
+        self.assertEqual(len(re.findall(r"(?m)^ARG JDK\w*_URL=", DOCKERFILE)), 1)
 
     def test_shell_syntax(self):
         for f in ("inside.sh", "run.sh"):
