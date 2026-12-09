@@ -31,17 +31,28 @@ pub fn tu_truth(
 #[cfg(test)]
 pub static REJECT_TYPES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// RFC D15's hook (`Language::types_applicable`): true until this language's
-/// rule for aggregate parameters exists.
-pub fn types_applicable(_sig: &crate::types::Signature) -> bool {
+/// RFC D15: only a scalar ABI signature is applicable. The shared DWARF
+/// reader reports multi-result and unsupported ABI signatures as Unknown.
+pub fn types_applicable(sig: &crate::types::Signature) -> bool {
+    use crate::types::TypeClass;
     #[cfg(test)]
-    {
-        !REJECT_TYPES.load(std::sync::atomic::Ordering::SeqCst)
+    if REJECT_TYPES.load(std::sync::atomic::Ordering::SeqCst) {
+        return false;
     }
-    #[cfg(not(test))]
-    {
-        true
-    }
+    let scalar = |c: &TypeClass| {
+        matches!(
+            c,
+            TypeClass::Int(1 | 2 | 4 | 8)
+                | TypeClass::Float(4 | 8)
+                | TypeClass::Bool
+                | TypeClass::Ptr
+        )
+    };
+    sig.params.iter().all(scalar)
+        && sig
+            .ret
+            .as_ref()
+            .is_some_and(|r| *r == TypeClass::Void || scalar(r))
 }
 
 #[cfg(test)]
