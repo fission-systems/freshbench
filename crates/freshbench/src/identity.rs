@@ -327,7 +327,11 @@ pub fn build_map(root: &Path) -> Result<IdentityMap> {
             let t = &j.unit.targets;
             let b = &t.binaries[j.binary];
             let path = root.join(&j.unit.binaries).join(j.binary);
-            let data = std::fs::read(&path).ok();
+            let data = match std::fs::read(&path) {
+                Ok(data) => Some(data),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+            };
             let subs = match &data {
                 Some(d) => {
                     let got = crate::manifest::sha256_bytes(d);
@@ -356,8 +360,31 @@ pub fn build_map(root: &Path) -> Result<IdentityMap> {
                     function: f.name.clone(),
                 };
                 let base = FunctionIdentity::base(&b.sha256, f.address);
+                // Use the scorer's actual target resolver. In particular a
+                // C++ key is not a DWARF name; the recorded DIE is authoritative.
+                anyhow::ensure!(
+                    f.die_offset.is_some() == f.cu_offset.is_some(),
+                    "{key}: incomplete recorded DIE identity"
+                );
                 let (resolved, hit) = match &subs {
-                    Some(s) => resolve(s, &f.name, f.address, Some(&f.source)),
+                    Some(s) => {
+                        let target = crate::dataset::Target {
+                            key: key.clone(),
+                            address: Some(f.address),
+                            source_path: f.source_path.clone(),
+                            source: f.source.clone(),
+                            binary_path: None,
+                            flags: t.flags.clone(),
+                            binary_sha256: b.sha256.clone(),
+                            truth_die: f.die_offset.zip(f.cu_offset),
+                            language: t.language,
+                            line: f.line,
+                            qualified_name: f.qualified_name.clone(),
+                            linkage_name: f.linkage_name.clone(),
+                        };
+                        let (_, hit, resolved) = crate::dataset::resolve_target(s, &target, &path)?;
+                        (resolved, hit)
+                    }
                     None => (Resolved::NoBinary, None),
                 };
                 let entry = match hit {
@@ -1156,6 +1183,46 @@ mod tests {
         assert!(p.entries.iter().all(|e| e.identity.entry != 0));
         // same truth, same digest
         assert_eq!(p.header.truth_sha256, m.header.truth_sha256);
+    }
+
+    #[test]
+    fn map_uses_the_same_recorded_die_as_the_scorer() {
+        let d = tempfile::tempdir().unwrap();
+        corpus(d.path(), true);
+        let manifest = d.path().join("gcc-O0/manifest.json");
+        let mut pb: crate::prepare::PreparedBuild =
+            serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+        let subs = crate::dwarf::subprograms(
+            &std::fs::read(d.path().join("gcc-O0/binaries/p.elf")).unwrap(),
+        )
+        .unwrap();
+        pb.language = crate::language::Language::Cpp;
+        let funcs = &mut pb.binaries.get_mut("p.elf").unwrap().functions;
+        for f in funcs.iter_mut() {
+            let sub = subs.iter().find(|s| s.entry == f.address).unwrap();
+            f.die_offset = Some(sub.die_offset);
+            f.cu_offset = Some(sub.cu_offset);
+        }
+        funcs[0].name = "qualified::name@line".into();
+        std::fs::write(&manifest, serde_json::to_vec(&pb).unwrap()).unwrap();
+        let map = build_map(d.path()).unwrap();
+        assert!(map.header.complete);
+        assert_eq!(map.header.resolved["name"], 3);
+        let targets = crate::dataset::targets(d.path()).unwrap();
+        let ids = crate::dataset::identities(d.path(), &targets).unwrap();
+        for e in map.entries {
+            assert_eq!(e.identity, ids[&e.key]);
+        }
+        let funcs = &mut pb.binaries.get_mut("p.elf").unwrap().functions;
+        funcs[0].die_offset = funcs[1].die_offset;
+        std::fs::write(&manifest, serde_json::to_vec(&pb).unwrap()).unwrap();
+        assert!(build_map(d.path()).is_err(), "stale DIE must be refused");
+        pb.language = crate::language::Language::C;
+        std::fs::write(&manifest, serde_json::to_vec(&pb).unwrap()).unwrap();
+        assert!(
+            build_map(d.path()).is_err(),
+            "C recorded DIE must agree too"
+        );
     }
 
     #[test]
