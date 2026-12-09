@@ -614,6 +614,10 @@ enum SampleCmd {
         work: PathBuf,
         #[arg(long, default_value = "corpus/m1/sample.jsonl")]
         sample: PathBuf,
+        /// a note shown on the report (repeatable), e.g. a tool that failed
+        /// and so has no rows (ci/sample_docker)
+        #[arg(long)]
+        note: Vec<String>,
     },
     /// Write the sample section of the site (`index.html`, `results.json`) from
     /// a `run` directory. It is a section of its own: the official report
@@ -2535,9 +2539,10 @@ fn sample_report(
     work: &std::path::Path,
     s: &freshbench::sample::Sample,
     tool_note: &str,
+    notes: &[String],
 ) -> Result<()> {
     let (table, left_out, _) = freshbench::sample::load_common(work, s, None)?;
-    let mut extra = Vec::new();
+    let mut extra = notes.to_vec();
     if left_out > 0 {
         extra.push(format!(
             "PARTIAL: {left_out} of {} sample rows are left out for every tool because a tool shown has no output for their binary; the {} rows left are the same for all tools.",
@@ -2695,13 +2700,14 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
                 serde_json::to_vec_pretty(&imported)?,
             )?;
             let note = format!("Tool under test: {tool} (a run of your build).");
-            sample_report(&work, &s, &note)?;
+            sample_report(&work, &s, &note, &[])?;
         }
-        SampleCmd::Report { work, sample } => {
+        SampleCmd::Report { work, sample, note } => {
             sample_report(
                 &work,
                 &Sample::read(&sample)?,
                 "Rows rescored from the outputs under the sample root.",
+                &note,
             )?;
         }
         SampleCmd::Site {
