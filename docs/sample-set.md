@@ -3,7 +3,8 @@
 The README's [Sample set](../README.md#sample-set) section says what the sample is, how it is
 chosen, what it is [biased towards](../README.md#sample-biases) and how to run one tool on it.
 This page holds the rest, moved from the README: the measured cost of one run, the rescoring
-of other tools, the `/sample/` section of the site and the optional regression gate.
+of other tools, the `/sample/` section of the site, a run of every tool in Docker and the optional
+regression gate.
 
 **It is never a ranking.** Nothing on this page changes that.
 
@@ -69,6 +70,65 @@ runs alone and the page says plainly why. `sweep=<id>` uses only that sweep's su
 labelled PARTIAL with the missing arch/track runs; there is never a silent fallback to another sweep.
 A section older than its artifact's 90 days drops out of the next official deploy.
 Locally: `freshbench sample site sample-run --info info.json --out DIR`.
+
+## Every tool, in Docker
+
+`ci/sample_docker/run.sh` runs the decompile tools a sweep runs (every `ci/tools.json` entry
+without `"decompile": false` or `"sweep": false`) on the sample, one after another, in one sample
+work directory, in a `linux/amd64` Ubuntu 24.04 container. rev.ng (`"sweep": false`) runs only when
+named; a registered decompile tool that was not run is listed as **NOT RUN** on the report and in
+`STATUS.md`, never left out silently. Tools run one at a time on purpose: the time limits are wall
+time, so tools sharing the CPU or memory would hit them more often, and those timeouts and kills
+would count as the tool's failures. In CI each tool has a runner of its own. It needs only Docker; on Apple
+Silicon the container runs under emulation and is several times slower.
+
+```bash
+ci/sample_docker/run.sh
+```
+
+```bash
+ci/sample_docker/run.sh ghidra angr
+```
+
+`FB_RESUME=1` keeps the last work directory and runs only the tools named again (a failed tool, or
+rev.ng added later); with no tool named it only writes the report again.
+
+```bash
+FB_RESUME=1 ci/sample_docker/run.sh revng
+```
+
+The image (`ci/sample_docker/Dockerfile`) stands in for `evaluate.yml`'s `ubuntu-24.04` runner:
+`ubuntu:24.04` pinned by digest, Python at `PYTHON_VERSION` and the Temurin JVM of `JAVA_VERSION`
+from `ci/pins.env`, and Rust for the source builds. The pinned JDK is the image's only one, so
+Ghidra runs on it as in CI (`ci/ghidra_jdk_check.sh` refuses any other). Inside, `inside.sh` does
+for each tool what the workflow does:
+
+1. *build*: the build job's own commands for the tools built from source (Fission, Unlace,
+   ghidra-rs, r2sleigh, r2dec) and rev.ng's download, at the pins;
+2. *setup*: `ci/setup_tool.sh <tool>`, unchanged, with the runner's variables given as files:
+   `RUNNER_TEMP` a fresh directory holding `bins/` (and `revng-dist/`), `GITHUB_ENV` a file read
+   back afterwards, and `python` a fresh virtual environment of the pinned Python;
+3. *decompile*: `freshbench decompile` with the run job's `--jobs` table (at most the CPU count;
+   `FB_JOBS` overrides it);
+4. *rescore*: `freshbench rescore` into `rows/<tool>.jsonl`.
+
+Then `freshbench sample report` writes `report/index.html` over every tool that finished.
+A tool that fails at any stage is not left out: `STATUS.md` and `status.json` list it as
+**failed** with the stage, exit status, time and log (`logs/<tool>.<stage>.log`), and the report
+carries a `FAILED:` note for it. Its rows, if any, are not shown beside the complete tools'.
+The exit status is 0 only when every tool ran.
+
+Results go to `sample-docker/` (`FB_SAMPLE_OUT`); built tools, cargo targets and the corpus files
+stay in the Docker volume `freshbench-sample-cache` (`FB_SAMPLE_CACHE`), so a second run builds and
+downloads nothing again. The corpus files are checked against the pinned manifest on every run
+(`ci/fetch_sample_corpus.sh`). `FB_DOCKER_BUILD_ARGS` and `FB_DOCKER_RUN_ARGS` pass extra arguments
+to `docker build` and `docker run`, e.g. `--memory 14g` for a per-container memory limit.
+
+It is not a CI run, and its numbers are sample numbers, never a ranking: no output is reused from
+earlier runs, there is no 14 GB cgroup cap per tool (`ci/capped.sh` needs systemd; the container's
+`--memory` limit applies to everything in it), and there is no job deadline unless
+`FB_TOOL_DEADLINE_MIN` sets one per tool (CI's is 290 minutes). rev.ng alone can take many hours. `ci/test_sample_docker.py`
+checks that the Docker run keeps following the workflow (OS, pins, build commands, `--jobs` table).
 
 ## A regression gate for your tool
 
