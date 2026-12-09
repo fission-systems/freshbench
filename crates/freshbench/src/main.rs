@@ -2012,6 +2012,9 @@ fn run() -> Result<ExitCode> {
                 &brows.iter().map(|r| r.tool.clone()).collect(),
                 &registry,
             );
+            let (speed_summary, speed_notes) =
+                freshbench::speed::summarize_for_report(&trows, &brows);
+            meta.notes.extend(speed_notes);
             // R5 decides which list-mode runs count, engine by engine (D12)
             let r5_brows = tracks.then(|| brows.clone());
             brows.retain(|r| in_table.contains(&r.tool));
@@ -2025,7 +2028,7 @@ fn run() -> Result<ExitCode> {
             );
             let extras = freshbench::report::Extras {
                 boundaries: (!brows.is_empty()).then(|| freshbench::boundaries::summarize(&brows)),
-                speed: (!trows.is_empty()).then(|| freshbench::speed::summarize(&trows)),
+                speed: (!speed_summary.overall.is_empty()).then_some(speed_summary),
                 no_recompile,
             };
             let site_root = site_root.unwrap_or_else(|| out.clone());

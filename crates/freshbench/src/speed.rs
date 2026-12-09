@@ -7,7 +7,7 @@
 //! tool's process tree) is the figure to compare across tools. Peak memory is
 //! the largest process of the tree.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -141,6 +141,87 @@ pub fn summarize(rows: &[Timing]) -> Summary {
         }
     }
     s
+}
+
+/// A boundary row can be a real failure with no resource measurement.
+/// Keep the quality result, but omit the whole variant from the comparative
+/// speed table if one of its binaries has no matching timing.
+pub fn summarize_for_report(
+    rows: &[Timing],
+    boundaries: &[crate::boundaries::Row],
+) -> (Summary, Vec<String>) {
+    let measured: BTreeSet<_> = rows
+        .iter()
+        .map(|t| {
+            (
+                t.track.as_str(),
+                t.tool.as_str(),
+                t.project.as_str(),
+                t.arch.as_str(),
+                t.compiler.as_str(),
+                t.config.as_str(),
+                t.binary.as_str(),
+            )
+        })
+        .collect();
+    // The public decompile timing gate has checked the pinned population.
+    // Include boundary-only engines in this comparison too, even when their
+    // quality rows are not part of the published boundary table.
+    let binary = |t: &Timing| {
+        (
+            t.project.clone(),
+            t.arch.clone(),
+            t.compiler.clone(),
+            t.config.clone(),
+            t.binary.clone(),
+        )
+    };
+    let population: BTreeSet<_> = rows
+        .iter()
+        .filter(|t| t.track == "decompile")
+        .map(binary)
+        .collect();
+    let mut by_boundary = BTreeMap::<_, BTreeSet<_>>::new();
+    for t in rows.iter().filter(|t| t.track.starts_with("boundaries ")) {
+        by_boundary
+            .entry((&t.track, &t.tool))
+            .or_default()
+            .insert(binary(t));
+    }
+    let mut incomplete = BTreeSet::new();
+    for ((track, _), have) in by_boundary {
+        if !population.is_empty() && have != population {
+            incomplete.insert(track.clone());
+        }
+    }
+    for b in boundaries {
+        let track = format!("boundaries {}", b.variant);
+        if b.usage.is_none_or(|u| {
+            [u.wall_s, u.cpu_s, u.max_rss_mb]
+                .iter()
+                .any(|v| !v.is_finite() || *v < 0.0)
+        }) || !measured.contains(&(
+            track.as_str(),
+            b.tool.as_str(),
+            b.project.as_str(),
+            b.arch.as_str(),
+            b.compiler.as_str(),
+            b.config.as_str(),
+            b.binary.as_str(),
+        )) {
+            incomplete.insert(track);
+        }
+    }
+    let complete: Vec<_> = rows
+        .iter()
+        .filter(|t| !incomplete.contains(&t.track))
+        .cloned()
+        .collect();
+    let notes = incomplete
+        .into_iter()
+        .map(|track| format!("speed: {track} not reported (incomplete resource measurements)"))
+        .collect();
+    (summarize(&complete), notes)
 }
 
 /// Timing lines from every `timing.jsonl` and boundary row (with its usage)
@@ -321,6 +402,46 @@ mod tests {
         let line = serde_json::to_string(&rows[0]).unwrap();
         assert!(line.contains("\"cpu_s\":10.0") && !line.contains("\"usage\""));
         assert_eq!(serde_json::from_str::<Timing>(&line).unwrap(), rows[0]);
+    }
+
+    #[test]
+    fn report_omits_incomplete_boundary_variant_not_quality_or_decompile() {
+        let mut boundary = t("a", "x86_64", 3, 1.0, 1.0);
+        boundary.track = "boundaries as-built".into();
+        let row = crate::boundaries::Row {
+            tool: "a".into(),
+            variant: "as-built".into(),
+            project: "p".into(),
+            arch: "x86_64".into(),
+            compiler: "gcc".into(),
+            config: "O2".into(),
+            binary: "b".into(),
+            stripped_sha256: "s".into(),
+            counts: Default::default(),
+            error: None,
+            usage: Some(boundary.usage),
+            jobs: 1,
+        };
+        let timing = vec![boundary, t("a", "x86_64", 3, 1.0, 1.0)];
+        let (summary, notes) = summarize_for_report(&timing, std::slice::from_ref(&row));
+        assert!(summary.overall.contains_key("boundaries as-built"));
+        assert!(notes.is_empty());
+        let missing = crate::boundaries::Row {
+            tool: "b".into(),
+            usage: None,
+            ..row.clone()
+        };
+        let (summary, notes) = summarize_for_report(&timing, &[row, missing]);
+        assert!(!summary.overall.contains_key("boundaries as-built"));
+        assert!(summary.overall.contains_key("decompile"));
+        assert_eq!(notes.len(), 1);
+        let mut extra = t("a", "x86_64", 1, 1.0, 1.0);
+        extra.binary = "other".into();
+        let mut timing = timing;
+        timing.push(extra);
+        let (summary, notes) = summarize_for_report(&timing, &[]);
+        assert!(!summary.overall.contains_key("boundaries as-built"));
+        assert_eq!(notes.len(), 1);
     }
 
     /// Silent data loss: a damaged timing or boundary line is an error, files
