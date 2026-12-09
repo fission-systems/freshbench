@@ -240,8 +240,9 @@ for t in "${tools[@]}"; do
     case "$stage" in
       build) run_logged "$log" build "$t"; rc=$?;;
       setup) run_logged "$log" setup "$t"; rc=$?
-             if [ $rc = 0 ]; then
-               ( unset FB_ADAPTER; load_env "$CACHE/rt/$t/github_env" && env | grep -E '^FB_ADAPTER=' ) >> "$log" 2>&1 || rc=1
+             # every tool but fission (built in) must have its adapter command
+             if [ $rc = 0 ] && [ "$t" != fission ]; then
+               ( unset FB_ADAPTER; load_env "$CACHE/rt/$t/github_env" && env | grep -E '^FB_ADAPTER=.' ) >> "$log" 2>&1 || rc=1
              fi;;
       decompile) ( load_env "$CACHE/rt/$t/github_env" && export PATH="$CACHE/rt/$t/venv/bin:$PATH" \
                    && run_logged "$log" decompile "$t" ); rc=$?;;
