@@ -4,6 +4,10 @@ import argparse
 import json
 import sys
 import logging
+import os
+import atexit
+
+from stage_profile import Profile
 
 import angr
 
@@ -13,17 +17,21 @@ for k in ("binary", "elf_base", "out"):
 ap.add_argument("--addresses")
 ap.add_argument("--list-functions", action="store_true")
 a = ap.parse_args()
+profile = Profile(os.environ.get("FB_ANGR_PROFILE_DIR"), a.binary)
+atexit.register(profile.close)
 logging.disable(logging.WARNING)
 with open(a.binary, "rb") as f:
     hdr = f.read(18)
 is_dyn = hdr[16] == 3  # ET_DYN: load at the ELF addresses so no translation is needed
 opts = {"base_addr": int(a.elf_base, 16)} if is_dyn else {}
-p = angr.Project(a.binary, auto_load_libs=False, main_opts=opts)
+with profile.span("project"):
+    p = angr.Project(a.binary, auto_load_libs=False, main_opts=opts)
 
 if a.list_functions:
     # angr's own discovery, no hints; PLT stubs, SimProcedures, syscalls and
     # alignment padding are angr's own "not a function of this binary" marks
-    cfg = p.analyses.CFGFast(normalize=True, data_references=True)
+    with profile.span("cfg_fast"):
+        cfg = p.analyses.CFGFast(normalize=True, data_references=True)
     with open(a.out, "w") as out:
         for fn in sorted(cfg.kb.functions.values(), key=lambda f: f.addr):
             if fn.is_plt or fn.is_simprocedure or fn.is_syscall or getattr(fn, "is_alignment", False) or getattr(fn, "alignment", False):
@@ -51,7 +59,7 @@ def type_str(t):
     return ""
 
 
-def evidence(codegen, text):
+def evidence(codegen, text, address):
     """angr's own evidence: the codegen position map (text position -> AST node
     with the instruction address it came from) bucketed by line, ABI-ordered
     arguments and the unified locals with their stack offsets."""
@@ -69,16 +77,17 @@ def evidence(codegen, text):
                 hi = mid
         return lo + 1
 
-    lines = {}
-    posmap = getattr(codegen, "map_pos_to_addr", None)
-    if posmap is not None and hasattr(posmap, "items"):
-        for pos, element in posmap.items():
-            obj = getattr(element, "obj", None)
-            tags = getattr(obj, "tags", None) or {}
-            ins = tags.get("ins_addr")
-            if ins is not None:
-                lines.setdefault(line_of(int(pos)), set()).add(int(ins) & ~1 if is_arm else int(ins))
-    lm = [{"line_number": n, "addresses": sorted(v)} for n, v in sorted(lines.items())]
+    with profile.span("line_mappings", address):
+        lines = {}
+        posmap = getattr(codegen, "map_pos_to_addr", None)
+        if posmap is not None and hasattr(posmap, "items"):
+            for pos, element in posmap.items():
+                obj = getattr(element, "obj", None)
+                tags = getattr(obj, "tags", None) or {}
+                ins = tags.get("ins_addr")
+                if ins is not None:
+                    lines.setdefault(line_of(int(pos)), set()).add(int(ins) & ~1 if is_arm else int(ins))
+        lm = [{"line_number": n, "addresses": sorted(v)} for n, v in sorted(lines.items())]
     cfunc = getattr(codegen, "cfunc", None)
     variables = []
     args = []
@@ -92,7 +101,8 @@ def evidence(codegen, text):
             "arg_index": i,
         })
     try:
-        local_map = cfunc.get_unified_local_vars() if cfunc is not None else {}
+        with profile.span("unified_locals", address):
+            local_map = cfunc.get_unified_local_vars() if cfunc is not None else {}
     except Exception:  # noqa: BLE001
         local_map = {}
     for sv, cvar_types in (local_map or {}).items():
@@ -122,7 +132,8 @@ def evidence(codegen, text):
 is_arm = p.arch.name.startswith("ARM")
 reqs = [l.strip() for l in open(a.addresses) if l.strip()]
 starts = [int(r, 16) for r in reqs]  # Thumb keeps bit 0, as angr expects
-cfg = p.analyses.CFGFast(normalize=True, data_references=True, function_starts=starts)
+with profile.span("cfg_fast"):
+    cfg = p.analyses.CFGFast(normalize=True, data_references=True, function_starts=starts)
 with open(a.out, "w") as out:
     for r, addr in zip(reqs, starts):
         code = err = None
@@ -135,13 +146,15 @@ with open(a.out, "w") as out:
             if fn is None:
                 err = "no function at address"
             else:
-                d = p.analyses.Decompiler(fn, cfg=cfg.model)
-                code = d.codegen.text if d.codegen is not None else None
+                with profile.span("decompiler", r):
+                    d = p.analyses.Decompiler(fn, cfg=cfg.model)
+                    code = d.codegen.text if d.codegen is not None else None
                 if code is None:
                     err = "decompiler produced no code"
                 else:
                     try:
-                        ev = evidence(d.codegen, code)
+                        with profile.span("evidence", r):
+                            ev = evidence(d.codegen, code, r)
                     except Exception as e:  # noqa: BLE001 - the code stands; evidence is checked later
                         sys.stderr.write(f"evidence {r}: {type(e).__name__}: {e}\n")
         except Exception as e:  # noqa: BLE001 - recorded per function
