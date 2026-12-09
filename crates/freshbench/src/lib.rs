@@ -15,6 +15,7 @@ pub mod cfg;
 pub mod clones;
 pub mod corpus;
 pub mod csyntax;
+pub mod data_flow;
 pub mod dataset;
 pub mod dwarf;
 pub mod evidence;
@@ -44,6 +45,7 @@ pub mod lang {
 }
 pub mod language;
 pub mod manifest;
+pub mod multilang_research;
 pub mod pilot;
 pub mod policy;
 pub mod prepare;
@@ -62,9 +64,11 @@ pub mod rows;
 pub mod sample;
 pub mod sample_diff;
 pub mod score;
+pub mod semantic_equivalence;
 pub mod shard;
 pub mod speed;
 pub mod sweep;
 pub mod taxonomy;
 pub mod truth;
+pub mod type_layout;
 pub mod types;

@@ -209,3 +209,8 @@ scorer, budget, context and full row/timing coverage. C/M1 behavior is not
 changed. See `docs/language-qualification.md`. Never commit raw results or
 declare support from a pilot. `python -m unittest ci.test_language_qualification`
 exercises synthetic evidence and rejection, not actual qualification.
+
+## Research coverage
+`research_coverage.py` is local, unranked coverage for D1/D2/D5 reports.
+The independently prepared population, not reports, determines denominators.
+Never feed it to pages, sweep, or leaderboard publication.

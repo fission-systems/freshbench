@@ -24,6 +24,46 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Unranked D1/D2/D5 comparison for independently selected non-C targets.
+    ResearchCompare {
+        binary: PathBuf,
+        #[arg(long)]
+        entry: u64,
+        #[arg(long)]
+        language: String,
+        #[arg(long)]
+        source: PathBuf,
+        #[arg(long)]
+        compiler_record: PathBuf,
+        #[arg(long)]
+        function: Option<String>,
+        #[arg(long)]
+        output: Option<PathBuf>,
+        #[arg(long)]
+        evidence: Option<PathBuf>,
+        /// Explicit independent confirmation of normal x86-64 SysV ABI.
+        #[arg(long)]
+        sysv: bool,
+        #[arg(long, default_value = "/usr/bin/gcc")]
+        gcc: PathBuf,
+    },
+    /// Experimental D1: compare two isolated unsigned-int C functions (JSON).
+    DataFlow {
+        #[arg(long)]
+        source: PathBuf,
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    /// Experimental D5: static comparison under the x86-64 SysV integer ABI.
+    SemanticEquivalence {
+        binary: PathBuf,
+        #[arg(long)]
+        function: String,
+        #[arg(long)]
+        output: Option<PathBuf>,
+        #[arg(long, default_value = "/usr/bin/gcc")]
+        gcc: PathBuf,
+    },
     /// Score one decompiled function against its source function (JSON).
     Score {
         /// Preprocessed translation unit holding the source definition.
@@ -34,6 +74,16 @@ enum Cmd {
         output: PathBuf,
         #[arg(long)]
         function: String,
+    },
+    /// Experimental D2: compare declared layout of the first pointer argument.
+    TypeLayout {
+        binary: PathBuf,
+        #[arg(long)]
+        entry: u64,
+        #[arg(long)]
+        output: Option<PathBuf>,
+        #[arg(long)]
+        evidence: Option<PathBuf>,
     },
     /// Print the CFG FreshBench builds for a function in a C file (JSON).
     Cfg {
@@ -982,6 +1032,41 @@ fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
 
 fn run() -> Result<ExitCode> {
     match Cli::parse().cmd {
+        Cmd::ResearchCompare {
+            binary, entry, language, source, compiler_record, function, output, evidence, sysv, gcc,
+        } => {
+            let language = freshbench::language::Language::parse(&language)
+                .context("unknown research language")?;
+            let binary = std::fs::read(binary)?;
+            let source = std::fs::read_to_string(source)?;
+            let compiler_record = std::fs::read_to_string(compiler_record)?;
+            let output = output.map(std::fs::read_to_string).transpose()?;
+            let evidence = evidence.map(std::fs::read).transpose()?;
+            print_json(&freshbench::multilang_research::compare(
+                language, &binary, entry, &source, &compiler_record, function.as_deref(),
+                output.as_deref(), evidence.as_deref(), sysv, &gcc,
+            )?)?;
+        }
+        Cmd::DataFlow { source, output } => {
+            let source = std::fs::read_to_string(source)?;
+            let output = output.map(std::fs::read_to_string).transpose()?;
+            print_json(&freshbench::data_flow::compare(&source, output.as_deref()))?;
+        }
+        Cmd::SemanticEquivalence {
+            binary,
+            function,
+            output,
+            gcc,
+        } => {
+            let binary = std::fs::read(binary)?;
+            let output = output.map(std::fs::read_to_string).transpose()?;
+            print_json(&freshbench::semantic_equivalence::verify(
+                &binary,
+                &function,
+                output.as_deref(),
+                &gcc,
+            )?)?;
+        }
         Cmd::Score {
             source,
             output,
@@ -995,6 +1080,22 @@ fn run() -> Result<ExitCode> {
                     return Ok(ExitCode::from(1));
                 }
             }
+        }
+        Cmd::TypeLayout {
+            binary,
+            entry,
+            output,
+            evidence,
+        } => {
+            let binary = std::fs::read(binary)?;
+            let output = output.map(std::fs::read_to_string).transpose()?;
+            let evidence = evidence.map(std::fs::read).transpose()?;
+            print_json(&freshbench::type_layout::compare(
+                &binary,
+                entry,
+                output.as_deref(),
+                evidence.as_deref(),
+            )?)?;
         }
         Cmd::Rescore {
             root,
