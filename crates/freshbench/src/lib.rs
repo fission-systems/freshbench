@@ -15,6 +15,7 @@ pub mod cfg;
 pub mod clones;
 pub mod corpus;
 pub mod csyntax;
+pub mod data_flow;
 pub mod dataset;
 pub mod dwarf;
 pub mod evidence;

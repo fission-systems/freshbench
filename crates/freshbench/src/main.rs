@@ -24,6 +24,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Experimental D1: compare two isolated unsigned-int C functions (JSON).
+    DataFlow {
+        #[arg(long)]
+        source: PathBuf,
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
     /// Score one decompiled function against its source function (JSON).
     Score {
         /// Preprocessed translation unit holding the source definition.
@@ -942,6 +949,11 @@ fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
 
 fn run() -> Result<ExitCode> {
     match Cli::parse().cmd {
+        Cmd::DataFlow { source, output } => {
+            let source = std::fs::read_to_string(source)?;
+            let output = output.map(std::fs::read_to_string).transpose()?;
+            print_json(&freshbench::data_flow::compare(&source, output.as_deref()))?;
+        }
         Cmd::Score {
             source,
             output,

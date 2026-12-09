@@ -109,6 +109,8 @@ pub const NON_SCORING: &[&str] = &[
     "bands.rs",
     "callsites.rs",
     "clones.rs",
+    // D1 source data-flow experiment, own definition id
+    "data_flow.rs",
     // the typed analysis export (tracks) a tool prints beside its function list
     "export.rs",
     "headroom.rs",
