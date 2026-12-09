@@ -190,19 +190,14 @@ impl<'a> Cx<'a, '_> {
                 self.go_class(self.resolve(ui, d.attr_value(gimli::DW_AT_type)), depth + 1)
             }
             gimli::DW_TAG_base_type => match d.attr_value(gimli::DW_AT_encoding) {
-                Some(AttributeValue::Encoding(enc))
-                    if matches!(
-                        enc,
-                        gimli::DW_ATE_signed
-                            | gimli::DW_ATE_unsigned
-                            | gimli::DW_ATE_signed_char
-                            | gimli::DW_ATE_unsigned_char
-                            | gimli::DW_ATE_float
-                            | gimli::DW_ATE_boolean
-                    ) =>
-                {
-                    self.class_of_type(r, depth)
-                }
+                Some(AttributeValue::Encoding(
+                    gimli::DW_ATE_signed
+                    | gimli::DW_ATE_unsigned
+                    | gimli::DW_ATE_signed_char
+                    | gimli::DW_ATE_unsigned_char
+                    | gimli::DW_ATE_float
+                    | gimli::DW_ATE_boolean,
+                )) => self.class_of_type(r, depth),
                 _ => TypeClass::Unknown,
             },
             gimli::DW_TAG_subroutine_type => TypeClass::Unknown,
