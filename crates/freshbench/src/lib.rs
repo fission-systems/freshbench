@@ -37,6 +37,7 @@ pub mod lang {
     pub mod cpp_syntax;
     pub mod go;
     pub mod rust;
+    pub mod rust_abi;
     pub mod rust_cfg;
     pub mod rust_mir;
 }
