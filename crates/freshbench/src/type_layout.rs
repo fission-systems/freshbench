@@ -223,6 +223,12 @@ pub struct Truth {
 }
 
 fn truth(data: &[u8], entry: u64) -> Result<Option<Truth>> {
+    truth_for(data, entry, false, None)
+}
+
+fn truth_for(
+    data: &[u8], entry: u64, cpp: bool, go_version: Option<&str>,
+) -> Result<Option<Truth>> {
     let file = object::File::parse(data)?;
     if file.format() != object::BinaryFormat::Elf
         || !file.is_little_endian()
@@ -268,12 +274,31 @@ fn truth(data: &[u8], entry: u64) -> Result<Option<Truth>> {
         let Some(cu) = cursor.next_dfs()? else {
             return Ok(None);
         };
-        if !matches!(
-            cu.attr_value(gimli::DW_AT_language),
-            Some(AttributeValue::Language(
+        let language = cu.attr_value(gimli::DW_AT_language);
+        let supported = if let Some(version) = go_version {
+            // Scope to the independently recorded Go compiler version and
+            // the register ABI used by the M3 pilot, never infer from names.
+            pointer_bits == 64
+                && matches!(language, Some(AttributeValue::Language(gimli::DW_LANG_Go)))
+                && version == "go1.27.4"
+                && cu.attr_value(gimli::DW_AT_producer)
+                    .and_then(|p| unit.unit_ref(&dwarf).attr_string(p).ok())
+                    .is_some_and(|p| {
+                        let p = p.to_string_lossy();
+                        p.split_whitespace().take(3).eq(["Go", "cmd/compile", version])
+                            && p.split_whitespace().any(|v| v == "regabi")
+                    })
+        } else if cpp {
+            matches!(language, Some(AttributeValue::Language(
+                gimli::DW_LANG_C_plus_plus | gimli::DW_LANG_C_plus_plus_03
+                    | gimli::DW_LANG_C_plus_plus_11 | gimli::DW_LANG_C_plus_plus_14
+            )))
+        } else {
+            matches!(language, Some(AttributeValue::Language(
                 gimli::DW_LANG_C | gimli::DW_LANG_C89 | gimli::DW_LANG_C99 | gimli::DW_LANG_C11
-            ))
-        ) {
+            )))
+        };
+        if !supported {
             return Ok(None);
         }
         let off = UnitOffset(usize::try_from(target.die_offset - target.cu_offset)?);
@@ -289,6 +314,9 @@ fn truth(data: &[u8], entry: u64) -> Result<Option<Truth>> {
             return Ok(None);
         }
         // Restrict to void/integer returns, so no hidden sret argument.
+        if go_version.is_some() && d.attr_value(gimli::DW_AT_type).is_some() {
+            return Ok(None);
+        }
         if d.attr_value(gimli::DW_AT_type).is_some() {
             let Some(ret) = reference(&d).and_then(|r| resolve(&unit, r)) else {
                 return Ok(None);
@@ -305,6 +333,24 @@ fn truth(data: &[u8], entry: u64) -> Result<Option<Truth>> {
         let mut arg = None;
         while let Some(c) = children.next()? {
             if c.entry().tag() == gimli::DW_TAG_unspecified_parameters {
+                return Ok(None);
+            }
+            if go_version.is_some() && c.entry().tag() == gimli::DW_TAG_formal_parameter {
+                // Only a single thin input pointer, no result or additional
+                // arguments. No assumptions about split aggregate ABI slots.
+                if !matches!(c.entry().attr_value(gimli::DW_AT_variable_parameter),
+                    Some(AttributeValue::Flag(false)))
+                    || arg.is_some()
+                    || c.entry().attr_value(gimli::DW_AT_artificial).is_some()
+                    || c.entry().attr_value(gimli::DW_AT_abstract_origin).is_some()
+                {
+                    return Ok(None);
+                }
+            }
+            if cpp && c.entry().tag() == gimli::DW_TAG_formal_parameter
+                && (c.entry().attr_value(gimli::DW_AT_artificial).is_some()
+                    || c.entry().attr_value(gimli::DW_AT_abstract_origin).is_some())
+            {
                 return Ok(None);
             }
             if c.entry().tag() != gimli::DW_TAG_formal_parameter || arg.is_some() {
@@ -381,9 +427,43 @@ pub fn compare(
     output: Option<&str>,
     claim: Option<&[u8]>,
 ) -> Result<Report> {
+    compare_for(data, entry, output, claim, false, None)
+}
+
+/// C++ free functions with concrete DWARF and disjoint integer records.
+/// No implicit this, inheritance, virtual layouts, or hidden ABI parameters.
+pub fn compare_cpp(
+    data: &[u8],
+    entry: u64,
+    output: Option<&str>,
+    claim: Option<&[u8]>,
+) -> Result<Report> {
+    compare_for(data, entry, output, claim, true, None)
+}
+
+/// Go physical pointee layout; never a by-value aggregate ABI score.
+pub fn compare_go(
+    data: &[u8],
+    entry: u64,
+    output: Option<&str>,
+    claim: Option<&[u8]>,
+    version: &str,
+) -> Result<Report> {
+    compare_for(data, entry, output, claim, false, Some(version))
+}
+
+fn compare_for(
+    data: &[u8],
+    entry: u64,
+    output: Option<&str>,
+    claim: Option<&[u8]>,
+    cpp: bool,
+    go_version: Option<&str>,
+) -> Result<Report> {
+    let definition = if go_version.is_some() { "d2-go-regabi-pointee-v1" } else if cpp { "d2-cpp-declared-layout-v1" } else { "d2-declared-layout-v1" };
     let mut r = Report {
         definition: format!(
-            "d2-declared-layout-v1+{}.{}",
+            "{definition}+{}.{}",
             crate::score::SCORER,
             &crate::manifest::sha256_bytes(include_bytes!("type_layout.rs"))[..16]
         ),
@@ -393,7 +473,11 @@ pub fn compare(
         evidence_sha256: claim.map(crate::manifest::sha256_bytes),
         status: "not_applicable",
         reason: Some("unsupported_or_ambiguous_dwarf"),
-        truth: truth(data, entry)?,
+        truth: if cpp || go_version.is_some() {
+            truth_for(data, entry, cpp, go_version)?
+        } else {
+            truth(data, entry)?
+        },
         total_size_match: None,
         true_positive: None,
         false_positive: None,

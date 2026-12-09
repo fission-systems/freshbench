@@ -120,6 +120,8 @@ pub const NON_SCORING: &[&str] = &[
     "intervals.rs",
     "lib.rs",
     "main.rs",
+    // Auxiliary non-C recovery research, never ranked.
+    "multilang_research.rs",
     // the pilot corpora's reading, manifest check and assembly; what is a row is
     // decided in lang/
     "pilot.rs",

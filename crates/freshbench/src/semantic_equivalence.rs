@@ -412,7 +412,9 @@ fn compare_steps(a: &[Step], b: &[Step], arity: usize) -> (&'static str, Option<
 
 // Read exact unsigned width and parameter count rather than the ranked
 // type classes (which intentionally discard signedness).
-fn unsigned_arity(data: &[u8], sub: &crate::dwarf::Subprogram) -> Result<Option<usize>> {
+fn unsigned_arity(
+    data: &[u8], sub: &crate::dwarf::Subprogram, cpp: bool,
+) -> Result<Option<usize>> {
     use gimli::{AttributeValue as A, EndianSlice, RunTimeEndian, UnitOffset};
     let file = object::File::parse(data)?;
     let sections =
@@ -436,12 +438,18 @@ fn unsigned_arity(data: &[u8], sub: &crate::dwarf::Subprogram) -> Result<Option<
         let Some(cu) = cursor.next_dfs()? else {
             return Ok(None);
         };
-        if !matches!(
-            cu.attr_value(gimli::DW_AT_language),
-            Some(A::Language(
+        let language = cu.attr_value(gimli::DW_AT_language);
+        let supported = if cpp {
+            matches!(language, Some(A::Language(
+                gimli::DW_LANG_C_plus_plus | gimli::DW_LANG_C_plus_plus_03
+                    | gimli::DW_LANG_C_plus_plus_11 | gimli::DW_LANG_C_plus_plus_14
+            )))
+        } else {
+            matches!(language, Some(A::Language(
                 gimli::DW_LANG_C | gimli::DW_LANG_C89 | gimli::DW_LANG_C99 | gimli::DW_LANG_C11
-            ))
-        ) {
+            )))
+        };
+        if !supported {
             return Ok(None);
         }
         let off = UnitOffset(usize::try_from(sub.die_offset - sub.cu_offset)?);
@@ -452,7 +460,7 @@ fn unsigned_arity(data: &[u8], sub: &crate::dwarf::Subprogram) -> Result<Option<
                 d.attr_value(gimli::DW_AT_calling_convention),
                 None | Some(A::CallingConvention(gimli::DW_CC_normal))
             )
-            || !matches!(d.attr_value(gimli::DW_AT_prototyped), Some(A::Flag(true)))
+            || (!cpp && !matches!(d.attr_value(gimli::DW_AT_prototyped), Some(A::Flag(true))))
         {
             return Ok(None);
         }
@@ -511,8 +519,18 @@ fn unsigned_arity(data: &[u8], sub: &crate::dwarf::Subprogram) -> Result<Option<
 /// Local pilot using an independently selected original symbol/DWARF and
 /// the explicitly declared SysV ABI. Compile only closed-fragment C output.
 pub fn verify(original: &[u8], name: &str, output: Option<&str>, gcc: &Path) -> Result<Report> {
+    verify_for(original, name, output, gcc, false)
+}
+
+/// Only C++ functions which satisfy the exact same SysV machine-state model.
+pub fn verify_cpp(original: &[u8], name: &str, output: Option<&str>, gcc: &Path) -> Result<Report> {
+    verify_for(original, name, output, gcc, true)
+}
+
+fn verify_for(original: &[u8], name: &str, output: Option<&str>, gcc: &Path, cpp: bool) -> Result<Report> {
+    let definition = if cpp { "d5-cpp-sysv-u32-v1" } else { "d5-sysv-u32-v1" };
     let mut r=Report {
-        definition: format!("d5-sysv-u32-v1+{}.{}.{}",crate::score::SCORER,&sha256_bytes(include_bytes!("semantic_equivalence.rs"))[..16],&sha256_bytes(include_bytes!("data_flow.rs"))[..16]),
+        definition: format!("{definition}+{}.{}.{}",crate::score::SCORER,&sha256_bytes(include_bytes!("semantic_equivalence.rs"))[..16],&sha256_bytes(include_bytes!("data_flow.rs"))[..16]),
         scope:"x86-64 SysV, all 32-bit argument/return bit patterns; register-only leaf; normal ABI return",
         original_sha256:sha256_bytes(original),original_symbol:name.to_owned(),entry:None,arity:None,
         output_sha256:output.map(|o|sha256_bytes(o.as_bytes())),compiler_sha256:None,compiler_version:None,compiler_flags:GCC_FLAGS,recompiled_sha256:None,
@@ -535,7 +553,7 @@ pub fn verify(original: &[u8], name: &str, output: Option<&str>, gcc: &Path) -> 
         r.reason = Some("ambiguous_dwarf_range");
         return Ok(r);
     }
-    let Some(arity) = unsigned_arity(original, sub)? else {
+    let Some(arity) = unsigned_arity(original, sub, cpp)? else {
         r.reason = Some("unsupported_abi_signature");
         return Ok(r);
     };

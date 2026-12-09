@@ -45,6 +45,7 @@ pub mod lang {
 }
 pub mod language;
 pub mod manifest;
+pub mod multilang_research;
 pub mod pilot;
 pub mod policy;
 pub mod prepare;
