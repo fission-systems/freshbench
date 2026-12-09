@@ -31,6 +31,16 @@ enum Cmd {
         #[arg(long)]
         output: Option<PathBuf>,
     },
+    /// Experimental D5: static comparison under the x86-64 SysV integer ABI.
+    SemanticEquivalence {
+        binary: PathBuf,
+        #[arg(long)]
+        function: String,
+        #[arg(long)]
+        output: Option<PathBuf>,
+        #[arg(long, default_value = "/usr/bin/gcc")]
+        gcc: PathBuf,
+    },
     /// Score one decompiled function against its source function (JSON).
     Score {
         /// Preprocessed translation unit holding the source definition.
@@ -953,6 +963,21 @@ fn run() -> Result<ExitCode> {
             let source = std::fs::read_to_string(source)?;
             let output = output.map(std::fs::read_to_string).transpose()?;
             print_json(&freshbench::data_flow::compare(&source, output.as_deref()))?;
+        }
+        Cmd::SemanticEquivalence {
+            binary,
+            function,
+            output,
+            gcc,
+        } => {
+            let binary = std::fs::read(binary)?;
+            let output = output.map(std::fs::read_to_string).transpose()?;
+            print_json(&freshbench::semantic_equivalence::verify(
+                &binary,
+                &function,
+                output.as_deref(),
+                &gcc,
+            )?)?;
         }
         Cmd::Score {
             source,
