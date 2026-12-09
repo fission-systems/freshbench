@@ -267,6 +267,17 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Local instruction provenance and cross-build robustness diagnostics (C).
+    QualityDiagnostics {
+        /// Directory containing scored rows
+        rows: PathBuf,
+        /// Complete, unmodified corpus with unstripped binaries
+        #[arg(long)]
+        corpus: PathBuf,
+        /// Pinned corpus manifest
+        #[arg(long)]
+        manifest: PathBuf,
+    },
     /// The Fission quality sweep: decompile a corpus with one fission_cli, score
     /// it, and keep a run directory that can be resumed, reported and compared.
     Sweep {
@@ -1751,6 +1762,13 @@ fn run() -> Result<ExitCode> {
             } else {
                 print!("{}", freshbench::speed::render(&s))
             }
+        }
+        Cmd::QualityDiagnostics {
+            rows,
+            corpus,
+            manifest,
+        } => {
+            print_json(&freshbench::quality::run(&corpus, &rows, &manifest)?)?;
         }
         Cmd::Sweep { action } => match action {
             SweepCmd::Run {
