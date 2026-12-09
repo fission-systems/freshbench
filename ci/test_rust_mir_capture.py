@@ -76,6 +76,11 @@ class MirCaptureTests(unittest.TestCase):
             self.assertEqual(record["binary_target"], "pilot")
             self.assertEqual(record["mir_sha256"], capture.sha(app.parent / "body.mir"))
             self.assertEqual(record["dep_info_sha256"], capture.sha(app.parent / "inputs.d"))
+            self.assertEqual(record["span_sha256"], capture.sha(app.parent / "spans.mir"))
+            self.assertEqual(record["span_dep_sha256"], capture.sha(app.parent / "spans.d"))
+            self.assertEqual(record["project_inputs"]["src/main.rs"], capture.sha(project / "src/main.rs"))
+            self.assertIn("-Zmir-include-spans=yes", record["span_args"])
+            self.assertNotIn("-Zmir-include-spans=yes", record["rustc_args"])
             self.assertEqual(record["cargo_lock_sha256"], capture.sha(project / "Cargo.lock"))
             generated = app.parent / "generated/generated.rs"
             self.assertEqual(record["generated"][0]["sha256"], capture.sha(generated))

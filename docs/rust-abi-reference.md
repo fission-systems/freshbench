@@ -91,3 +91,7 @@ an explicitly configured compiler must match the pin and compile both
 targets or the tests fail. Pure applicability and malformed-shape tests
 run regardless of compiler availability. The published raw Rust pilot
 remains immutable; a newly qualified corpus revision is a separate task.
+
+Issue #162's diagnostic corpus preparation and independent verification
+use this module; see [Rust diagnostic corpus](pilot-rust.md). The production
+scoring gate remains disabled.

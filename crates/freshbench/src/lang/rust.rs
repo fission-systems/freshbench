@@ -13,11 +13,11 @@ pub const SUPPORTED: bool = false;
 /// Not reachable while [`SUPPORTED`] is false: `dataset::targets` refuses the
 /// corpus first.
 pub fn tu_truth(
-    _root: &std::path::Path,
-    _sp: &str,
-    _ts: &[&crate::dataset::Target],
+    root: &std::path::Path,
+    sp: &str,
+    ts: &[&crate::dataset::Target],
 ) -> crate::dataset::TuTruth {
-    unreachable!("no source reference for this language in this build")
+    super::rust_prepare::tu_truth(root, sp, ts)
 }
 
 /// Coarse RFC D15 signature gate. Detailed pinned ABI evidence is required
