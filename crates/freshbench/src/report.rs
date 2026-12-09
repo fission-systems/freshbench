@@ -1527,6 +1527,24 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
     });
     for t in order {
         let o = &s.overall[t];
+        // The Go and Rust reference builders do not define Joern truth.
+        // Their unmeasured metrics are not zero-percent recovery.
+        let joern_applicable = matches!(
+            meta.language,
+            crate::language::Language::C | crate::language::Language::Cpp
+        );
+        let joern_cell = |n| {
+            if joern_applicable {
+                pct(n as f64 / o.rows.max(1) as f64)
+            } else {
+                "N/A".into()
+            }
+        };
+        let types_cell = if !meta.language.is_c() && o.types_rows == 0 {
+            "-".into()
+        } else {
+            pct(o.types_perfect as f64 / o.rows.max(1) as f64)
+        };
         let _ = write!(
             b,
             "<tr><td><a href=\"gaps-{f}.html\">{n}</a></td><td>{} <span class=mute>({}/{})</span></td><td>{} <span class=mute>({}/{})</span></td><td>{}-{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{} <span class=mute>({}/{})</span></td><td>{}</td><td>{}</td><td>{}</td>{}<td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
@@ -1538,15 +1556,15 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
             num(o.branching_rows),
             pct(o.perfect_rate_ci95.0),
             pct(o.perfect_rate_ci95.1),
-            pct(o.joern_perfect as f64 / o.rows.max(1) as f64),
-            pct(o.types_perfect as f64 / o.rows.max(1) as f64),
+            joern_cell(o.joern_perfect),
+            types_cell,
             o.locals_coverage.map(pct).unwrap_or_default(),
             pct(o.union_perfect as f64 / o.rows.max(1) as f64),
             pct(o.branching_union_rate),
             num(o.branching_union_perfect),
             num(o.branching_rows),
-            pct(o.intersection_perfect as f64 / o.rows.max(1) as f64),
-            pct(o.cfg_agreement as f64 / o.rows.max(1) as f64),
+            joern_cell(o.intersection_perfect),
+            joern_cell(o.cfg_agreement),
             pct(o.strict_perfect as f64 / o.rows.max(1) as f64),
             if x.no_recompile {
                 String::new()
@@ -2025,6 +2043,26 @@ mod tests {
         assert!(!find(&pc, "summary.json").contains("\"language\""));
         assert!(find(&pcpp, "index.html").contains("Language: <code>cpp</code>"));
         assert!(find(&pcpp, "summary.json").contains("\"language\": \"cpp\""));
+    }
+
+    #[test]
+    fn go_and_rust_reports_do_not_show_unavailable_joern_as_zero() {
+        use crate::language::Language;
+        let summary = summarize(&table(), 50);
+        for language in [Language::Go, Language::Rust] {
+            let meta = Meta {
+                language,
+                ..Default::default()
+            };
+            let extras = Extras {
+                no_recompile: true,
+                ..Default::default()
+            };
+            for lang in Lang::ALL {
+                let html = render_index_at(&summary, &meta, &extras, &Place::new(lang, "test"));
+                assert!(html.contains("<td>N/A</td>"), "{language}");
+            }
+        }
     }
 
     #[test]
