@@ -63,4 +63,5 @@ pub mod speed;
 pub mod sweep;
 pub mod taxonomy;
 pub mod truth;
+pub mod type_layout;
 pub mod types;
