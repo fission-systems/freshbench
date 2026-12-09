@@ -252,7 +252,12 @@ impl Builder<'_> {
                     .named_child(0)
                     .ok_or_else(|| Unsupported("missing expression".into()))?;
                 if expr.kind() == "call_expression" {
-                    let fun = field(expr, "function")?;
+                    let mut fun = field(expr, "function")?;
+                    while fun.kind() == "parenthesized_expression" {
+                        fun = fun
+                            .named_child(0)
+                            .ok_or_else(|| Unsupported("empty parenthesized callee".into()))?;
+                    }
                     if fun.kind() == "identifier" && text(fun, self.source)? == "panic" {
                         if !self.panic_calls.contains(&expr.start_byte()) {
                             return Err(Unsupported("unresolved panic binding".into()));
@@ -748,6 +753,15 @@ mod tests {
         let resolved = BTreeSet::from([source.find("panic(1)").unwrap()]);
         let g = build(d, source, &resolved).unwrap();
         assert!(g.nodes() >= 3);
+        let source = "package p\nfunc f(){ (panic)(1); println(2) }";
+        let t = parse(source).unwrap();
+        let d = definitions(&t)[0];
+        assert_eq!(
+            build(d, source, &BTreeSet::new()),
+            Err(Unsupported("unresolved panic binding".into()))
+        );
+        let resolved = BTreeSet::from([source.find("(panic)").unwrap()]);
+        assert_eq!(build(d, source, &resolved).unwrap().nodes(), 2);
         let source = "package p\nfunc f(){ defer panic(0); println(1) }";
         let t = parse(source).unwrap();
         assert_eq!(
