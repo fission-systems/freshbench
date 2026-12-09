@@ -55,14 +55,14 @@ pub const LANG_SCORING: &[(&str, &[&str])] = &[
             "lang/cpp_syntax.rs",
         ],
     ),
-    ("go", &["lang/go.rs"]),
+    ("go", &["lang/go.rs", "lang/go_cfg.rs"]),
     ("rust", &["lang/rust.rs"]),
 ];
 
 /// Crates a language's reference needs that C does not: their locked versions
 /// (and those of their dependencies) enter that language's id only.
 pub const LANG_SCORING_CRATES: &[(&str, &[&str])] =
-    &[("cpp", &["tree-sitter-cpp"]), ("go", &[]), ("rust", &[])];
+    &[("cpp", &["tree-sitter-cpp"]), ("go", &["tree-sitter-go"]), ("rust", &[])];
 
 /// The labels of everything the C scorer id hashes, in hash order: SCORING
 /// files, the vendored Joern port, the scoring crates. `build.rs` hashes
