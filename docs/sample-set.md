@@ -77,7 +77,9 @@ Locally: `freshbench sample site sample-run --info info.json --out DIR`.
 without `"decompile": false` or `"sweep": false`) on the sample, one after another, in one sample
 work directory, in a `linux/amd64` Ubuntu 24.04 container. rev.ng (`"sweep": false`) runs only when
 named; a registered decompile tool that was not run is listed as **NOT RUN** on the report and in
-`STATUS.md`, never left out silently. It needs only Docker; on Apple
+`STATUS.md`, never left out silently. Tools run one at a time on purpose: the time limits are wall
+time, so tools sharing the CPU or memory would hit them more often, and those timeouts and kills
+would count as the tool's failures. In CI each tool has a runner of its own. It needs only Docker; on Apple
 Silicon the container runs under emulation and is several times slower.
 
 ```bash

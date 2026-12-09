@@ -315,9 +315,10 @@ report_rc=${PIPESTATUS[0]}
   echo
   echo "| tool | status | stage | exit | minutes | rows | log |"
   echo "|---|---|---|---|---|---|---|"
+  # fields split on \x1f: `read` would merge the empty stage of a tool that ran with a tab
   jq -r '.[] | [.tool, (if .status == "ok" then "ok" else "**failed**" end),
-        (if .status == "ok" then "" else .stage end), (.exit|tostring), ((.seconds / 60 | floor)|tostring), .log] | @tsv' \
-    "$OUT/status.json" | while IFS=$'\t' read -r t s st e m l; do
+        (if .status == "ok" then "" else .stage end), (.exit|tostring), ((.seconds / 60 | floor)|tostring), .log] | join("\u001f")' \
+    "$OUT/status.json" | while IFS=$'\x1f' read -r t s st e m l; do
       n=""; [ -f "$OUT/rows/$t.jsonl" ] && n=$(wc -l < "$OUT/rows/$t.jsonl")
       [ "$s" = ok ] && l=""
       echo "| $t | $s | $st | $e | $m | $n | $l |"
