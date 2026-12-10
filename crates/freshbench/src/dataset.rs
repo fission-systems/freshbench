@@ -536,9 +536,11 @@ pub fn instruction_starts(root: &Path, targets: &[Target]) -> Result<StartsMap> 
             let p = root.join(bin);
             let data = std::fs::read(&p)
                 .with_context(|| format!("instruction index: read {}", p.display()))?;
+            let file = crate::evidence::InstructionFile::new(&data)
+                .with_context(|| format!("instruction index: DWARF ranges of {}", p.display()))?;
             let ranges = {
                 let _s = profile::span(Stage::DwarfRanges);
-                crate::dwarf::ranges(&data).with_context(|| {
+                crate::dwarf::ranges_in(file.file()).with_context(|| {
                     format!("instruction index: DWARF ranges of {}", p.display())
                 })?
             };
@@ -547,7 +549,7 @@ pub fn instruction_starts(root: &Path, targets: &[Target]) -> Result<StartsMap> 
                 .filter_map(|(arch, low)| {
                     // every range of the function: both parts of a split one
                     let parts = ranges.get(low).map(Vec::as_slice);
-                    let st = crate::evidence::starts_in(&data, arch, *low, parts)?;
+                    let st = file.starts(arch, *low, parts)?;
                     Some(((bin.to_string(), *low), st))
                 })
                 .collect())

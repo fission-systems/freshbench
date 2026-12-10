@@ -242,7 +242,18 @@ pub type Ranges = HashMap<u64, Vec<(u64, u64)>>;
 /// stay where they were. A `low_pc` DIE keeps its key when a split one has the
 /// same entry.
 pub fn ranges(data: &[u8]) -> Result<Ranges> {
-    let file = object::File::parse(data)?;
+    ranges_in(&object::File::parse(data)?)
+}
+
+pub(crate) fn ranges_in(file: &object::File<'_>) -> Result<Ranges> {
+    with_dwarf(file, ranges_from)
+}
+
+/// Load (and decompress) each DWARF section only once for multiple queries.
+pub(crate) fn with_dwarf<T>(
+    file: &object::File<'_>,
+    query: impl FnOnce(&gimli::Dwarf<R<'_>>) -> Result<T>,
+) -> Result<T> {
     let endian = if file.is_little_endian() {
         RunTimeEndian::Little
     } else {
@@ -256,12 +267,16 @@ pub fn ranges(data: &[u8]) -> Result<Ranges> {
     };
     let owned = gimli::DwarfSections::load(load)?;
     let dwarf = owned.borrow(|s| EndianSlice::new(s, endian));
+    query(&dwarf)
+}
+
+pub(crate) fn ranges_from(dwarf: &gimli::Dwarf<R<'_>>) -> Result<Ranges> {
     let mut out = HashMap::new();
     let mut split = Vec::new();
     let mut units = dwarf.units();
     while let Some(header) = units.next()? {
         let unit = dwarf.unit(header)?;
-        let u = unit.unit_ref(&dwarf);
+        let u = unit.unit_ref(dwarf);
         let mut cursor = unit.entries();
         while let Some(die) = cursor.next_dfs()? {
             if die.tag() != gimli::DW_TAG_subprogram {
@@ -269,7 +284,7 @@ pub fn ranges(data: &[u8]) -> Result<Ranges> {
             }
             let Some(lv) = die.attr_value(gimli::DW_AT_low_pc) else {
                 // no low_pc: a function with only a range list (hot/cold)
-                if let Some(c) = code_of(&dwarf, &unit, die)? {
+                if let Some(c) = code_of(dwarf, &unit, die)? {
                     let parts = normalize_ranges(c.listed);
                     if entry_part(c.entry, &parts).is_some() {
                         split.push((c.entry, parts));
@@ -456,32 +471,19 @@ impl<'a> Cx<'a, '_> {
 /// hot and a cold part (one DIE, `DW_AT_ranges`) is returned with all of its
 /// ranges.
 pub fn subprograms(data: &[u8]) -> Result<Vec<Subprogram>> {
-    let file = object::File::parse(data)?;
-    let endian = if file.is_little_endian() {
-        RunTimeEndian::Little
-    } else {
-        RunTimeEndian::Big
-    };
-    let load = |id: gimli::SectionId| -> Result<Cow<[u8]>, object::Error> {
-        match file.section_by_name(id.name()) {
-            Some(s) => s.uncompressed_data(),
-            None => Ok(Cow::Borrowed(&[][..])),
-        }
-    };
-    let owned = gimli::DwarfSections::load(load)?;
-    let dwarf = owned.borrow(|s| EndianSlice::new(s, endian));
+    with_dwarf(&object::File::parse(data)?, subprograms_from)
+}
+
+pub(crate) fn subprograms_from(dwarf: &gimli::Dwarf<R<'_>>) -> Result<Vec<Subprogram>> {
     let mut all = Vec::new();
     let mut headers = dwarf.units();
     while let Some(header) = headers.next()? {
         all.push(dwarf.unit(header)?);
     }
-    let cx = Cx {
-        dwarf: &dwarf,
-        units: all,
-    };
+    let cx = Cx { dwarf, units: all };
     let mut out = Vec::new();
     for (ui, unit) in cx.units.iter().enumerate() {
-        let u = unit.unit_ref(&dwarf);
+        let u = unit.unit_ref(dwarf);
         let cu_offset = unit.header.offset().0 as u64;
         let mut cu_name = String::new();
         let mut cursor = unit.entries();
@@ -502,7 +504,7 @@ pub fn subprograms(data: &[u8]) -> Result<Vec<Subprogram>> {
                 low_pc,
                 entry,
                 listed,
-            }) = code_of(&dwarf, unit, die)?
+            }) = code_of(dwarf, unit, die)?
             else {
                 continue;
             };
@@ -545,29 +547,16 @@ pub fn subprograms(data: &[u8]) -> Result<Vec<Subprogram>> {
 /// last DIE in `.debug_info` won, and a target could be scored against
 /// another function's types.
 pub fn signatures(data: &[u8]) -> Result<HashMap<u64, Signature>> {
-    let file = object::File::parse(data)?;
-    let endian = if file.is_little_endian() {
-        RunTimeEndian::Little
-    } else {
-        RunTimeEndian::Big
-    };
-    let load = |id: gimli::SectionId| -> Result<Cow<[u8]>, object::Error> {
-        match file.section_by_name(id.name()) {
-            Some(s) => s.uncompressed_data(),
-            None => Ok(Cow::Borrowed(&[][..])),
-        }
-    };
-    let owned = gimli::DwarfSections::load(load)?;
-    let dwarf = owned.borrow(|s| EndianSlice::new(s, endian));
+    with_dwarf(&object::File::parse(data)?, signatures_from)
+}
+
+pub(crate) fn signatures_from(dwarf: &gimli::Dwarf<R<'_>>) -> Result<HashMap<u64, Signature>> {
     let mut all = Vec::new();
     let mut headers = dwarf.units();
     while let Some(header) = headers.next()? {
         all.push(dwarf.unit(header)?);
     }
-    let cx = Cx {
-        dwarf: &dwarf,
-        units: all,
-    };
+    let cx = Cx { dwarf, units: all };
     let mut found = Vec::new();
     for (ui, unit) in cx.units.iter().enumerate() {
         let mut subprograms = Vec::new();
@@ -576,7 +565,7 @@ pub fn signatures(data: &[u8]) -> Result<HashMap<u64, Signature>> {
             if die.tag() != gimli::DW_TAG_subprogram {
                 continue;
             }
-            if let Some(c) = code_of(&dwarf, unit, die)? {
+            if let Some(c) = code_of(dwarf, unit, die)? {
                 subprograms.push((c.entry, die.offset()));
             }
         }

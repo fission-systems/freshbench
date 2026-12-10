@@ -1077,17 +1077,23 @@ fn binary_truth(root: &Path, rel: &str, ts: &[&Target]) -> Result<BinaryTruth> {
             t.binary_sha256
         );
     }
-    let subs = crate::dwarf::subprograms(&data)
+    let file = crate::evidence::InstructionFile::new(&data)
         .with_context(|| format!("truth: DWARF subprograms of {}", p.display()))?;
-    let sigs = {
-        let _s = profile::span(Stage::DwarfSignatures);
-        crate::dwarf::signatures(&data).unwrap_or_default()
-    };
-    let ranges = {
-        let _s = profile::span(Stage::DwarfRanges);
-        crate::dwarf::ranges(&data)
-            .with_context(|| format!("truth: DWARF ranges of {}", p.display()))?
-    };
+    let (subs, sigs, ranges) = crate::dwarf::with_dwarf(file.file(), |dwarf| {
+        let subs = crate::dwarf::subprograms_from(dwarf)
+            .with_context(|| format!("truth: DWARF subprograms of {}", p.display()))?;
+        let sigs = {
+            let _s = profile::span(Stage::DwarfSignatures);
+            crate::dwarf::signatures_from(dwarf).unwrap_or_default()
+        };
+        let ranges = {
+            let _s = profile::span(Stage::DwarfRanges);
+            crate::dwarf::ranges_from(dwarf)
+                .with_context(|| format!("truth: DWARF ranges of {}", p.display()))?
+        };
+        Ok((subs, sigs, ranges))
+    })
+    .with_context(|| format!("truth: DWARF of {}", p.display()))?;
     let imports = crate::recovery::imports(&data)
         .with_context(|| format!("truth: dynamic symbols of {}", p.display()))?;
     let symbols = crate::identity::function_symbols(&data)
@@ -1098,7 +1104,7 @@ fn binary_truth(root: &Path, rel: &str, ts: &[&Target]) -> Result<BinaryTruth> {
         let (id, hit, how) = dataset::resolve_target(&subs, t, &p)?;
         let starts = t.address.and_then(|low| {
             let parts = ranges.get(&low).map(Vec::as_slice);
-            let st = crate::evidence::starts_in(&data, &t.key.arch, low, parts)?;
+            let st = file.starts(&t.key.arch, low, parts)?;
             Some(starts_rec(&st, low))
         });
         // C and C++ symbols (`identity::compiler_clone`); no other language's

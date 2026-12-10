@@ -369,61 +369,125 @@ pub fn starts_in(
     entry: u64,
     parts: Option<&[(u64, u64)]>,
 ) -> Option<Starts> {
-    use object::{Object, ObjectSection, ObjectSymbol};
-    let f = object::File::parse(data).ok()?;
-    let section_of = |a: u64| {
-        f.sections()
-            .find(|s| s.file_range().is_some() && s.address() <= a && a < s.address() + s.size())
-    };
-    let home = section_of(entry)?;
-    // the entry's own bytes are unreadable: no index, as for no section
-    home.data().ok()?;
-    let whole = [(entry, home.address() + home.size())];
-    let parts = parts.unwrap_or(&whole);
-    let arm = matches!(arch, "armv7" | "aarch64");
-    // no mapping symbols: one state for the whole function, from its entry
-    let fallback = || {
-        if arch == "aarch64" {
-            Region::A64
-        } else {
-            // the function symbol says Thumb (odd value) or ARM
-            let thumb = f.symbols().any(|y| y.address() == entry | 1);
-            let a32 = f
-                .symbols()
-                .any(|y| y.address() == entry && y.kind() == object::SymbolKind::Text);
-            if a32 && !thumb {
-                Region::A32
+    InstructionFile::new(data).ok()?.starts(arch, entry, parts)
+}
+
+/// A binary parsed once for every target. ARM mapping symbols are indexed
+/// lazily, preserving their original order for equal addresses.
+pub(crate) struct InstructionFile<'data> {
+    file: object::File<'data>,
+    arm: std::cell::OnceCell<ArmSymbols>,
+}
+
+#[derive(Default)]
+struct ArmSymbols {
+    regions: std::collections::HashMap<object::SectionIndex, Vec<(u64, Region)>>,
+    addresses: std::collections::HashSet<u64>,
+    text: std::collections::HashSet<u64>,
+}
+
+impl<'data> InstructionFile<'data> {
+    pub(crate) fn new(data: &'data [u8]) -> Result<Self, object::Error> {
+        Ok(Self {
+            file: object::File::parse(data)?,
+            arm: std::cell::OnceCell::new(),
+        })
+    }
+
+    pub(crate) fn file(&self) -> &object::File<'data> {
+        &self.file
+    }
+
+    fn arm_symbols(&self) -> &ArmSymbols {
+        use object::{Object, ObjectSymbol};
+        self.arm.get_or_init(|| {
+            let mut index = ArmSymbols::default();
+            for symbol in self.file.symbols() {
+                index.addresses.insert(symbol.address());
+                if symbol.kind() == object::SymbolKind::Text {
+                    index.text.insert(symbol.address());
+                }
+                if let (Some(section), Some(region)) = (
+                    symbol.section_index(),
+                    symbol.name().ok().and_then(mapping_region),
+                ) {
+                    index
+                        .regions
+                        .entry(section)
+                        .or_default()
+                        .push((symbol.address(), region));
+                }
+            }
+            for regions in index.regions.values_mut() {
+                regions.sort_by_key(|(a, _)| *a);
+                regions.dedup_by_key(|(a, _)| *a);
+            }
+            index
+        })
+    }
+
+    pub(crate) fn starts(
+        &self,
+        arch: &str,
+        entry: u64,
+        parts: Option<&[(u64, u64)]>,
+    ) -> Option<Starts> {
+        use object::{Object, ObjectSection};
+        let f = &self.file;
+        let section_of = |a: u64| {
+            f.sections().find(|s| {
+                s.file_range().is_some() && s.address() <= a && a < s.address() + s.size()
+            })
+        };
+        let home = section_of(entry)?;
+        // the entry's own bytes are unreadable: no index, as for no section
+        home.data().ok()?;
+        let whole = [(entry, home.address() + home.size())];
+        let parts = parts.unwrap_or(&whole);
+        let arm = matches!(arch, "armv7" | "aarch64");
+        // no mapping symbols: one state for the whole function, from its entry
+        let fallback = || {
+            if arch == "aarch64" {
+                Region::A64
             } else {
-                Region::T32
+                // the function symbol says Thumb (odd value) or ARM
+                let symbols = self.arm_symbols();
+                let thumb = symbols.addresses.contains(&(entry | 1));
+                let a32 = symbols.text.contains(&entry);
+                if a32 && !thumb {
+                    Region::A32
+                } else {
+                    Region::T32
+                }
+            }
+        };
+        let mut all = Vec::new();
+        for &(low, high) in parts {
+            let Some(s) = section_of(low) else { continue };
+            let end = s.address() + s.size();
+            let high = high.min(end).max(low);
+            let Ok(bytes) = s.data() else { continue };
+            let a = (low - s.address()) as usize;
+            let b = ((high - s.address()) as usize).min(bytes.len());
+            let code = &bytes[a.min(b)..b];
+            if !arm {
+                all.push(Starts::new(arch, low, high, code));
+                continue;
+            }
+            let regions = self.arm_symbols().regions.get(&s.index());
+            match regions {
+                Some(regions) => all.push(Starts::with_regions(arch, low, high, code, regions)),
+                None => all.push(Starts::with_regions(
+                    arch,
+                    low,
+                    high,
+                    code,
+                    &[(low, fallback())],
+                )),
             }
         }
-    };
-    let mut all = Vec::new();
-    for &(low, high) in parts {
-        let Some(s) = section_of(low) else { continue };
-        let end = s.address() + s.size();
-        let high = high.min(end).max(low);
-        let Ok(bytes) = s.data() else { continue };
-        let a = (low - s.address()) as usize;
-        let b = ((high - s.address()) as usize).min(bytes.len());
-        let code = &bytes[a.min(b)..b];
-        if !arm {
-            all.push(Starts::new(arch, low, high, code));
-            continue;
-        }
-        let mut regions: Vec<(u64, Region)> = f
-            .symbols()
-            .filter(|y| y.section_index() == Some(s.index()))
-            .filter_map(|y| Some((y.address(), mapping_region(y.name().ok()?)?)))
-            .collect();
-        regions.sort_by_key(|(a, _)| *a);
-        regions.dedup_by_key(|(a, _)| *a);
-        if regions.is_empty() {
-            regions.push((low, fallback()));
-        }
-        all.push(Starts::with_regions(arch, low, high, code, &regions));
+        Some(Starts::union(all))
     }
-    Some(Starts::union(all))
 }
 
 /// What survived validation.
@@ -670,6 +734,13 @@ mod tests {
         }
         for a in [4, 8, 10, 14] {
             assert!(!s.contains(a), "{a:#x} is not a start");
+        }
+        let reader = InstructionFile::new(&elf).unwrap();
+        for (entry, parts) in [(0, &[(0, 16)][..]), (12, &[(12, 16)][..])] {
+            let shared = reader.starts("armv7", entry, Some(parts)).unwrap();
+            let standalone = starts_in(&elf, "armv7", entry, Some(parts)).unwrap();
+            assert_eq!(shared.parts(), standalone.parts());
+            assert_eq!(shared.addresses(), standalone.addresses());
         }
         // A64 with a literal pool after two instructions
         let mut a64 = [0x1f, 0x20, 0x03, 0xd5].repeat(2);
