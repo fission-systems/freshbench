@@ -96,9 +96,8 @@ No corpus binary is executed.
 `bench sweep` runs `ci.sweep_plan` locally. Its native output is the computed
 JSON matrix, not scores. `--total-parallel` caps the proposed remote jobs
 at 40; a limit below the number of dispatch slices may be refused by the
-planner. Remote dispatch, output reuse, resume and publication are
-deliberately not part of this interface: expensive sweeps must follow the
-reviewed workflow in [production performance qualification](production-performance-qualification.md).
+planner. The explicit internal-only remote interface is described below;
+publication and output reuse are never enabled by xtask.
 
 `perf measure` delegates local scorer A/B measurements to
 `ci.performance_qualify` with job counts 1 and the selected local cap
@@ -132,3 +131,77 @@ manifest, metadata, rows, provenance and sweep evidence options after
 Large or officially ranked evaluations still require pinned inputs,
 independent evidence and the existing GitHub workflows. See
 [AGENTS.md](../AGENTS.md) for the benchmark invariants.
+
+## Remote internal evaluation operations
+
+The existing authenticated GitHub CLI is required for live requests. The
+repository is fixed to `fission-systems/freshbench`. No command dispatches a
+publishable sweep, enables output reuse, or invokes Pages. The command after
+the first `--` is the remote subcommand; outer `--dry-run --json` only prints argv.
+
+```sh
+# Preview one internal project/tool/build job.
+cargo xtask remote -- smoke --corpus m1 --project i-rinat__apulse \
+  --arch x86_64 --build gcc-O0 --tool kuna --truth-mode auto
+
+# Preview an internal full-matrix qualification sweep without dispatching.
+cargo xtask remote -- dispatch --corpus m1 --truth-mode auto
+cargo xtask remote -- estimate --corpus m1 --truth-mode off
+# Selected tools are also internal (not qualification).
+cargo xtask remote -- dispatch --corpus m1 --tools kuna angr
+
+# Live read-only status.
+cargo xtask remote -- status --run 48480560393
+cargo xtask remote -- sweep-status --sweep SHA9-DISPATCH_RUN_ID
+```
+
+Preview returns workflow argv, pinned corpus revision and job counts.
+Review scope, selected tools, parallel limit, mode and cost with the owner.
+To execute a confirmed preview, add `--execute --expected-sha FULL_MAIN_SHA`;
+for a sweep also add `--accept-jobs EXACT_MATRIX_JOB_COUNT`. Clean local HEAD,
+remote main and expected SHA must agree. No active evaluate or sweep run may
+exist. Since main and activity can change between check and dispatch, verify
+the returned run's SHA; this preflight is not a distributed lock. Never
+automatically retry an ambiguous dispatch response.
+
+Runner-minute estimates include the dispatcher, build, truth preparation
+(auto decompile only) and matrix jobs. Without history, only counts are
+known. Pass `--history ARCHIVE_DIR` to estimate or dispatch for a complete
+internal qualification with the same corpus and mode, no reuse, and
+first-attempt success. The canonical audit checks the history; matrix jobs
+and whole slices are matched to observed durations. Missing jobs are unknown;
+the total is emitted only with complete coverage. This is a historical
+proxy, not guaranteed current performance, billable minutes, cost or wall time.
+
+### Resume and collect
+
+```sh
+cargo xtask remote -- resume --sweep SHA9-DISPATCH_RUN_ID
+cargo xtask remote -- resume --sweep SHA9-DISPATCH_RUN_ID --run FAILED_RUN_ID
+# Append --execute only after approval of the selected retry.
+
+cargo xtask remote -- collect --sweep SHA9-DISPATCH_RUN_ID \
+  --out archive --metadata-only
+cargo xtask remote -- collect --sweep SHA9-DISPATCH_RUN_ID \
+  --out archive-with-results --max-bytes 100000000
+```
+
+The canonical manifest is fetched from its main dispatch and verified by
+`ci.fetch_artifacts`. Evaluate runs must belong to its internal tag and SHA.
+A retry is limited to one failed/cancelled first-attempt run after all
+listed runs finish; it uses GitHub's failed-job rerun, preserving successful
+jobs. Qualification sweeps cannot be retried because they require first-attempt
+evidence. Expired dependencies or known immutable artifact name collisions
+block retry. If the dispatcher failed without a verifiable complete manifest,
+do not redispatch blindly; this interface cannot resume it.
+
+Collection requires completed runs and a new directory. `ci.archive_sweep`
+records metadata for current attempts. Result collection checks artifact
+identity and full compressed-size ceiling before downloading; the existing
+range reader skips decompiled text (`*records.jsonl.gz`) while preserving
+rows and provenance. Partial/failed runs remain partial. A failed download
+leaves the collection marker partial; use a new output location when retrying.
+No result file is published.
+
+See [production performance qualification](production-performance-qualification.md)
+for reviewed full A/B procedures.
