@@ -515,6 +515,32 @@ impl Store {
     /// digest that comes from outside proves it is the published one; the CLI
     /// requires it.
     pub fn open(dir: &Path, builds: &[String], pin: Option<&str>) -> Result<Store> {
+        Self::open_packs(dir, builds, pin, None)
+    }
+
+    /// Rescore only needs packs of the prepared tree's actual targets. The
+    /// complete header and external pin remain unchanged; missing selected
+    /// packs/records are still errors.
+    pub fn open_for_targets(
+        dir: &Path,
+        builds: &[String],
+        pin: Option<&str>,
+        targets: &[Target],
+    ) -> Result<Store> {
+        let selected: BTreeSet<(String, String)> = targets
+            .iter()
+            .filter(|t| builds.is_empty() || builds.contains(&t.key.build()))
+            .map(|t| (t.key.build(), t.key.project.clone()))
+            .collect();
+        Self::open_packs(dir, builds, pin, Some(&selected))
+    }
+
+    fn open_packs(
+        dir: &Path,
+        builds: &[String],
+        pin: Option<&str>,
+        selected: Option<&BTreeSet<(String, String)>>,
+    ) -> Result<Store> {
         let _p = profile::phase(Stage::TruthLoad);
         let header = read_header(dir)?;
         if let Some(pin) = pin {
@@ -552,6 +578,9 @@ impl Store {
             .packs
             .iter()
             .filter(|p| builds.is_empty() || builds.contains(&p.build))
+            .filter(|p| {
+                selected.is_none_or(|keys| keys.contains(&(p.build.clone(), p.project.clone())))
+            })
             .collect();
         let read: Vec<Result<Pack>> = wanted
             .par_iter()
@@ -1644,6 +1673,30 @@ mod tests {
 
     fn score_with(d: &Path, s: &Store) -> Result<Vec<crate::rows::Row>> {
         rescore_with_truth(d, "t", None, 1000, &ScoreCache::default(), &[], s)
+    }
+
+    #[test]
+    fn rescore_opens_only_selected_project_packs() {
+        let d = tempfile::tempdir().unwrap();
+        let (out, mut h) = built(d.path());
+        let mut unrelated = h.packs[0].clone();
+        unrelated.project = "unrelated".into();
+        unrelated.path = format!("packs/{}/unrelated.jsonl.gz", unrelated.build);
+        h.packs.push(unrelated);
+        h.digest = header_digest(&h).unwrap();
+        std::fs::write(
+            out.join(HEADER_FILE),
+            serde_json::to_vec_pretty(&h).unwrap(),
+        )
+        .unwrap();
+        assert!(Store::open(&out, &[], Some(&h.digest)).is_err());
+        let targets = dataset::targets(d.path()).unwrap();
+        let scoped = Store::open_for_targets(&out, &[], Some(&h.digest), &targets).unwrap();
+        scoped.check(&targets).unwrap();
+        let plain = rescore(d.path(), "t", None, 1000, &ScoreCache::default(), &[]).unwrap();
+        let rows = score_with(d.path(), &scoped).unwrap();
+        let bytes = |rows: &[crate::rows::Row]| serde_json::to_vec(rows).unwrap();
+        assert_eq!(bytes(&plain), bytes(&rows));
     }
 
     /// Rewrite one pack and the header around it consistently: ids, content
