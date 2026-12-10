@@ -39,6 +39,10 @@ pub mod lang {
     pub mod go_cfg;
     pub mod go_prepare;
     pub mod rust;
+    pub mod rust_abi;
+    pub mod rust_cfg;
+    pub mod rust_mir;
+    pub mod rust_prepare;
 }
 pub mod language;
 pub mod manifest;

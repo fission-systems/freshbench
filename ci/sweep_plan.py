@@ -40,9 +40,10 @@ import json
 from pathlib import Path
 
 try:
-    from ci import corpora
+    from ci import corpora, language_qualification
 except ImportError:  # run as a script: ci/ is the script's directory
     import corpora
+    import language_qualification
 
 # every architecture a build name can carry, in M1's order (M1 sweeps all four)
 ARCHES = corpora.ARCH_NAMES
@@ -213,7 +214,7 @@ def scheduled_share(slices, total, durations):
     return slices
 
 
-def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None, only_tools=None, arches=ARCHES):
+def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None, only_tools=None, arches=ARCHES, tracks=TRACKS):
     """The dispatches: one dict of evaluate inputs each, over the corpus's
     `arches` (each must have targets, and no other may). `only_tools`
     restricts the sweep to those registered tools: an internal run, never a
@@ -234,7 +235,7 @@ def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None, only_tools=No
         projects = pop.get(arch)
         if not projects:
             raise ValueError(f"no targets for {arch}")
-        for track in TRACKS:
+        for track in tracks:
             all_tools = tools_for(registry, track)
             if not all_tools:
                 raise ValueError(f"no tools for the {track} track")
@@ -297,6 +298,8 @@ def main():
     corpus = corpora.load(args.corpus, args.corpora)
     manifest = corpora.directory(args.corpus, args.corpora) / "manifest.jsonl.gz"
     registry = json.loads(args.registry.read_text())
+    registry = language_qualification.eligible(corpus, registry, args.corpora)
+    tracks = TRACKS if corpus["language"] == "c" else ("decompile",)
     split = json.loads(args.split) if args.split else corpus["split"]
     if not isinstance(split, list) or not all(isinstance(p, str) for p in split):
         raise SystemExit("--split must be a JSON list of project names")
@@ -305,7 +308,7 @@ def main():
     if only is not None and not (isinstance(only, list) and all(isinstance(t, str) for t in only)):
         raise SystemExit("--tools must be a JSON list of tool names")
     print(json.dumps(plan(population(manifest), registry, split, args.total_parallel, weights, only,
-                          arches=tuple(corpus["arches"]))))
+                          arches=tuple(corpus["arches"]), tracks=tracks)))
 
 
 if __name__ == "__main__":

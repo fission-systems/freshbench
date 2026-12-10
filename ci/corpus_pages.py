@@ -37,6 +37,8 @@ The navigation of the pages (population nav and, with more than one corpus, the
 corpus switcher, in every language) is ci/publication_nav.py SITE TABLES.
 """
 import argparse
+from html import escape
+import os
 import json
 import shlex
 import subprocess
@@ -107,6 +109,69 @@ def plan(run_list, dispatch_runs=None, dispatch_corpus=None, published=None, dec
     return sorted(out, key=lambda t: (t["site_path"] != "", t["site_path"]))
 
 
+# Qualification is not a leaderboard: the sample is only an entry gate.
+# Keep the same data and links in all three site languages.
+QUAL_LABELS = {
+    "en": ("Tool qualification (not a ranking)", "Fixed sample", "Minimum mapped rows",
+           "Tool", "Status", "Mapped / sample", "Evidence run", "Full-run failures",
+           "C-only text recovery and recompilation: N/A. Joern CFG is N/A for Go and Rust. "
+           "Boundary metrics are not measured until independently qualified. Unranked tools have no score."),
+    "ko": ("도구 자격 검증 (순위 아님)", "고정 샘플", "유효 매핑 최소 비율",
+           "도구", "상태", "매핑 / 샘플", "증거 실행", "전체 실행 실패 내역",
+           "C 전용 텍스트 복원과 재컴파일: 해당 없음. Go와 Rust의 Joern CFG는 해당 없음. "
+           "함수 경계 지표는 별도 검증 전까지 미측정. 순위에 없는 도구에는 점수를 부여하지 않습니다."),
+    "zh": ("工具资格验证（非排名）", "固定样本", "有效映射最低比例",
+           "工具", "状态", "映射 / 样本", "证据运行", "完整运行失败明细",
+           "仅适用于 C 的文本恢复与重编译：不适用。Go 和 Rust 的 Joern CFG 不适用。"
+           "函数边界指标在独立验证前不测量。未排名工具没有分数。"),
+}
+
+
+def add_language_audit(site, out, audit, summary):
+    """Show evidence-only statuses even for tools absent from the ranking.
+    The gate emits this audit only after a complete frozen-corpus evaluation;
+    separate corpus pages and their dedup mirrors share the same sample.
+    """
+    ranking = set(summary["tools"])
+    for code, mirror, _, _ in i18n.LANGS:
+        title, sample, threshold, tool_h, status_h, mapped_h, run_h, failures_h, note = QUAL_LABELS[code]
+        page = site / mirror / out.relative_to(site) / "index.html"
+        html = page.read_text()
+        marker = "<!-- publication-nav -->"
+        require(html.count(marker) == 1, f"{page}: missing report navigation marker")
+        link = os.path.relpath(site / audit["site_path"] / "qualification.json", page.parent)
+        rows = []
+        for tool, entry in sorted(audit["tools"].items()):
+            status = entry["verdict"]
+            if tool in ranking:
+                require(status == "meets_threshold", f"{tool}: ranking without qualification")
+                status = "ranked"
+            elif status == "meets_threshold":
+                status = "qualified_not_ranked"
+            mapped = (f"{entry['with_valid_line_mappings']}/{entry['rows']}"
+                      if "rows" in entry else "—")
+            run = entry.get("qualification_run")
+            evidence = f'<a href="https://github.com/fission-systems/freshbench/actions/runs/{run}">{run}</a>' if run else "—"
+            rows.append(f"<tr><td>{escape(tool)}</td><td>{escape(status)}</td><td>{mapped}</td><td>{evidence}</td></tr>")
+        failures = []
+        for tool in sorted(ranking):
+            data = summary.get("overall", {}).get(tool, {})
+            detail = dict(data.get("failures", {}))
+            for k in ("no_output", "unscored", "abstain", "missing"):
+                detail[k] = data.get(k, 0)
+            failures.append(f"<tr><td>{escape(tool)}</td><td>{escape(json.dumps(detail, sort_keys=True))}</td></tr>")
+        section = (
+            f'<h2 id="tool-qualification">{title}</h2>'
+            f'<p class="mute">{sample}: {audit["sample_rows"]} · {threshold}: {audit["minimum_percent"]}% · '
+            f'<a href="{escape(link, quote=True)}">JSON</a></p><p>{note}</p>'
+            f'<div class="table-scroll"><table><tr><th>{tool_h}</th><th>{status_h}</th>'
+            f'<th>{mapped_h}</th><th>{run_h}</th></tr>{"".join(rows)}</table></div>'
+            f'<h3>{failures_h}</h3><div class="table-scroll"><table>{"".join(failures)}</table></div>'
+        )
+        page.write_text(html.replace(marker, marker + section))
+
+
+
 def report(site, tables, freshbench, work, policy, corpora_dir=corpora.CORPORA, run=subprocess.run):
     """`freshbench report` of each table into its own directory of the site."""
     site, work = Path(site), Path(work)
@@ -133,6 +198,14 @@ def report(site, tables, freshbench, work, policy, corpora_dir=corpora.CORPORA, 
             require(rows is None or s["rows"] == rows,
                     f"{view}: {s['rows']} rows, corpus {t['corpus']} has {rows}")
             require(len(s["tools"]) >= 2 and len(s["distance"]) >= 2, f"{view}: fewer than two tools")
+        if meta["language"] != "c":
+            audit = json.loads((w / "language-qualification.json").read_text())
+            require(audit["corpus"] == meta["id"] and audit["language"] == meta["language"]
+                    and audit["manifest_sha256"] == meta["manifest_sha256"], "wrong language qualification audit")
+            audit["site_path"] = meta["site_path"]
+            (out / "qualification.json").write_text(json.dumps(audit, sort_keys=True, indent=2) + "\n")
+            for view in (out, out / i18n.DEDUP):
+                add_language_audit(site, view, audit, json.loads((view / "summary.json").read_text())["summary"])
         # what each tool cost: CPU and wall time and memory per binary and per function
         md, js = i18n.SPEED_FILES
         with open(out / md, "w") as f:

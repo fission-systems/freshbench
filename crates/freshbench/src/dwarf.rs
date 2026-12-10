@@ -631,10 +631,14 @@ pub(crate) fn subprograms_from(dwarf: &gimli::Dwarf<R<'_>>) -> Result<Vec<Subpro
 /// last DIE in `.debug_info` won, and a target could be scored against
 /// another function's types.
 pub fn signatures(data: &[u8]) -> Result<HashMap<u64, Signature>> {
-    with_dwarf(&object::File::parse(data)?, signatures_from)
+    let file = object::File::parse(data)?;
+    with_dwarf(&file, |dwarf| signatures_from(dwarf, file.architecture()))
 }
 
-pub(crate) fn signatures_from(dwarf: &gimli::Dwarf<R<'_>>) -> Result<HashMap<u64, Signature>> {
+pub(crate) fn signatures_from(
+    dwarf: &gimli::Dwarf<R<'_>>,
+    architecture: object::Architecture,
+) -> Result<HashMap<u64, Signature>> {
     let mut all = Vec::new();
     let mut headers = dwarf.units();
     while let Some(header) = headers.next()? {
@@ -653,9 +657,9 @@ pub(crate) fn signatures_from(dwarf: &gimli::Dwarf<R<'_>>) -> Result<HashMap<u64
                 Some(AttributeValue::Language(gimli::DW_LANG_Go))
             );
             if go {
-                let u = unit.unit_ref(&dwarf);
+                let u = unit.unit_ref(dwarf);
                 known_go_abi = matches!(
-                    file.architecture(),
+                    architecture,
                     object::Architecture::X86_64 | object::Architecture::Aarch64
                 ) && root
                     .attr_value(gimli::DW_AT_producer)

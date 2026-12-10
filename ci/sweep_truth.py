@@ -13,7 +13,8 @@ except ImportError:
     from ci import corpora, production_qualify as pq, performance_qualify as q, truth_pack
 
 
-def verify_project(root, corpus, project, arch, corpora_dir=corpora.CORPORA):
+def verify_project(root, corpus, project, arch, corpora_dir=corpora.CORPORA, build=""):
+    """Verify job inputs; return the full project scope expected in its Pack."""
     meta, entries, truth = pq.load_parent(corpus, corpora_dir)
     q.require(arch in meta["arches"], "unregistered architecture")
     prefix = "" if arch == "x86_64" else arch + "-"
@@ -21,6 +22,11 @@ def verify_project(root, corpus, project, arch, corpora_dir=corpora.CORPORA):
     units = sorted(u for u in truth if u.rsplit("/", 1)[1] == project
                    and u.rsplit("/", 1)[0] in builds)
     q.require(units, "no registered project/architecture units")
+    full_units = units
+    if build:
+        q.require(meta["language"] != "c" and f"{build}/{project}" in units,
+                  "unregistered non-C build")
+        units = [f"{build}/{project}"]
     actual = {p.relative_to(root).as_posix() for p in root.glob("truth/*/*/targets.json")}
     q.require(actual == {truth[u] for u in units}, "prepared unit population differs from parent")
     # Check the immutable truth bytes before following any referenced path.
@@ -36,7 +42,7 @@ def verify_project(root, corpus, project, arch, corpora_dir=corpora.CORPORA):
     for rel in sorted(paths - actual):
         if not rel.startswith("projects/"):
             check(rel)
-    return meta, units
+    return meta, full_units
 
 
 def header_for(fb, pack):
@@ -64,8 +70,10 @@ def main():
         p.add_argument("--" + name, required=True)
     for name in ("root", "pack", "fb"):
         p.add_argument("--" + name, type=Path, required=True)
+    p.add_argument("--build", default="", help="check one non-C split job against a full project Pack")
     args = p.parse_args()
-    meta, units = verify_project(args.root, args.corpus, args.project, args.arch)
+    q.require(not args.build or args.action == "check", "Pack build requires whole project")
+    meta, units = verify_project(args.root, args.corpus, args.project, args.arch, build=args.build)
     folder = corpora.directory(args.corpus)
     manifest = folder / "manifest.jsonl.gz"
     pin = truth_pack.pin_of(folder / "truth-pack.json", meta)

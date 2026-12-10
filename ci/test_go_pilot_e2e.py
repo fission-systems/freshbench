@@ -6,7 +6,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
-import go_pilot_e2e as runner
+from ci import go_pilot_e2e as runner
 
 p = Path(__file__).resolve().parents[1] / "selection/m3-go/decide.py"
 spec = importlib.util.spec_from_file_location("go_decision", p)

@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 from ci import archive_sweep, corpora, fetch_artifacts, performance_qualify as q
-from ci import production_sweep, sweep_plan, sweep_weights
+from ci import language_qualification, production_sweep, sweep_plan, sweep_weights
 
 REPO = "fission-systems/freshbench"
 API = f"repos/{REPO}/actions"
@@ -60,10 +60,12 @@ def matrix(corpus, parallel, tools=None):
     corpora.check_distinct()
     meta = corpora.load(corpus)
     registry = q.strict_json(Path("ci/tools.json").read_text())
+    registry = language_qualification.eligible(meta, registry)
+    tracks = sweep_plan.TRACKS if meta["language"] == "c" else ("decompile",)
     pop = sweep_plan.population(corpora.directory(corpus) / "manifest.jsonl.gz")
     q.require(not tools or len(tools) == len(set(tools)), "duplicate selected tools")
     slices = sweep_plan.plan(pop, registry, meta["split"], parallel,
-                             only_tools=tools or None, arches=tuple(meta["arches"]))
+                             only_tools=tools or None, arches=tuple(meta["arches"]), tracks=tracks)
     q.require(all(meta["language"] in registry[t].get("languages", ["c"])
                   for s in slices for t in s["tools"]), "workflow matrix contains unsupported language/tool pairs")
     return meta, slices
@@ -159,6 +161,8 @@ def preflight(expected):
 
 def dispatch(args):
     meta, slices = matrix(args.corpus, args.total_parallel, args.tools)
+    if args.execute and not args.tools:
+        q.require(meta["language"] == "c", "non-C full A/B requires archived historical qualification evidence")
     inputs = {"corpus": args.corpus, "split": "", "tools": json.dumps(args.tools) if args.tools else "",
               "total_parallel": args.total_parallel, "qualification": "false" if args.tools else "true",
               "truth_mode": args.truth_mode, "reuse": "none"}

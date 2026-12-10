@@ -56,7 +56,7 @@ pub const LANG_SCORING: &[(&str, &[&str])] = &[
         ],
     ),
     ("go", &["lang/go.rs", "lang/go_cfg.rs", "lang/go_prepare.rs"]),
-    ("rust", &["lang/rust.rs"]),
+    ("rust", &["lang/rust.rs", "lang/rust_abi.rs", "lang/rust_cfg.rs", "lang/rust_mir.rs", "lang/rust_prepare.rs"]),
 ];
 
 /// Crates a language's reference needs that C does not: their locked versions
