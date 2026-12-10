@@ -19,6 +19,7 @@ on:
       builds: { description: 'JSON list of arch-qualified builds, one job each (gcc-O0, armv7-clang-Os); [""] = every build in one job', default: '[""]' }
       sweep: { description: "set by sweep.yml: the sweep this run belongs to", default: "" }
       internal: { description: "set by sweep.yml for a run of some tools alone (an internal comparison): recorded in every provenance, never published", default: "false" }
+      truth_mode: { description: "auto: verified shared Pack; off: rebuild truth while scoring (A/B baseline)", default: "auto" }
       reuse_runs: { description: "JSON list of earlier evaluate run IDs whose outputs pinned tools may reuse (set by sweep.yml); [] runs every tool", default: "[]" }
 permissions: { contents: read, actions: read }
 jobs:
@@ -34,7 +35,10 @@ jobs:
         env:
           CORPUS: ${{ inputs.corpus }}
           QUALIFY_RUN: ${{ inputs.qualify_run }}
-        run: python3 ci/corpora.py check-run "$CORPUS" "$QUALIFY_RUN"
+          TRUTH_MODE: ${{ inputs.truth_mode }}
+        run: |
+          python3 ci/corpora.py check-run "$CORPUS" "$QUALIFY_RUN"
+          case "$TRUTH_MODE" in auto|off) ;; *) exit 1;; esac
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -198,8 +202,45 @@ jobs:
             r2dec-bin
             manifold-bin
             b2r2-bin
-  run:
+  truth_prepare:
     needs: build
+    if: inputs.track == 'decompile' && inputs.truth_mode == 'auto'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.max_parallel) }}
+      matrix:
+        project: ${{ fromJSON(inputs.projects) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: bins, path: "${{ runner.temp }}/bins" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: "qual-${{ matrix.project }}-${{ inputs.arch }}", path: "${{ runner.temp }}/qual", run-id: "${{ inputs.qualify_run }}", github-token: "${{ github.token }}" }
+      - name: verified project truth pack
+        env:
+          CORPUS: ${{ inputs.corpus }}
+          PROJECT: ${{ matrix.project }}
+          ARCH: ${{ inputs.arch }}
+        run: |
+          set -euo pipefail
+          FB="$RUNNER_TEMP/bins/target/release/freshbench"
+          chmod +x "$FB"
+          mkdir -p "$RUNNER_TEMP/w"
+          tar -xf "$RUNNER_TEMP/qual/prep.tar" -C "$RUNNER_TEMP/w"
+          "$FB" assemble "$RUNNER_TEMP/w/prep" --out "$RUNNER_TEMP/assembled"
+          if [ -f "corpus/$CORPUS/truth-pack.json" ]; then
+            python3 -m pip install -q 'huggingface_hub==0.36.0'
+          fi
+          python3 ci/sweep_truth.py build --corpus "$CORPUS" --project "$PROJECT" --arch "$ARCH" \
+            --root "$RUNNER_TEMP/assembled" --pack "$RUNNER_TEMP/truth" --fb "$FB"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: "truth-${{ matrix.project }}", path: "${{ runner.temp }}/truth", retention-days: 7, compression-level: 0, if-no-files-found: error }
+  run:
+    needs: [build, truth_prepare]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.truth_prepare.result == 'success' || (needs.truth_prepare.result == 'skipped' && (inputs.track == 'boundaries' || inputs.truth_mode == 'off'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
@@ -246,6 +287,9 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: matrix.tool == 'revng'
         with: { name: revng-dist, path: "${{ runner.temp }}/revng-dist" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: inputs.track == 'decompile' && inputs.truth_mode == 'auto'
+        with: { name: "truth-${{ matrix.project }}", path: "${{ runner.temp }}/truth" }
       - run: ci/setup_tool.sh "$MATRIX_TOOL"
       # Every tool runs under one cap of the runner's memory (ci/capped.sh):
       # a tool that exceeds it loses its call, not the job its rows. The cap is
@@ -317,19 +361,27 @@ jobs:
           CORPUS: ${{ inputs.corpus }}
           PROJECT: ${{ matrix.project }}
           BUILD: ${{ matrix.build }}
+          TRUTH_MODE: ${{ inputs.truth_mode }}
         run: |
           B="$RUNNER_TEMP/bins"; chmod +x "$B/target/release/freshbench" "$B/fission-bin/fission_cli" 2>/dev/null || true
           FB="$B/target/release/freshbench"
           mkdir -p "$RUNNER_TEMP/w" && tar -xf "$RUNNER_TEMP/qual/prep.tar" -C "$RUNNER_TEMP/w"
           R="$RUNNER_TEMP/w/prep"
-          # No reviewed truth pin: retain the original scoring path. A present
-          # but invalid/unavailable pin fails closed instead of silently rebuilding.
-          if [ -f "corpus/$CORPUS/truth-pack.json" ]; then
-            python3 -m pip install -q 'huggingface_hub==0.36.0'
+          # Use assembled paths in both modes; a frozen full-corpus Pack
+          # names these paths rather than the original prepared-tree paths.
+          "$FB" assemble "$R" --out "$RUNNER_TEMP/assembled"
+          R="$RUNNER_TEMP/assembled"
+          truth_args=()
+          if [ "$TRUTH_MODE" = auto ]; then
+            digest=$(python3 ci/sweep_truth.py check --corpus "$CORPUS" --project "$PROJECT" --arch "$MATRIX_ARCH" \
+              --root "$R" --pack "$RUNNER_TEMP/truth" --fb "$FB")
+            truth_args=(--truth "$RUNNER_TEMP/truth" --truth-digest "$digest")
+            mkdir -p "$RUNNER_TEMP/up"
+            jq -n --arg digest "$digest" --arg mode "$TRUTH_MODE" '{mode:$mode,digest:$digest}' > "$RUNNER_TEMP/up/truth-use.json"
+          else
+            mkdir -p "$RUNNER_TEMP/up"
+            printf '%s\n' '{"mode":"off"}' > "$RUNNER_TEMP/up/truth-use.json"
           fi
-          python3 ci/truth_pack.py --corpus "$CORPUS" --project "$PROJECT" --arch "$MATRIX_ARCH" \
-            --build "$BUILD" --out "$RUNNER_TEMP/truth" --fb "$FB" > "$RUNNER_TEMP/truth-args"
-          mapfile -t truth_args < "$RUNNER_TEMP/truth-args"
           # binaries at once on a 4-vCPU / 16 GB runner: JVM and angr need several GB each
           case "$MATRIX_TOOL" in manifold) J=1;; ghidra|angr|revng) J=3;; fission|unlace) J=2;; *) J=4;; esac
           if [ "$MATRIX_TOOL/$MATRIX_ARCH" = revng/armv7 ]; then J=1; fi

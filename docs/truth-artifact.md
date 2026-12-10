@@ -164,3 +164,28 @@ No results, pin, dataset or sweep are published here. The historical
 35,659-target evidence above concerns truth-backed scoring, not this CI
 download integration. Its live download overhead and runner-minute savings
 need a qualified pin and an explicitly controlled before/after run.
+
+### Production sweep sharing
+
+The manual `sweep.yml` / `evaluate.yml` input `truth_mode=auto` stages one
+project/architecture artifact per decompile evaluate dispatch, before the
+tool matrix. All tools (and build/shard jobs in that dispatch) use that
+artifact; boundary jobs do not need it. A reviewed complete HF pin, if
+present, is preferred; otherwise the producer builds a **partial** artifact
+with the exact same scorer executable as the consumers. It uses the
+qualify-arch artifact assembled into the frozen corpus layout: the exact
+project/architecture unit population, truth bytes, source bytes and both
+binary hashes must agree with the registered manifest. No new corpus or HF
+pin is produced. The generated pack is verified against that manifest; its
+digest and mode are recorded in `truth-use.json` in the evaluate artifact.
+A corrupt, stale, missing or incomplete input stops the job, not a fallback
+or a row omission. A failure in preparation prevents the tool matrix from
+running.
+
+`truth_mode=off` explicitly uses ordinary truth construction (A/B baseline).
+Both modes score the same assembled layout. The shared producer is subject
+to the dispatch's parallelism cap; its setup, time and downloads must be
+counted in full-sweep measurements, not just the faster scorer time. Split
+and sharded dispatches can rebuild a project, so this is sharing within a
+dispatch, not a claim of one build per entire sweep. No automatic official
+sweep is triggered by this change.
