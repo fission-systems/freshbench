@@ -15,7 +15,9 @@ the volume is what runs into "HTTP 503 Egress is over the account limit".
 An artifact is a zip file: the files are listed in its central directory at the
 end, and the storage behind the download URL answers range requests, so only
 the central directory and the wanted members are fetched. Nothing is skipped
-silently: the summary says how many bytes were fetched of how many.
+silently: the summary says how many bytes were fetched of how many. Adjacent
+wanted members share bounded range requests and the tail is reused rather
+than fetched again. Skipped members break a batch.
 
 A sweep's manifest artifact (`sweep-<id>`) is accepted only from a run of
 .github/workflows/sweep.yml, by workflow_dispatch, on main of this repository itself
@@ -47,6 +49,7 @@ API = "https://api.github.com"
 TRIES = 5
 BACKOFF = (3, 10, 30, 60)
 TAIL = 256 * 1024  # the central directory is read from the last 256 KiB at once
+BATCH_BYTES = 4 * 1024 * 1024  # extra range buffer per artifact worker
 
 
 class FetchError(RuntimeError):
@@ -134,6 +137,7 @@ class Remote:
     def __init__(self, url, sleep=time.sleep):
         self.url, self.sleep, self.fetched = url, sleep, 0
         self.size = self._size()
+        self.tail_at, self.tail = self.size, b""
 
     def _size(self):
         def call():
@@ -146,8 +150,24 @@ class Remote:
 
         return _retry(self.url.split("?")[0], call, self.sleep)
 
+    def read_tail(self):
+        """Keep the already downloaded tail for later member reads."""
+        self.tail_at = max(0, self.size - TAIL)
+        self.tail = self._read(self.tail_at, self.size)
+        return self.tail_at, self.tail
+
     def read(self, start, length):
         end = min(start + length, self.size)
+        if end <= start:
+            return b""
+        if self.tail and end > self.tail_at and end - start <= BATCH_BYTES:
+            # Read only the prefix that was not part of the tail request.
+            # Avoid copying a large individual member into a second buffer.
+            prefix = self._read(start, self.tail_at) if start < self.tail_at else b""
+            return prefix + self.tail[max(0, start - self.tail_at):end - self.tail_at]
+        return self._read(start, end)
+
+    def _read(self, start, end):
         if end <= start:
             return b""
 
@@ -165,9 +185,8 @@ class Remote:
 
 
 def central_directory(remote):
-    """[(name, header_offset, compressed_size, size, method, crc)] of a zip."""
-    tail_at = max(0, remote.size - TAIL)
-    tail = remote.read(tail_at, remote.size - tail_at)
+    """ZIP entries and the central directory's starting offset."""
+    tail_at, tail = remote.read_tail()
     eocd = tail.rfind(b"PK\x05\x06")
     if eocd < 0:
         raise FetchError("not a zip file: no end-of-central-directory record")
@@ -189,7 +208,7 @@ def central_directory(remote):
             raise FetchError("zip64 artifacts are not supported")
         out.append((name, off, csize, size, method, crc))
         p += 46 + n + m + k
-    return out
+    return out, cd_off
 
 
 def read_member(remote, entry):
@@ -197,12 +216,24 @@ def read_member(remote, entry):
     name, off, csize, size, method, crc = entry
     # the local header repeats the name and may carry its own extra field
     chunk = remote.read(off, 30 + len(name.encode()) + 512 + csize)
-    if chunk[:4] != b"PK\x03\x04":
+    if len(chunk) < 30 or chunk[:4] != b"PK\x03\x04":
         raise FetchError(f"{name}: no local header at {off}")
     n, m = struct.unpack("<HH", chunk[26:30])
     start = 30 + n + m
     if start + csize > len(chunk):
         chunk += remote.read(off + len(chunk), start + csize - len(chunk))
+    return decode_member(entry, chunk)
+
+
+def decode_member(entry, chunk):
+    """Same size/CRC verification for individual and coalesced reads."""
+    name, off, csize, size, method, crc = entry
+    if len(chunk) < 30 or chunk[:4] != b"PK\x03\x04":
+        raise FetchError(f"{name}: no local header at {off}")
+    n, m = struct.unpack("<HH", chunk[26:30])
+    start = 30 + n + m
+    if start + csize > len(chunk):
+        raise FetchError(f"{name}: damaged (member extends beyond its range)")
     data = chunk[start:start + csize]
     if method == 8:
         try:
@@ -223,23 +254,78 @@ def safe_member(name):
     return p
 
 
+def member_ranges(entries, cd_off, skip):
+    """Plan bounded contiguous runs of wanted local records in directory order.
+
+    A skipped member or directory ends a batch, even if it is tiny.
+    Large records and unusual directory orders use the existing individual
+    reader. Offsets are never reordered (duplicate-name extraction semantics).
+    """
+    offsets = [entry[1] for entry in entries] + [cd_off]
+    ordered = all(a < b for a, b in zip(offsets, offsets[1:]))
+    pending = []
+    for i, entry in enumerate(entries):
+        name = entry[0]
+        wanted = not name.endswith("/") and not any(
+            fnmatch.fnmatchcase(name, pat) for pat in skip)
+        if not wanted:
+            if pending:
+                yield pending
+                pending = []
+            if name.endswith("/"):
+                yield [(entry, None)]
+            continue
+        # Local records include the header, payload and optional descriptor.
+        # The next local header (or central directory) bounds each record.
+        end = offsets[i + 1]
+        # Do not fetch a padded gap just because the next offset is nearby.
+        # Normal local headers/descriptors fit the original reader's allowance.
+        record_size = end - entry[1]
+        allowance = 30 + len(name.encode()) + 512 + entry[2]
+        if not ordered or record_size > min(BATCH_BYTES, allowance):
+            if pending:
+                yield pending
+                pending = []
+            yield [(entry, None)]
+            continue
+        if pending and end - pending[0][0][1] > BATCH_BYTES:
+            yield pending
+            pending = []
+        pending.append((entry, end))
+    if pending:
+        yield pending
+
+
+def read_members(remote, entries, cd_off, skip):
+    """Yield wanted members in the same order; never buffer a whole artifact."""
+    for batch in member_ranges(entries, cd_off, skip):
+        if batch[0][1] is None:
+            entry = batch[0][0]
+            yield entry[0], None if entry[0].endswith("/") else read_member(remote, entry)
+            continue
+        start = batch[0][0][1]
+        chunk = remote.read(start, batch[-1][1] - start)
+        for entry, end in batch:
+            yield entry[0], decode_member(entry, chunk[entry[1] - start:end - start])
+
+
 def fetch_one(api, repo, art, out, skip, token, sleep=time.sleep):
     """Extract one artifact under out/<name>; returns (members, bytes fetched, zip size)."""
     root = os.path.join(out, art["name"])
     remote = Remote(signed_url(api, repo, art["id"], token, sleep), sleep)
     members = 0
-    for entry in central_directory(remote):
-        name = entry[0]
-        p = safe_member(name)
-        if name.endswith("/"):
-            os.makedirs(os.path.join(root, *p.parts), exist_ok=True)
+    entries, cd_off = central_directory(remote)
+    # Check every path, including skipped members, before fetching payloads.
+    for entry in entries:
+        safe_member(entry[0])
+    for name, data in read_members(remote, entries, cd_off, skip):
+        dest = os.path.join(root, *safe_member(name).parts)
+        if data is None:
+            os.makedirs(dest, exist_ok=True)
             continue
-        if any(fnmatch.fnmatchcase(name, pat) for pat in skip):
-            continue
-        dest = os.path.join(root, *p.parts)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         with open(dest, "wb") as f:
-            f.write(read_member(remote, entry))
+            f.write(data)
         members += 1
     os.makedirs(root, exist_ok=True)
     return members, remote.fetched, remote.size
