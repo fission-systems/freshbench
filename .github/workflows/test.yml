@@ -50,8 +50,18 @@ jobs:
       # They emit objects and link with ld directly; no 32-bit runtime is needed.
       - name: pinned Rust ABI fixture toolchain
         run: |
-          rustup toolchain install 1.100.1 --profile minimal --target x86_64-unknown-linux-gnu,i686-unknown-linux-gnu
-          printf 'FRESHBENCH_RUSTC_ABI=%s\n' "$(rustup which --toolchain 1.100.1 rustc)" >> "$GITHUB_ENV"
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup target add --toolchain 1.100.1 i686-unknown-linux-gnu
+          abi_rustc=$(rustup which --toolchain 1.100.1 rustc)
+          # Cargo adds its own toolchain lib directory to LD_LIBRARY_PATH.
+          # If it has the same rustc build, its driver may resolve that sysroot.
+          if [ "$(rustc -Vv)" = "$("$abi_rustc" -Vv)" ]; then
+            rustup target add i686-unknown-linux-gnu
+          fi
+          rustup target list --installed --toolchain 1.100.1
+          "$abi_rustc" --target i686-unknown-linux-gnu --crate-type lib --edition 2024 --emit obj \
+            -o "$RUNNER_TEMP/rust-abi-probe.o" crates/freshbench/tests/fixtures/rust/abi_inputs.rs
+          printf 'FRESHBENCH_RUSTC_ABI=%s\n' "$abi_rustc" >> "$GITHUB_ENV"
       - run: cargo fmt -p freshbench --check
       - run: cargo clippy --locked -p freshbench --all-targets -- -D warnings
       - run: cargo test --locked -p freshbench
