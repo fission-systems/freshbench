@@ -33,7 +33,7 @@ freshbench report runs/ --corpus data/m1 --truth truth-m1 --truth-digest <digest
 them and, with `--manifest`, refuses any whose sha256 is not the manifest's. Static only: no
 corpus binary is executed. `--builds` writes a partial artifact (`complete: false`).
 
-## Format `freshbench-truth/1`
+## Format `freshbench-truth/2`
 
 ```text
 TRUTH.json                          Header, pretty JSON
@@ -63,7 +63,7 @@ A record holds, for one target:
 | `source_truth.features`, `text_truth` | the features scoring uses and the source-side text counts |
 | `signature` | the DWARF signature at the target's address |
 | `binary` | sha256, entry as the truth records it, the DIE's full range list |
-| `instruction_starts` | digest, count and end of the instruction-start index (see below); `other_parts`, the function's other indexed ranges (the cold part of a function split into a hot and a cold part, M2-D18), absent for a contiguous function |
+| `instruction_starts` | digest, count, end, exact parts and addresses of the instruction-start index (see below); `other_parts`, the function's other indexed ranges (the cold part of a function split into a hot and a cold part, M2-D18), absent for a contiguous function |
 | `arch`, `data_model` | architecture and LP64/ILP32 sizes |
 | `scorer`, `metrics_rev` | what built the record |
 
@@ -88,10 +88,16 @@ A record holds, for one target:
   pin, required with `--truth` on `rescore` and `report`) is checked in `Store::open`; its value
   is the `digest` recorded in `corpus/m1/README.md` next to the dataset revision, never one read
   from the artifact itself.
-* **Instruction starts are a digest only.** The scoring type `evidence::Starts` cannot be
-  serialised without changing `evidence.rs` (whose hash decides output reuse), so scoring still
-  decodes each function's bytes from the binary; the digest lets `verify --corpus` prove the
-  index did not change. Binaries are therefore still read when scoring.
+* **Instruction starts are persisted in format 2.** The same binary-derived
+  index carries exact sorted ranges and addresses as well as the summary
+  digest/count/end. Only a Store opened with an external pin can reuse it,
+  after the same input hash and target checks. Rehydration checks sorted,
+  disjoint ranges, unique in-range addresses, and agreement with the summary;
+  deep verification rebuilds and compares the decoder result. An unpinned
+  Store continues to decode the binaries. A missing index stays a truth gap,
+  not a perfect mapping. Format 1 packs must be rebuilt and freshly pinned;
+  evidence code changes the scorer identity as usual. No scores or corpus
+  are published automatically.
 
 ## Publishing and pinning (owner step)
 

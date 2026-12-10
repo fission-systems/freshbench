@@ -464,7 +464,14 @@ pub fn rescore_records_with(
     let sigs = SignatureCache::default();
     let starts = {
         let _p = profile::phase(Stage::InstructionIndex);
-        instruction_starts(root, &targets)?
+        match truth
+            .map(|store| store.instruction_starts(&targets))
+            .transpose()?
+            .flatten()
+        {
+            Some(index) => index,
+            None => instruction_starts(root, &targets)?,
+        }
     };
     let imports = {
         let _p = profile::phase(Stage::BinaryImports);

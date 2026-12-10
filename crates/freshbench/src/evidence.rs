@@ -313,6 +313,31 @@ impl Starts {
         }
     }
 
+    /// Rehydrate an independently pinned index without decoding. Its exact
+    /// bytes are authenticated by the truth artifact, not by these structural
+    /// checks. Do not use for untrusted adapter evidence.
+    pub(crate) fn from_index(parts: Vec<(u64, u64)>, starts: Vec<u64>) -> Option<Self> {
+        if parts.iter().any(|&(lo, hi)| lo >= hi)
+            || parts.windows(2).any(|w| w[0].1 >= w[1].0)
+            || starts.windows(2).any(|w| w[0] >= w[1])
+        {
+            return None;
+        }
+        let mut part = 0;
+        for &address in &starts {
+            while parts.get(part).is_some_and(|&(_, hi)| hi <= address) {
+                part += 1;
+            }
+            if !parts
+                .get(part)
+                .is_some_and(|&(lo, hi)| lo <= address && address < hi)
+            {
+                return None;
+            }
+        }
+        Some(Self { parts, starts })
+    }
+
     pub fn contains(&self, a: u64) -> bool {
         self.parts.iter().any(|&(lo, hi)| a >= lo && a < hi)
             && self.starts.binary_search(&a).is_ok()
