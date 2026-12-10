@@ -282,3 +282,77 @@ comparisons, not cross-commit or decompiler speedups. Pack build, tool
 execution, artifact transfer and orchestration are excluded. The experiment
 is four times the original 300-target scope but only 0.42% of M1; it does
 not establish scaling across the full 285,875 targets or other projects.
+
+## 8. Full-matrix internal A/B and runner-minute accounting
+
+After review and integration on main, use the manual `sweep.yml` workflow
+twice, **sequentially**, with `qualification=true`, the same corpus and
+`total_parallel`, empty `split` and `tools`, and `reuse=none`.
+Use `truth_mode=off` for the baseline and `truth_mode=auto` for the
+candidate. This compares two modes of the same immutable revision; a
+cross-revision comparison instead needs two distinct commits. Qualification
+always tags `internal/<id>`, marks evaluate provenance internal, and does
+not trigger sweep collection/publication. The workflow remains manual and
+main-only. No new official leaderboard run is necessary.
+
+Download each sweep's `sweep.json` artifact and archive every run and job
+using an authenticated read-only GitHub CLI:
+
+```bash
+python -m ci.archive_sweep --repo fission-systems/freshbench \
+  --manifest /path/to/base/sweep.json --out /tmp/base-archive
+python -m ci.archive_sweep --repo fission-systems/freshbench \
+  --manifest /path/to/head/sweep.json --out /tmp/head-archive
+python -m ci.production_sweep compare --corpus m1 --mode-comparison \
+  --baseline /tmp/base-archive --candidate /tmp/head-archive \
+  --baseline-environment /path/to/reviewed-base-environment.json \
+  --candidate-environment /path/to/reviewed-head-environment.json \
+  --out /tmp/full-comparison.json
+```
+
+The archive includes the dispatch run, the registry at the exact commit,
+and all pages of every evaluate job listing. It never dispatches or
+retries. The audit rejects missing matrix work, missing/extra truth
+preparation, mismatched exact default schedule, attempted collection,
+failed/cancelled jobs and retries without full attempt history. Expected
+conditional auxiliary skips do not count as work. For qualification, it
+also includes the start/dispatch job in `total_runner_minutes` and
+`full_job_span_seconds`, separately from evaluate matrix/job-only
+measurements. These are elapsed runner minutes, not GitHub billing or
+dispatch-to-publication latency. Review tool/runner/timeout/budget
+provenance and independently compare all row evidence before accepting
+any speed claim.
+
+At the current candidate registry and default 40-slot cap the actual
+plan contains **16 evaluate dispatches, 2,604 matrix jobs, 12 registered
+sweep tools, and 80 additional Truth Pack preparation jobs in auto mode**.
+These are planned counts, not executed jobs. The historic 32-run plan in
+section 3 was not fully successful and used a different tool registry.
+The #185–#188 candidate commits have no workflow-dispatch runs. No
+matched completed pair exists; the qualification stack is open and the
+production workflow runs only on main. No sweep was started and no
+runner-minute speedup was inferred.
+
+### Actual shared-pack producer/consumer smoke test
+
+The pinned qualification run `45460924446` supplied its
+`qual-i-rinat__apulse-x86_64` artifact (ID `14954680928`; archive SHA-256
+`30e0bbe1613d97ab9d13b2c8a8cb3504d2c447185da1acaf73c6713d40b81372`).
+Using the same release scorer as #185, the real producer assembled the
+archive, verified all 12 builds against the frozen parent, built and
+verified the partial project Pack, and the consumer independently checked
+it. Pack digest:
+`b7bca771c5128644a33c5323c90faa656e600373b2ce01aeb0ff176b69bd49bc`.
+Kuna produced all 3,600 outputs. Ordinary and Pack-only rescore at four
+threads produced 3,600 byte-identical rows (one unscored, preserved), digest
+`d10b552e7c87032e7213e049fa4af33fc9bae90c684e0b0309912242326d00b4`.
+
+| 4 threads, one run each | CPU s | wall s | peak RSS KiB |
+|---|---:|---:|---:|
+| ordinary | 39.095 | 9.929 | 320636 |
+| verified Pack | 10.561 | 3.196 | 78136 |
+
+This locally exercises the producer/consumer logic on the exact Actions
+input, not the remote multi-job workflow itself. It excludes Pack
+preparation, downloads and decompilation, and is 1.26% of the M1 function
+population, not a full-sweep timing.

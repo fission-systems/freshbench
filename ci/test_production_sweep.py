@@ -85,3 +85,53 @@ class SweepEvidence(unittest.TestCase):
         result = self.compare(a, b)
         self.assertEqual(result["status"], "blocked")
         self.assertEqual(len(result["issues"]), 2)
+
+    def qualification_fixture(self, name, start, mode):
+        d = self.fixture(name, "a", start)
+        sweep = p.read(d / "sweep.json")
+        sweep.update(qualification=True, truth_mode=mode, total_parallel=40, tag=f"internal/{name}")
+        self.write(d / "sweep.json", sweep)
+        for index, rid in enumerate(sweep["runs"]):
+            path = d / "jobs" / f"{rid}.json"
+            listing = p.read(path)
+            job = listing["jobs"][0]
+            listing["jobs"].append({**job, "id": rid*10+1, "name": "build"})
+            if mode == "auto" and sweep["slices"][index]["track"] == "decompile":
+                listing["jobs"].append({**job, "id": rid*10+2, "name": "truth_prepare (p)"})
+            else:
+                listing["jobs"].append({**job, "id": rid*10+2, "name": "truth_prepare", "conclusion": "skipped"})
+            listing["jobs"].append({**job, "id": rid*10+3, "name": "sweep-collect", "conclusion": "skipped"})
+            listing["total_count"] = len(listing["jobs"])
+            self.write(path, listing)
+        dispatch = int(name.split("-")[1])
+        self.write(d / "dispatch.json", dict(id=dispatch, head_sha="a"*40, run_attempt=1, status="completed",
+                                             conclusion="success", path=".github/workflows/sweep.yml",
+                                             event="workflow_dispatch"))
+        self.write(d / "dispatch-jobs.json", dict(total_count=1, jobs=[
+            dict(id=dispatch*10, run_id=dispatch, name="start", status="completed", conclusion="success",
+                 started_at="2026-01-01T00:00:00Z", completed_at="2026-01-01T00:01:00Z")]))
+        return d
+
+    def test_internal_same_revision_mode_comparison_counts_preparation_and_dispatch(self):
+        a = self.qualification_fixture("aaaaaaaaa-100", 1, "off")
+        b = self.qualification_fixture("aaaaaaaaa-101", 3, "auto")
+        result = p.compare(a, b, self.c.id, self.c.pins, a / "environment.json",
+                           b / "environment.json", mode_comparison=True)
+        self.assertEqual(result["status"], "complete_observed_comparison")
+        self.assertEqual(result["baseline"]["total_runner_minutes"], 5)
+        self.assertEqual(result["candidate"]["total_runner_minutes"], 6)
+        self.assertAlmostEqual(result["total_runner_minutes_ratio"], 5/6)
+        self.assertEqual(self.compare(a, b)["status"], "blocked")
+
+    def test_missing_pack_job_or_dispatch_blocks(self):
+        a = self.qualification_fixture("aaaaaaaaa-100", 1, "auto")
+        (a / "dispatch-jobs.json").unlink()
+        res, _ = p.audit(a, self.c.id, self.c.pins)
+        self.assertEqual(res["status"], "blocked")
+        listing = p.read(a / "jobs/1.json")
+        listing["jobs"] = [j for j in listing["jobs"] if not j["name"].startswith("truth_prepare")]
+        listing["total_count"] = len(listing["jobs"])
+        self.write(a / "jobs/1.json", listing)
+        res, _ = p.audit(a, self.c.id, self.c.pins)
+        self.assertEqual(res["status"], "blocked")
+        self.assertTrue(any("preparation population" in x for x in res["issues"]))
