@@ -535,12 +535,23 @@ pub fn instruction_starts(root: &Path, targets: &[Target]) -> Result<StartsMap> 
                     format!("instruction index: DWARF ranges of {}", p.display())
                 })?
             };
+            // One parsed ELF per architecture in this binary; target order
+            // and last-wins handling for repeated entries are unchanged.
+            let indexes: BTreeMap<_, _> = fns
+                .iter()
+                .map(|(arch, _)| *arch)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .filter_map(|arch| {
+                    crate::evidence::BinaryStarts::new(&data, arch).map(|index| (arch, index))
+                })
+                .collect();
             Ok(fns
                 .iter()
                 .filter_map(|(arch, low)| {
                     // every range of the function: both parts of a split one
                     let parts = ranges.get(low).map(Vec::as_slice);
-                    let st = crate::evidence::starts_in(&data, arch, *low, parts)?;
+                    let st = indexes.get(arch)?.for_function(*low, parts)?;
                     Some(((bin.to_string(), *low), st))
                 })
                 .collect())
