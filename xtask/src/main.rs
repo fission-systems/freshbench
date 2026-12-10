@@ -8,7 +8,7 @@ use std::{
 };
 
 #[derive(Parser)]
-#[command(about = "FreshBench developer tasks (no publication or remote dispatch)")]
+#[command(about = "FreshBench developer tasks (internal-only remote execution; no publication)")]
 struct Cli {
     /// Maximum local Cargo/test/Truth Pack workers (1–4).
     #[arg(long, global = true, default_value_t = 4, value_parser = clap::value_parser!(u8).range(1..=4))]
@@ -57,6 +57,12 @@ enum Task {
     Qualify {
         #[arg(long)]
         out: String,
+    },
+    /// GitHub internal runs, monitoring, collection and offline runner estimates.
+    Remote {
+        /// Remote subcommand and options, after --.
+        #[arg(last = true, required = true)]
+        args: Vec<String>,
     },
     /// Run the existing read-only publication gate, without publishing.
     Leaderboard {
@@ -590,6 +596,7 @@ fn plan(cli: Cli) -> Vec<Step> {
             vec![step]
         }
         Task::Qualify { out } => vec![python("ci.production_languages", &["--out", &out])],
+        Task::Remote { args } => vec![python("ci.xtask_remote", &[]).extend(args)],
         Task::Leaderboard {
             action: Leaderboard::Verify { args },
         } => vec![python("ci.leaderboard_gate", &[]).extend(args)],
