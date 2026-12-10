@@ -113,10 +113,10 @@ fn assignment(g1: &Adj, g2: &Adj) -> Vec<u32> {
     if n1 + n2 <= HUNGARIAN_MAX {
         let size = n1 + n2;
         const INF: i64 = i64::MAX / 4;
-        let mut c = vec![vec![0i64; size]; size];
+        let mut c = vec![0i64; size * size];
         for i in 0..size {
             for j in 0..size {
-                c[i][j] = match (i < n1, j < n2) {
+                c[i * size + j] = match (i < n1, j < n2) {
                     (true, true) => sub(i, j),
                     (true, false) => {
                         if j - n2 == i {
@@ -136,7 +136,7 @@ fn assignment(g1: &Adj, g2: &Adj) -> Vec<u32> {
                 };
             }
         }
-        let a = hungarian(&c);
+        let a = hungarian(&c, size);
         (0..n1)
             .map(|i| if a[i] < n2 { a[i] as u32 } else { DEL })
             .collect()
@@ -168,16 +168,18 @@ fn assignment(g1: &Adj, g2: &Adj) -> Vec<u32> {
 }
 
 /// Minimum-cost perfect assignment of a square matrix (Kuhn-Munkres, O(n^3), deterministic).
-fn hungarian(c: &[Vec<i64>]) -> Vec<usize> {
-    let n = c.len();
+fn hungarian(c: &[i64], n: usize) -> Vec<usize> {
+    debug_assert_eq!(c.len(), n * n);
     let inf = i64::MAX / 4;
     let (mut u, mut v) = (vec![0i64; n + 1], vec![0i64; n + 1]);
     let (mut p, mut way) = (vec![0usize; n + 1], vec![0usize; n + 1]);
+    let mut minv = vec![inf; n + 1];
+    let mut used = vec![false; n + 1];
     for i in 1..=n {
         p[0] = i;
         let mut j0 = 0usize;
-        let mut minv = vec![inf; n + 1];
-        let mut used = vec![false; n + 1];
+        minv.fill(inf);
+        used.fill(false);
         loop {
             used[j0] = true;
             let i0 = p[j0];
@@ -185,7 +187,9 @@ fn hungarian(c: &[Vec<i64>]) -> Vec<usize> {
             let mut j1 = 0usize;
             for j in 1..=n {
                 if !used[j] {
-                    let cur = c[i0 - 1][j - 1].saturating_sub(u[i0]).saturating_sub(v[j]);
+                    let cur = c[(i0 - 1) * n + j - 1]
+                        .saturating_sub(u[i0])
+                        .saturating_sub(v[j]);
                     if cur < minv[j] {
                         minv[j] = cur;
                         way[j] = j0;
@@ -866,10 +870,21 @@ mod tests {
 
     #[test]
     fn hungarian_small() {
-        let c = vec![vec![4, 1, 3], vec![2, 0, 5], vec![3, 2, 2]];
-        let a = hungarian(&c);
-        let total: i64 = a.iter().enumerate().map(|(i, &j)| c[i][j]).sum();
+        let c = [4, 1, 3, 2, 0, 5, 3, 2, 2];
+        let a = hungarian(&c, 3);
+        let total: i64 = a.iter().enumerate().map(|(i, &j)| c[i * 3 + j]).sum();
         assert_eq!(total, 5);
+    }
+
+    #[test]
+    fn hungarian_preserves_tie_order_and_handles_empty_matrix() {
+        assert!(hungarian(&[], 0).is_empty());
+        for n in [1, 2, 3, 8, 32] {
+            assert_eq!(hungarian(&vec![0; n * n], n), (0..n).collect::<Vec<_>>());
+        }
+        // Ties after an augmenting path: column 0 is claimed by row 1.
+        let c = [0, 0, 0, 1];
+        assert_eq!(hungarian(&c, 2), vec![1, 0]);
     }
 
     /// DecBench #57: two large isomorphic CFGs must score 0 whatever the

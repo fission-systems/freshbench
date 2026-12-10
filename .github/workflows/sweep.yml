@@ -17,6 +17,8 @@ on:
       split: { description: "JSON list of projects that get one job per build; empty = the corpus's own (corpus.json `split`)", default: "" }
       total_parallel: { description: "concurrent evaluate jobs of the whole sweep; the organization runs 60 at once", default: "40" }
       tools: { description: 'JSON list of tools for an INTERNAL run of those alone (tagged internal/<id>, never collected or published; compare with ci/internal_carry.py), empty = the full sweep', default: "" }
+      qualification: { description: "internal full-matrix A/B, no publication or output reuse; requires default split and reuse=none", type: boolean, default: false }
+      truth_mode: { description: "auto: shared verified Truth Pack; off: uncached truth baseline", default: "auto" }
       reuse: { description: "outputs of pinned tools to reuse: latest (the two newest earlier sweeps), a sweep id, or none", default: "latest" }
 permissions: {}
 concurrency: { group: sweep, cancel-in-progress: false }
@@ -45,7 +47,15 @@ jobs:
           SPLIT: "${{ inputs.split }}"
           TOTAL: "${{ inputs.total_parallel }}"
           TOOLS: "${{ inputs.tools }}"
+          TRUTH_MODE: "${{ inputs.truth_mode }}"
+          QUALIFICATION: "${{ inputs.qualification }}"
+          REUSE: "${{ inputs.reuse }}"
         run: |
+          if [ "$QUALIFICATION" = true ] && { [ -n "$TOOLS" ] || [ -n "$SPLIT" ] || [ "$REUSE" != none ]; }; then
+            echo "qualification requires the full default matrix and reuse=none" >&2; exit 1
+          fi
+          [[ "$TOTAL" =~ ^[1-9][0-9]*$ ]] || { echo "total_parallel must be a positive canonical integer" >&2; exit 1; }
+          case "$TRUTH_MODE" in auto|off) ;; *) exit 1;; esac
           python ci/sweep_plan.py --corpus "$CORPUS" --split "$SPLIT" --total-parallel "$TOTAL" --tools "$TOOLS" > plan.json
           jq -r '.[] | "\(.arch) \(.track): \(.tools | length) tools x \(.projects | length) projects x \(.builds | length) builds x \(.shards | length) shards, \(.max_parallel) at once"' plan.json
       # one sweep at a time: the concurrency group only orders the start jobs,
@@ -71,6 +81,8 @@ jobs:
           SPLIT: "${{ inputs.split }}"
           TOTAL: "${{ inputs.total_parallel }}"
           TOOLS: "${{ inputs.tools }}"
+          TRUTH_MODE: "${{ inputs.truth_mode }}"
+          QUALIFICATION: "${{ inputs.qualification }}"
         run: |
           set -euo pipefail
           id="${GITHUB_SHA:0:9}-$GITHUB_RUN_ID"
@@ -78,7 +90,7 @@ jobs:
           # beside another sweep's: never a `sweep/` tag, which sweep-collect
           # would take for a publishable sweep
           prefix=sweep; internal=false
-          if [ -n "$TOOLS" ]; then prefix=internal; internal=true; fi
+          if [ -n "$TOOLS" ] || [ "$QUALIFICATION" = true ]; then prefix=internal; internal=true; fi
           tag="$prefix/$id"
           qual=$(python ci/corpora.py field "$CORPUS" qualify_run)
           label=$(python ci/corpora.py field "$CORPUS" label)
@@ -135,7 +147,7 @@ jobs:
             s=$(jq -c ".[$i]" plan.json)
             gh workflow run evaluate.yml -R "$GITHUB_REPOSITORY" --ref "$tag" \
               -f qualify_run="$qual" -f corpus="$CORPUS" -f sweep="$id" -f max_parallel="$(jq -r .max_parallel <<< "$s")" \
-              -f reuse_runs="$reuse_runs" \
+              -f reuse_runs="$reuse_runs" -f truth_mode="$TRUTH_MODE" \
               -f arch="$(jq -r .arch <<< "$s")" -f track="$(jq -r .track <<< "$s")" \
               -f tools="$(jq -c .tools <<< "$s")" -f projects="$(jq -c .projects <<< "$s")" \
               -f builds="$(jq -c .builds <<< "$s")" -f shards="$(jq -c .shards <<< "$s")" -f internal="$internal"
@@ -151,8 +163,8 @@ jobs:
           done
           [ "$(jq length <<< "$runs")" -eq "$n" ] || { echo "found $(jq length <<< "$runs") of $n runs: $runs" >&2; exit 1; }
           jq -n --arg id "$id" --arg corpus "$CORPUS" --arg sha "$GITHUB_SHA" --arg tag "$tag" --arg qual "$qual" \
-            --argjson runs "$runs" --argjson reuse "$reuse_runs" --argjson weights "${weight_runs:-null}" --argjson internal "$internal" --slurpfile plan plan.json \
-            '{id: $id, corpus: $corpus, sha: $sha, tag: $tag, internal: $internal, qualify_run: $qual, runs: $runs, reuse_runs: $reuse, weights_runs: $weights, slices: $plan[0]}' > sweep.json
+            --arg truth_mode "$TRUTH_MODE" --argjson qualification "$QUALIFICATION" --argjson total_parallel "$TOTAL" --argjson runs "$runs" --argjson reuse "$reuse_runs" --argjson weights "${weight_runs:-null}" --argjson internal "$internal" --slurpfile plan plan.json \
+            '{id: $id, corpus: $corpus, sha: $sha, tag: $tag, internal: $internal, truth_mode: $truth_mode, qualification: $qualification, total_parallel: $total_parallel, qualify_run: $qual, runs: $runs, reuse_runs: $reuse, weights_runs: $weights, slices: $plan[0]}' > sweep.json
           echo "SWEEP_ID=$id" >> "$GITHUB_ENV"
           {
             echo "## $label sweep \`$id\`"
