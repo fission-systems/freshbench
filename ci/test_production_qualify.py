@@ -91,3 +91,24 @@ class ProductionScope(unittest.TestCase):
         self.args.unit *= 2
         with self.assertRaisesRegex(ValueError, "duplicate"):
             p.stage(self.args)
+
+    def test_group_selection_and_parallel_staging(self):
+        self.args.unit = []
+        self.args.project = ["p"]
+        self.args.arch = ["x86_64"]
+        self.args.fetch_workers = 2
+        scope = p.stage(self.args)
+        self.assertEqual(scope["units"], ["gcc-O0/p"])
+        self.assertEqual(scope, p.verify_scope(self.args.out, self.c.id, self.c.pins))
+        self.args.out = self.root / "unknown"
+        self.args.arch = ["armv7"]
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            p.stage(self.args)
+        self.args.arch = ["x86_64"]
+        self.args.fetch_workers = 9
+        with self.assertRaisesRegex(ValueError, "fetch-workers"):
+            p.stage(self.args)
+        self.args.fetch_workers = 2
+        self.args.all = True
+        with self.assertRaisesRegex(ValueError, "cannot mix"):
+            p.stage(self.args)

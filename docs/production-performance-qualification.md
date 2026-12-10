@@ -246,3 +246,39 @@ mapping threshold is not changed. The probe is acquisition evidence only:
 no function selection, production score or ranking is inferred. C also
 remains production-unqualified at full sweep scope despite #184's successful
 subset. The report can never return a qualified status by itself.
+
+## 7. Expanded real M1 scope (2026-12-10)
+
+The staging command accepts repeated `--project` / `--arch` filters (all
+pinned build/project units matching them) or explicit `--unit` arguments.
+`--fetch-workers 1..8` parallelizes only already enumerated, byte-budgeted
+paths, independently checking every hash. The scope is replayed against
+the parent before scoring; no target can be selected for tool success.
+
+Actual expanded experiment: fixed M1 revision, same apulse project,
+`gcc-O0`, `gcc-O2`, `clang-O0`, `aarch64-gcc-O0`. 1,200 targets across
+12 binaries, 100 pinned files, 57,445,552 bytes. The four-worker local
+staging reproduced the original scope byte-for-byte; derived manifest
+`a9731ae50aed47d5c9ca34c555d2509566d3acab4643d96fe1399a8512010cdb`.
+Kuna 1.1003 decompiled every target. The local Pack verified against the
+derived manifest with zero problems, digest
+`0f6c5abc0e12949da9d8b50a53bd55ecb62adaab00ccdfdc0ac2c127e1a792c4`.
+
+All 18 scorer runs (once each uncached/cold/Pack-only and three repeats
+each ordinary-warm/Pack-warm at 1 and 4 threads) contained 1,200 rows and
+the same raw row SHA-256
+`e0de038f2296e7414bfa119aad1d0edb9973586d75cb5cf361e1a07bbfead996`.
+Warm caches had 1,200 hits, zero misses. Ordinary-warm vs verified
+Pack-warm medians:
+
+| jobs | ordinary CPU s | Pack + warm CPU s | ordinary wall s | Pack + warm wall s | ordinary RSS KiB | Pack + warm RSS KiB |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 16.081 | 0.151 | 16.175 | 0.152 | 95384 | 27484 |
+| 4 | 15.196 | 0.171 | 4.019 | 0.080 | 291296 | 31940 |
+
+Pack-only (one repeat), CPU 20.554 -> 3.856 s at 1 thread and 18.598 ->
+4.610 s at 4 threads, compared to uncached. These are same-release mode
+comparisons, not cross-commit or decompiler speedups. Pack build, tool
+execution, artifact transfer and orchestration are excluded. The experiment
+is four times the original 300-target scope but only 0.42% of M1; it does
+not establish scaling across the full 285,875 targets or other projects.

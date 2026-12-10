@@ -5,6 +5,7 @@ A scoped result is internal evidence, never a full-corpus or sweep result.
 No benchmark binaries are executed. Decompiler outputs must already exist.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import gzip
 import json
 from pathlib import Path
@@ -17,7 +18,7 @@ from urllib.parse import quote
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ci import corpora, performance_qualify as q
+from ci import corpora, performance_qualify as q, sweep_plan
 
 
 def load_parent(corpus, directory):
@@ -46,6 +47,33 @@ def choose_units(truth, units, full):
     q.require(chosen and len(set(chosen)) == len(chosen) and set(chosen) <= set(truth),
               "unknown or duplicate build/project unit")
     return chosen
+
+
+def select_units(meta, truth, units, full, projects, arches):
+    """Resolve whole frozen project/architecture groups; no tool-output sampling."""
+    if not projects and not arches:
+        return choose_units(truth, units, full)
+    q.require(not full and not units, "project/arch selectors cannot mix with --all or --unit")
+    q.require(len(set(projects)) == len(projects) and len(set(arches)) == len(arches),
+              "duplicate project or architecture selector")
+    known_projects = {u.split("/", 1)[1] for u in truth}
+    q.require(set(projects) <= known_projects and set(arches) <= set(meta["arches"]),
+              "unknown project or architecture selector")
+    chosen = sorted(u for u in truth
+                    if (not projects or u.split("/", 1)[1] in projects)
+                    and (not arches or sweep_plan.arch_of(u.split("/", 1)[0]) in arches))
+    q.require(chosen, "selectors match no frozen units")
+    # Refuse silently empty combinations (e.g. a project absent on one arch).
+    if projects and arches:
+        q.require({(u.split("/", 1)[1], sweep_plan.arch_of(u.split("/", 1)[0])) for u in chosen}
+                  == {(p, a) for p in projects for a in arches}, "selector combination missing")
+    return chosen
+
+
+def checked_files(data, paths, entries, source, url, workers):
+    """Every distinct path is already budgeted; workers never expand scope."""
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(lambda p: checked_file(data, p, entries, source, url), sorted(paths)))
 
 
 def expected_paths(data, meta, entries, truth, units, full):
@@ -97,7 +125,9 @@ def checked_file(data, path, entries, source=None, url=None):
 
 def stage(args):
     meta, entries, truth = load_parent(args.corpus, args.corpora)
-    units = choose_units(truth, args.unit, args.all)
+    units = select_units(meta, truth, args.unit, args.all, getattr(args, "project", []), getattr(args, "arch", []))
+    workers = getattr(args, "fetch_workers", 1)
+    q.require(1 <= workers <= 8, "fetch-workers must be between 1 and 8")
     q.require(args.max_bytes > 0 and not args.out.exists(), "new output and positive byte cap required")
     q.require(bool(args.source_dir) != args.fetch, "choose --source-dir or --fetch")
     if args.source_dir:
@@ -115,13 +145,11 @@ def stage(args):
     data.mkdir(parents=True)
     first = {truth[u] for u in units}
     q.require(sum(entries[p]["size"] for p in first) <= args.max_bytes, "truth files exceed byte cap")
-    for p in sorted(first):
-        checked_file(data, p, entries, args.source_dir, url)
+    checked_files(data, first, entries, args.source_dir, url, workers)
     paths = expected_paths(data, meta, entries, truth, units, args.all)
     total = sum(entries[p]["size"] for p in paths)
     q.require(total <= args.max_bytes, f"scope needs {total} bytes; exceeds explicit byte cap")
-    for p in sorted(paths - first):
-        checked_file(data, p, entries, args.source_dir, url)
+    checked_files(data, paths - first, entries, args.source_dir, url, workers)
     manifest = args.out / "manifest.jsonl.gz"
     # Keep the original manifest bytes for the full corpus. A subset manifest
     # contains only unchanged parent entries and is never a new official pin.
@@ -195,6 +223,9 @@ def main(argv=None):
     p = sub.add_parser("stage")
     p.add_argument("--unit", action="append", default=[])
     p.add_argument("--all", action="store_true")
+    p.add_argument("--project", action="append", default=[], help="all pinned builds of this project")
+    p.add_argument("--arch", action="append", default=[], help="restrict groups to this architecture")
+    p.add_argument("--fetch-workers", type=int, default=1, help="bounded parallel file verification/fetch (1–8)")
     p.add_argument("--source-dir", type=Path)
     p.add_argument("--fetch", action="store_true")
     p.add_argument("--max-bytes", type=int, required=True)
