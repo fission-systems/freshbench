@@ -22,10 +22,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      CARGO_TARGET_DIR: ${{ runner.temp }}/performance-target
       RUSTUP_TOOLCHAIN: "1.100.1"
-      FRESHBENCH_WORKLOAD_DIR: ${{ runner.temp }}/performance-input
     steps:
+      - name: Set runner-local paths
+        run: |
+          printf 'CARGO_TARGET_DIR=%s/performance-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'FRESHBENCH_WORKLOAD_DIR=%s/performance-input\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Validate baseline
         env:
           BASELINE: ${{ inputs.baseline }}
