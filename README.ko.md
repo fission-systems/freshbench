@@ -123,6 +123,10 @@ cargo clippy --locked -p freshbench --all-targets -- -D warnings
 cargo test --locked -p freshbench
 ```
 
+개발자는 `cargo xtask doctor`, `cargo xtask check`, `cargo xtask test`로 기존 도구를
+하나의 CLI에서 실행할 수 있습니다. 로컬 벤치마크, 검증, 기계 판독용 실행 계획은
+[개발 작업](docs/xtask.md)을 참고하세요.
+
 지원하는 최소 Rust 버전은 1.90입니다(`Cargo.toml`의 `rust-version`).
 
 **선택 사항: 오류 보고.** `--features sentry`로 빌드하면 패닉을 Sentry로 보고할 수
