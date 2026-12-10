@@ -25,6 +25,7 @@ import gzip
 import hashlib
 import itertools
 import json
+import math
 from pathlib import Path
 
 try:
@@ -196,6 +197,7 @@ def truth_facts(unit, record):
     the Thumb bit, then the name, in address order)."""
     funcs = {f["address"] | int(bool(f.get("thumb"))): f["name"] for f in record["functions"]}
     return {"stripped_sha256": record.get("stripped_sha256"),
+            "functions": len(funcs),
             "requests_sha256": sha256_text("".join(f"{a:#x} {funcs[a]}\n" for a in sorted(funcs)))}
 
 
@@ -644,6 +646,59 @@ def validate_boundaries(dirs, binaries, registry):
     return {t for t, _ in seen}
 
 
+def validate_timing_coverage(dirs, facts):
+    """Speed is measured on every pinned binary, not the subset with timing
+    files. Counts are the actual unique requested addresses (Thumb included)."""
+    tools = set()
+    for d in dirs:
+        for res, files in result_dirs(d).items():
+            if res.name == "rows" and any(not f.name.endswith(".recompile.jsonl") for f in files):
+                job = json.loads((res.parent / "provenance.json").read_text())
+                require(job.get("track") == "decompile", f"{res}: rows of a non-decompile job")
+                tools.add(job["tool"])
+    seen = {}
+    for d in dirs:
+        for file in sorted(Path(d).rglob("timing.jsonl")):
+            origin = next((p / "provenance.json" for p in file.parents
+                           if (p / "provenance.json").is_file()), None)
+            require(origin is not None, f"{file}: timing without provenance")
+            job = json.loads(origin.read_text())
+            with file.open() as source:
+                for n, line in enumerate(source, 1):
+                    if not line.strip():
+                        continue
+                    t = json.loads(line)
+                    where = f"{file}:{n}"
+                    tool = t["tool"]
+                    require(t["track"] == job["track"] == "decompile" and
+                            tool == job["tool"] and tool in tools and t["project"] == job["project"],
+                            f"{where}: timing of another tool, project or track")
+                    build = f"{t['compiler']}-{t['config']}"
+                    if t["arch"] != "x86_64":
+                        build = f"{t['arch']}-{build}"
+                    require(job.get("build", build) == build, f"{where}: timing of another build")
+                    key = (build, t["project"], t["binary"])
+                    require(key in facts, f"{where}: timing of an unexpected binary {key}")
+                    require(type(t["functions"]) is int and t["functions"] == facts[key]["functions"],
+                            f"{where}: timing function count differs from pinned requests")
+                    for measure in ("wall_s", "cpu_s", "max_rss_mb"):
+                        v = t.get(measure)
+                        require(type(v) in (int, float) and math.isfinite(v) and v >= 0,
+                                f"{where}: invalid timing {measure}")
+                    for count in ("jobs", "calls", "failed_calls"):
+                        require(type(t.get(count)) is int and t[count] >= 0,
+                                f"{where}: invalid timing {count}")
+                    require(t["jobs"] > 0 and t["failed_calls"] <= t["calls"],
+                            f"{where}: inconsistent timing counters")
+                    k = (tool, key)
+                    require(k not in seen or seen[k] == t, f"{where}: conflicting timing {k}")
+                    seen[k] = t
+    for tool in sorted(tools):
+        missing = set(facts) - {key for t, key in seen if t == tool}
+        require(not missing, f"incomplete timing for {tool}: {len(missing)} missing binaries, "
+                             f"e.g. {sorted(missing)[:3]}")
+
+
 def result_dirs(d):
     """Every `rows/` or `boundaries/` directory under `d` that holds a result
     file at any depth, the way ci/collect_runs.sh finds row files
@@ -818,6 +873,7 @@ def main():
     validate_boundaries(args.boundaries, binaries, registry)
     validate_provenance_present(args.provenance, row_files)
     validate_reuse(args.provenance, facts, registry)
+    validate_timing_coverage(args.provenance, facts)
     print(f"{corpus['label']} publication gate passed: {corpus['revision']}")
 
 
