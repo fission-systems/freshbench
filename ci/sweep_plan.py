@@ -15,8 +15,7 @@ The evaluate runs of a sweep share one cap on concurrent jobs
 (`TOTAL_PARALLEL`, sweep.yml's `total_parallel` input): each run gets its own
 `max_parallel`. GitHub has no limit across runs, so a run that ends early
 frees its share only for other repositories. With the job times of an earlier
-sweep (`ci/sweep_weights.py`), each run's share follows the work it is
-expected to have, and its longest projects and tools come first in the
+sweep (`ci/sweep_weights.py`), each run's share minimizes the predicted latest completion time, and its longest projects and tools come first in the
 matrix, so long jobs start early instead of ending the sweep on a few slots;
 without them every run gets an equal share, the remainder going to the
 largest runs. A job with no earlier time (a new tool or project) is assumed
@@ -35,6 +34,7 @@ The population comes from the corpus's pinned manifest (its truth files are
 architectures and the default split from its `corpus.json` (ci/corpora.py).
 """
 import argparse
+import heapq
 import gzip
 import json
 from pathlib import Path
@@ -161,6 +161,58 @@ def weighted_share(slices, total, work):
     return slices
 
 
+def predicted_finish(durations, slots):
+    """List-schedule the matrix in submission order on identical slots."""
+    ready = [0.0] * slots
+    for duration in durations:
+        heapq.heapreplace(ready, ready[0] + duration)
+    return max(ready)
+
+
+def scheduled_share(slices, total, durations):
+    """Minimize the predicted makespan across separately capped matrices.
+
+    A slot can help a matrix only if it has another job to run; one long job
+    cannot become shorter by adding more slots. Search the finite set of
+    completion times, including uneven job lengths and indivisible waves.
+    """
+    if total < len(slices):
+        raise ValueError(f"total_parallel {total} is below one job for each of {len(slices)} runs")
+    cap = total - len(slices) + 1
+    curves = [
+        [predicted_finish(ds, slots) for slots in range(1, min(len(ds), cap) + 1)]
+        for ds in durations
+    ]
+    candidates = sorted({finish for curve in curves for finish in curve})
+
+    def needed(limit):
+        return [next((i + 1 for i, f in enumerate(curve) if f <= limit), total + 1)
+                for curve in curves]
+
+    lo, hi = 0, len(candidates) - 1
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if sum(needed(candidates[mid])) <= total:
+            hi = mid
+        else:
+            lo = mid + 1
+    limit = candidates[lo]
+    slots = needed(limit)
+    # Spend spare slots only when the new schedule stays within the optimal
+    # bound (list scheduling is not necessarily monotone in slot count).
+    while sum(slots) < total:
+        options = [i for i, curve in enumerate(curves)
+                   if slots[i] < len(curve) and curve[slots[i]] <= limit]
+        if not options:
+            break
+        i = max(options, key=lambda i: (curves[i][slots[i] - 1],
+                                        curves[i][slots[i] - 1] - curves[i][slots[i]], -i))
+        slots[i] += 1
+    for s, n in zip(slices, slots):
+        s["max_parallel"] = n
+    return slices
+
+
 def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None, only_tools=None, arches=ARCHES):
     """The dispatches: one dict of evaluate inputs each, over the corpus's
     `arches` (each must have targets, and no other may). `only_tools`
@@ -210,15 +262,20 @@ def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None, only_tools=No
     if not weights:
         return share(slices, total)
     est = estimator(weights)
-    work = []
+    durations = []
     for s in slices:
         a, t = s["arch"], s["track"]
         cost = lambda p, tool: est(a, t, p, tool)
         # longest first: GitHub starts a matrix in its order (project, then tool)
         s["projects"] = sorted(s["projects"], key=lambda p: (-sum(cost(p, x) for x in s["tools"]), p))
         s["tools"] = sorted(s["tools"], key=lambda x: (-sum(cost(p, x) for p in s["projects"]), x))
-        work.append(sum(cost(p, x) for p in s["projects"] for x in s["tools"]))
-    return weighted_share(slices, total, work)
+        # sweep_weights sums all builds/shards for each project/tool. Divide
+        # that total among the actual jobs, retaining the same matrix order.
+        per_pair = len(s["builds"]) * len(s["shards"])
+        durations.append([cost(p, x) / per_pair
+                          for p in s["projects"] for x in s["tools"]
+                          for _ in range(per_pair)])
+    return scheduled_share(slices, total, durations)
 
 
 def main():
