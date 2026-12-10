@@ -1,0 +1,90 @@
+name: performance-qualify
+# Internal, synthetic workload only. Never an evaluation or publication run.
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Full baseline commit SHA
+        type: string
+        required: true
+        default: "57988b46570b16643585d3eaf61a4386357abe66"
+      workload:
+        description: Existing profile workload size (C, diagnostic)
+        type: choice
+        options: [small, medium, large]
+        default: medium
+permissions: { contents: read }
+concurrency:
+  group: performance-qualify
+  cancel-in-progress: false
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: ${{ runner.temp }}/performance-target
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      FRESHBENCH_WORKLOAD_DIR: ${{ runner.temp }}/performance-input
+    steps:
+      - name: Validate baseline
+        env:
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          set -euo pipefail
+          [[ "$BASELINE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$BASELINE" != "$GITHUB_SHA" ]]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: head
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.baseline }}
+          path: base
+          persist-credentials: false
+      - name: Build baseline and candidate on one runner
+        env:
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal
+          test "$(git -C base rev-parse HEAD)" = "$BASELINE"
+          test "$(git -C head rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo build --manifest-path base/Cargo.toml --locked --release -p freshbench
+          cp "$CARGO_TARGET_DIR/release/freshbench" "$RUNNER_TEMP/freshbench-base"
+          cargo build --manifest-path head/Cargo.toml --locked --release -p freshbench
+          cp "$CARGO_TARGET_DIR/release/freshbench" "$RUNNER_TEMP/freshbench-head"
+      - name: Generate identical static input once
+        working-directory: head
+        env:
+          WORKLOAD: ${{ inputs.workload }}
+          FB_WL_PER_TU: "10"
+        run: |
+          set -euo pipefail
+          case "$WORKLOAD" in
+            small)  export FB_WL_BUILDS=1 FB_WL_PROJECTS=1 FB_WL_FUNCS=60 ;;
+            medium) export FB_WL_BUILDS=2 FB_WL_PROJECTS=2 FB_WL_FUNCS=60 ;;
+            large)  export FB_WL_BUILDS=3 FB_WL_PROJECTS=4 FB_WL_FUNCS=100 ;;
+            *) exit 1 ;;
+          esac
+          cargo test --locked --release -p freshbench generate_profile_workload -- --ignored
+      - name: Compare every row and measure cold and warm paths
+        working-directory: head
+        env:
+          BASELINE: ${{ inputs.baseline }}
+          WORKLOAD: ${{ inputs.workload }}
+        run: |
+          set -euo pipefail
+          python -m ci.performance_qualify \
+            --root "$FRESHBENCH_WORKLOAD_DIR" --out "$RUNNER_TEMP/performance-qualification" \
+            --baseline "$RUNNER_TEMP/freshbench-base" --candidate "$RUNNER_TEMP/freshbench-head" \
+            --base-commit "$BASELINE" --head-commit "$GITHUB_SHA" \
+            --revision "synthetic-profile-$WORKLOAD" --language c --tool t --diagnostic \
+            --jobs 1 4 --repeats 3
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: internal-performance-qualification
+          path: ${{ runner.temp }}/performance-qualification/
+          if-no-files-found: warn
+          retention-days: 7
