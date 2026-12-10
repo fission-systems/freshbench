@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import random
 import subprocess
 import sys
 import tempfile
@@ -34,6 +35,7 @@ class Storage(BaseHTTPRequestHandler):
     branch = {"commit": {"sha": "aaaa"}}      # branches/main
     compare = {}                              # (base, head) -> {"status": ...}, or absent: 500
     served = {}  # blob id -> bytes sent
+    requests = {}  # blob id -> requested byte ranges
     ranges = True
 
     def log_message(self, *args):
@@ -96,6 +98,7 @@ class Storage(BaseHTTPRequestHandler):
         else:
             part = data
             self.send_response(200)
+        self.requests.setdefault(aid, []).append((a, b) if rng and self.ranges else None)
         self.send_header("Content-Length", str(len(part)))
         self.end_headers()
         self.wfile.write(part)
@@ -121,7 +124,7 @@ class FetchArtifactsTest(unittest.TestCase):
             {"id": 6, "name": "bound-p-x86_64-revng", "size_in_bytes": 1, "expired": False},
             {"id": 7, "name": "bins", "size_in_bytes": 1, "expired": False},
         ]
-        Storage.served, Storage.ranges = {}, True
+        Storage.served, Storage.ranges, Storage.requests = {}, True, {}
         # the real tail read is 256 KiB: larger than this whole test zip
         old = fa.TAIL
         fa.TAIL = 4096
@@ -159,6 +162,85 @@ class FetchArtifactsTest(unittest.TestCase):
         # a tail, a central directory and four small files: far less than the skipped 80 kB
         self.assertLess(got, big // 4)
         self.assertLess(Storage.served["5"], big // 4)
+
+    def test_contiguous_members_are_coalesced_without_crossing_skipped_records(self):
+        rng = random.Random(123)
+        members = {f"rows/before-{i}.jsonl": rng.randbytes(1024) for i in range(40)}
+        skipped = "results/p/records.jsonl.gz"
+        members[skipped] = rng.randbytes(100_000)
+        members.update({f"rows/after-{i}.jsonl": rng.randbytes(1024) for i in range(40)})
+        data = artifact_zip(members)
+        Storage.zips["5"] = data
+        self.fetch(patterns=("eval-*",))
+        ranges = Storage.requests["5"]
+        # Size probe, tail, at most one directory prefix and two member ranges.
+        self.assertLessEqual(len(ranges), 5)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            start = z.getinfo(skipped).header_offset
+            end = z.getinfo("rows/after-0.jsonl").header_offset
+        self.assertTrue(all(b < start or a >= end for a, b in ranges))
+        base = self.out / "eval-p-x86_64-revng"
+        for name, payload in members.items():
+            if name == skipped:
+                self.assertFalse((base / name).exists())
+            else:
+                self.assertEqual((base / name).read_bytes(), payload)
+
+    def test_small_zip_reuses_the_tail_without_additional_requests(self):
+        Storage.zips["5"] = artifact_zip({"rows/a.jsonl": b"a", "rows/b.jsonl": b"b"})
+        self.fetch(patterns=("eval-*",))
+        self.assertEqual(len(Storage.requests["5"]), 2)  # size probe and tail
+        self.assertEqual(Storage.served["5"], len(Storage.zips["5"]) + 1)
+
+    def test_range_cap_and_unusual_directory_order(self):
+        entries = [("a", 0, 20, 20, 0, 0), ("b", 100, 20, 20, 0, 0),
+                   ("c", 200, 20, 20, 0, 0)]
+        old = fa.BATCH_BYTES
+        fa.BATCH_BYTES = 150
+        self.addCleanup(setattr, fa, "BATCH_BYTES", old)
+        self.assertEqual([len(b) for b in fa.member_ranges(entries, 300, [])], [1, 1, 1])
+        self.assertEqual(list(fa.member_ranges(entries[::-1], 300, [])),
+                         [[(e, None)] for e in entries[::-1]])
+        # A large gap between local headers isn't eagerly buffered.
+        padded = [entries[0], ("b", 2000, 20, 20, 0, 0)]
+        fa.BATCH_BYTES = old
+        self.assertEqual(next(fa.member_ranges(padded, 2100, [])), [(padded[0], None)])
+
+    def test_stored_members_with_local_extra_fields_and_large_member_fallback(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+            z.writestr("dir/", b"")
+            info = zipfile.ZipInfo("dir/extras")
+            info.extra = b"\xff\xff\x04\x00test"
+            z.writestr(info, b"small")
+            z.writestr("dir/large", b"X" * 5000)
+            z.writestr("dir/empty", b"")
+        Storage.zips["5"] = buf.getvalue()
+        old = fa.BATCH_BYTES
+        fa.BATCH_BYTES = 1024
+        self.addCleanup(setattr, fa, "BATCH_BYTES", old)
+        self.fetch(patterns=("eval-*",), skip=())
+        root = self.out / "eval-p-x86_64-revng" / "dir"
+        self.assertEqual((root / "extras").read_bytes(), b"small")
+        self.assertEqual((root / "large").read_bytes(), b"X" * 5000)
+        self.assertEqual((root / "empty").read_bytes(), b"")
+
+    def test_streamed_zip_data_descriptors_are_not_mistaken_for_payload(self):
+        class Unseekable(io.BytesIO):
+            def seek(self, *args):
+                raise OSError("unseekable")
+
+        buf = Unseekable()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("rows/a", b"first")
+            z.writestr("rows/b", b"second")
+        Storage.zips["5"] = buf.getvalue()
+        with zipfile.ZipFile(io.BytesIO(buf.getvalue())) as z:
+            self.assertTrue(all(i.flag_bits & 8 for i in z.infolist()))
+        self.fetch(patterns=("eval-*",), skip=())
+        root = self.out / "eval-p-x86_64-revng" / "rows"
+        self.assertEqual((root / "a").read_bytes(), b"first")
+        self.assertEqual((root / "b").read_bytes(), b"second")
 
     def test_without_a_skip_every_member_is_fetched_identically(self):
         self.fetch(skip=())
