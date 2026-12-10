@@ -248,3 +248,20 @@ fn smoke_refuses_existing_work_before_starting_scorer() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("output already exists"));
 }
+
+#[test]
+fn remote_dry_run_forwards_literal_subcommand() {
+    let doc = plan(&["remote", "--", "dispatch", "--corpus", "m1", "--execute"]);
+    assert_eq!(doc["steps"][0]["program"], "python3");
+    assert_eq!(
+        argv(&doc["steps"][0]),
+        [
+            "-m",
+            "ci.xtask_remote",
+            "dispatch",
+            "--corpus",
+            "m1",
+            "--execute"
+        ]
+    );
+}
