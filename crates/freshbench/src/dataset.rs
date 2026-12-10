@@ -225,7 +225,13 @@ impl GedCache {
         name.into()
     }
 
-    fn key(language: Language, budget: u64, backend: &str, a: &cfg::Graph, b: &cfg::Graph) -> String {
+    fn key(
+        language: Language,
+        budget: u64,
+        backend: &str,
+        a: &cfg::Graph,
+        b: &cfg::Graph,
+    ) -> String {
         // Keep raw node/edge order, direction and budget: approximate GED
         // depends on the order in which the deterministic search expands.
         manifest::sha256_bytes(
@@ -2532,7 +2538,9 @@ pub(crate) mod tests {
         let loaded = ScoreCache::load(&path).unwrap();
         let key = GedCache::key(Language::C, 10, "freshbench", &graph, &graph);
         assert_eq!(
-            loaded.ged.get_or_compute(key.clone(), || panic!("persisted GED missed")),
+            loaded
+                .ged
+                .get_or_compute(key.clone(), || panic!("persisted GED missed")),
             expected
         );
         assert_ne!(
