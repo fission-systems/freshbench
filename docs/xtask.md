@@ -196,7 +196,9 @@ block retry. If the dispatcher failed without a verifiable complete manifest,
 do not redispatch blindly; this interface cannot resume it.
 
 Collection requires completed runs and a new directory. `ci.archive_sweep`
-records metadata for current attempts. Result collection checks artifact
+records metadata for current attempts; one supported retry additionally stores
+both attempt listings under `attempts/` and overlays jobs by name for
+artifact checks. Result collection checks artifact
 identity and full compressed-size ceiling before downloading; the existing
 range reader skips decompiled text (`*records.jsonl.gz`) while preserving
 rows and provenance. Partial/failed runs remain partial. A failed download

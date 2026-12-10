@@ -87,10 +87,19 @@ class RemoteTests(unittest.TestCase):
              patch.object(x, "paginated", return_value=[]):
             x.retry_preflight(s, r)
 
+    def test_retry_job_listing_preserves_successes(self):
+        r = {"id": 12, "run_attempt": 2}
+        j1 = {"name": "run (p, t)", "id": 1, "run_id": 12, "conclusion": "success"}
+        j2 = {"name": "run (q, t)", "id": 2, "run_id": 12, "conclusion": "failure"}
+        j3 = {**j2, "id": 3, "conclusion": "success"}
+        with patch.object(x, "attempt_jobs", side_effect=[{"jobs": [j1, j2]}, {"jobs": [j3]}]):
+            self.assertEqual(x.run_jobs(r), [j1, j3])
+
     def test_collection_respects_cap_before_download(self):
         s = dict(slices=[dict(arch="x86_64", track="decompile", projects=["p"], tools=["t"],
                               builds=[""], shards=[""])])
-        r = dict(id=12, conclusion="success", display_title="evaluate x86_64 decompile [sweep aaaaaaaaa-1]")
+        r = dict(id=12, conclusion="success", status="completed", run_attempt=1,
+                 display_title="evaluate x86_64 decompile [sweep aaaaaaaaa-1]")
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(x, "run_jobs", return_value=[{"name": "run (p, t)", "conclusion": "success"}]), \
              patch.object(x, "paginated", return_value=[{"name": "eval-p-x86_64-t", "expired": False, "size_in_bytes": 20}]), \
@@ -98,6 +107,23 @@ class RemoteTests(unittest.TestCase):
             args = argparse.Namespace(out=Path(tmp)/"new", metadata_only=False, max_bytes=10)
             with self.assertRaisesRegex(ValueError, "exceed cap"):
                 x.collect(args, None, s, [r], "token", {})
+
+    def test_collect_retains_retried_attempt_metadata(self):
+        s = dict(slices=[dict(arch="x86_64", track="decompile", projects=["p"], tools=["t"],
+                              builds=[""], shards=[""])])
+        r = dict(id=12, conclusion="success", status="completed", run_attempt=2,
+                 display_title="evaluate x86_64 decompile [sweep aaaaaaaaa-1]")
+        def archive(repo, path, out):
+            out.mkdir()
+            (out / "runs.json").write_text(json.dumps([r]))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(x, "run", return_value=r), \
+             patch.object(x.archive_sweep, "archive", side_effect=archive), \
+             patch.object(x, "attempt_jobs", side_effect=[{"jobs": [{"id": 1}]}, {"jobs": [{"id": 2}]}]), \
+             contextlib.redirect_stdout(io.StringIO()):
+            args = argparse.Namespace(out=Path(tmp)/"new", metadata_only=True, max_bytes=None)
+            self.assertEqual(x.collect(args, None, s, [r], "token", {}), 0)
+            self.assertTrue((args.out / "attempts/12/1.json").is_file())
+            self.assertTrue((args.out / "attempts/12/2.json").is_file())
 
     def test_resume_refuses_qualification(self):
         s = dict(id="aaaaaaaaa-1", sha="a"*40, corpus="m1", qualification=True)

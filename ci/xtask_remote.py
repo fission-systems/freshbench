@@ -266,9 +266,25 @@ def artifact_map(slices, arch, track):
     return result
 
 
+def attempt_jobs(r, attempt):
+    return archive_sweep.job_pages(api(f"{API}/runs/{r['id']}/attempts/{attempt}/jobs?per_page=100",
+                                       "--paginate"))
+
+
 def run_jobs(r):
-    return archive_sweep.job_pages(api(f"{API}/runs/{r['id']}/attempts/{r['run_attempt']}/jobs?per_page=100",
-                                       "--paginate"))["jobs"]
+    # A failed-job retry exposes only rerun jobs in its attempt listing.
+    # Preserve successful jobs from the earlier attempt, replacing a job only
+    # when the same name occurs in a later attempt.
+    q.require(type(r["run_attempt"]) is int and 1 <= r["run_attempt"] <= 2,
+              "only first attempt and one failed-job retry are supported")
+    latest = {}
+    for attempt in range(1, r["run_attempt"] + 1):
+        jobs = attempt_jobs(r, attempt)["jobs"]
+        q.require(len({j["name"] for j in jobs}) == len(jobs), "duplicate job name in attempt")
+        for j in jobs:
+            q.require(str(j.get("run_id", r["id"])) == str(r["id"]), "job belongs to another run")
+            latest[j["name"]] = j
+    return list(latest.values())
 
 
 def result_names(s, r, jobs):
@@ -346,6 +362,8 @@ def collect(args, path, s, docs, auth, report):
     q.require(not args.out.exists() and not args.out.is_symlink(), "new output directory required")
     if not args.metadata_only:
         q.require(args.max_bytes is not None and args.max_bytes > 0, "--max-bytes required for result collection")
+    q.require(all(type(r["run_attempt"]) is int and 1 <= r["run_attempt"] <= 2 for r in docs),
+              "only first attempt and one retry are supported")
     chosen = []
     missing = [str(r["id"]) for r in docs if r["conclusion"] != "success"]
     if not args.metadata_only:
@@ -368,7 +386,25 @@ def collect(args, path, s, docs, auth, report):
         q.require(size <= args.max_bytes, f"compressed result artifacts {size} bytes exceed cap {args.max_bytes}")
     else:
         size = 0
+    # Do not silently mix attempts if another maintainer changed a run while
+    # the collection was being planned.
+    for r in docs:
+        current = run(r["id"])
+        q.require(current["status"] == "completed" and current["run_attempt"] == r["run_attempt"],
+                  "run changed during collection preflight")
     archive_sweep.archive(REPO, path, args.out)
+    archived = production_sweep.read(args.out / "runs.json")
+    q.require({str(r["id"]): r["run_attempt"] for r in archived} ==
+              {str(r["id"]): r["run_attempt"] for r in docs}, "run attempt changed during archive")
+    # Canonical qualification archives remain latest-attempt and reject
+    # retries. Store each attempt separately for internal recovery evidence.
+    for r in docs:
+        if r["run_attempt"] > 1:
+            q.require(r["run_attempt"] == 2, "only one retry is supported")
+            folder = args.out / "attempts" / str(r["id"])
+            folder.mkdir(parents=True)
+            for attempt in (1, 2):
+                (folder / f"{attempt}.json").write_text(json.dumps(attempt_jobs(r, attempt), indent=2) + "\n")
     report.update(metadata_only=args.metadata_only, compressed_artifact_bytes=size,
                   artifacts=len(chosen), incomplete_runs=missing, status="metadata_archived")
     if not args.metadata_only:
