@@ -46,6 +46,12 @@ jobs:
           # the RE-truth tests strip with llvm-strip (llvm-strip or llvm-strip-<N>), as freshbench
           # prepare does; with FRESHBENCH_REQUIRE_TOOLCHAIN they fail without it
           ls /usr/bin/llvm-strip* | head -3
+      # ABI layout fixtures use the pinned compiler for both LP64 and ILP32.
+      # They emit objects and link with ld directly; no 32-bit runtime is needed.
+      - name: pinned Rust ABI fixture toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --target x86_64-unknown-linux-gnu,i686-unknown-linux-gnu
+          printf 'FRESHBENCH_RUSTC_ABI=%s\n' "$(rustup which --toolchain 1.100.1 rustc)" >> "$GITHUB_ENV"
       - run: cargo fmt -p freshbench --check
       - run: cargo clippy --locked -p freshbench --all-targets -- -D warnings
       - run: cargo test --locked -p freshbench
