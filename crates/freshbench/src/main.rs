@@ -978,10 +978,11 @@ fn run() -> Result<ExitCode> {
             };
             let t0 = std::time::Instant::now();
             let store = match &truth {
-                Some(dir) => Some(freshbench::truth::Store::open(
+                Some(dir) => Some(freshbench::truth::Store::open_for_targets(
                     dir,
                     &builds,
                     truth_digest.as_deref(),
+                    &freshbench::dataset::targets(&root)?,
                 )?),
                 None => None,
             };

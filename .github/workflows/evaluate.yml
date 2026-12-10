@@ -313,11 +313,23 @@ jobs:
           "$FB" boundaries-summary "$RUNNER_TEMP/up/boundaries" > "$RUNNER_TEMP/up/boundaries/summary.json"
       - name: decompile and score
         if: inputs.track != 'boundaries'
+        env:
+          CORPUS: ${{ inputs.corpus }}
+          PROJECT: ${{ matrix.project }}
+          BUILD: ${{ matrix.build }}
         run: |
           B="$RUNNER_TEMP/bins"; chmod +x "$B/target/release/freshbench" "$B/fission-bin/fission_cli" 2>/dev/null || true
           FB="$B/target/release/freshbench"
           mkdir -p "$RUNNER_TEMP/w" && tar -xf "$RUNNER_TEMP/qual/prep.tar" -C "$RUNNER_TEMP/w"
           R="$RUNNER_TEMP/w/prep"
+          # No reviewed truth pin: retain the original scoring path. A present
+          # but invalid/unavailable pin fails closed instead of silently rebuilding.
+          if [ -f "corpus/$CORPUS/truth-pack.json" ]; then
+            python3 -m pip install -q 'huggingface_hub==0.36.0'
+          fi
+          python3 ci/truth_pack.py --corpus "$CORPUS" --project "$PROJECT" --arch "$MATRIX_ARCH" \
+            --build "$BUILD" --out "$RUNNER_TEMP/truth" --fb "$FB" > "$RUNNER_TEMP/truth-args"
+          mapfile -t truth_args < "$RUNNER_TEMP/truth-args"
           # binaries at once on a 4-vCPU / 16 GB runner: JVM and angr need several GB each
           case "$MATRIX_TOOL" in manifold) J=1;; ghidra|angr|revng) J=3;; fission|unlace) J=2;; *) J=4;; esac
           if [ "$MATRIX_TOOL/$MATRIX_ARCH" = revng/armv7 ]; then J=1; fi
@@ -331,7 +343,7 @@ jobs:
           else
             ci/capped.sh "$FB" decompile "$R" $FB_BUILDS $FB_SHARD --jobs $J --deadline "$FB_DEADLINE" --tool "$MATRIX_TOOL" ${FB_REUSE:-} --adapter $FB_ADAPTER
           fi
-          "$FB" rescore "$R" $FB_BUILDS $FB_SHARD --tool "$MATRIX_TOOL" --out "$R/rows/$MATRIX_TOOL.jsonl"
+          "$FB" rescore "$R" $FB_BUILDS $FB_SHARD "${truth_args[@]}" --tool "$MATRIX_TOOL" --out "$R/rows/$MATRIX_TOOL.jsonl"
           # a shard with no binary of this job leaves neither: nothing to upload then
           mkdir -p "$RUNNER_TEMP/up" "$R/results" "$R/rows" && cp -r "$R/results" "$R/rows" "$RUNNER_TEMP/up/"
       - name: provenance

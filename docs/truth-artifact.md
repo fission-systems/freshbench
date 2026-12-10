@@ -133,3 +133,28 @@ CPU time is the usable number.
 * What this does not show: M1 tool decompile time, or a speed-up of a whole sweep. The saving is
   per scoring run of one tool on the same corpus: truth is built once (about 250 CPU-s on this
   slice) and each later run saves about 245 CPU-s, so it pays for itself on the second tool.
+
+## Evaluation CI reuse (performance roadmap #94)
+
+After the owner publishes and deep-verifies a complete artifact, add
+`corpus/<id>/truth-pack.json` in a reviewed PR. Its four fields are
+`revision` (40-hex dataset commit), `subtree` (one dataset directory
+component, e.g. `m1-truth`), `digest` (64-hex artifact header pin), and
+`manifest_sha256` (the committed corpus manifest digest). The dataset
+repository is inherited from that corpus's metadata. No pin is shipped
+by this change; a missing pin preserves the existing no-truth path.
+
+Evaluate fetches the pinned header, checks its canonical digest using
+`freshbench truth show`, compares the external pin, manifest, language and
+completeness, and fetches only the job's project/architecture/build packs.
+Rescore opens only the (build, project) pairs of the prepared targets,
+while report and truth verify retain full-artifact behavior. Selected
+pack contents, record IDs, scorer, target correspondence, binary and TU
+hashes are checked through the existing scoring path. A present but stale,
+unavailable, malformed or mismatched pin fails the job, not a silent
+fallback to rebuilding. A missing selected record also fails.
+
+No results, pin, dataset or sweep are published here. The historical
+35,659-target evidence above concerns truth-backed scoring, not this CI
+download integration. Its live download overhead and runner-minute savings
+need a qualified pin and an explicitly controlled before/after run.
