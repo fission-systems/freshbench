@@ -65,6 +65,7 @@ pub fn classify(rel: &str) -> Entry {
     let kind = match parts[0] {
         "binaries" => "binary",
         "stripped" => "stripped",
+        "stripped-no-pclntab" => "stripped_no_pclntab",
         "sources" => "source",
         "truth" => "ground_truth",
         "projects" => "license",
@@ -81,7 +82,9 @@ pub fn classify(rel: &str) -> Entry {
             e.arch = Some(parts[1].to_string());
             e.project = Some(parts[2].to_string());
         }
-        "binary" | "stripped" | "source" | "ground_truth" if parts.len() > 2 => {
+        "binary" | "stripped" | "stripped_no_pclntab" | "source" | "ground_truth"
+            if parts.len() > 2 =>
+        {
             if let Ok((a, c, o)) = split_build(parts[1]) {
                 e.arch = Some(a);
                 e.compiler = Some(c);
@@ -127,7 +130,10 @@ pub fn build(root: &Path, prov: &Provenance) -> Result<Vec<Entry>> {
             (_, Err(x)) => err = Some(x.into()),
         }
         if let Some(proj) = e.project.clone() {
-            if matches!(e.kind.as_str(), "binary" | "stripped") {
+            if matches!(
+                e.kind.as_str(),
+                "binary" | "stripped" | "stripped_no_pclntab"
+            ) {
                 let b = rel.split('/').nth(1).unwrap_or("").to_string();
                 if let Some(x) = prov.builds.get(&(proj.clone(), b)) {
                     e.extra.extend(x.clone());

@@ -26,12 +26,13 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    outputs: { fission_sha: "${{ steps.ref.outputs.sha }}" }
+    outputs: { fission_sha: "${{ steps.ref.outputs.sha }}", language: "${{ steps.corpus.outputs.language }}" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # a corpus this checkout does not pin, or a qualify run that is not the
       # corpus's, fails now and not when the provenance is written hours later
       - name: corpus and qualify run
+        id: corpus
         env:
           CORPUS: ${{ inputs.corpus }}
           QUALIFY_RUN: ${{ inputs.qualify_run }}
@@ -39,6 +40,7 @@ jobs:
         run: |
           python3 ci/corpora.py check-run "$CORPUS" "$QUALIFY_RUN"
           case "$TRUTH_MODE" in auto|off) ;; *) exit 1;; esac
+          echo "language=$(python3 ci/corpora.py field "$CORPUS" language)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -218,7 +220,18 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: bins, path: "${{ runner.temp }}/bins" }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.build.outputs.language == 'c'
         with: { name: "qual-${{ matrix.project }}-${{ inputs.arch }}", path: "${{ runner.temp }}/qual", run-id: "${{ inputs.qualify_run }}", github-token: "${{ github.token }}" }
+      - name: verified non-C project inputs
+        if: needs.build.outputs.language != 'c'
+        env:
+          CORPUS: ${{ inputs.corpus }}
+          PROJECT: ${{ matrix.project }}
+          ARCH: ${{ inputs.arch }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install -q 'huggingface_hub==0.36.0'
+          python3 ci/language_inputs.py --corpus "$CORPUS" --project "$PROJECT" --arch "$ARCH" --out "$RUNNER_TEMP/assembled"
       - name: verified project truth pack
         env:
           CORPUS: ${{ inputs.corpus }}
@@ -228,9 +241,11 @@ jobs:
           set -euo pipefail
           FB="$RUNNER_TEMP/bins/target/release/freshbench"
           chmod +x "$FB"
-          mkdir -p "$RUNNER_TEMP/w"
-          tar -xf "$RUNNER_TEMP/qual/prep.tar" -C "$RUNNER_TEMP/w"
-          "$FB" assemble "$RUNNER_TEMP/w/prep" --out "$RUNNER_TEMP/assembled"
+          if [ ! -d "$RUNNER_TEMP/assembled" ]; then
+            mkdir -p "$RUNNER_TEMP/w"
+            tar -xf "$RUNNER_TEMP/qual/prep.tar" -C "$RUNNER_TEMP/w"
+            "$FB" assemble "$RUNNER_TEMP/w/prep" --out "$RUNNER_TEMP/assembled"
+          fi
           if [ -f "corpus/$CORPUS/truth-pack.json" ]; then
             python3 -m pip install -q 'huggingface_hub==0.36.0'
           fi
@@ -283,6 +298,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: bins, path: "${{ runner.temp }}/bins" }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.build.outputs.language == 'c'
         with: { name: "qual-${{ matrix.project }}-${{ inputs.arch }}", path: "${{ runner.temp }}/qual", run-id: "${{ inputs.qualify_run }}", github-token: "${{ github.token }}" }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: matrix.tool == 'revng'
@@ -290,6 +306,18 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: inputs.track == 'decompile' && inputs.truth_mode == 'auto'
         with: { name: "truth-${{ matrix.project }}", path: "${{ runner.temp }}/truth" }
+      - name: verified non-C inputs
+        if: needs.build.outputs.language != 'c'
+        env:
+          CORPUS: ${{ inputs.corpus }}
+          PROJECT: ${{ matrix.project }}
+          BUILD: ${{ matrix.build }}
+          TRACK: ${{ inputs.track }}
+        run: |
+          set -euo pipefail
+          test "$TRACK" = decompile  # no non-C analysis-track declaration yet
+          python3 -m pip install -q 'huggingface_hub==0.36.0'
+          python3 ci/language_inputs.py --corpus "$CORPUS" --project "$PROJECT" --arch "$MATRIX_ARCH" --build "$BUILD" --out "$RUNNER_TEMP/language-inputs" > "$RUNNER_TEMP/language-inputs.sha256"
       - run: ci/setup_tool.sh "$MATRIX_TOOL"
       # Every tool runs under one cap of the runner's memory (ci/capped.sh):
       # a tool that exceeds it loses its call, not the job its rows. The cap is
@@ -365,16 +393,22 @@ jobs:
         run: |
           B="$RUNNER_TEMP/bins"; chmod +x "$B/target/release/freshbench" "$B/fission-bin/fission_cli" 2>/dev/null || true
           FB="$B/target/release/freshbench"
-          mkdir -p "$RUNNER_TEMP/w" && tar -xf "$RUNNER_TEMP/qual/prep.tar" -C "$RUNNER_TEMP/w"
-          R="$RUNNER_TEMP/w/prep"
-          # Use assembled paths in both modes; a frozen full-corpus Pack
-          # names these paths rather than the original prepared-tree paths.
-          "$FB" assemble "$R" --out "$RUNNER_TEMP/assembled"
-          R="$RUNNER_TEMP/assembled"
+          if [ -d "$RUNNER_TEMP/language-inputs" ]; then
+            R="$RUNNER_TEMP/language-inputs"
+            truth_build_args=(--build "$BUILD")
+          else
+            mkdir -p "$RUNNER_TEMP/w" && tar -xf "$RUNNER_TEMP/qual/prep.tar" -C "$RUNNER_TEMP/w"
+            R="$RUNNER_TEMP/w/prep"
+            # Use assembled paths in both modes; a frozen full-corpus Pack
+            # names these paths rather than the original prepared-tree paths.
+            "$FB" assemble "$R" --out "$RUNNER_TEMP/assembled"
+            R="$RUNNER_TEMP/assembled"
+            truth_build_args=()
+          fi
           truth_args=()
           if [ "$TRUTH_MODE" = auto ]; then
             digest=$(python3 ci/sweep_truth.py check --corpus "$CORPUS" --project "$PROJECT" --arch "$MATRIX_ARCH" \
-              --root "$R" --pack "$RUNNER_TEMP/truth" --fb "$FB")
+              --root "$R" --pack "$RUNNER_TEMP/truth" --fb "$FB" "${truth_build_args[@]}")
             truth_args=(--truth "$RUNNER_TEMP/truth" --truth-digest "$digest")
             mkdir -p "$RUNNER_TEMP/up"
             jq -n --arg digest "$digest" --arg mode "$TRUTH_MODE" '{mode:$mode,digest:$digest}' > "$RUNNER_TEMP/up/truth-use.json"
@@ -435,6 +469,9 @@ jobs:
             --corpus-id "$CORPUS" --corpus-manifest-sha256 "$(python3 ci/corpora.py field "$CORPUS" manifest_sha256)" \
             $([ "$INTERNAL" = true ] && echo --internal) \
             --reuse-entries "$RUNNER_TEMP/up" --out "$RUNNER_TEMP/up/provenance.json"
+          if [ -f "$RUNNER_TEMP/language-inputs.sha256" ]; then
+            python3 ci/language_qualification.py stamp --corpus-id "$CORPUS" --out "$RUNNER_TEMP/up/provenance.json" --input-digest "$RUNNER_TEMP/language-inputs.sha256"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: "${{ inputs.track == 'boundaries' && 'bound' || 'eval' }}-${{ matrix.project }}-${{ inputs.arch }}-${{ matrix.tool }}${{ matrix.build != '' && format('-{0}', matrix.build) || '' }}${{ matrix.shard != '' && format('-s{0}', matrix.shard) || '' }}", path: "${{ runner.temp }}/up", retention-days: 90 }

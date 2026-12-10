@@ -1,0 +1,102 @@
+# Go corpus preparation (diagnostic, RFC D3/D6/D10/D15)
+
+This is the next stage of #158, using the Go source graph and DWARF signature
+work in #156/#157. A prepared Go corpus can use the ordinary truth builder,
+decompile, rescore and report commands. This is **not** M3 qualification or
+permission to put a Go tool on the leaderboard.
+
+## Raw inputs
+
+The published `corpus/pilot-go/` is a raw sizing pilot, **not** an evaluation
+population. Its Go 1.27.4 build records predate the input schema; it cannot be
+prepared by pretending that all files under a module were compiled. Rebuild
+from the pinned source archives and existing permissive dependency-license
+gate in `build/lang_pilot.py` using the new `build/build_go.py`. Do not edit the
+old manifest or the old image-script hashes.
+
+The new builder records per executable the dependency closure and
+`go list -deps -compiled -json` compiler-selected Go files, import paths,
+module versions/replacements and SHA-256 for the file bytes. Listing and
+building use the same configuration, explicit no build tags, vendor-only
+modules, CGO disabled, Linux amd64/v1, no network proxy/checksum database,
+local toolchain and `-trimpath`. The build does not execute a corpus binary.
+The compiler version and flags are recorded; a release qualification still
+requires a pinned image digest and a new immutable data revision. The existing
+`build/lang_assemble.py` already copies `build.json` and both stripped variants.
+An unmodified old pilot is rejected with a compiler-input-schema error.
+
+## Diagnostic preparation and truth
+
+Given a verified raw Go revision with the new schema, an external pin for its
+uncompressed manifest, zstd, and tar:
+
+```sh
+freshbench pilot prepare-go data/new-pilot-go --pin "$RAW_MANIFEST_SHA256" \
+  --out run/prepared --builds gc-Nl,gc-default
+freshbench manifest verify run/prepared/corpus run/prepared/manifest.jsonl.gz
+freshbench truth build run/prepared/corpus run/truth \
+  --manifest run/prepared/manifest.jsonl.gz
+freshbench truth verify run/truth --corpus run/prepared/corpus \
+  --manifest run/prepared/manifest.jsonl.gz --digest "$TRUTH_DIGEST"
+```
+
+The output directory must be new; preparation stages it atomically. Its
+manifest pins all the inputs to truth, including the raw manifest provenance,
+source/commit/license information, build records, refusal audit and both
+stripped variants. The raw files are verified before being read. A candidate
+must have a project-owned, compiler-selected file with matching hash, exact
+DWARF declaration file and line, exact package/receiver/function name and
+unique DIE / entry / symbol identity. Vendored inputs are checked against the
+source archive and their module versions against the license record. Do not
+join on basename, short name or nearby lines. The same source function in two
+binaries is represented by the smallest SHA-256 of its binary/entry/DIE identity,
+independent of tool output. The audit records every refused code DIE and the
+reason; unsupported source forms never become zero-distance rows.
+
+Closures, wrappers, generic instances, generated/line-remapped files, ambiguous
+sites and concrete instances without direct declarations are conservatively
+refused rather than guessed. This currently includes some inlined functions.
+The same Go source builder is called during preparation and live/pinned truth;
+ambiguous `panic` bindings remain unsupported. Joern, Go recovery text counts,
+aggregate ABI and recompilation are not measured; applicable scalar type
+scores follow #157. Source feature counts are diagnostic shape tags only.
+The normal decompiler input is the as-built stripped file, with the original
+pclntab preserved; the separately pinned `stripped-no-pclntab/` file differs
+only by D10's zeroed table and SHT_NULL section type. No unstripped data is
+sent to an adapter. The no-pclntab boundary-track mode itself is not enabled
+by this PR.
+
+Run the end-to-end diagnostic (the caller installs a registered tool at its
+pin, supplying the usual adapter):
+
+```sh
+python3 ci/go_pilot_e2e.py --freshbench target/release/freshbench \
+  --pilot data/new-pilot-go --pin "$RAW_MANIFEST_SHA256" --out run/e2e \
+  --tool kuna --build gc-Nl --adapter python3 adapters/kuna/run
+```
+
+It verifies the prepared manifest and deep truth, compares artifact and live
+rows byte-for-byte, insists on the selected denominator (including missing
+and error rows), and produces a local diagnostic report with no recompile
+column. No threshold, registry, publication or M1 changes are made here.
+The shared build-name and manifest-kind readers gain Go support; the core
+scorer identity changes, so regenerate affected unfrozen truth/cache artifacts
+instead of mixing them with old results. M1's files are untouched.
+
+## Fixed population rule before qualification
+
+`selection/m3-go/rule.json` proposes the initial rule before any qualification:
+first 20 qualifying projects in the existing SHA-256 candidate order and at
+most 200 candidates, both gc configs with 40–600 eligible Nl functions and a
+nonempty default build. Use the existing pinned snapshot enumeration
+(`selection/enumerate_created.py` with this rule); it requires the existing
+exclusions, permissive licenses, pinned commit and fixed candidate window.
+Before actual qualification, review the proposed rule and pin the build image.
+Then record each candidate's final verdict; evidence for a qualifier includes
+the two independent target counts, raw/prepared manifest SHA-256, truth digest,
+image pin, offline build and dependency-license gate. Every verdict binds the
+rule and candidate snapshot file hashes. `selection/m3-go/decide.py` stops at
+the first pending/infrastructure verdict, never skips a candidate, and returns
+complete or exhausted by the fixed rule. A completed decision alone does not
+publish a milestone. Full qualification, frozen corpus assembly and language
+tool qualification are still separate work.

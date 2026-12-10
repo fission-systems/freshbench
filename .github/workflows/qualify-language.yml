@@ -1,0 +1,72 @@
+name: qualify-language
+# Produces review evidence only, never deploys or edits tools.json. Plan first,
+# execute the listed projects/builds with evaluate.yml (internal=true, no reuse),
+# then replay those completed runs against the same independent truth sample.
+on:
+  workflow_dispatch:
+    inputs:
+      corpus: { description: "Qualified, frozen corpus ID (not a pilot)", required: true }
+      evaluate_runs: { description: "JSON list of completed internal evaluate run IDs; [] generates the sample plan only", default: "[]" }
+permissions: { contents: read, actions: read }
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - name: download pinned truth
+        env:
+          CORPUS: ${{ inputs.corpus }}
+        run: |
+          set -euo pipefail
+          export DATASET=$(python3 ci/corpora.py field "$CORPUS" dataset)
+          export SUBTREE=$(python3 ci/corpora.py field "$CORPUS" subtree)
+          export REVISION=$(python3 ci/corpora.py field "$CORPUS" revision)
+          python3 -m pip install -q 'huggingface_hub==0.36.0'
+          python3 - <<'PY'
+          import os
+          from huggingface_hub import snapshot_download
+          snapshot_download(repo_id=os.environ["DATASET"], repo_type="dataset",
+                            revision=os.environ["REVISION"],
+                            allow_patterns=[f"{os.environ['SUBTREE']}/truth/*"], local_dir="data")
+          PY
+          echo "FB_QUAL_TRUTH=data/$SUBTREE" >> "$GITHUB_ENV"
+      - name: replay internal evaluation artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNS: ${{ inputs.evaluate_runs }}
+          CORPUS: ${{ inputs.corpus }}
+        run: |
+          set -euo pipefail
+          jq -e 'type == "array" and all(.[]; tostring | test("^[0-9]+$")) and (length == (unique | length))' <<< "$RUNS" >/dev/null
+          mkdir -p dl
+          if [ "$(jq length <<< "$RUNS")" -eq 0 ]; then
+            python3 ci/language_qualification.py plan --corpus-id "$CORPUS" --truth "$FB_QUAL_TRUTH" --out qualification
+          else
+            for id in $(jq -r '.[]' <<< "$RUNS"); do
+              # No artifacts from a different workflow, repository or live run.
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" > "dl/$id.json"
+              jq -e --arg repo "$GITHUB_REPOSITORY" '.head_repository.full_name == $repo and .path == ".github/workflows/evaluate.yml" and .event == "workflow_dispatch" and .status == "completed"' "dl/$id.json" >/dev/null
+              rc=0
+              python3 ci/fetch_artifacts.py --repo "$GITHUB_REPOSITORY" --run "$id" --out "dl/$id" --pattern 'eval-*' --skip '*records.jsonl.gz' || rc=$?
+              # A failed run with no artifact is explicit missing evidence.
+              [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || exit "$rc"
+            done
+            # Same 365-day maintained-upstream rule as Pages; retain evidence
+            # instead of guessing when the upstream API is unavailable.
+            echo '{}' > maintenance.json
+            for t in $(jq -r 'keys[]' ci/tools.json); do
+              repo=$(jq -r --arg t "$t" '.[$t].repo' ci/tools.json)
+              if gh api "repos/$repo/commits?per_page=1" > last.json; then
+                checked=$(date -u +%F)
+                jq --arg t "$t" --arg repo "$repo" --arg checked "$checked" --slurpfile last last.json \
+                  '.[$t] = {repo: $repo, checked_on: $checked, commit: $last[0][0].sha, committed_at: $last[0][0].commit.committer.date}' \
+                  maintenance.json > maintenance.tmp
+                mv maintenance.tmp maintenance.json
+              fi
+            done
+            python3 ci/language_qualification.py measure --corpus-id "$CORPUS" --truth "$FB_QUAL_TRUTH" --artifacts dl --qualification-run "$GITHUB_RUN_ID" --maintenance maintenance.json --out qualification
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: language-qualification, path: qualification, retention-days: 90 }

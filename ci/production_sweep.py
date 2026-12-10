@@ -53,6 +53,7 @@ def timestamp(value):
 
 def audit(directory, corpus, corpora_dir):
     meta = corpora.load(corpus, corpora_dir)
+    q.require(meta["language"] == "c", "non-C full A/B requires archived historical qualification evidence")
     sweep = read(directory / "sweep.json")
     runs = read(directory / "runs.json")
     q.require(sweep["corpus"] == corpus and str(sweep["qualify_run"]) == meta["qualify_run"]

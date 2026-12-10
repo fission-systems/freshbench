@@ -1084,7 +1084,8 @@ fn binary_truth(root: &Path, rel: &str, ts: &[&Target]) -> Result<BinaryTruth> {
             .with_context(|| format!("truth: DWARF subprograms of {}", p.display()))?;
         let sigs = {
             let _s = profile::span(Stage::DwarfSignatures);
-            crate::dwarf::signatures_from(dwarf).unwrap_or_default()
+            crate::dwarf::signatures_from(dwarf, object::Object::architecture(file.file()))
+                .unwrap_or_default()
         };
         let ranges = {
             let _s = profile::span(Stage::DwarfRanges);

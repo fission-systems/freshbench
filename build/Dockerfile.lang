@@ -6,7 +6,8 @@
 # * Go 1.27.4 (https://go.dev/dl/, linux-amd64). gc only; no gccgo (RFC D13). GOTOOLCHAIN=local so
 #   a go.mod `toolchain` line can never trigger a download.
 # * Rust 1.100.1 (static.rust-lang.org standalone installer, x86_64-unknown-linux-gnu; the hash is
-#   the one in channel-rust-1.100.1.toml). Only rustc, cargo and the x86-64 std are installed.
+#   the one in channel-rust-1.100.1.toml). The x86-64 installer supplies rustc, cargo and std;
+#   the proposed Rust milestone also installs the separately pinned AArch64 std.
 #   rustc links with the image's GCC 16.2.0 (/usr/local/bin/gcc), set per build.
 #
 # fbcc.py replaces the base image's /usr/local/bin/fbcc (fbcxx-* are links to it, so C++ now also
@@ -35,9 +36,17 @@ RUN curl -fsSL -o /tmp/rust.tar.xz "https://static.rust-lang.org/dist/rust-${RUS
     && /tmp/rust/install.sh --prefix=/opt/rust --disable-ldconfig \
          --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu \
     && rm -rf /tmp/rust /tmp/rust.tar.xz && /opt/rust/bin/rustc --version --verbose
+# Additional target for the proposed Rust milestone. This produces a new
+# image digest; never use it as the already-published raw pilot image.
+ARG RUST_AARCH64_STD_SHA256=0d3133492cb063e54073458f05dc59d7ec05a944f6942f47854b6aef74b6ec26
+RUN curl -fsSL -o /tmp/rust-aarch64.tar.xz "https://static.rust-lang.org/dist/2026-11-27/rust-std-${RUST_VER}-aarch64-unknown-linux-gnu.tar.xz" \
+    && echo "${RUST_AARCH64_STD_SHA256}  /tmp/rust-aarch64.tar.xz" | sha256sum -c - \
+    && mkdir /tmp/rust-aarch64 && tar -xJf /tmp/rust-aarch64.tar.xz -C /tmp/rust-aarch64 --strip-components=1 \
+    && /tmp/rust-aarch64/install.sh --prefix=/opt/rust --disable-ldconfig \
+    && rm -rf /tmp/rust-aarch64 /tmp/rust-aarch64.tar.xz
 ENV PATH=/usr/local/go/bin:/opt/rust/bin:$PATH GOTOOLCHAIN=local
 COPY fbcc.py /usr/local/bin/fbcc
-COPY build_project.py build_go.py build_rust.py fb_postbuild.py fb_analyze.py /usr/local/bin/
+COPY build_project.py build_go.py build_rust.py rust_mir_capture.py fb_postbuild.py fb_analyze.py /usr/local/bin/
 RUN chmod +x /usr/local/bin/fbcc /usr/local/bin/build_project /usr/local/bin/build_go \
       /usr/local/bin/build_rust /usr/local/bin/fb_postbuild /usr/local/bin/fb_analyze 2>/dev/null; \
     ln -sf build_go.py /usr/local/bin/build_go; ln -sf build_rust.py /usr/local/bin/build_rust; \
