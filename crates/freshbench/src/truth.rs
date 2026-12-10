@@ -10,7 +10,7 @@
 //! them instead of rebuilding, and `report --corpus --truth` takes the
 //! denominator's source graphs from them.
 //!
-//! # Layout (`freshbench-truth/1`)
+//! # Layout (`freshbench-truth/2`)
 //!
 //! ```text
 //! TRUTH.json                          header: Header (pretty JSON, sorted)
@@ -69,7 +69,7 @@ use crate::types::{DataModel, Signature};
 use crate::{bands, score};
 
 /// Format tag of `TRUTH.json` and of every pack's first line.
-pub const FORMAT: &str = "freshbench-truth/1";
+pub const FORMAT: &str = "freshbench-truth/2";
 /// The header file of an artifact.
 pub const HEADER_FILE: &str = "TRUTH.json";
 
@@ -223,6 +223,22 @@ pub struct StartsRec {
     /// contiguous function, whose record is what it was before
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub other_parts: Vec<(u64, u64)>,
+    /// Exact decoder result, not inferred from the summary or output.
+    pub parts: Vec<(u64, u64)>,
+    pub addresses: Vec<u64>,
+}
+
+impl StartsRec {
+    fn decode(&self, entry: u64) -> Result<crate::evidence::Starts> {
+        let starts =
+            crate::evidence::Starts::from_index(self.parts.clone(), self.addresses.clone())
+                .context("malformed instruction-start index")?;
+        ensure!(
+            starts_rec(&starts, entry) == *self,
+            "instruction-start index differs from its summary"
+        );
+        Ok(starts)
+    }
 }
 
 /// The FreshBench source function: fingerprint, graph and features.
@@ -501,6 +517,7 @@ pub struct Store {
     pub header: Header,
     records: HashMap<RowKey, Record>,
     packs: HashMap<(String, String), PackHeader>,
+    pinned: bool,
 }
 
 impl Store {
@@ -629,7 +646,43 @@ impl Store {
             header,
             records,
             packs,
+            pinned: pin.is_some(),
         })
+    }
+
+    /// Only externally pinned packs can replace the binary decoder. Call
+    /// after check/check_inputs; unpinned library callers use the old path.
+    pub(crate) fn instruction_starts(
+        &self,
+        targets: &[Target],
+    ) -> Result<Option<dataset::StartsMap>> {
+        if !self.pinned {
+            return Ok(None);
+        }
+        let mut out = dataset::StartsMap::new();
+        for t in targets {
+            let (Some(bin), Some(entry)) = (&t.binary_path, t.address) else {
+                continue;
+            };
+            let record = self.records.get(&t.key).context("missing truth record")?;
+            let Some(index) = &record.instruction_starts else {
+                continue;
+            };
+            let value = index
+                .decode(entry)
+                .with_context(|| format!("{}: index", t.key))?;
+            let key = (bin.clone(), entry);
+            if let Some(old) = out.get(&key) {
+                ensure!(
+                    old.parts() == value.parts() && old.addresses() == value.addresses(),
+                    "{}: conflicting instruction indexes at one entry",
+                    t.key
+                );
+            } else {
+                out.insert(key, value);
+            }
+        }
+        Ok(Some(out))
     }
 
     pub fn len(&self) -> usize {
@@ -996,6 +1049,8 @@ fn starts_rec(st: &crate::evidence::Starts, entry: u64) -> StartsRec {
             .copied()
             .filter(|&(a, b)| !(a <= entry && entry < b))
             .collect(),
+        parts: st.parts().to_vec(),
+        addresses: st.addresses().to_vec(),
     }
 }
 
@@ -1482,6 +1537,11 @@ pub fn verify(
             } else if r.source_graph.is_some() {
                 problems.push(format!("{}: {} has counts without a graph", e.path, r.key));
             }
+            if let Some(index) = &r.instruction_starts {
+                if let Err(err) = index.decode(r.binary.entry) {
+                    problems.push(format!("{}: {} instruction index: {err:#}", e.path, r.key));
+                }
+            }
             if r.identity.binary_sha256 != r.binary.sha256 {
                 problems.push(format!(
                     "{}: {} identity is of another binary",
@@ -1697,6 +1757,41 @@ mod tests {
         let rows = score_with(d.path(), &scoped).unwrap();
         let bytes = |rows: &[crate::rows::Row]| serde_json::to_vec(rows).unwrap();
         assert_eq!(bytes(&plain), bytes(&rows));
+    }
+
+    #[test]
+    fn pinned_index_matches_decoder_and_preserves_all_rows() {
+        let d = tempfile::tempdir().unwrap();
+        let (out, h) = built(d.path());
+        let targets = dataset::targets(d.path()).unwrap();
+        let store = Store::open(&out, &[], Some(&h.digest)).unwrap();
+        store.check(&targets).unwrap();
+        store.check_inputs(d.path(), &targets).unwrap();
+        let cached = store.instruction_starts(&targets).unwrap().unwrap();
+        let plain = dataset::instruction_starts(d.path(), &targets).unwrap();
+        assert_eq!(cached.len(), plain.len());
+        for (key, starts) in &plain {
+            assert_eq!(cached[key].parts(), starts.parts());
+            assert_eq!(cached[key].addresses(), starts.addresses());
+        }
+        let cold = rescore(d.path(), "t", None, 1000, &ScoreCache::default(), &[]).unwrap();
+        let warm = score_with(d.path(), &store).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&cold).unwrap(),
+            serde_json::to_vec(&warm).unwrap()
+        );
+
+        let forged = forge(&out, 0, |pack| {
+            let rec = pack
+                .records
+                .iter_mut()
+                .find_map(|r| r.instruction_starts.as_mut())
+                .unwrap();
+            rec.digest = "wrong".into();
+        });
+        assert!(Store::open(&out, &[], Some(&h.digest)).is_err());
+        let corrupt = Store::open(&out, &[], Some(&forged)).unwrap();
+        assert!(corrupt.instruction_starts(&targets).is_err());
     }
 
     /// Rewrite one pack and the header around it consistently: ids, content
