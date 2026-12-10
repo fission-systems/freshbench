@@ -38,6 +38,16 @@ enum Ref {
     Unresolved,
 }
 
+#[derive(Default)]
+struct SignatureParts {
+    params: Vec<TypeClass>,
+    results: Vec<TypeClass>,
+    locals: Vec<TypeClass>,
+    slots: Vec<(i64, TypeClass)>,
+    // An unrecognized result marker must not become a scalar signature.
+    ambiguous_role: bool,
+}
+
 impl<'a> Cx<'a, '_> {
     fn resolve(&self, unit: usize, v: Option<AttributeValue<R<'a>>>) -> Ref {
         match v {
@@ -133,6 +143,68 @@ impl<'a> Cx<'a, '_> {
         Ref::Unresolved
     }
 
+    /// Go result markers follow abstract origins just like types. A missing,
+    /// malformed or unresolved marker is unknown, not assumed to be an input.
+    fn go_result(&self, unit: usize, off: UnitOffset) -> Option<bool> {
+        let (mut ui, mut off) = (unit, off);
+        for _ in 0..4 {
+            let d = self.units[ui].entry(off).ok()?;
+            match d.attr_value(gimli::DW_AT_variable_parameter) {
+                Some(AttributeValue::Flag(value)) => return Some(value),
+                Some(_) => return None,
+                None => {}
+            }
+            match self.resolve(
+                ui,
+                d.attr_value(gimli::DW_AT_abstract_origin)
+                    .or_else(|| d.attr_value(gimli::DW_AT_specification)),
+            ) {
+                Ref::At(u, o) => {
+                    ui = u;
+                    off = o;
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Go's complex and other non-integer base encodings must not accidentally
+    /// become scalar integers by the C reader's historical fallback rule.
+    fn go_class(&self, r: Ref, depth: u32) -> TypeClass {
+        let Ref::At(ui, off) = r else {
+            return TypeClass::Unknown;
+        };
+        if depth > 16 {
+            return TypeClass::Unknown;
+        }
+        let Ok(d) = self.units[ui].entry(off) else {
+            return TypeClass::Unknown;
+        };
+        match d.tag() {
+            gimli::DW_TAG_typedef
+            | gimli::DW_TAG_const_type
+            | gimli::DW_TAG_volatile_type
+            | gimli::DW_TAG_restrict_type
+            | gimli::DW_TAG_atomic_type => {
+                self.go_class(self.resolve(ui, d.attr_value(gimli::DW_AT_type)), depth + 1)
+            }
+            gimli::DW_TAG_base_type => match d.attr_value(gimli::DW_AT_encoding) {
+                Some(AttributeValue::Encoding(
+                    gimli::DW_ATE_signed
+                    | gimli::DW_ATE_unsigned
+                    | gimli::DW_ATE_signed_char
+                    | gimli::DW_ATE_unsigned_char
+                    | gimli::DW_ATE_float
+                    | gimli::DW_ATE_boolean,
+                )) => self.class_of_type(r, depth),
+                _ => TypeClass::Unknown,
+            },
+            gimli::DW_TAG_subroutine_type => TypeClass::Unknown,
+            _ => self.class_of_type(r, depth),
+        }
+    }
+
     /// Does the variable live somewhere at run time? A location list counts
     /// only when it has at least one entry (DWARF 4 `.debug_loc` offsets and
     /// DWARF 5 `DW_FORM_loclistx` / `DW_FORM_sec_offset` alike).
@@ -160,29 +232,41 @@ impl<'a> Cx<'a, '_> {
         unit: usize,
         node: gimli::EntriesTreeNode<'_, '_, R<'a>>,
         direct: bool,
-        params: &mut Vec<TypeClass>,
-        locals: &mut Vec<TypeClass>,
-        slots: &mut Vec<(i64, TypeClass)>,
+        go: bool,
+        parts: &mut SignatureParts,
     ) -> gimli::Result<()> {
         let mut ch = node.children();
         while let Some(c) = ch.next()? {
             let d = c.entry().clone();
             match d.tag() {
                 gimli::DW_TAG_formal_parameter if direct => {
-                    params.push(self.class_of_type(self.entry_type(unit, d.offset()), 0))
+                    let r = self.entry_type(unit, d.offset());
+                    if go {
+                        let class = self.go_class(r, 0);
+                        match self.go_result(unit, d.offset()) {
+                            Some(true) => parts.results.push(class),
+                            Some(false) => parts.params.push(class),
+                            None => parts.ambiguous_role = true,
+                        }
+                    } else {
+                        parts.params.push(self.class_of_type(r, 0));
+                    }
                 }
                 gimli::DW_TAG_variable => {
                     if self.has_runtime_location(unit, &d) {
-                        let class = self.class_of_type(self.entry_type(unit, d.offset()), 0);
+                        let r = self.entry_type(unit, d.offset());
+                        let class = if go {
+                            self.go_class(r, 0)
+                        } else {
+                            self.class_of_type(r, 0)
+                        };
                         if let Some(off) = fbreg(&d) {
-                            slots.push((off, class.clone()));
+                            parts.slots.push((off, class.clone()));
                         }
-                        locals.push(class);
+                        parts.locals.push(class);
                     }
                 }
-                gimli::DW_TAG_lexical_block => {
-                    self.collect(unit, c, false, params, locals, slots)?
-                }
+                gimli::DW_TAG_lexical_block => self.collect(unit, c, false, go, parts)?,
                 _ => {} // inlined subroutines and nested types are not this function's variables
             }
         }
@@ -561,6 +645,28 @@ pub(crate) fn signatures_from(dwarf: &gimli::Dwarf<R<'_>>) -> Result<HashMap<u64
     for (ui, unit) in cx.units.iter().enumerate() {
         let mut subprograms = Vec::new();
         let mut cursor = unit.entries();
+        let mut go = false;
+        let mut known_go_abi = false;
+        if let Some(root) = cursor.next_dfs()? {
+            go = matches!(
+                root.attr_value(gimli::DW_AT_language),
+                Some(AttributeValue::Language(gimli::DW_LANG_Go))
+            );
+            if go {
+                let u = unit.unit_ref(&dwarf);
+                known_go_abi = matches!(
+                    file.architecture(),
+                    object::Architecture::X86_64 | object::Architecture::Aarch64
+                ) && root
+                    .attr_value(gimli::DW_AT_producer)
+                    .and_then(|p| u.attr_string(p).ok())
+                    .is_some_and(|p| {
+                        let p = p.to_string_lossy();
+                        p.starts_with("Go cmd/compile go")
+                            && p.split_whitespace().any(|v| v == "regabi")
+                    });
+            }
+        }
         while let Some(die) = cursor.next_dfs()? {
             if die.tag() != gimli::DW_TAG_subprogram {
                 continue;
@@ -570,19 +676,33 @@ pub(crate) fn signatures_from(dwarf: &gimli::Dwarf<R<'_>>) -> Result<HashMap<u64
             }
         }
         for (entry, off) in subprograms {
-            let ret = cx.class_of_type(cx.entry_type(ui, off), 0);
-            let (mut params, mut locals, mut slots) = (Vec::new(), Vec::new(), Vec::new());
+            let mut parts = SignatureParts::default();
             let mut tree = unit.entries_tree(Some(off))?;
-            cx.collect(ui, tree.root()?, true, &mut params, &mut locals, &mut slots)?;
-            locals.sort();
-            slots.sort();
+            cx.collect(ui, tree.root()?, true, go, &mut parts)?;
+            let ret = if go {
+                // Signature currently represents a single C-like return.
+                // Multi-result and unresolved roles cannot be compared by it.
+                if parts.ambiguous_role || !known_go_abi {
+                    TypeClass::Unknown
+                } else {
+                    match parts.results.as_slice() {
+                        [] => TypeClass::Void,
+                        [one] => one.clone(),
+                        _ => TypeClass::Unknown,
+                    }
+                }
+            } else {
+                cx.class_of_type(cx.entry_type(ui, off), 0)
+            };
+            parts.locals.sort();
+            parts.slots.sort();
             found.push((
                 entry,
                 Signature {
                     ret: Some(ret),
-                    params,
-                    locals,
-                    local_slots: slots,
+                    params: parts.params,
+                    locals: parts.locals,
+                    local_slots: parts.slots,
                 },
             ));
         }
