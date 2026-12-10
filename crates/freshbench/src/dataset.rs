@@ -536,9 +536,8 @@ pub fn instruction_starts(root: &Path, targets: &[Target]) -> Result<StartsMap> 
             let p = root.join(bin);
             let data = std::fs::read(&p)
                 .with_context(|| format!("instruction index: read {}", p.display()))?;
-            let file = crate::evidence::InstructionFile::new(&data).with_context(|| {
-                format!("instruction index: DWARF ranges of {}", p.display())
-            })?;
+            let file = crate::evidence::InstructionFile::new(&data)
+                .with_context(|| format!("instruction index: DWARF ranges of {}", p.display()))?;
             let ranges = {
                 let _s = profile::span(Stage::DwarfRanges);
                 crate::dwarf::ranges_in(file.file()).with_context(|| {
