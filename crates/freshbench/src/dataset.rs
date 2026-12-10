@@ -2105,7 +2105,7 @@ pub(crate) mod tests {
                     binaries: [(
                         "bin".to_string(),
                         PreparedBinary {
-                            sha256: String::new(),
+                            sha256: crate::manifest::sha256_bytes(&elf),
                             stripped_sha256: String::new(),
                             strip_tool: String::new(),
                             functions: specs
@@ -2117,7 +2117,9 @@ pub(crate) mod tests {
                                     high_pc: None,
                                     selection_key: String::new(),
                                     thumb: false,
-                                    tu_sha256: "0000".into(),
+                                    tu_sha256: crate::manifest::sha256_bytes(
+                                        &std::fs::read(root.join(sp)).unwrap(),
+                                    ),
                                     source_path: sp.clone(),
                                     die_offset: None,
                                     cu_offset: None,
