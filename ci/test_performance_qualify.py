@@ -164,6 +164,17 @@ class Qualification(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(len([r for r in report["runs"] if r["mode"] == "truth"]), 2)
 
+    def test_truth_with_existing_warm_cache(self):
+        truth = self.d / "pack"
+        truth.mkdir()
+        (truth / "TRUTH.json").write_text("{}")
+        code, report = self.run_args("--truth", str(truth), "--truth-digest", "c"*64, "--truth-cache")
+        self.assertEqual(code, 0)
+        combined = [r for r in report["runs"] if r["mode"] in ("truth_cold", "truth_warm")]
+        self.assertEqual(len(combined), 4)
+        self.assertTrue(all(r["hit_rate"] == (r["mode"] == "truth_warm") for r in combined))
+        self.assertEqual(len({r["semantic_sha256"] for r in report["runs"]}), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

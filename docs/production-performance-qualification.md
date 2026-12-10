@@ -175,3 +175,40 @@ Remaining gates: register and qualify each new language corpus and scorer
 on both compared revisions; repeat at larger build/project and architecture
 scales; collect complete paired sweep/job evidence and independent
 row-parity evidence. No official publication or sweep was initiated.
+
+## 5. Warm cache investigation and verified combined path
+
+The 300-target M1 apulse scope was repeated using the same release scorer
+as #184, with the already populated ordinary row cache. The four-thread
+warm profile had 300 hits, zero misses and 5.216 s CPU, of which 2.083 s
+was source parsing and 2.795 s was Joern source CFG construction (93.5%
+combined). Cache I/O and cache-key computation consumed only about 0.005 s
+combined. Changing the cache hash/lock alone cannot address this.
+
+Use the existing authenticated source-truth path together with the row
+cache instead (never skip evidence validation or trust an unpinned pack):
+
+```bash
+freshbench rescore "$ROOT" --tool kuna --cache "$CACHE" \
+  --truth "$PACK" --truth-digest "$REVIEWED_DIGEST" --out "$ROWS"
+```
+
+Add `--truth-cache` to the qualification runner to measure independent
+cold Pack+cache and reuse the ordinary warm cache with the Pack. The
+latter must have no misses and produce byte-identical rows.
+
+Actual 3-repeat medians with the same local release executable and fixed
+M1 source, ELF and Kuna records as above:
+
+| jobs | ordinary warm CPU s | Pack + warm CPU s | ordinary wall s | Pack + warm wall s | ordinary RSS KiB | Pack + warm RSS KiB |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 4.055 | 0.054 | 4.074 | 0.055 | 81148 | 15780 |
+| 4 | 4.114 | 0.057 | 1.145 | 0.037 | 249816 | 20044 |
+
+All 12 measured runs had 300/300 warm hits, zero misses, and identical
+raw row SHA-256 `4a4191da3bbea6ae2f818aba0c2b733369496f9e9bca99af87c028225f1b88e8`.
+The local Pack digest was `f1bf5e4a83ff06c176eb3bf6ae3c496fcd706a1dc11aeecae320f99ce0cf2370`;
+the Pack verified with zero problems. This compares two modes of the same
+scorer, not a new scorer algorithm. The 71–76x CPU improvement excludes the
+one-time Pack build and cache population, and cannot be extrapolated to an
+entire sweep. Ordinary warm rescoring without a Pack still parses source.

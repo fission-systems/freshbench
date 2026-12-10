@@ -206,6 +206,7 @@ def main(argv=None):
         p.add_argument("--" + name, required=True)
     p.add_argument("--truth", type=Path)
     p.add_argument("--truth-digest")
+    p.add_argument("--truth-cache", action="store_true")
     p.add_argument("--jobs", nargs="+", type=int, default=[1, 4])
     p.add_argument("--budget", type=int, default=200_000)
     p.add_argument("--repeats", type=int, default=3)

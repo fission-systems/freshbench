@@ -175,7 +175,7 @@ def fresh_run(args, variant, binary, commit, root, out, expected, jobs, repeat, 
            "--budget", str(args.budget)]
     if cache is not None:
         cmd += ["--cache", str(cache)]
-    if mode == "truth":
+    if mode in ("truth", "truth_cold", "truth_warm"):
         cmd += ["--truth", str(args.truth), "--truth-digest", args.truth_digest]
     env = dict(os.environ, FRESHBENCH_PROFILE="1", FRESHBENCH_PROFILE_OUT=str(profile_path),
                FRESHBENCH_COMMIT=commit, FRESHBENCH_CORPUS_REVISION=args.revision,
@@ -194,7 +194,7 @@ def fresh_run(args, variant, binary, commit, root, out, expected, jobs, repeat, 
     require(len(matches) == 1, f"{directory}: missing/ambiguous cache counters")
     hits, misses = map(int, matches[0])
     require(hits + misses > 0, f"{directory}: no score-cache lookups")
-    if mode == "warm":
+    if mode in ("warm", "truth_warm"):
         require(misses == 0 and hits > 0, f"{directory}: persisted cache did not fully hit")
     cache_bytes = None
     if cache:
@@ -218,7 +218,9 @@ def summaries(runs):
     by = {(r["variant"], r["mode"], r["jobs"]): r for r in result}
     for r in result:
         if r["variant"] == "head":
-            base = by["base", "uncached" if r["mode"] == "truth" else r["mode"], r["jobs"]]
+            base_mode = {"truth": "uncached", "truth_cold": "cold", "truth_warm": "warm"}.get(
+                r["mode"], r["mode"])
+            base = by["base", base_mode, r["jobs"]]
             r["wall_speedup"] = base["wall_s"] / r["wall_s"]
             r["cpu_speedup"] = base["cpu_s"] / r["cpu_s"]
             r["rss_ratio"] = r["peak_rss_kib"] / base["peak_rss_kib"]
@@ -239,6 +241,8 @@ def qualify(args):
     require(bool(args.manifest) == bool(args.manifest_digest), "manifest and external digest go together")
     require(args.diagnostic != bool(args.manifest), "choose pinned manifest or --diagnostic")
     require(bool(args.truth) == bool(args.truth_digest), "truth and external digest go together")
+    require(not getattr(args, "truth_cache", False) or args.truth,
+            "--truth-cache requires a verified truth pack")
     require(all(not os.environ.get(k) for k in ("FRESHBENCH_SENTRY", "FISSION_SENTRY", "SENTRY_DSN")),
             "disable telemetry before qualification")
     require(re.fullmatch(r"[A-Za-z0-9_.-]+", args.tool) and args.tool not in (".", ".."), "invalid tool")
@@ -286,6 +290,12 @@ def qualify(args):
                 modes = [("uncached", None), ("cold", cache), ("warm", cache)]
                 if args.truth and variant == "head":
                     modes.append(("truth", None))
+                    if getattr(args, "truth_cache", False):
+                        # Reuse the ordinary warm row cache: the verified Pack
+                        # must yield the very same cache keys. The independent
+                        # cold Pack cache starts empty on each repeat.
+                        modes.extend([("truth_cold", out / f"r{repeat}-j{jobs}-head-truth-cache.jsonl"),
+                                      ("truth_warm", cache)])
                 for mode, path in modes:
                     r = fresh_run(args, variant, binary, commit, root, out, expected, jobs, repeat, mode, path)
                     report["runs"].append(r)
@@ -329,6 +339,7 @@ def main(argv=None):
     p.add_argument("--diagnostic", action="store_true")
     p.add_argument("--truth", type=Path)
     p.add_argument("--truth-digest")
+    p.add_argument("--truth-cache", action="store_true", help="measure verified Truth Pack with cold/warm row caches")
     p.add_argument("--jobs", type=int, nargs="+", default=[1, 4])
     p.add_argument("--budget", type=int, default=200_000)
     p.add_argument("--repeats", type=int, default=3)
