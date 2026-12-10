@@ -212,3 +212,37 @@ the Pack verified with zero problems. This compares two modes of the same
 scorer, not a new scorer algorithm. The 71–76x CPU improvement excludes the
 one-time Pack build and cache population, and cannot be extrapolated to an
 entire sweep. Ordinary warm rescoring without a Pack still parses source.
+
+## 6. Multi-language production prerequisites
+
+`python -m ci.production_languages --out /tmp/languages.json` inventories the
+registered frozen corpora and language-specific decompile tools, and verifies
+all committed raw-pilot manifest digests. An optional bounded probe fetches
+the smallest stripped binary, exact paired debug binary, and that project's
+source archive at the reviewed immutable pilot revision:
+
+```bash
+python -m ci.production_languages --out /tmp/probes.json \
+  --probe-dir /tmp/raw-pilot-probes --probe-dataset sjkim1127/freshbench-v2 \
+  --probe-revision b295c8dae8b8ccf5c680dba0e06808257f1efa62 \
+  --max-bytes 150000000
+```
+
+The actual probe on 2026-12-10 verified the exact size and SHA-256 of all
+nine fetched files, with no execution or source transformation:
+
+| Raw pilot | Manifest files | Manifest bytes | Probe bytes | Production status |
+|---|---:|---:|---:|---|
+| C++ | 138 | 288892699 | 1031300 | blocked |
+| Go | 102 | 981548900 | 5894724 | blocked |
+| Rust | 62 | 2560115953 | 100394902 | blocked |
+
+No pilot is a registered frozen corpus or has a registered language-specific
+decompile tool in this stack. The C++ scorer exists, Go is test-only, and
+Rust is disabled here. Prerequisites are the unmerged #165 (C++), #168
+(Go), #173 (Rust) and #174 (language-specific tool qualification), including
+their prerequisite stacks. In particular the owner-reviewed 50% valid line
+mapping threshold is not changed. The probe is acquisition evidence only:
+no function selection, production score or ranking is inferred. C also
+remains production-unqualified at full sweep scope despite #184's successful
+subset. The report can never return a qualified status by itself.
