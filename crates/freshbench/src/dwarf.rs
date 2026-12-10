@@ -480,10 +480,7 @@ pub(crate) fn subprograms_from(dwarf: &gimli::Dwarf<R<'_>>) -> Result<Vec<Subpro
     while let Some(header) = headers.next()? {
         all.push(dwarf.unit(header)?);
     }
-    let cx = Cx {
-        dwarf,
-        units: all,
-    };
+    let cx = Cx { dwarf, units: all };
     let mut out = Vec::new();
     for (ui, unit) in cx.units.iter().enumerate() {
         let u = unit.unit_ref(dwarf);
@@ -559,10 +556,7 @@ pub(crate) fn signatures_from(dwarf: &gimli::Dwarf<R<'_>>) -> Result<HashMap<u64
     while let Some(header) = headers.next()? {
         all.push(dwarf.unit(header)?);
     }
-    let cx = Cx {
-        dwarf,
-        units: all,
-    };
+    let cx = Cx { dwarf, units: all };
     let mut found = Vec::new();
     for (ui, unit) in cx.units.iter().enumerate() {
         let mut subprograms = Vec::new();

@@ -435,8 +435,9 @@ impl<'data> InstructionFile<'data> {
         use object::{Object, ObjectSection};
         let f = &self.file;
         let section_of = |a: u64| {
-            f.sections()
-                .find(|s| s.file_range().is_some() && s.address() <= a && a < s.address() + s.size())
+            f.sections().find(|s| {
+                s.file_range().is_some() && s.address() <= a && a < s.address() + s.size()
+            })
         };
         let home = section_of(entry)?;
         // the entry's own bytes are unreadable: no index, as for no section
