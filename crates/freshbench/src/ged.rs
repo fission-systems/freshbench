@@ -20,6 +20,8 @@
 //!
 //! A value of 0 is always exact (an isomorphism was found).
 
+use std::collections::{BTreeMap, VecDeque};
+
 use serde::Serialize;
 
 use crate::cfg::{Graph, Label};
@@ -141,24 +143,30 @@ fn assignment(g1: &Adj, g2: &Adj) -> Vec<u32> {
             .map(|i| if a[i] < n2 { a[i] as u32 } else { DEL })
             .collect()
     } else {
-        // greedy: in node order, the unused g2 node of least substitution cost (ties: lowest id)
-        let mut used = vec![false; n2];
+        // Every unused node with the same label and degrees has the same
+        // substitution cost. Only its lowest id can win the old tie-break.
+        let mut buckets: BTreeMap<_, VecDeque<usize>> = BTreeMap::new();
+        for v in 0..n2 {
+            buckets
+                .entry((g2.labels[v], g2.out[v].len(), g2.inn[v].len()))
+                .or_default()
+                .push_back(v);
+        }
         let mut map = vec![DEL; n1];
-        for u in 0..n1 {
-            let mut best: Option<(i64, usize)> = None;
-            for v in 0..n2 {
-                if used[v] {
-                    continue;
-                }
-                let s = sub(u, v);
-                if best.is_none_or(|(b, _)| s < b) {
-                    best = Some((s, v));
-                }
-            }
+        for (u, mapped) in map.iter_mut().enumerate() {
+            let best = buckets
+                .iter()
+                .filter_map(|(key, ids)| ids.front().map(|&v| (sub(u, v), v, *key)))
+                .min();
             match best {
-                Some((s, v)) if s < del(u) + ins(v) => {
-                    used[v] = true;
-                    map[u] = v as u32;
+                Some((s, v, key)) if s < del(u) + ins(v) => {
+                    *mapped = v as u32;
+                    if let Some(ids) = buckets.get_mut(&key) {
+                        ids.pop_front();
+                        if ids.is_empty() {
+                            buckets.remove(&key);
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -866,6 +874,55 @@ mod tests {
         assert_eq!(got, mapping_cost(&g1, &g2, &map));
         assert!(got < start);
         assert!(got >= distance(&a, &b).value);
+    }
+
+    /// The signature buckets must give the exact same assignment as the
+    /// former quadratic scan, including ties across different signatures.
+    #[test]
+    fn greedy_signature_assignment_matches_node_scan() {
+        fn old(a: &Adj, b: &Adj) -> Vec<u32> {
+            let mut used = vec![false; b.n];
+            (0..a.n)
+                .map(|u| {
+                    let best = (0..b.n)
+                        .filter(|&v| !used[v])
+                        .map(|v| {
+                            let cost = 2 * usize::from(a.labels[u] != b.labels[v])
+                                + a.out[u].len().abs_diff(b.out[v].len())
+                                + a.inn[u].len().abs_diff(b.inn[v].len());
+                            (cost, v)
+                        })
+                        .min();
+                    if let Some((cost, v)) = best {
+                        if cost
+                            < 4 + a.out[u].len() + a.inn[u].len() + b.out[v].len() + b.inn[v].len()
+                        {
+                            used[v] = true;
+                            return v as u32;
+                        }
+                    }
+                    DEL
+                })
+                .collect()
+        }
+        let make = |n: usize, seed: usize| {
+            let mut edges = Vec::new();
+            for u in 0..n {
+                for j in 0..((u * 17 + seed) % 7) {
+                    edges.push((u as u32, ((u * 31 + j * 13 + seed) % n) as u32));
+                }
+            }
+            edges.sort_unstable();
+            edges.dedup();
+            graph(n, &edges)
+        };
+        for seed in 0..12 {
+            for (n, m) in [(401, 2), (205, 205), (100, 450), (450, 100), (600, 600)] {
+                let a = Adj::new(&make(n, seed));
+                let b = Adj::new(&make(m, seed + 3));
+                assert_eq!(assignment(&a, &b), old(&a, &b), "{n} {m} {seed}");
+            }
+        }
     }
 
     #[test]
