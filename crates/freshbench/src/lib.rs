@@ -66,6 +66,7 @@ pub mod rows;
 pub mod sample;
 pub mod sample_diff;
 pub mod score;
+pub mod semantic_equivalence;
 pub mod shard;
 pub mod speed;
 pub mod sweep;

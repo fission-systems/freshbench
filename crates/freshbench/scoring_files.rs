@@ -141,6 +141,8 @@ pub const NON_SCORING: &[&str] = &[
     "sample.rs",
     // per-row comparison of two sample runs (the tool-CI action); reads rows only
     "sample_diff.rs",
+    // D5 static verifier, own definition id
+    "semantic_equivalence.rs",
     "shard.rs",
     "speed.rs",
     "sweep.rs",
