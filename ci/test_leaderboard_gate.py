@@ -101,6 +101,15 @@ class LeaderboardGateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "LLM tool"):
             validate_rows(self.rows, self.keys, self.registry)
 
+    def test_unreadable_adapter_output_is_not_a_tool_score(self):
+        self.write("a", self.keys)
+        self.write("b", self.keys)
+        path = self.rows / "b.jsonl"
+        records = [json.loads(line) for line in path.read_text().splitlines()]
+        records[0]["failure"] = "adapter"
+        path.write_text("".join(json.dumps(row) + "\n" for row in records))
+        with self.assertRaisesRegex(ValueError, "unreadable adapter output"):
+            validate_rows(self.rows, self.keys, self.registry)
 
 SHA = "ab" * 32
 
@@ -889,6 +898,14 @@ class BoundaryGateTest(unittest.TestCase):
         self.write("1", "b", "as-built", {min(self.bins)}, error="timeout after 17400s: the job's time budget is spent")
         self.write("1", "b", "as-built", self.bins - {min(self.bins)})
         with self.assertRaisesRegex(ValueError, "job's own deadline"):
+            validate_boundaries([self.root], self.bins, self.registry)
+
+    def test_unreadable_boundary_output_is_not_a_tool_score(self):
+        self.both("a", self.bins)
+        self.write("1", "b", "as-built", self.bins,
+                   error="adapter failed: output is not JSON: output exceeds limit")
+        self.write("1", "b", "no-unwind", self.bins)
+        with self.assertRaisesRegex(ValueError, "unreadable adapter output"):
             validate_boundaries([self.root], self.bins, self.registry)
 
     def test_a_cancelled_job_leaves_a_tool_incomplete(self):
