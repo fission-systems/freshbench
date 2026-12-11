@@ -190,9 +190,9 @@ jobs:
       # artifact from the first attempt. With 1 day every armv7 revng rerun of
       # sweep a3615ac00 failed at this download, and the gate refused the sweep.
       - if: contains(inputs.tools, 'revng')
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: revng-dist, path: revng-dist, compression-level: 0, retention-days: 7 }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bins
           path: |
@@ -251,7 +251,7 @@ jobs:
           fi
           python3 ci/sweep_truth.py build --corpus "$CORPUS" --project "$PROJECT" --arch "$ARCH" \
             --root "$RUNNER_TEMP/assembled" --pack "$RUNNER_TEMP/truth" --fb "$FB"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "truth-${{ matrix.project }}", path: "${{ runner.temp }}/truth", retention-days: 7, compression-level: 0, if-no-files-found: error }
   run:
     needs: [build, truth_prepare]
@@ -472,7 +472,7 @@ jobs:
           if [ -f "$RUNNER_TEMP/language-inputs.sha256" ]; then
             python3 ci/language_qualification.py stamp --corpus-id "$CORPUS" --out "$RUNNER_TEMP/up/provenance.json" --input-digest "$RUNNER_TEMP/language-inputs.sha256"
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: "${{ inputs.track == 'boundaries' && 'bound' || 'eval' }}-${{ matrix.project }}-${{ inputs.arch }}-${{ matrix.tool }}${{ matrix.build != '' && format('-{0}', matrix.build) || '' }}${{ matrix.shard != '' && format('-s{0}', matrix.shard) || '' }}", path: "${{ runner.temp }}/up", retention-days: 90 }
   # The last job of a sweep's run asks for collection itself: the hourly

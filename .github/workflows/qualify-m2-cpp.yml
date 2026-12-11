@@ -94,18 +94,18 @@ jobs:
           python3 build/m2_qualify.py screen "$RULE" "$CANDIDATES" "$INDEX" "$RUNNER_TEMP/screen" "$RUNNER_TEMP/tree" "$RUNNER_TEMP/license"
           cat "$RUNNER_TEMP/screen/screen.json"
       # screen-<i> holds screen.json alone: decide reads it at that fixed path and nothing else
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: "screen-${{ matrix.cand.index }}", path: "${{ runner.temp }}/screen/screen.json", retention-days: 90 }
       # the candidate's licence files (they ship with the corpus), in an artifact decide never reads
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: "license-${{ matrix.cand.index }}"
           path: "${{ runner.temp }}/license"
           retention-days: 90
           if-no-files-found: ignore
       # the screened tree, for this run's build jobs only
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: "src-${{ matrix.cand.index }}"
           path: "${{ runner.temp }}/tree"
@@ -126,7 +126,7 @@ jobs:
             target
           key: cargo-release-${{ hashFiles('Cargo.lock') }}
       - run: cargo build --release --locked -p freshbench
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: freshbench-bin, path: target/release/freshbench }
   gather:
     needs: [plan, screen]
@@ -208,11 +208,11 @@ jobs:
             # shellcheck disable=SC2016  # $1 and $2 are the inner shell's arguments
             timeout 600 sh -c 'tar -C "$1" -cf - snap | zstd -q -10 -T0 -o "$2"' pack "$d" "$RUNNER_TEMP/t/snap.tar.zst"
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: "build-${{ matrix.index }}-${{ matrix.arch }}", path: "${{ runner.temp }}/v", retention-days: 90 }
       # verdict.json and logs.tgz only; the snapshot travels in tree-<i>-<arch>
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: "tree-${{ matrix.index }}-${{ matrix.arch }}"
@@ -248,5 +248,5 @@ jobs:
             echo '```'
             echo "Commit qualification.jsonl as selection/m2-cpp/qualification.jsonl before the next window."
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: qualification, path: "${{ runner.temp }}/q", retention-days: 90 }

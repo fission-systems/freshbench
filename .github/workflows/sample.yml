@@ -135,7 +135,7 @@ jobs:
           target/release/freshbench sample site sample-run --sample corpus/m1/sample.jsonl --info sample-run/info.json --out sample-site \
             --tools ci/tools.json --last-commits last.json --now "$(date -u +%F)"
           ls -l sample-site
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sample-preview
           path: |
@@ -149,7 +149,7 @@ jobs:
           if-no-files-found: error
       # the artifact pages.yml takes the section from; only a publishing run uploads it
       - if: inputs.publish
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: sample-site, path: sample-site, retention-days: 90, if-no-files-found: error }
   # Only while no official leaderboard has ever been deployed (guarded, see the file).
   deploy:
