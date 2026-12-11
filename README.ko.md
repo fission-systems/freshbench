@@ -28,9 +28,10 @@ C 프로그램을 사용합니다. DecBench의 함수는 핑거프린트로 제�
 truth)과 지표를 자체적으로 갖추고 있으며, Rust로 작성되어
 [`crates/freshbench`](crates/freshbench/)에 있습니다.
 
-> **현황 (2026-11-25):** 채점기, CFG 빌더, GED·타입·재컴파일 지표, `gaps`, 매니페스트는
-> 구현과 테스트를 마쳤습니다. M1 코퍼스는 공개되었습니다([`corpus/m1`](corpus/m1/README.md)).
-> M1에 대한 도구별 결과는 아직 진행 중입니다.
+> **현황 (2026-12-09):** 채점기, CFG 빌더, GED·타입·재컴파일 지표, `gaps`, 매니페스트는
+> 구현과 테스트를 마쳤습니다. M1 코퍼스는 공개되었고([`corpus/m1`](corpus/m1/README.md))
+> 동결되었습니다. M1은 더 이상 스윕하지 않으며 M1 리더보드는 게시하지 않습니다. 작업은 M2
+> 코퍼스에서 `m2-cpp`부터 이어집니다([`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)).
 
 ## 목차
 
@@ -266,13 +267,15 @@ perfect를 받을 수 있고, 빠진 코드를 되살리면 오히려 점수가 
 
 | 마일스톤 | 언어 | 아키텍처 | 컴파일러 | 최적화 | 상태 |
 |---|---|---|---|---|---|
-| **M1** | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | 공개됨([`corpus/m1`](corpus/m1/README.md)). 도구별 결과는 진행 중 |
-| M2 | C++, C | + PE/PDB | + MSVC, MinGW-w64 | | 계획 |
-| M3 | Rust, Go | | rustc, gc | | 계획. C 소스 CFG가 없으므로 바이너리에 근거한 신호만 사용 |
+| **M1** | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | 공개됨([`corpus/m1`](corpus/m1/README.md)). 동결, 더 이상 스윕하지 않음, 리더보드 없음(2026-12-09) |
+| M2 | C++, C, Rust, Go, Zig: 언어마다 코퍼스 하나(`m2-cpp`부터) | x86-64, AArch64(C는 네 가지 모두) | 언어별 | 언어별 | [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)에서 제안. C++는 2026-12-04 결정, 나머지 언어는 미결정 |
+| 이후 | C, C++ | + PE/PDB | + MSVC, MinGW-w64 | | 언어 코퍼스 다음의 별도 축으로 계획 |
 
-C++, Rust, Go 코퍼스를 어떻게 추가할 수 있는지는 타당성 검증과 소유자가 내려야 할 결정까지
-포함해 [`docs/rfc-multilang-corpus.md`](docs/rfc-multilang-corpus.md)에서 제안하고 있습니다.
-결정이 나기 전까지는 위의 M2, M3 행이 계획입니다. 이를 위한 원시 파일럿 빌드
+C++, Rust, Go 코퍼스를 추가하는 방법은
+[`docs/rfc-multilang-corpus.md`](docs/rfc-multilang-corpus.md)에서 결정되었습니다(2026-12-03 승인, 그 D4 제외).
+M2 코퍼스는 [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)에서 제안하고 있습니다. 언어마다 동결된
+코퍼스 하나이며 C++가 먼저입니다. M1은 동결된 상태로 유지됩니다. 데이터는 그대로이지만 더 이상
+스윕하지 않으며 M1 리더보드는 게시하지 않습니다(소유자 결정, 2026-12-09). 이를 위한 원시 파일럿 빌드
 ([`corpus/pilot-cpp`](corpus/pilot-cpp/README.md), [`corpus/pilot-rust`](corpus/pilot-rust/README.md),
 [`corpus/pilot-go`](corpus/pilot-go/README.md))는 공개되지 않았으며 마일스톤이 아닙니다.
 
@@ -510,7 +513,7 @@ target/release/freshbench speed results/ boundaries/
 | [`corpus/`](corpus/) | 고정된 코퍼스 매니페스트와 다이제스트 |
 | [`selection/`](selection/) | 후보 열거와 프로젝트 목록 |
 | [`ci/`](ci/) | 도구 고정 버전, 도구 레지스트리, 자격 검증 및 게이트 스크립트 |
-| [`docs/`](docs/) | DecBench 호환성 감사, [제안된 RE 도구 완전성 트랙](docs/rfc-re-tool-tracks.md)(RFC, 미구현), [AI 디컴파일러 트랙](docs/rfc-ai-track.md)(RFC, 보류) |
+| [`docs/`](docs/) | DecBench 호환성 감사, [제안된 RE 도구 완전성 트랙](docs/rfc-re-tool-tracks.md)(RFC, 미구현), [AI 디컴파일러 트랙](docs/rfc-ai-track.md)(RFC, 보류), [M2 코퍼스](docs/rfc-m2-corpus.md)(RFC, C++는 결정, 나머지는 미결정) |
 | [`.github/workflows/`](.github/workflows/) | 테스트, 자격 검증, 평가, Pages |
 | [`assets/`](assets/) | 로고(`logo.svg`) |
 

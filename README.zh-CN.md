@@ -25,8 +25,9 @@ FreshBench 是一个静态反编译器基准。它衡量反编译器的输出与
 DecBench 中的函数按指纹排除，这降低了工具见过某个函数的可能性，但不能证明它没见过。FreshBench
 有自己的真值（ground truth）和指标，用 Rust 编写，位于 [`crates/freshbench`](crates/freshbench/)。
 
-> **状态（2026-11-25）**： 评分器、CFG 构建器、GED、类型和重编译指标、`gaps` 以及清单都已实现并
-> 经过测试。M1 语料库已发布（[`corpus/m1`](corpus/m1/README.md)）。各工具在 M1 上的结果仍在进行中。
+> **状态（2026-12-09）**： 评分器、CFG 构建器、GED、类型和重编译指标、`gaps` 以及清单都已实现并
+> 经过测试。M1 语料库已发布（[`corpus/m1`](corpus/m1/README.md)）并已冻结：不再对它进行 sweep，
+> 也不发布 M1 排行榜。工作转向 M2 语料库，从 `m2-cpp` 开始（[`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)）。
 
 ## 目录
 
@@ -238,13 +239,15 @@ GED 只看图的形状。一个打印了错误常量、错误参数或凭空捏�
 
 | 里程碑 | 语言 | 架构 | 编译器 | 优化级别 | 状态 |
 |---|---|---|---|---|---|
-| **M1** | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | 已发布（[`corpus/m1`](corpus/m1/README.md)）；工具结果进行中 |
-| M2 | C++, C | + PE/PDB | + MSVC, MinGW-w64 | | 计划中 |
-| M3 | Rust, Go | | rustc, gc | | 计划中；没有 C 源码 CFG，因此只用基于二进制的信号 |
+| **M1** | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | 已发布（[`corpus/m1`](corpus/m1/README.md)）；已冻结，不再 sweep，无排行榜（2026-12-09） |
+| M2 | C++、C、Rust、Go、Zig：每种语言一个语料库（从 `m2-cpp` 开始） | x86-64、AArch64（C：全部四种） | 按语言 | 按语言 | 在 [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md) 中提出；C++ 已于 2026-12-04 决定，其他语言尚未决定 |
+| 之后 | C、C++ | + PE/PDB | + MSVC, MinGW-w64 | | 计划作为语言语料库之后的独立维度 |
 
-如何加入 C++、Rust 和 Go 语料库，连同可行性探测和需要所有者做出的决定，在
-[`docs/rfc-multilang-corpus.md`](docs/rfc-multilang-corpus.md) 中提出；在作出决定之前，上表中的
-M2 和 M3 仍是计划。为此进行的原始试点构建（[`corpus/pilot-cpp`](corpus/pilot-cpp/README.md)、
+如何加入 C++、Rust 和 Go 语料库已在
+[`docs/rfc-multilang-corpus.md`](docs/rfc-multilang-corpus.md) 中决定（2026-12-03 通过，其 D4 除外）。
+M2 语料库在 [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md) 中提出：每种语言一个冻结的语料库，
+从 C++ 开始。M1 保持冻结：其数据不变，但不再对它进行 sweep，也不发布 M1 排行榜（所有者决定，
+2026-12-09）。为此进行的原始试点构建（[`corpus/pilot-cpp`](corpus/pilot-cpp/README.md)、
 [`corpus/pilot-rust`](corpus/pilot-rust/README.md)、[`corpus/pilot-go`](corpus/pilot-go/README.md)）
 尚未发布，也不是里程碑。
 
@@ -449,7 +452,7 @@ target/release/freshbench speed results/ boundaries/
 | [`corpus/`](corpus/) | 固定的语料库清单和摘要 |
 | [`selection/`](selection/) | 候选项目枚举和项目列表 |
 | [`ci/`](ci/) | 工具版本固定、工具登记表、资格验证和检查脚本 |
-| [`docs/`](docs/) | DecBench 兼容性审计；[提议中的逆向工具完整性赛道](docs/rfc-re-tool-tracks.md)（RFC，尚未实现）；[AI 反编译器赛道](docs/rfc-ai-track.md)（RFC，已暂缓） |
+| [`docs/`](docs/) | DecBench 兼容性审计；[提议中的逆向工具完整性赛道](docs/rfc-re-tool-tracks.md)（RFC，尚未实现）；[AI 反编译器赛道](docs/rfc-ai-track.md)（RFC，已暂缓）；[M2 语料库](docs/rfc-m2-corpus.md)（RFC；C++ 已决定，其余尚未决定） |
 | [`.github/workflows/`](.github/workflows/) | 测试、资格验证、评测、Pages |
 | [`assets/`](assets/) | 标志（`logo.svg`） |
 

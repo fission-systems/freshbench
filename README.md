@@ -28,9 +28,11 @@ fingerprint, which lowers the chance that a tool has seen a function; it does no
 prove it. FreshBench has its own ground truth and metrics, written in Rust in
 [`crates/freshbench`](crates/freshbench/).
 
-> **Status (2026-11-25):** The scorer, CFG builders, GED, type and recompile
+> **Status (2026-12-09):** The scorer, CFG builders, GED, type and recompile
 > metrics, `gaps` and manifests are implemented and tested. The M1 corpus is
-> published ([`corpus/m1`](corpus/m1/README.md)). Tool results on M1 are in progress.
+> published ([`corpus/m1`](corpus/m1/README.md)) and frozen: it is no longer swept,
+> and no M1 leaderboard is published. Work continues on the M2 corpora, `m2-cpp`
+> first ([`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)).
 
 ## Contents
 
@@ -270,13 +272,15 @@ compiler and linker metadata and no composite score, are described in
 
 | milestone | languages | architectures | compilers | optimization | status |
 |---|---|---|---|---|---|
-| **M1** | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | published ([`corpus/m1`](corpus/m1/README.md)); tool results in progress |
-| M2 | C++, C | + PE/PDB | + MSVC, MinGW-w64 | | planned |
-| M3 | Rust, Go | | rustc, gc | | planned; no C source CFG, so binary-grounded signals only |
+| **M1** | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | published ([`corpus/m1`](corpus/m1/README.md)); frozen, no longer swept, no leaderboard (2026-12-09) |
+| M2 | C++, C, Rust, Go, Zig: one corpus per language (`m2-cpp` first) | x86-64, AArch64 (C: all four) | per language | per language | proposed in [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md); C++ decided 2026-12-04, the other languages not decided |
+| later | C, C++ | + PE/PDB | + MSVC, MinGW-w64 | | planned as a separate axis after the language corpora |
 
-How C++, Rust and Go corpora could be added, with feasibility probes and the decisions the
-owner has to take, is proposed in [`docs/rfc-multilang-corpus.md`](docs/rfc-multilang-corpus.md);
-the M2 and M3 rows above remain the plan until it is decided. The raw pilot builds for it
+How C++, Rust and Go corpora are added was decided in
+[`docs/rfc-multilang-corpus.md`](docs/rfc-multilang-corpus.md) (accepted 2026-12-03, except its D4).
+The M2 corpora are proposed in [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md): one frozen corpus per
+language, C++ first. M1 stays frozen: its data is unchanged, but it is no longer swept and no M1
+leaderboard is published (owner decision, 2026-12-09). The raw pilot builds for it
 ([`corpus/pilot-cpp`](corpus/pilot-cpp/README.md), [`corpus/pilot-rust`](corpus/pilot-rust/README.md),
 [`corpus/pilot-go`](corpus/pilot-go/README.md)) are unpublished and are not milestones.
 
@@ -522,7 +526,7 @@ comparison rescore only the rows whose output changed.
 | [`corpus/`](corpus/) | pinned corpus manifests and digests |
 | [`selection/`](selection/) | candidate enumeration and project lists |
 | [`ci/`](ci/) | tool pins, tool registry, qualification and gate scripts |
-| [`docs/`](docs/) | DecBench compatibility audit; [proposed RE tool-completeness tracks](docs/rfc-re-tool-tracks.md) (RFC, not implemented); [AI decompiler track](docs/rfc-ai-track.md) (RFC, deferred) |
+| [`docs/`](docs/) | DecBench compatibility audit; [proposed RE tool-completeness tracks](docs/rfc-re-tool-tracks.md) (RFC, not implemented); [AI decompiler track](docs/rfc-ai-track.md) (RFC, deferred); [M2 corpora](docs/rfc-m2-corpus.md) (RFC; C++ decided, the rest not) |
 | [`.github/workflows/`](.github/workflows/) | tests, qualification, evaluation, Pages |
 | [`assets/`](assets/) | the logo (`logo.svg`) |
 

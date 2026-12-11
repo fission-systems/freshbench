@@ -1197,9 +1197,11 @@ pub fn site(
         // then the callouts that say what the page is not
         let _ = writeln!(
             b,
-            "<header><p class=eyebrow>{}</p><h1 id=sample-label>{}</h1><p class=sub>{}</p></header>",
+            "<header><p class=eyebrow>{} / <span class=rule>{}</span></p><h1 id=sample-label>{} <span class=tag>{}</span></h1><p class=sub>{}</p></header>",
             tx::EYEBROW.get(l),
-            esc(&banner_in(s, l)),
+            esc(&s.header.rule),
+            tx::TITLE.get(l),
+            tx::TAG.get(l),
             tx::LEDE.fill(
                 l,
                 &[
@@ -1241,14 +1243,14 @@ pub fn site(
         let _ = writeln!(
             b,
             "<p class=statusline><span class=dot aria-hidden=true></span>{}</p>\n\
-             <div class=note role=note>{}</div>",
+             <div class=callouts><div class=note role=note>{}</div>",
             tx::STATUS.get(l),
             tx::INTRO.fill(l, &[README_URL, BIAS_URL]),
         );
         if left_out > 0 {
             let _ = writeln!(
                 b,
-                "<div class=note><p>{}</p></div>",
+                "<div class=\"note plain\"><p>{}</p></div>",
                 tx::PARTIAL.fill(
                     l,
                     &[
@@ -1262,7 +1264,7 @@ pub fn site(
         if info.others.status == "partial" {
             let _ = writeln!(
                 b,
-                "<div class=note><p>{}</p></div>",
+                "<div class=\"note plain\"><p>{}</p></div>",
                 tx::PARTIAL_SWEEP.fill(
                     l,
                     &[
@@ -1283,20 +1285,31 @@ pub fn site(
                 esc(&info.others.reason)
             }
         };
+        // the sweeps passed over, collapsed: a list of run ids is provenance,
+        // not the page's message
+        let skipped = if info.others.skipped.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "<details><summary>{}</summary><ul>{}</ul></details>",
+                tx::SKIPPED.fill(l, &[&num(info.others.skipped.len() as u64)]),
+                info.others
+                    .skipped
+                    .iter()
+                    .map(|x| format!("<li>{}</li>", esc(x)))
+                    .collect::<String>()
+            )
+        };
         if info.others.status == "none" {
             let _ = writeln!(
                 b,
-                "<div class=note><p>{}</p></div>",
+                "<div class=\"note plain\"><p>{}</p>{skipped}</div>",
                 tx::NO_OTHERS.fill(l, &[&reason()])
             );
+        } else if !skipped.is_empty() {
+            let _ = writeln!(b, "<div class=\"note plain\">{skipped}</div>");
         }
-        if !info.others.skipped.is_empty() {
-            let _ = writeln!(
-                b,
-                "<p class=mute>{}</p>",
-                tx::SKIPPED.fill(l, &[&esc(&info.others.skipped.join("; "))])
-            );
-        }
+        b += "</div>\n";
         for n in policy_notes {
             let _ = writeln!(b, "<p class=mute>{}</p>", esc(n));
         }
@@ -1401,22 +1414,27 @@ pub fn site(
         }
 
         // outputs of an earlier sweep, rescored
-        let _ = write!(
-            b,
-            "<h2 id=rescored>{}</h2><div class=note role=note>{}</div>",
-            tx::RESCORED_H.get(l),
-            tx::RESCORED_P.get(l)
-        );
+        let _ = write!(b, "<h2 id=rescored>{}</h2>", tx::RESCORED_H.get(l));
         let rescored: Vec<&String> = tools
             .iter()
             .filter(|t| matches!(origins[t.as_str()], Origin::Rescored(_)))
             .collect();
         if rescored.is_empty() {
-            let _ = write!(b, "<p class=mute>{}</p>", tx::NO_IMPORTED.get(l));
+            let _ = write!(
+                b,
+                "<div class=empty><p><b>{}</b></p>",
+                tx::NO_IMPORTED.get(l)
+            );
             if info.others.status == "none" {
-                let _ = write!(b, "<p class=mute>{}</p>", tx::WHY.fill(l, &[&reason()]));
+                let _ = write!(b, "<p>{}</p>", tx::WHY.fill(l, &[&reason()]));
             }
+            b += "</div>";
         } else {
+            let _ = write!(
+                b,
+                "<div class=note role=note>{}</div>",
+                tx::RESCORED_P.get(l)
+            );
             b += &table_head;
             for t in &rescored {
                 let Origin::Rescored(i) = &origins[t.as_str()] else {
@@ -1464,7 +1482,7 @@ pub fn site(
         // what the sample over-weights, from its own rows
         let _ = write!(
             b,
-            "<h2 id=biases>{}</h2><div class=note role=note>{}</div>\
+            "<h2 id=biases>{}</h2><div class=\"note plain\" role=note>{}</div>\
              <table><thead><tr><th scope=col>{}</th><th scope=col>{}</th><th scope=col>{}</th></tr></thead><tbody>",
             tx::BIASES_H.get(l),
             tx::BIASES_P.fill(l, &[BIAS_URL]),
@@ -1481,12 +1499,12 @@ pub fn site(
             if n == 0 && band == crate::bands::UNKNOWN {
                 continue;
             }
+            let share = 100.0 * n as f64 / s.rows.len().max(1) as f64;
             let _ = write!(
                 b,
-                "<tr><td>{}</td><td>{}</td><td>{:.1}%</td></tr>",
+                "<tr><td>{}</td><td>{}</td><td><span class=share><span class=bar aria-hidden=true><i style=\"width:{share:.1}%\"></i></span><span class=pct>{share:.1}%</span></span></td></tr>",
                 esc(band),
                 num(n as u64),
-                100.0 * n as f64 / s.rows.len().max(1) as f64
             );
         }
         b += "</tbody></table>";
@@ -2419,6 +2437,10 @@ mod tests {
             html.find(needle)
                 .unwrap_or_else(|| panic!("page lacks {needle}"))
         };
+        // a short heading that still says it is not a ranking, the rule beside it
+        assert!(html
+            .contains("<h1 id=sample-label>Sample set <span class=tag>not a ranking</span></h1>"));
+        assert!(html.contains("<span class=rule>m1-sample-v1</span>"));
         // heading, stat cards, status line, then the callout
         assert!(at("id=sample-label") < at("<div class=stats>"));
         assert!(at("<div class=stats>") < at("class=statusline"));
@@ -2541,6 +2563,20 @@ mod tests {
         assert!(body.contains("only the tools run on the sample"));
         assert!(body.contains("No sweep outputs were imported"));
         assert!(body.contains("id=rerun") && body.contains("<td>alpha</td>"));
+        // with no rescored tool there is nothing for the like-for-like caveat
+        // to qualify: the section says it is empty instead
+        assert!(!body.contains("Not like for like"));
+        assert!(body.contains("<div class=empty><p><b>No sweep outputs were imported"));
+        // the sweeps passed over are listed, collapsed beside the reason
+        i.others.skipped = vec![
+            "s1-1 (not every evaluate run succeeded)".into(),
+            "s2-2 (x)".into(),
+        ];
+        let body = html_of(&site(&table, 0, &[], &s, &BTreeMap::new(), &i).unwrap());
+        assert!(body.contains(
+            "<details><summary>2 newer sweeps passed over</summary><ul><li>s1-1 (not every evaluate run succeeded)</li><li>s2-2 (x)</li></ul></details>"
+        ));
+        assert!(body.find("class=callouts").unwrap() < body.find("2 newer sweeps").unwrap());
         let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
         assert_eq!(json["info"]["others"]["status"], "none");
         assert_eq!(json["tools"].as_array().unwrap().len(), 1);
