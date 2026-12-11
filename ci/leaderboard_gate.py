@@ -291,7 +291,8 @@ def validate_corpus_provenance(dirs, corpus):
     return n
 
 
-def validate_rows(rows, expected, registry, count_files=False, identities=None, language="c"):
+def validate_rows(rows, expected, registry, count_files=False, identities=None, language="c",
+                  recompile_outputs=None):
     """Every row is one of the expected targets, whichever way it is keyed.
 
     A row is keyed by its name key (rows before schema 2), by name key and
@@ -305,7 +306,9 @@ def validate_rows(rows, expected, registry, count_files=False, identities=None, 
     - a target is counted once per tool, whichever way its rows are keyed;
     - every row is of one language, the table's (`language`, C for M1): a C row
       has no `language` key (`crates/freshbench/src/language.rs`), and a table
-      is never built from the rows of another language."""
+      is never built from the rows of another language.
+    If recompile_outputs is supplied, collect each non-clone output hash
+    for the subsequent side-file completeness check."""
     seen = {}
     scorers = set()
     files = 0
@@ -368,6 +371,19 @@ def validate_rows(rows, expected, registry, count_files=False, identities=None, 
                                 if v == "infrastructure_error")
                 require(not broken,
                         f"row with an infrastructure error on {', '.join(broken)}: {tool} {key}")
+                # The Rust row reader validates the entire stored status against
+                # Statuses::derive. Reject this impossible outcome here too, so
+                # the sweep gate cannot approve a no-output row claiming success.
+                if row.get("outcome") == "no_output":
+                    require("pass" not in (row.get("status") or {}).values(),
+                            f"pass without output: {tool} {key}")
+                # Recompilation uses every nonempty output, not just scored ones.
+                # Compiler clones are intentionally excluded by recompile_all.
+                if (recompile_outputs is not None and row.get("code_sha256")
+                        and "compiler_clone" not in row.get("tags", [])):
+                    digest = row["code_sha256"]
+                    require(recompile_outputs.setdefault((tool, key), digest) == digest,
+                            f"conflicting output hashes: {tool} {key}")
                 seen.setdefault(tool, set()).add(key)
     require(len(scorers) == 1, f"expected one scorer ID, got {scorers}")
     require(len(seen) >= 2, "at least two tools with results are required for a leaderboard")
@@ -414,7 +430,7 @@ def refuse_recompile(rows, corpus):
                        f"but recompile lines are beside its rows: {found[0] if found else ''}")
 
 
-def validate_recompile(rows, expected, registry):
+def validate_recompile(rows, expected, registry, required_outputs=None):
     """Every recompile side file beside the rows (`*.recompile.jsonl`) is of
     this table and of one measurement (DecBench #69, #127): `load_table`'s rule,
     plus what a published table needs.
@@ -432,10 +448,13 @@ def validate_recompile(rows, expected, registry):
       line (the target has no `high_pc`: nothing to compare with, for any
       tool) is published as not measured, and no tool may have a score for
       that target.
-    Returns the number of lines."""
+    When required_outputs is supplied, every eligible output must have a
+    side line with its exact code hash. No-output and compiler-clone rows
+    are not eligible. Returns the number of lines."""
     scorer = table_scorer(rows)
     ids, toolchains, n = set(), {}, 0
     gaps, scored = set(), set()
+    covered = set()
     for file in sorted(rows.glob("*.recompile.jsonl")):
         with file.open() as source:
             for i, line in enumerate(source, 1):
@@ -450,6 +469,12 @@ def validate_recompile(rows, expected, registry):
                 require(tool in registry and not registry[tool].get("llm", False),
                         f"{at}: recompile line of an unregistered or LLM tool: {tool}")
                 require(bool(rec.get("code_sha256")), f"{at}: recompile line without its output's hash")
+                if required_outputs is not None:
+                    pair = (tool, key)
+                    require(pair in required_outputs, f"{at}: recompile line without an eligible output")
+                    require(rec["code_sha256"] == required_outputs[pair],
+                            f"{at}: recompile output hash disagrees with row")
+                    covered.add(pair)
                 rid = rec.get("recompile_id")
                 require(bool(rid), f"{at}: recompile line without a recompile id")
                 ids.add(rid)
@@ -470,6 +495,10 @@ def validate_recompile(rows, expected, registry):
                 require(toolchains.setdefault(build, toolchain) == toolchain,
                         f"recompile lines of two toolchains for the {build[0]} {build[1]} build: "
                         f"{toolchains[build]!r} and {toolchain!r}")
+    if required_outputs is not None:
+        missing = required_outputs.keys() - covered
+        require(not missing, f"missing recompile results for {len(missing)} outputs: "
+                             f"{sorted(missing)[:3]}")
     both = sorted(gaps & scored)
     require(not both, f"a truth gap of one tool's recompile line is scored for another: {both[:3]}")
     require(len(ids) <= 1, f"recompile lines of different recompile definitions: {sorted(ids)}")
@@ -738,9 +767,10 @@ def validate_reuse(dirs, facts, registry):
     key is the hash of its parts, the parts describe this job's tool, version
     and track and this corpus's binary and requests, an output taken from an
     earlier run was recorded there under exactly the same key, fission is
-    never reused, and one tool has one version, adapter and harness in the
-    whole table. Returns (entries, reused entries)."""
+    never reused, and one tool has one version, adapter, harness and
+    execution environment in the whole table. Returns (entries, reused entries)."""
     seen = {}
+    environments = {}
     total = reused = 0
     for d in dirs:
         for file in sorted(Path(d).rglob("provenance.json")):
@@ -774,6 +804,10 @@ def validate_reuse(dirs, facts, registry):
                             f"{where}: reused output's key does not match")
                     require(e.get("reusable") is True, f"{where}: reused an output marked unusable")
                 one = (parts["tool_version"], parts["adapter_sha256"], parts["harness_sha256"])
+                env = parts.get("env_sha256")
+                require(bool(env), f"{where}: missing environment hash")
+                require(environments.setdefault(tool, env) == env,
+                        f"{tool}: outputs of two environments in one table")
                 require(seen.setdefault(tool, one) == one,
                         f"{tool}: outputs of two versions, adapters or harnesses in one table")
     print(f"reuse: {reused} of {total} recorded outputs taken from earlier runs")
@@ -820,10 +854,18 @@ def main():
     identities = Identities(bases)
     if args.identity_map is not None:
         identities.with_map(load_identity_map(args.identity_map, targets, digest))
+    # The evaluate workflow does not currently run recompilation. An entirely
+    # absent optional track is unmeasured, not a partially measured track.
+    # Once any side file exists, refuse a subset of eligible outputs.
+    has_recompile = any(args.rows.glob("*.recompile.jsonl"))
+    recompile_outputs = {} if corpus["recompile"] and has_recompile else None
+    if corpus["recompile"] and not has_recompile:
+        print("recompile: not measured (no side files)")
     row_files = validate_rows(args.rows, targets, registry, count_files=True,
-                              identities=identities, language=corpus["language"])
+                              identities=identities, language=corpus["language"],
+                              recompile_outputs=recompile_outputs)
     refuse_recompile(args.rows, corpus)
-    validate_recompile(args.rows, targets, registry)
+    validate_recompile(args.rows, targets, registry, required_outputs=recompile_outputs)
     validate_boundaries(args.boundaries, binaries, registry)
     validate_provenance_present(args.provenance, row_files)
     validate_reuse(args.provenance, facts, registry)

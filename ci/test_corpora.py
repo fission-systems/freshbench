@@ -144,7 +144,7 @@ class Table:
                 parts = {"tool": tool, "tool_version": f"{tool} 1", "track": "decompile", "project": project,
                          "build": rel.parent.parent.name, "binary": binary,
                          "stripped_sha256": facts["stripped_sha256"], "requests_sha256": facts["requests_sha256"],
-                         "adapter_sha256": "a", "harness_sha256": "h"}
+                         "adapter_sha256": "a", "harness_sha256": "h", "env_sha256": "e"}
                 out.append({"key": reuse_key(parts), "parts": parts})
         return out
 
@@ -405,6 +405,18 @@ class GateTest(unittest.TestCase):
         doc["qualify_run"] = "999"
         prov.write_text(json.dumps(doc))
         self.refuses(t.gate(), "qualify-arch run 999 is not m2-test's 1234")
+
+    def test_partial_recompile_track_is_refused(self):
+        t = self.table(self.m1, "partial-rc")
+        path = next(t.rows.glob("*.jsonl"))
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        rows[0].update(outcome="scored", code_sha256="output")
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        # The workflow can omit the entire optional track; it cannot publish
+        # an incomplete track once a side file exists.
+        self.assertIn("recompile: not measured", self.passes(t.gate()))
+        (t.rows / "partial.recompile.jsonl").write_text("")
+        self.refuses(t.gate(), "missing recompile results")
 
     def test_a_corpus_without_recompile_refuses_side_files_and_m1_keeps_them(self):
         t = self.table(self.m2, "rc")
