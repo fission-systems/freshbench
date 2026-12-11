@@ -42,6 +42,16 @@ enum Cmd {
         #[arg(long)]
         function: String,
     },
+    /// Experimental D2: compare declared layout of the first pointer argument.
+    TypeLayout {
+        binary: PathBuf,
+        #[arg(long)]
+        entry: u64,
+        #[arg(long)]
+        output: Option<PathBuf>,
+        #[arg(long)]
+        evidence: Option<PathBuf>,
+    },
     /// Print the CFG FreshBench builds for a function in a C file (JSON).
     Cfg {
         file: PathBuf,
@@ -1030,6 +1040,22 @@ fn run() -> Result<ExitCode> {
                     return Ok(ExitCode::from(1));
                 }
             }
+        }
+        Cmd::TypeLayout {
+            binary,
+            entry,
+            output,
+            evidence,
+        } => {
+            let binary = std::fs::read(binary)?;
+            let output = output.map(std::fs::read_to_string).transpose()?;
+            let evidence = evidence.map(std::fs::read).transpose()?;
+            print_json(&freshbench::type_layout::compare(
+                &binary,
+                entry,
+                output.as_deref(),
+                evidence.as_deref(),
+            )?)?;
         }
         Cmd::Rescore {
             root,

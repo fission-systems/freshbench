@@ -145,6 +145,8 @@ pub const NON_SCORING: &[&str] = &[
     "speed.rs",
     "sweep.rs",
     "telemetry.rs",
+    // D2 declared layout experiment, own definition id
+    "type_layout.rs",
 ];
 
 /// Crates whose code computes a score: C parsing, DWARF, ELF/object reading,
