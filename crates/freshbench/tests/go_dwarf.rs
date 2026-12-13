@@ -90,3 +90,167 @@ fn go_abi_applicability_fails_closed() {
         ..Default::default()
     }));
 }
+
+/// The Go version `FRESHBENCH_GO` must be (the pilot and corpus toolchain).
+const GO: &str = "go version go1.25.5 ";
+
+/// `fixtures/go/abi.go` for one GOARCH in one corpus configuration (`gc-Nl`:
+/// `-gcflags=all=-N -l`; `gc-default`: no flags), compiled only.
+fn build_abi(go: &std::ffi::OsStr, dir: &std::path::Path, arch: &str, nl: bool) -> Vec<u8> {
+    let src = dir.join("main.go");
+    std::fs::write(&src, include_str!("fixtures/go/abi.go")).unwrap();
+    let bin = dir.join(format!("{arch}-{}", if nl { "Nl" } else { "default" }));
+    let mut cmd = Command::new(go);
+    cmd.env("CGO_ENABLED", "0")
+        .env("GOOS", "linux")
+        .env("GOARCH", arch)
+        .env("GOTOOLCHAIN", "local")
+        .env("GOPROXY", "off")
+        .env("GOWORK", "off")
+        .arg("build");
+    if nl {
+        cmd.arg("-gcflags=all=-N -l");
+    }
+    let out = cmd.arg("-o").arg(&bin).arg(&src).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::read(bin).unwrap()
+}
+
+#[test]
+fn go_abi_roles_widths_and_shapes_in_both_corpus_configurations() {
+    let Some(go) = std::env::var_os("FRESHBENCH_GO") else {
+        eprintln!("SKIPPED: set FRESHBENCH_GO to Go 1.25.5");
+        return;
+    };
+    let version = Command::new(&go).arg("version").output().unwrap();
+    assert!(String::from_utf8_lossy(&version.stdout).starts_with(GO));
+    let tmp = tempfile::tempdir().unwrap();
+    for arch in ["amd64", "arm64"] {
+        for nl in [true, false] {
+            let what = format!("{arch} gc-{}", if nl { "Nl" } else { "default" });
+            let data = build_abi(&go, tmp.path(), arch, nl);
+            let subs = freshbench::dwarf::subprograms(&data).unwrap();
+            let sigs = freshbench::dwarf::signatures(&data).unwrap();
+            let sig = |name: &str| {
+                let s = subs
+                    .iter()
+                    .find(|s| s.name.as_deref() == Some(name))
+                    .unwrap_or_else(|| panic!("{what}: no subprogram {name}"));
+                (sigs[&s.entry].clone(), what.clone())
+            };
+            let check = |name: &str, params: &[freshbench::types::TypeClass], ret, applicable| {
+                let (s, what) = sig(name);
+                assert_eq!(s.params, params, "{what} {name}");
+                assert_eq!(s.ret, Some(ret), "{what} {name}");
+                assert_eq!(types_applicable(&s), applicable, "{what} {name}");
+            };
+            // every scalar width, in both configurations and both ISAs
+            check(
+                "main.widths",
+                &[
+                    Bool,
+                    Int(1),
+                    Int(2),
+                    Int(4),
+                    Int(8),
+                    Int(8),
+                    Int(8),
+                    Float(4),
+                    Float(8),
+                ],
+                Float(8),
+                true,
+            );
+            // one machine word each: a pointer, unsafe.Pointer, a map, a channel
+            check("main.pointerShaped", &[Ptr, Ptr, Ptr, Ptr], Int(8), true);
+            // a func value is one word in the ABI, but its DWARF type is a
+            // subroutine type this reader does not classify: not applicable,
+            // never a guessed pointer
+            check("main.funcArg", &[Unknown], Int(8), false);
+            // results never count as inputs; two results are not one return
+            check("main.namedResults", &[Int(8)], Unknown, false);
+            check("main.unnamedResults", &[Int(8)], Unknown, false);
+            // receivers are the first input; a struct receiver is an aggregate
+            check("main.T.valueMethod", &[Struct, Int(8)], Int(8), false);
+            check("main.(*T).pointerMethod", &[Ptr, Int(8)], Int(8), true);
+            // inlined at one call and kept out of line for the function value
+            check("main.inlinedToo", &[Int(8), Int(4)], Int(8), true);
+            // generic shape instantiations: the dictionary is the first ABI
+            // argument; gc-Nl lists `.dict`, gc-default does not (even when the
+            // body reads it), so there the signature is incomplete
+            for (name, ret) in [
+                ("main.unusedDict[go.shape.int]", Int(8)),
+                ("main.unusedDict[go.shape.int64]", Int(8)),
+                ("main.usedDict[go.shape.int]", Bool),
+            ] {
+                if nl {
+                    check(name, &[Ptr, Int(8)], ret, true);
+                } else {
+                    check(name, &[Int(8)], Unknown, false);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn go_type_evidence_is_scored_position_by_position_against_the_abi() {
+    let Some(go) = std::env::var_os("FRESHBENCH_GO") else {
+        eprintln!("SKIPPED: set FRESHBENCH_GO to Go 1.25.5");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let data = build_abi(&go, tmp.path(), "amd64", false);
+    let subs = freshbench::dwarf::subprograms(&data).unwrap();
+    let sigs = freshbench::dwarf::signatures(&data).unwrap();
+    let entry = |name: &str| {
+        subs.iter()
+            .find(|s| s.name.as_deref() == Some(name))
+            .unwrap()
+            .entry
+    };
+    let evidence = |types: &[&str], ret: &str| -> freshbench::evidence::Evidence {
+        let vars: Vec<_> = types
+            .iter()
+            .enumerate()
+            .map(|(i, t)| serde_json::json!({"name": format!("a{i}"), "type": t, "arg_index": i}))
+            .collect();
+        serde_json::from_value(serde_json::json!({"variables": vars, "return_type": ret})).unwrap()
+    };
+    let dm = DataModel::for_arch("x86_64");
+    let widths = &sigs[&entry("main.widths")];
+    let right = compare_evidence(
+        widths,
+        &evidence(
+            &[
+                "bool",
+                "unsigned char",
+                "short",
+                "int",
+                "long",
+                "unsigned long",
+                "unsigned long",
+                "float",
+                "double",
+            ],
+            "double",
+        ),
+        dm,
+    );
+    assert_eq!((right.params_truth, right.params_right), (9, 9));
+    assert!(right.return_right);
+    // every argument printed as a 64-bit integer: only the three that are
+    let wrong = compare_evidence(widths, &evidence(&["long"; 9], "long"), dm);
+    assert_eq!(wrong.params_right, 3);
+    assert!(!wrong.return_right && !wrong.perfect);
+    // a tool that recovers the dictionary of a gc-default shape function
+    // would be charged for it position by position: hence not applicable
+    let shape = &sigs[&entry("main.unusedDict[go.shape.int]")];
+    let abi = compare_evidence(shape, &evidence(&["void *", "long"], "long"), dm);
+    assert_eq!(abi.params_right, 0);
+    assert!(!types_applicable(shape));
+}

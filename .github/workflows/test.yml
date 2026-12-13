@@ -75,6 +75,16 @@ jobs:
         run: |
           cargo clippy --locked -p freshbench --features sentry --all-targets -- -D warnings
           cargo test --locked -p freshbench --features sentry
+      # Go DWARF signatures (#157): compile-only fixtures (never executed) built by the exact
+      # Go 1.25.5 toolchain for linux/amd64 and linux/arm64, in gc-Nl and gc-default.
+      - name: Go DWARF fixture tests
+        run: |
+          set -o pipefail
+          goroot=$(GOTOOLCHAIN=go1.25.5 go env GOROOT)
+          export GOTOOLCHAIN=local FRESHBENCH_GO="$goroot/bin/go"
+          "$FRESHBENCH_GO" version | grep -q 'go1.25.5 '
+          cargo test --locked -p freshbench --test go_dwarf -- --nocapture 2>&1 | tee go-dwarf.log
+          if grep -q SKIPPED go-dwarf.log; then echo "a Go DWARF fixture test was skipped" >&2; exit 1; fi
       - name: vendored rust-joern's own tests
         run: cargo test --locked --release -p rust-joern
       # its own Cargo project, outside the workspace: the line it writes,

@@ -46,6 +46,9 @@ struct SignatureParts {
     slots: Vec<(i64, TypeClass)>,
     // An unrecognized result marker must not become a scalar signature.
     ambiguous_role: bool,
+    // Go: a direct formal parameter named `.dict` (a generic shape
+    // instantiation's dictionary) was listed
+    go_dict: bool,
 }
 
 impl<'a> Cx<'a, '_> {
@@ -243,6 +246,13 @@ impl<'a> Cx<'a, '_> {
                     let r = self.entry_type(unit, d.offset());
                     if go {
                         let class = self.go_class(r, 0);
+                        if self
+                            .chained_string(unit, d.offset(), &[gimli::DW_AT_name])
+                            .as_deref()
+                            == Some(".dict")
+                        {
+                            parts.go_dict = true;
+                        }
                         match self.go_result(unit, d.offset()) {
                             Some(true) => parts.results.push(class),
                             Some(false) => parts.params.push(class),
@@ -684,9 +694,20 @@ pub(crate) fn signatures_from(
             let mut tree = unit.entries_tree(Some(off))?;
             cx.collect(ui, tree.root()?, true, go, &mut parts)?;
             let ret = if go {
+                // A generic shape instantiation (`pkg.f[go.shape.int]`) takes
+                // its dictionary as the first ABI argument (amd64: AX), but an
+                // optimised build's DWARF does not list `.dict`, even when the
+                // body reads it (go1.25.5 gc-default, x86-64 and AArch64;
+                // gc-Nl lists it). The listed parameters are then not the
+                // ABI's, position by position: the signature is incomplete,
+                // and no dictionary parameter is invented in its place.
+                let shape_without_dict = !parts.go_dict
+                    && cx
+                        .chained_string(ui, off, &[gimli::DW_AT_name])
+                        .is_some_and(|n| n.contains("[go.shape."));
                 // Signature currently represents a single C-like return.
                 // Multi-result and unresolved roles cannot be compared by it.
-                if parts.ambiguous_role || !known_go_abi {
+                if parts.ambiguous_role || !known_go_abi || shape_without_dict {
                     TypeClass::Unknown
                 } else {
                     match parts.results.as_slice() {
