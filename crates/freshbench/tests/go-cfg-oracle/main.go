@@ -1,4 +1,25 @@
 // Optional test oracle only. Never used to build benchmark truth.
+//
+// For every function declaration and literal of one Go file it writes the raw
+// block graph of golang.org/x/tools/go/cfg, in FreshBench's node numbering:
+// 0 is the entry, 1 the exit, block i of go/cfg is i+2. A live block with no
+// successor (a return, a call that does not return, the end of the body) goes
+// to the exit. A block is "full" when it holds a node or decides between two
+// successors; an empty block with one successor is a pass-through. The Rust
+// test normalises this graph with FreshBench's own basic-block rule
+// (go_cfg::normalize) and compares the result with go_cfg::build for
+// isomorphism.
+//
+// go/cfg makes a body's implicit return explicit: it appends a ReturnStmt that
+// is not in the source to the block that falls off the end. FreshBench's
+// reference, in C, C++ and Go alike, has no node for an implicit return (the
+// path goes straight to the exit), so that synthetic statement is not counted
+// as a node here. Every ReturnStmt the source writes is.
+//
+// The file is type-checked with go/types. A call is a call to the predeclared
+// panic only when its callee resolves to the universe's panic: that is the
+// "independently resolved" set go_cfg::build takes, and go/cfg's mayReturn is
+// false exactly for those calls.
 package main
 
 import (
@@ -6,97 +27,37 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 
 	"golang.org/x/tools/go/cfg"
 )
 
-type definition struct {
-	Start int `json:"start"`
-	Nodes int `json:"nodes"`
-	Edges int `json:"edges"`
+type block struct {
+	Full  bool  `json:"full"`
+	Succs []int `json:"succs"`
 }
 
-// Compare only acyclic, simple functions for which go/cfg and FreshBench
-// have the same reference policy. go/cfg does not lower short-circuit
-// expressions, so those stay golden tests in the Rust scorer.
-func shape(g *cfg.CFG) (int, int) {
-	exit := len(g.Blocks)
-	succ := map[int]map[int]bool{exit: {}}
-	for i, b := range g.Blocks {
-		if !b.Live {
-			continue
-		}
-		succ[i] = map[int]bool{}
-		for _, s := range b.Succs {
-			if s.Live {
-				succ[i][int(s.Index)] = true
-			}
-		}
-		if len(b.Succs) == 0 {
-			succ[i][exit] = true
-		}
-	}
-	// Coalesce singleton empty pass-through blocks and basic-block chains.
+type definition struct {
+	Start  int     `json:"start"`
+	Blocks []block `json:"blocks"`
+}
+
+type output struct {
+	// byte offsets of the calls whose callee is the predeclared panic
+	Panics      []int        `json:"panics"`
+	Definitions []definition `json:"definitions"`
+}
+
+func callee(call *ast.CallExpr) ast.Expr {
+	f := call.Fun
 	for {
-		changed := false
-		for i, edges := range succ {
-			if i == 0 || i == exit || len(g.Blocks[i].Nodes) != 0 || len(edges) != 1 {
-				continue
-			}
-			for target := range edges {
-				if target == i {
-					continue
-				}
-				for _, e := range succ {
-					if e[i] {
-						delete(e, i)
-						e[target] = true
-					}
-				}
-				delete(succ, i)
-				changed = true
-			}
-			if changed {
-				break
-			}
+		p, ok := f.(*ast.ParenExpr)
+		if !ok {
+			return f
 		}
-		if !changed {
-			break
-		}
+		f = p.X
 	}
-	for {
-		preds := map[int]int{}
-		for _, edges := range succ {
-			for j := range edges {
-				preds[j]++
-			}
-		}
-		changed := false
-		for i, edges := range succ {
-			if len(edges) != 1 {
-				continue
-			}
-			for j := range edges {
-				if j != 0 && j != exit && j != i && preds[j] == 1 {
-					succ[i] = succ[j]
-					delete(succ, j)
-					changed = true
-				}
-			}
-			if changed {
-				break
-			}
-		}
-		if !changed {
-			break
-		}
-	}
-	n := 0
-	for _, edges := range succ {
-		n += len(edges)
-	}
-	return len(succ), n
 }
 
 func main() {
@@ -105,8 +66,20 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	out := []definition{}
+	info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
+	if _, err := (&types.Config{}).Check("p", fs, []*ast.File{f}, info); err != nil {
+		panic(err)
+	}
+	builtinPanic := types.Universe.Lookup("panic")
+	isPanic := func(call *ast.CallExpr) bool {
+		id, ok := callee(call).(*ast.Ident)
+		return ok && info.Uses[id] == builtinPanic
+	}
+	out := output{Panics: []int{}, Definitions: []definition{}}
 	ast.Inspect(f, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok && isPanic(call) {
+			out.Panics = append(out.Panics, fs.Position(call.Pos()).Offset)
+		}
 		var body *ast.BlockStmt
 		switch d := n.(type) {
 		case *ast.FuncDecl:
@@ -114,10 +87,38 @@ func main() {
 		case *ast.FuncLit:
 			body = d.Body
 		}
-		if body != nil {
-			nodes, edges := shape(cfg.New(body, func(*ast.CallExpr) bool { return true }))
-			out = append(out, definition{fs.Position(n.Pos()).Offset, nodes, edges})
+		if body == nil {
+			return true
 		}
+		written := map[ast.Node]bool{}
+		ast.Inspect(body, func(m ast.Node) bool {
+			if r, ok := m.(*ast.ReturnStmt); ok {
+				written[r] = true
+			}
+			return true
+		})
+		g := cfg.New(body, func(call *ast.CallExpr) bool { return !isPanic(call) })
+		blocks := []block{{Full: true, Succs: []int{2}}, {Full: true, Succs: []int{}}}
+		for _, b := range g.Blocks {
+			succs := []int{}
+			if b.Live {
+				for _, s := range b.Succs {
+					succs = append(succs, int(s.Index)+2)
+				}
+				if len(succs) == 0 {
+					succs = append(succs, 1)
+				}
+			}
+			nodes := 0
+			for _, m := range b.Nodes {
+				if _, ret := m.(*ast.ReturnStmt); ret && !written[m] {
+					continue // the implicit return go/cfg synthesises
+				}
+				nodes++
+			}
+			blocks = append(blocks, block{Full: nodes > 0 || len(b.Succs) >= 2, Succs: succs})
+		}
+		out.Definitions = append(out.Definitions, definition{fs.Position(n.Pos()).Offset, blocks})
 		return true
 	})
 	if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {

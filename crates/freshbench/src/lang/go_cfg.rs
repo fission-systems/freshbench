@@ -463,6 +463,23 @@ pub fn build(def: Node<'_>, source: &str, panic_calls: &BTreeSet<usize>) -> Resu
     Ok(finish(b.full, b.succ))
 }
 
+/// The basic-block rule `build` ends with, applied to any raw graph: node 0
+/// is the entry, node 1 the exit, `full[i]` says node `i` holds code or a
+/// decision (an empty node with one successor is a pass-through), `succ[i]`
+/// its successors. Exposed so the test oracle (`tests/go_cfg_oracle.rs`)
+/// compares go/cfg's lowering with this module's under one shape rule.
+pub fn normalize(full: Vec<bool>, succ: Vec<BTreeSet<u32>>) -> Graph {
+    assert!(
+        full.len() >= 2 && full.len() == succ.len(),
+        "a raw graph needs an entry, an exit and one successor set per node"
+    );
+    assert!(
+        succ.iter().flatten().all(|&s| (s as usize) < full.len()),
+        "a successor outside the graph"
+    );
+    finish(full, succ)
+}
+
 /// Remove empty pass-through nodes, drop unreachable nodes, merge chains, renumber.
 /// Linear in nodes + edges.
 fn finish(full: Vec<bool>, succ: Vec<BTreeSet<u32>>) -> Graph {
@@ -770,6 +787,35 @@ mod tests {
                 .nodes(),
             2
         );
+    }
+
+    #[test]
+    fn normalize_is_the_rule_build_ends_with() {
+        // entry -> decision -> (then -> join, join); join -> exit, with an
+        // empty pass-through on the else edge
+        let full = vec![true, true, true, true, false, true];
+        let succ = vec![
+            BTreeSet::from([2]),
+            BTreeSet::new(),
+            BTreeSet::from([3, 4]),
+            BTreeSet::from([5]),
+            BTreeSet::from([5]),
+            BTreeSet::from([1]),
+        ];
+        let g = normalize(full, succ);
+        let built = graph("if a { b = false }; return 0");
+        // numbering follows node ids, so compare the shape
+        assert_eq!(
+            crate::ged::isomorphic(&g, &built, crate::ged::ISO_CAP),
+            Some(true)
+        );
+        assert_eq!((g.nodes(), g.edges.len()), (4, 4));
+    }
+
+    #[test]
+    #[should_panic(expected = "a successor outside the graph")]
+    fn normalize_refuses_a_dangling_successor() {
+        normalize(vec![true, true], vec![BTreeSet::from([7]), BTreeSet::new()]);
     }
 
     #[test]
