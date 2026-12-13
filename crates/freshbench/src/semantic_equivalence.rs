@@ -412,9 +412,7 @@ fn compare_steps(a: &[Step], b: &[Step], arity: usize) -> (&'static str, Option<
 
 // Read exact unsigned width and parameter count rather than the ranked
 // type classes (which intentionally discard signedness).
-fn unsigned_arity(
-    data: &[u8], sub: &crate::dwarf::Subprogram, cpp: bool,
-) -> Result<Option<usize>> {
+fn unsigned_arity(data: &[u8], sub: &crate::dwarf::Subprogram, cpp: bool) -> Result<Option<usize>> {
     use gimli::{AttributeValue as A, EndianSlice, RunTimeEndian, UnitOffset};
     let file = object::File::parse(data)?;
     let sections =
@@ -440,14 +438,22 @@ fn unsigned_arity(
         };
         let language = cu.attr_value(gimli::DW_AT_language);
         let supported = if cpp {
-            matches!(language, Some(A::Language(
-                gimli::DW_LANG_C_plus_plus | gimli::DW_LANG_C_plus_plus_03
-                    | gimli::DW_LANG_C_plus_plus_11 | gimli::DW_LANG_C_plus_plus_14
-            )))
+            matches!(
+                language,
+                Some(A::Language(
+                    gimli::DW_LANG_C_plus_plus
+                        | gimli::DW_LANG_C_plus_plus_03
+                        | gimli::DW_LANG_C_plus_plus_11
+                        | gimli::DW_LANG_C_plus_plus_14
+                ))
+            )
         } else {
-            matches!(language, Some(A::Language(
-                gimli::DW_LANG_C | gimli::DW_LANG_C89 | gimli::DW_LANG_C99 | gimli::DW_LANG_C11
-            )))
+            matches!(
+                language,
+                Some(A::Language(
+                    gimli::DW_LANG_C | gimli::DW_LANG_C89 | gimli::DW_LANG_C99 | gimli::DW_LANG_C11
+                ))
+            )
         };
         if !supported {
             return Ok(None);
@@ -527,8 +533,18 @@ pub fn verify_cpp(original: &[u8], name: &str, output: Option<&str>, gcc: &Path)
     verify_for(original, name, output, gcc, true)
 }
 
-fn verify_for(original: &[u8], name: &str, output: Option<&str>, gcc: &Path, cpp: bool) -> Result<Report> {
-    let definition = if cpp { "d5-cpp-sysv-u32-v1" } else { "d5-sysv-u32-v1" };
+fn verify_for(
+    original: &[u8],
+    name: &str,
+    output: Option<&str>,
+    gcc: &Path,
+    cpp: bool,
+) -> Result<Report> {
+    let definition = if cpp {
+        "d5-cpp-sysv-u32-v1"
+    } else {
+        "d5-sysv-u32-v1"
+    };
     let mut r=Report {
         definition: format!("{definition}+{}.{}.{}",crate::score::SCORER,&sha256_bytes(include_bytes!("semantic_equivalence.rs"))[..16],&sha256_bytes(include_bytes!("data_flow.rs"))[..16]),
         scope:"x86-64 SysV, all 32-bit argument/return bit patterns; register-only leaf; normal ABI return",

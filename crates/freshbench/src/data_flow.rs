@@ -331,7 +331,11 @@ fn lower_go(code: &str) -> Parsed<Function> {
                 if p.pos != p.tokens.len() {
                     return Err("trailing_tokens");
                 }
-                return Ok(Function { name, arity, result });
+                return Ok(Function {
+                    name,
+                    arity,
+                    result,
+                });
             }
             "" => return Err("missing_return"),
             _ => {
@@ -359,9 +363,24 @@ fn go_name<'a>(p: &mut Parser<'a>) -> Parsed<&'a str> {
     let name = p.name()?;
     if matches!(
         name,
-        "func" | "var" | "uint32" | "package" | "import" | "defer" | "go"
-            | "select" | "range" | "chan" | "map" | "interface" | "type"
-            | "fallthrough" | "nil" | "true" | "false" | "iota"
+        "func"
+            | "var"
+            | "uint32"
+            | "package"
+            | "import"
+            | "defer"
+            | "go"
+            | "select"
+            | "range"
+            | "chan"
+            | "map"
+            | "interface"
+            | "type"
+            | "fallthrough"
+            | "nil"
+            | "true"
+            | "false"
+            | "iota"
     ) {
         return Err("unsupported_identifier");
     }
@@ -377,9 +396,14 @@ fn mir_place(s: &str) -> Parsed<u32> {
 
 fn mir_operand(s: &str, vars: &BTreeMap<u32, Expr>) -> Parsed<Expr> {
     if let Some(place) = s.strip_prefix("copy ") {
-        return vars.get(&mir_place(place)?).cloned().ok_or("uninitialized_mir_place");
+        return vars
+            .get(&mir_place(place)?)
+            .cloned()
+            .ok_or("uninitialized_mir_place");
     }
-    let n = s.strip_prefix("const ").and_then(|s| s.strip_suffix("_u32"))
+    let n = s
+        .strip_prefix("const ")
+        .and_then(|s| s.strip_suffix("_u32"))
         .ok_or("unsupported_mir_operand")?;
     if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
         return Err("unsupported_mir_constant");
@@ -395,20 +419,29 @@ fn lower_mir(code: &str, version: &str, function: &str) -> Parsed<Function> {
         return Err("mir_artifact_budget");
     }
     let bodies = rust_mir::parse(code, version).map_err(|_| "unsupported_mir_artifact")?;
-    let mut selected = bodies.iter().filter(|b| b.kind == BodyKind::Function && b.name == function);
+    let mut selected = bodies
+        .iter()
+        .filter(|b| b.kind == BodyKind::Function && b.name == function);
     let body = selected.next().ok_or("missing_mir_function")?;
     if selected.next().is_some() || body.blocks.len() != 1 {
         return Err("ambiguous_or_nonstraightline_mir");
     }
     let block = body.blocks.get(&0).ok_or("missing_entry_block")?;
-    if block.cleanup || block.terminator.kind != TerminatorKind::Return
-        || !block.terminator.normal.is_empty() || block.terminator.unwind.is_some()
+    if block.cleanup
+        || block.terminator.kind != TerminatorKind::Return
+        || !block.terminator.normal.is_empty()
+        || block.terminator.unwind.is_some()
         || block.statements.len() > MAX_TOKENS
     {
         return Err("unsupported_mir_control");
     }
-    let (_, args) = body.signature.split_once('(').ok_or("unsupported_mir_signature")?;
-    let args = args.strip_suffix(") -> u32 {").ok_or("unsupported_mir_signature")?;
+    let (_, args) = body
+        .signature
+        .split_once('(')
+        .ok_or("unsupported_mir_signature")?;
+    let args = args
+        .strip_suffix(") -> u32 {")
+        .ok_or("unsupported_mir_signature")?;
     let mut vars = BTreeMap::new();
     let mut arity = 0;
     if !args.is_empty() {
@@ -422,16 +455,24 @@ fn lower_mir(code: &str, version: &str, function: &str) -> Parsed<Function> {
         }
     }
     for statement in &block.statements {
-        let (lhs, rhs) = statement.trim_end_matches(';').split_once(" = ")
+        let (lhs, rhs) = statement
+            .trim_end_matches(';')
+            .split_once(" = ")
             .ok_or("unsupported_mir_statement")?;
         let place = mir_place(lhs)?;
         let value = if let Some((op, operands)) = rhs.split_once('(') {
             let op = match op {
-                "Add" => '+', "Sub" => '-', "Mul" => '*',
-                "BitAnd" => '&', "BitOr" => '|', "BitXor" => '^',
+                "Add" => '+',
+                "Sub" => '-',
+                "Mul" => '*',
+                "BitAnd" => '&',
+                "BitOr" => '|',
+                "BitXor" => '^',
                 _ => return Err("unsupported_mir_operation"),
             };
-            let (a, b) = operands.strip_suffix(')').and_then(|s| s.split_once(", "))
+            let (a, b) = operands
+                .strip_suffix(')')
+                .and_then(|s| s.split_once(", "))
                 .ok_or("unsupported_mir_operation")?;
             Expr::binary(op, mir_operand(a, &vars)?, mir_operand(b, &vars)?)
                 .ok_or("expression_budget")?
@@ -511,15 +552,18 @@ pub fn compare_native(
     let mut report = compare_lowered(source, output, truth, definition);
     if language == Language::Rust {
         report.definition.push('.');
-        report.definition.push_str(
-            &crate::manifest::sha256_bytes(include_bytes!("lang/rust_mir.rs"))[..16],
-        );
+        report
+            .definition
+            .push_str(&crate::manifest::sha256_bytes(include_bytes!("lang/rust_mir.rs"))[..16]);
     }
     report
 }
 
 fn compare_lowered(
-    source: &str, output: Option<&str>, truth: Parsed<Function>, definition: &str,
+    source: &str,
+    output: Option<&str>,
+    truth: Parsed<Function>,
+    definition: &str,
 ) -> Report {
     let mut r = Report {
         definition: format!(
@@ -646,11 +690,21 @@ mod multilingual_tests {
     #[test]
     fn go_precedence_is_not_c_precedence() {
         let source = "func f(a uint32, b uint32, c uint32) uint32 {return a+b&c;}";
-        let correct = "unsigned int g(unsigned int a,unsigned int b,unsigned int c){return a+(b&c);}";
+        let correct =
+            "unsigned int g(unsigned int a,unsigned int b,unsigned int c){return a+(b&c);}";
         let wrong = "unsigned int g(unsigned int a,unsigned int b,unsigned int c){return (a+b)&c;}";
         let compare = |out| compare_native(Language::Go, source, out, None, None);
-        assert_eq!(compare(Some(correct)).operator_subexpressions.unwrap().recall, Some(1.0));
-        assert_eq!(compare(Some(wrong)).operator_subexpressions.unwrap().recall, Some(0.0));
+        assert_eq!(
+            compare(Some(correct))
+                .operator_subexpressions
+                .unwrap()
+                .recall,
+            Some(1.0)
+        );
+        assert_eq!(
+            compare(Some(wrong)).operator_subexpressions.unwrap().recall,
+            Some(0.0)
+        );
         let missing = compare(None);
         assert_eq!(missing.status, "unknown");
         assert_eq!(missing.eligible_operator_subexpressions, Some(2));
@@ -665,14 +719,20 @@ mod multilingual_tests {
             "func f(a *uint32) uint32 {return *a;}",
             "func f(a uint32) uint32 {return a&&a;}",
         ] {
-            assert_eq!(compare_native(Language::Go, source, None, None, None).status, "not_applicable");
+            assert_eq!(
+                compare_native(Language::Go, source, None, None, None).status,
+                "not_applicable"
+            );
         }
     }
 
     #[test]
     fn pinned_mir_facts_and_refusal() {
-        let version = format!("release: {}\ncommit-hash: {}",
-            crate::lang::rust_mir::RELEASE, crate::lang::rust_mir::COMMIT);
+        let version = format!(
+            "release: {}\ncommit-hash: {}",
+            crate::lang::rust_mir::RELEASE,
+            crate::lang::rust_mir::COMMIT
+        );
         let artifact = concat!(
             "// WARNING: This output format is intended for human consumers only\n",
             "// and is subject to change without notice. Knock yourself out.\n",
@@ -686,12 +746,36 @@ mod multilingual_tests {
             "}\n"
         );
         let output = "unsigned int g(unsigned int x,unsigned int y){return x-y;}";
-        let r = compare_native(Language::Rust, artifact, Some(output), Some("f"), Some(&version));
+        let r = compare_native(
+            Language::Rust,
+            artifact,
+            Some(output),
+            Some("f"),
+            Some(&version),
+        );
         assert_eq!(r.operator_subexpressions.unwrap().recall, Some(1.0));
         let wrong = artifact.replace("Sub(", "SubUnchecked(");
-        assert_eq!(compare_native(Language::Rust, &wrong, Some(output), Some("f"), Some(&version)).status,
-            "not_applicable");
-        assert_eq!(compare_native(Language::Rust, artifact, Some(output), Some("f"), Some("wrong")).status,
-            "not_applicable");
+        assert_eq!(
+            compare_native(
+                Language::Rust,
+                &wrong,
+                Some(output),
+                Some("f"),
+                Some(&version)
+            )
+            .status,
+            "not_applicable"
+        );
+        assert_eq!(
+            compare_native(
+                Language::Rust,
+                artifact,
+                Some(output),
+                Some("f"),
+                Some("wrong")
+            )
+            .status,
+            "not_applicable"
+        );
     }
 }

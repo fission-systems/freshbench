@@ -227,7 +227,10 @@ fn truth(data: &[u8], entry: u64) -> Result<Option<Truth>> {
 }
 
 fn truth_for(
-    data: &[u8], entry: u64, cpp: bool, go_version: Option<&str>,
+    data: &[u8],
+    entry: u64,
+    cpp: bool,
+    go_version: Option<&str>,
 ) -> Result<Option<Truth>> {
     let file = object::File::parse(data)?;
     if file.format() != object::BinaryFormat::Elf
@@ -281,22 +284,33 @@ fn truth_for(
             pointer_bits == 64
                 && matches!(language, Some(AttributeValue::Language(gimli::DW_LANG_Go)))
                 && version == "go1.27.4"
-                && cu.attr_value(gimli::DW_AT_producer)
+                && cu
+                    .attr_value(gimli::DW_AT_producer)
                     .and_then(|p| unit.unit_ref(&dwarf).attr_string(p).ok())
                     .is_some_and(|p| {
                         let p = p.to_string_lossy();
-                        p.split_whitespace().take(3).eq(["Go", "cmd/compile", version])
+                        p.split_whitespace()
+                            .take(3)
+                            .eq(["Go", "cmd/compile", version])
                             && p.split_whitespace().any(|v| v == "regabi")
                     })
         } else if cpp {
-            matches!(language, Some(AttributeValue::Language(
-                gimli::DW_LANG_C_plus_plus | gimli::DW_LANG_C_plus_plus_03
-                    | gimli::DW_LANG_C_plus_plus_11 | gimli::DW_LANG_C_plus_plus_14
-            )))
+            matches!(
+                language,
+                Some(AttributeValue::Language(
+                    gimli::DW_LANG_C_plus_plus
+                        | gimli::DW_LANG_C_plus_plus_03
+                        | gimli::DW_LANG_C_plus_plus_11
+                        | gimli::DW_LANG_C_plus_plus_14
+                ))
+            )
         } else {
-            matches!(language, Some(AttributeValue::Language(
-                gimli::DW_LANG_C | gimli::DW_LANG_C89 | gimli::DW_LANG_C99 | gimli::DW_LANG_C11
-            )))
+            matches!(
+                language,
+                Some(AttributeValue::Language(
+                    gimli::DW_LANG_C | gimli::DW_LANG_C89 | gimli::DW_LANG_C99 | gimli::DW_LANG_C11
+                ))
+            )
         };
         if !supported {
             return Ok(None);
@@ -338,16 +352,18 @@ fn truth_for(
             if go_version.is_some() && c.entry().tag() == gimli::DW_TAG_formal_parameter {
                 // Only a single thin input pointer, no result or additional
                 // arguments. No assumptions about split aggregate ABI slots.
-                if !matches!(c.entry().attr_value(gimli::DW_AT_variable_parameter),
-                    Some(AttributeValue::Flag(false)))
-                    || arg.is_some()
+                if !matches!(
+                    c.entry().attr_value(gimli::DW_AT_variable_parameter),
+                    Some(AttributeValue::Flag(false))
+                ) || arg.is_some()
                     || c.entry().attr_value(gimli::DW_AT_artificial).is_some()
                     || c.entry().attr_value(gimli::DW_AT_abstract_origin).is_some()
                 {
                     return Ok(None);
                 }
             }
-            if cpp && c.entry().tag() == gimli::DW_TAG_formal_parameter
+            if cpp
+                && c.entry().tag() == gimli::DW_TAG_formal_parameter
                 && (c.entry().attr_value(gimli::DW_AT_artificial).is_some()
                     || c.entry().attr_value(gimli::DW_AT_abstract_origin).is_some())
             {
@@ -460,7 +476,13 @@ fn compare_for(
     cpp: bool,
     go_version: Option<&str>,
 ) -> Result<Report> {
-    let definition = if go_version.is_some() { "d2-go-regabi-pointee-v1" } else if cpp { "d2-cpp-declared-layout-v1" } else { "d2-declared-layout-v1" };
+    let definition = if go_version.is_some() {
+        "d2-go-regabi-pointee-v1"
+    } else if cpp {
+        "d2-cpp-declared-layout-v1"
+    } else {
+        "d2-declared-layout-v1"
+    };
     let mut r = Report {
         definition: format!(
             "{definition}+{}.{}",

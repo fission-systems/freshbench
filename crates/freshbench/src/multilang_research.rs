@@ -23,17 +23,21 @@ fn unsupported(reason: &str) -> Value {
 /// C++ implicit object parameter makes positional D1 comparison unsound.
 fn cu_matches(binary: &[u8], sub: &dwarf::Subprogram, language: Language) -> Result<bool> {
     let file = object::File::parse(binary)?;
-    let sections = gimli::DwarfSections::load(
-        |id: gimli::SectionId| match file.section_by_name(id.name()) {
-            Some(section) => section.uncompressed_data(),
-            None => Ok(Cow::Borrowed(&[][..])),
-        },
-    )?;
+    let sections =
+        gimli::DwarfSections::load(
+            |id: gimli::SectionId| match file.section_by_name(id.name()) {
+                Some(section) => section.uncompressed_data(),
+                None => Ok(Cow::Borrowed(&[][..])),
+            },
+        )?;
     let dwarf = sections.borrow(|s| EndianSlice::new(s, RunTimeEndian::Little));
     if !file.is_little_endian()
         || file.format() != object::BinaryFormat::Elf
         || file.architecture() != object::Architecture::X86_64
-        || !matches!(file.kind(), object::ObjectKind::Executable | object::ObjectKind::Dynamic)
+        || !matches!(
+            file.kind(),
+            object::ObjectKind::Executable | object::ObjectKind::Dynamic
+        )
     {
         return Ok(false);
     }
@@ -48,14 +52,23 @@ fn cu_matches(binary: &[u8], sub: &dwarf::Subprogram, language: Language) -> Res
             return Ok(false);
         };
         let valid = match language {
-            Language::Cpp => matches!(root.attr_value(gimli::DW_AT_language),
-                Some(AttributeValue::Language(gimli::DW_LANG_C_plus_plus
-                    | gimli::DW_LANG_C_plus_plus_03 | gimli::DW_LANG_C_plus_plus_11
-                    | gimli::DW_LANG_C_plus_plus_14))),
-            Language::Go => matches!(root.attr_value(gimli::DW_AT_language),
-                Some(AttributeValue::Language(gimli::DW_LANG_Go))),
-            Language::Rust => matches!(root.attr_value(gimli::DW_AT_language),
-                Some(AttributeValue::Language(gimli::DW_LANG_Rust))),
+            Language::Cpp => matches!(
+                root.attr_value(gimli::DW_AT_language),
+                Some(AttributeValue::Language(
+                    gimli::DW_LANG_C_plus_plus
+                        | gimli::DW_LANG_C_plus_plus_03
+                        | gimli::DW_LANG_C_plus_plus_11
+                        | gimli::DW_LANG_C_plus_plus_14
+                ))
+            ),
+            Language::Go => matches!(
+                root.attr_value(gimli::DW_AT_language),
+                Some(AttributeValue::Language(gimli::DW_LANG_Go))
+            ),
+            Language::Rust => matches!(
+                root.attr_value(gimli::DW_AT_language),
+                Some(AttributeValue::Language(gimli::DW_LANG_Rust))
+            ),
             Language::C => false,
         };
         if !valid {
@@ -97,11 +110,19 @@ pub fn compare(
     sysv: bool,
     gcc: &Path,
 ) -> Result<Value> {
-    ensure!(language != Language::C, "use the existing C research commands");
-    ensure!(!compiler_record.trim().is_empty(), "missing compiler record");
+    ensure!(
+        language != Language::C,
+        "use the existing C research commands"
+    );
+    ensure!(
+        !compiler_record.trim().is_empty(),
+        "missing compiler record"
+    );
     let subs = dwarf::subprograms(binary)?;
     let mut at = subs.iter().filter(|sub| sub.entry == entry);
-    let sub = at.next().filter(|sub| sub.origin.is_none() && at.next().is_none());
+    let sub = at
+        .next()
+        .filter(|sub| sub.origin.is_none() && at.next().is_none());
     let mut data_flow = unsupported("missing_or_ambiguous_concrete_die");
     let mut layout = data_flow.clone();
     let mut semantics = data_flow.clone();
@@ -120,11 +141,11 @@ pub fn compare(
             unsupported("missing_mir_identity")
         } else {
             serde_json::to_value(data_flow::compare_native(
-            language,
-            source,
-            output,
-            function,
-            Some(compiler_record),
+                language,
+                source,
+                output,
+                function,
+                Some(compiler_record),
             ))?
         };
         match language {
@@ -137,9 +158,7 @@ pub fn compare(
                 // normal SysV integer state; the caller establishes SysV.
                 semantics = if !sysv {
                     unsupported("sysv_abi_not_confirmed")
-                } else if let Some(symbol) =
-                    sub.linkage_name.as_deref().or(sub.name.as_deref())
-                {
+                } else if let Some(symbol) = sub.linkage_name.as_deref().or(sub.name.as_deref()) {
                     let report = semantic_equivalence::verify_cpp(binary, symbol, output, gcc)?;
                     if report.entry == Some(entry) {
                         serde_json::to_value(report)?
@@ -152,7 +171,11 @@ pub fn compare(
             }
             Language::Go => {
                 layout = serde_json::to_value(type_layout::compare_go(
-                    binary, entry, output, evidence, compiler_record.trim(),
+                    binary,
+                    entry,
+                    output,
+                    evidence,
+                    compiler_record.trim(),
                 )?)?;
                 semantics = unsupported("go_register_abi_semantics_unmodeled");
             }
@@ -160,7 +183,10 @@ pub fn compare(
                 layout = match rust_abi::compare(
                     binary,
                     entry,
-                    Pin { rustc_version: compiler_record, target: Target::X86_64 },
+                    Pin {
+                        rustc_version: compiler_record,
+                        target: Target::X86_64,
+                    },
                     0,
                     output,
                     evidence,
@@ -174,12 +200,14 @@ pub fn compare(
                             rust_abi::LayoutStatus::Measured => "measured",
                         });
                         if let (Some(tp), Some(fp), Some(fnm)) = (
-                            report.matching_fields, report.extra_fields, report.missing_fields,
+                            report.matching_fields,
+                            report.extra_fields,
+                            report.missing_fields,
                         ) {
-                            value["precision"] = json!((tp + fp != 0)
-                                .then(|| tp as f64 / (tp + fp) as f64));
-                            value["recall"] = json!((tp + fnm != 0)
-                                .then(|| tp as f64 / (tp + fnm) as f64));
+                            value["precision"] =
+                                json!((tp + fp != 0).then(|| tp as f64 / (tp + fp) as f64));
+                            value["recall"] =
+                                json!((tp + fnm != 0).then(|| tp as f64 / (tp + fnm) as f64));
                         }
                         value
                     }
@@ -236,39 +264,99 @@ mod tests {
         let elf = dir.path().join("fixture");
         let compiler = Path::new("/usr/bin/g++");
         if !compiler.exists() {
-            ensure!(std::env::var_os("FRESHBENCH_REQUIRE_TOOLCHAIN").is_none(), "g++ required");
+            ensure!(
+                std::env::var_os("FRESHBENCH_REQUIRE_TOOLCHAIN").is_none(),
+                "g++ required"
+            );
             eprintln!("SKIPPED: g++ unavailable");
             return Ok(());
         }
         let code = "unsigned int f(unsigned int a,unsigned int b){return a-b;}";
-        std::fs::write(&source, format!(
-            "extern \"C\" {code}\nstruct Record {{ unsigned int a; unsigned int b; }};\n\
+        std::fs::write(
+            &source,
+            format!(
+                "extern \"C\" {code}\nstruct Record {{ unsigned int a; unsigned int b; }};\n\
              extern \"C\" unsigned int layout(Record *p) {{ return p->a; }}\n\
              int main() {{ return 0; }}"
-        ))?;
-        ensure!(Command::new(compiler).args(["-g", "-gdwarf-4", "-O2", "-std=c++14"])
-            .arg(&source).arg("-o").arg(&elf).status()?.success(), "compile fixture");
+            ),
+        )?;
+        ensure!(
+            Command::new(compiler)
+                .args(["-g", "-gdwarf-4", "-O2", "-std=c++14"])
+                .arg(&source)
+                .arg("-o")
+                .arg(&elf)
+                .status()?
+                .success(),
+            "compile fixture"
+        );
         let data = std::fs::read(elf)?;
         let subs = dwarf::subprograms(&data)?;
-        let f = subs.iter().find(|s| s.name.as_deref() == Some("f")).unwrap();
-        let layout = subs.iter().find(|s| s.name.as_deref() == Some("layout")).unwrap();
+        let f = subs
+            .iter()
+            .find(|s| s.name.as_deref() == Some("f"))
+            .unwrap();
+        let layout = subs
+            .iter()
+            .find(|s| s.name.as_deref() == Some("layout"))
+            .unwrap();
         let out = "unsigned int g(unsigned int a,unsigned int b){return a-b;}";
         let gcc = Path::new("/usr/bin/gcc");
-        let correct = compare(Language::Cpp, &data, f.entry, code, "g++ fixture",
-            None, Some(out), None, true, gcc)?;
+        let correct = compare(
+            Language::Cpp,
+            &data,
+            f.entry,
+            code,
+            "g++ fixture",
+            None,
+            Some(out),
+            None,
+            true,
+            gcc,
+        )?;
         assert_eq!(correct["data_flow"]["status"], "measured");
         assert_eq!(correct["semantic_equivalence"]["status"], "equivalent");
         let wrong = "unsigned int g(unsigned int a,unsigned int b){return b-a;}";
-        let incorrect = compare(Language::Cpp, &data, f.entry, code, "g++ fixture",
-            None, Some(wrong), None, true, gcc)?;
+        let incorrect = compare(
+            Language::Cpp,
+            &data,
+            f.entry,
+            code,
+            "g++ fixture",
+            None,
+            Some(wrong),
+            None,
+            true,
+            gcc,
+        )?;
         assert_eq!(incorrect["semantic_equivalence"]["status"], "different");
         assert!(incorrect["semantic_equivalence"]["witness"].is_object());
-        let before_output = compare(Language::Cpp, &data, layout.entry, "unsupported",
-            "g++ fixture", None, None, None, false, gcc)?;
+        let before_output = compare(
+            Language::Cpp,
+            &data,
+            layout.entry,
+            "unsupported",
+            "g++ fixture",
+            None,
+            None,
+            None,
+            false,
+            gcc,
+        )?;
         assert_eq!(before_output["type_layout"]["status"], "unknown");
         assert!(before_output["type_layout"]["truth"].is_object());
-        let mismatched = compare(Language::Go, &data, f.entry, code, "go1.27.4",
-            None, Some(out), None, false, gcc)?;
+        let mismatched = compare(
+            Language::Go,
+            &data,
+            f.entry,
+            code,
+            "go1.27.4",
+            None,
+            Some(out),
+            None,
+            false,
+            gcc,
+        )?;
         assert_eq!(mismatched["data_flow"]["status"], "not_applicable");
         Ok(())
     }

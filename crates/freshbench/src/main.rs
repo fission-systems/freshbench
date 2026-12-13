@@ -1033,7 +1033,16 @@ fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
 fn run() -> Result<ExitCode> {
     match Cli::parse().cmd {
         Cmd::ResearchCompare {
-            binary, entry, language, source, compiler_record, function, output, evidence, sysv, gcc,
+            binary,
+            entry,
+            language,
+            source,
+            compiler_record,
+            function,
+            output,
+            evidence,
+            sysv,
+            gcc,
         } => {
             let language = freshbench::language::Language::parse(&language)
                 .context("unknown research language")?;
@@ -1043,8 +1052,16 @@ fn run() -> Result<ExitCode> {
             let output = output.map(std::fs::read_to_string).transpose()?;
             let evidence = evidence.map(std::fs::read).transpose()?;
             print_json(&freshbench::multilang_research::compare(
-                language, &binary, entry, &source, &compiler_record, function.as_deref(),
-                output.as_deref(), evidence.as_deref(), sysv, &gcc,
+                language,
+                &binary,
+                entry,
+                &source,
+                &compiler_record,
+                function.as_deref(),
+                output.as_deref(),
+                evidence.as_deref(),
+                sysv,
+                &gcc,
             )?)?;
         }
         Cmd::DataFlow { source, output } => {
