@@ -16,11 +16,13 @@ use crate::{
 type R<'a> = EndianSlice<'a, RunTimeEndian>;
 type Die<'a> = gimli::DebuggingInformationEntry<R<'a>>;
 
-/// The raw pilot is x86-64. I686 is a physical-layout cross-check only.
+/// The M2 Rust builds are x86-64 and AArch64; both qualify the scalar D15
+/// subset. I686 is a physical-layout cross-check only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
     X86_64,
     I686,
+    Aarch64,
 }
 
 impl Target {
@@ -28,11 +30,19 @@ impl Target {
         match self {
             Self::X86_64 => "x86_64-unknown-linux-gnu",
             Self::I686 => "i686-unknown-linux-gnu",
+            Self::Aarch64 => "aarch64-unknown-linux-gnu",
         }
+    }
+    /// The target whose ABI qualifies for a build's architecture name
+    /// (`x86_64`, `aarch64`). I686 is never a qualified build target.
+    pub fn qualified(arch: &str) -> Option<Self> {
+        [Self::X86_64, Self::Aarch64]
+            .into_iter()
+            .find(|t| t.arch() == arch)
     }
     fn bytes(self) -> u64 {
         match self {
-            Self::X86_64 => 8,
+            Self::X86_64 | Self::Aarch64 => 8,
             Self::I686 => 4,
         }
     }
@@ -40,13 +50,22 @@ impl Target {
         match self {
             Self::X86_64 => "x86_64",
             Self::I686 => "i686",
+            Self::Aarch64 => "aarch64",
         }
     }
     fn machine(self) -> object::Architecture {
         match self {
             Self::X86_64 => object::Architecture::X86_64,
             Self::I686 => object::Architecture::I386,
+            Self::Aarch64 => object::Architecture::Aarch64,
         }
+    }
+    /// Whether the scalar D15 subset is qualified: with the pinned rustc each
+    /// integer of 1-8 bytes, bool, f32/f64 and thin pointer is passed directly
+    /// as one logical argument (one GPR or FPR on SysV x86-64 and AAPCS64), in
+    /// source order, and returned in one register.
+    fn abi_qualified(self) -> bool {
+        matches!(self, Self::X86_64 | Self::Aarch64)
     }
 }
 
@@ -205,7 +224,7 @@ pub fn coarse_applicable(sig: &types::Signature) -> bool {
 
 fn classify(params: &[Parameter], ret: &Layout, target: Target, variadic: bool) -> Applicability {
     use Applicability::*;
-    if target != Target::X86_64 {
+    if !target.abi_qualified() {
         return UnsupportedTarget;
     }
     if variadic || params.iter().any(|p| p.artificial) {
@@ -876,11 +895,28 @@ mod tests {
             classify(&[p.clone()], &ret, Target::X86_64, true),
             Applicability::ArtificialOrVariadic
         );
+        assert_eq!(
+            classify(&[p.clone()], &ret, Target::Aarch64, false),
+            Applicability::Applicable
+        );
+        assert_eq!(
+            classify(&[p.clone()], &ret, Target::I686, false),
+            Applicability::UnsupportedTarget
+        );
         p.artificial = true;
         assert_eq!(
             classify(&[p], &ret, Target::X86_64, false),
             Applicability::ArtificialOrVariadic
         );
+    }
+
+    #[test]
+    fn build_architectures_map_to_qualified_targets_only() {
+        assert_eq!(Target::qualified("x86_64"), Some(Target::X86_64));
+        assert_eq!(Target::qualified("aarch64"), Some(Target::Aarch64));
+        for arch in ["i686", "armv7", "arm64", "AArch64", ""] {
+            assert_eq!(Target::qualified(arch), None, "{arch}");
+        }
     }
 
     #[test]
@@ -942,7 +978,7 @@ mod tests {
         let obj = d.path().join("abi.o");
         let elf = d.path().join("abi.elf");
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust/abi_inputs.rs");
-        let result = Command::new(compiler)
+        let result = Command::new(&compiler)
             .args([
                 "--target",
                 target.triple(),
@@ -974,13 +1010,30 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
-        let result = Command::new("ld")
+        // Link with the pinned toolchain's own lld, which links every target
+        // here from any host; the object is never executed.
+        let host = version
+            .lines()
+            .find_map(|l| l.strip_prefix("host: "))
+            .expect("rustc -Vv names its host");
+        let sysroot = Command::new(&compiler)
+            .args(["--print", "sysroot"])
+            .output()
+            .unwrap();
+        assert!(sysroot.status.success());
+        let lld = Path::new(String::from_utf8(sysroot.stdout).unwrap().trim())
+            .join("lib/rustlib")
+            .join(host)
+            .join("bin/rust-lld");
+        let result = Command::new(lld)
             .args([
+                "-flavor",
+                "gnu",
                 "-m",
-                if target == Target::X86_64 {
-                    "elf_x86_64"
-                } else {
-                    "elf_i386"
+                match target {
+                    Target::X86_64 => "elf_x86_64",
+                    Target::I686 => "elf_i386",
+                    Target::Aarch64 => "aarch64linux",
                 },
                 "-e",
                 "scalar",
@@ -1009,10 +1062,21 @@ mod tests {
 
     #[test]
     fn pinned_compiler_layout_and_abi() {
-        let Some((_d, data, version)) = fixture(Target::X86_64) else {
+        lp64_layout_and_abi(Target::X86_64);
+    }
+
+    // The M2 Rust builds are x86-64 and AArch64: the same scalar subset
+    // qualifies on AAPCS64, and the physical layouts are AArch64's own DWARF.
+    #[test]
+    fn pinned_aarch64_layout_and_abi() {
+        lp64_layout_and_abi(Target::Aarch64);
+    }
+
+    fn lp64_layout_and_abi(target: Target) {
+        let Some((_d, data, version)) = fixture(target) else {
             return;
         };
-        let get = |name| recover(&data, entry(&data, name), pin(&version, Target::X86_64)).unwrap();
+        let get = |name| recover(&data, entry(&data, name), pin(&version, target)).unwrap();
         let scalar = get("scalar");
         assert_eq!(scalar.applicability, Applicability::Applicable);
         assert_eq!(
@@ -1078,10 +1142,16 @@ mod tests {
             r.fields.iter().map(|f| f.offset).collect::<Vec<_>>(),
             vec![0, 8, 10]
         );
-        assert_eq!(
-            recover(&data, scalar.entry, pin(&version, Target::I686)),
-            Err(RecoveryError::UnsupportedTarget)
-        );
+        // The pin names the target: another target's binary is refused.
+        for other in [Target::X86_64, Target::I686, Target::Aarch64] {
+            if other != target {
+                assert_eq!(
+                    recover(&data, scalar.entry, pin(&version, other)),
+                    Err(RecoveryError::UnsupportedTarget),
+                    "{other:?}"
+                );
+            }
+        }
         let mut wrong_producer = data.clone();
         let producer = b"clang LLVM (rustc version 1.100.1 (20ddd0171 2026-11-25))";
         let offset = wrong_producer
@@ -1090,11 +1160,11 @@ mod tests {
             .unwrap();
         wrong_producer[offset] = b'X';
         assert_eq!(
-            recover(&wrong_producer, scalar.entry, pin(&version, Target::X86_64)),
+            recover(&wrong_producer, scalar.entry, pin(&version, target)),
             Err(RecoveryError::UnsupportedDwarf)
         );
         assert_eq!(
-            recover(&data, 0, pin(&version, Target::X86_64)),
+            recover(&data, 0, pin(&version, target)),
             Err(RecoveryError::MissingOrAmbiguousFunction)
         );
     }

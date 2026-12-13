@@ -87,9 +87,9 @@ every file, re-prepares from the same externally pinned raw input and
 requires byte-identical manifest bytes. The diagnostic corpus may have zero
 rows for an unsupported crate; it is not a qualification pass.
 
-The ABI applicability sidecar uses the exact #161 gate. AArch64 layouts
-and method signatures requiring specification-following are explicitly
-unavailable for ABI scoring until independently qualified. Rust CFG
+The ABI applicability sidecar uses the exact #161 gate, on x86-64 and
+AArch64 builds alike. Method signatures requiring specification-following
+are explicitly unavailable for ABI scoring until independently qualified. Rust CFG
 truth is available where source association and MIR lowering succeed.
 
 ## Static diagnostic decompile, rescore and report

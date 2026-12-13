@@ -16,7 +16,8 @@ concrete subprogram DIE. Nonlocal type references, missing attributes,
 unsupported DWARF expressions and bounded recursive structures remain
 unresolved rather than being reconstructed from type names.
 
-The first D15 ABI subset is x86_64-unknown-linux-gnu only:
+The first D15 ABI subset qualifies on x86_64-unknown-linux-gnu and
+aarch64-unknown-linux-gnu, the two M2 Rust build architectures:
 - Integer scalars of 1/2/4/8 bytes, bool of one byte, f32/f64 and
   single-address-width pointers/references; unit returns (no return type
   attribute in the pinned compiler's concrete subprogram DIE).
@@ -25,8 +26,16 @@ The first D15 ABI subset is x86_64-unknown-linux-gnu only:
   targets are excluded. A non-applicable signature receives no argument ABI
   indices. A qualified position is a logical argument index, not a register
   number, stack offset, or reconstruction of an optimized location list.
+- The rule is the same on both targets. With the pinned rustc each scalar
+  above is passed directly as one argument (one GPR or FPR under SysV x86-64
+  and AAPCS64), in source order, and returned in one register; a zero-size
+  argument is not passed at all and is excluded. The physical layouts are
+  each target's own DWARF, never copied from the other.
 - i686-unknown-linux-gnu is a physical-layout cross-check only; no D15
   qualification. Other machines are not supported by this reader.
+- `Target::qualified` maps a build record's architecture (`x86_64`,
+  `aarch64`) to its target. Any other architecture gets no ABI recovery
+  (`abi_unavailable`), never the x86-64 reading.
 - Existing `Language::types_applicable` is a coarse class-only gate. It
   cannot qualify a signature on its own; the future truth builder must also
   require detailed recovery and independently verified build/binary identity.
@@ -49,9 +58,10 @@ array dimensions and enum value semantics are not qualified.
 
 Compiler-generated fixtures exercise thin references, &str, slices, trait
 objects, tagged enums, Option<&u32>, Result, repr(C) and repr(Rust) and
-aggregate returns. In particular, the two record fixtures have the same
-source field order but different physical layouts on the pinned x86-64
-compiler (24 vs 16 bytes). DWARF supplies the observed layout, not a
+aggregate returns, compiled for x86-64, AArch64 and i686. The x86-64 and
+AArch64 builds are checked by the same assertions. In particular, the two
+record fixtures have the same source field order but different physical
+layouts with the pinned compiler (24 vs 16 bytes on both LP64 targets). DWARF supplies the observed layout, not a
 language-wide guarantee about Rust's default representation.
 
 ## Optional auxiliary comparison
@@ -76,12 +86,14 @@ It is not included in ranked rows, M1, or existing layout research tracks.
 
 ## Reproduction
 
-The source-only fixture is compiled and linked, never executed. On Linux
-with GNU ld and the pinned compiler/targets available:
+The source-only fixture is compiled and linked, never executed. It is
+linked by the pinned toolchain's own `rust-lld`, so any host with the
+pinned compiler and its three Linux targets can run the tests:
 
 ```sh
 rustup toolchain install 1.100.1
-rustup target add --toolchain 1.100.1 i686-unknown-linux-gnu
+rustup target add --toolchain 1.100.1 x86_64-unknown-linux-gnu \
+  i686-unknown-linux-gnu aarch64-unknown-linux-gnu
 FRESHBENCH_RUSTC_ABI="$(rustup which --toolchain 1.100.1 rustc)" \
   cargo test --locked -p freshbench rust_abi -- --nocapture
 ```

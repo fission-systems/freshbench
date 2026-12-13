@@ -1211,17 +1211,16 @@ pub fn prepare(pilot: &crate::pilot::Opened, out: &Path, zstd: &str) -> Result<S
                 binary_data =
                     std::fs::read(root.join(format!("binaries/{build}/{project}/{}", c.binary)))?;
             }
-            let abi = if b.arch == "aarch64" {
-                Err(rust_abi::RecoveryError::UnsupportedTarget)
-            } else {
-                rust_abi::recover(
+            let abi = match rust_abi::Target::qualified(&b.arch) {
+                None => Err(rust_abi::RecoveryError::UnsupportedTarget),
+                Some(target) => rust_abi::recover(
                     &binary_data,
                     f.address,
                     rust_abi::Pin {
                         rustc_version: &b.rustc_version,
-                        target: rust_abi::Target::X86_64,
+                        target,
                     },
-                )
+                ),
             };
             let (abi, abi_error) = match abi {
                 Ok(a) => {
