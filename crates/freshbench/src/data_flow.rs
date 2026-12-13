@@ -395,7 +395,8 @@ fn mir_place(s: &str) -> Parsed<u32> {
 }
 
 fn mir_operand(s: &str, vars: &BTreeMap<u32, Expr>) -> Parsed<Expr> {
-    if let Some(place) = s.strip_prefix("copy ") {
+    // Every value in this fragment is `u32`, so `move` reads what `copy` reads.
+    if let Some(place) = s.strip_prefix("copy ").or_else(|| s.strip_prefix("move ")) {
         return vars
             .get(&mir_place(place)?)
             .cloned()
@@ -777,5 +778,40 @@ mod multilingual_tests {
             .status,
             "not_applicable"
         );
+    }
+
+    #[test]
+    fn mir_temporaries_are_read_by_move() {
+        // `a + b * c` as rustc prints it: the product is a temporary, read by `move`
+        let mir = r#"// WARNING: This output format is intended for human consumers only
+// and is subject to change without notice. Knock yourself out.
+// HINT: See also -Z dump-mir for MIR at specific points during compilation.
+fn f(_1: u32, _2: u32, _3: u32) -> u32 {
+    debug a => _1;
+    debug b => _2;
+    debug c => _3;
+    let mut _0: u32;
+    let mut _4: u32;
+
+    bb0: {
+        _4 = Mul(copy _2, copy _3);
+        _0 = Add(copy _1, move _4);
+        return;
+    }
+}
+"#;
+        let version = format!(
+            "release: {}\ncommit-hash: {}",
+            crate::lang::rust_mir::RELEASE,
+            crate::lang::rust_mir::COMMIT
+        );
+        let out = "unsigned int g(unsigned int a,unsigned int b,unsigned int c){return a+b*c;}";
+        let run =
+            |mir: &str| compare_native(Language::Rust, mir, Some(out), Some("f"), Some(&version));
+        let report = run(mir);
+        assert_eq!(report.status, "measured", "{:?}", report.reason);
+        assert_eq!(report.operator_subexpressions.unwrap().recall, Some(1.0));
+        let unassigned = mir.replace("move _4", "move _9");
+        assert_eq!(run(&unassigned).reason, Some("uninitialized_mir_place"));
     }
 }

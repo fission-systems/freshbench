@@ -8,7 +8,7 @@ qualification evidence. No corpus has been promoted by this change.
 
 | Dimension | C++ | Go | Rust |
 | --- | --- | --- | --- |
-| D1 | isolated closed unsigned-int definition, no implicit receiver | single-line explicitly typed uint32, explicit semicolons, no untyped constants | pinned rustc MIR, selected unique u32 function, single ordinary block, scalar copy/constant/operations |
+| D1 | isolated closed unsigned-int definition, no implicit receiver | single-line explicitly typed uint32, explicit semicolons, no untyped constants | pinned rustc MIR, selected unique u32 function, single ordinary block, scalar copy/move/constant/operations |
 | D2 | first pointer argument, nonoverlapping integer DWARF record | go1.27.4 regabi, exactly one thin pointer input and no result, integer DWARF record | existing pinned Rust thin-pointer physical record comparison from #161 |
 | D5 | independently confirmed normal x86-64 SysV, same closed instruction model as D5 | not applicable: Go register ABI effects unmodeled | not applicable: Rust ABI effects unmodeled |
 
@@ -18,7 +18,7 @@ constructors, virtual dispatch, inheritance, exceptions, memory accesses or
 unmodeled operations. For D2 the DIE reader does not model class/inheritance,
 bitfields or dynamic layouts. Go D2 is a *pointee* layout, not recovery of a
 by-value aggregate or split register slots; missing/ambiguous input/result
-markers, other versions, unsupported DIE references or noninteger fields
+markers, other versions or producers without `regabi`, unsupported DIE references or noninteger fields
 are ineligible. Rust D2 retains its own physical-field definition
 (including explicit alignment) rather than pretending the different field
 definition is interchangeable with C/Go/C++.
@@ -29,8 +29,9 @@ predeclared uint32 must actually resolve to the builtin type in the
 independently compiled source. No rewriting of decompiler output; all tools
 must supply the same isolated closed-fragment C output. Rust accepts only
 compiler-produced well-typed MIR from the exact existing pin, no projections,
-moves, casts, checked/unchecked variants, branch, unwind, call, memory or
-uninitialized reads. Equality of D1 facts is not evidence of equivalence.
+casts, checked/unchecked variants, branch, unwind, call, memory or
+uninitialized reads. A `move` of a `u32` local reads the same value as a
+`copy` and is accepted. Equality of D1 facts is not evidence of equivalence.
 D5 compiles exactly the printed C output and uses the existing independent
 symbolic machine model; only a verified differing return witness proves a
 difference, and unequal expressions without a witness stay unknown.
@@ -81,6 +82,10 @@ per tool/run. Then:
 python ci/research_coverage.py independent-population.jsonl tool-reports.jsonl
 python -m unittest ci.test_research_coverage
 ```
+
+A report without a unique concrete DIE has null `die_offset` and `cu_offset`.
+It is counted against one unreported target matching in every other field, and
+may only state `not_applicable` or `infrastructure_error`.
 
 The coverage reader rejects stale, foreign, duplicate or ranked reports,
 keeps missing reports in the population and counts statuses per metric and

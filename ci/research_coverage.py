@@ -13,7 +13,11 @@ STATUSES = {
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
-def key(row):
+REFUSED = {"not_applicable", "infrastructure_error"}
+DIE = slice(3, 5)  # die_offset, cu_offset in an identity
+
+
+def key(row, unnamed_die=False):
     identity = tuple(row.get(k) for k in (
         "language", "binary_sha256", "entry", "die_offset", "cu_offset",
         "source_sha256", "compiler_record_sha256", "function_selector",
@@ -22,7 +26,9 @@ def key(row):
     if (language not in LANGUAGES
             or any(not isinstance(d, str) or not DIGEST.fullmatch(d)
                    for d in (binary, source, compiler))
-            or any(type(n) is not int or n < 0 for n in (entry, die, cu))
+            or type(entry) is not int or entry < 0
+            or (not (unnamed_die and die is None and cu is None)
+                and any(type(n) is not int or n < 0 for n in (die, cu)))
             or (language == "rust" and (not isinstance(function, str) or not function))
             or (function is not None and not isinstance(function, str))):
         raise ValueError("invalid independent target identity")
@@ -42,7 +48,15 @@ def coverage(population, reports):
         raise ValueError("empty population")
     observed = {}
     for report in reports:
-        identity = key(report)
+        identity = key(report, unnamed_die=True)
+        if identity[3] is None:
+            # No unique concrete DIE, so the report cannot name one: it takes a
+            # still unreported target that matches in every other field.
+            identity = next((k for k in sorted(expected - observed.keys(), key=repr)
+                             if k[:3] + k[DIE.stop:] == identity[:3] + identity[DIE.stop:]), None)
+            refused = True
+        else:
+            refused = False
         if identity not in expected or identity in observed:
             raise ValueError("foreign or duplicate report")
         if (report.get("schema") != "freshbench-multilang-research-v1"
@@ -61,6 +75,8 @@ def coverage(population, reports):
                 raise ValueError("wrong metric status")
             if metric == "semantic_equivalence" and status == "measured":
                 raise ValueError("semantic proof status required")
+            if refused and status not in REFUSED:
+                raise ValueError("measurement without a target DIE")
             statuses.append(status)
         observed[identity] = statuses
     result = {}

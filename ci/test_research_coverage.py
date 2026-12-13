@@ -38,6 +38,25 @@ class ResearchCoverage(unittest.TestCase):
             with self.subTest(rows=rows, reports=reports), self.assertRaises(ValueError):
                 coverage(rows, reports)
 
+    def test_a_refused_target_is_counted_not_fatal(self):
+        # the tool found no unique concrete DIE, so it cannot name one
+        go, other = target(), target(entry=2)
+        refused = {**report(go), "die_offset": None, "cu_offset": None,
+                   **{m: {"status": "not_applicable"} for m in ("data_flow", "type_layout")}}
+        got = coverage([go, other], [refused])["languages"]["go"]
+        self.assertEqual(got["targets"], 2)
+        self.assertEqual(got["statuses"]["data_flow"], {"missing_report": 1, "not_applicable": 1})
+        for rows, reports in [
+            ([go], [refused, refused]),
+            ([go], [report(go), refused]),
+            ([go], [{**refused, "data_flow": {"status": "measured"}}]),
+            ([go], [{**refused, "cu_offset": 0}]),
+            ([go], [{**refused, "entry": 3}]),
+            ([{**go, "die_offset": None, "cu_offset": None}], []),
+        ]:
+            with self.subTest(rows=rows, reports=reports), self.assertRaises(ValueError):
+                coverage(rows, reports)
+
     def test_no_reports_is_not_perfect(self):
         result = coverage([target()], [])
         self.assertFalse(result["ranked"])

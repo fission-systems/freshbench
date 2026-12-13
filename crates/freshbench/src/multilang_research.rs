@@ -94,6 +94,17 @@ fn cu_matches(binary: &[u8], sub: &dwarf::Subprogram, language: Language) -> Res
     Ok(false)
 }
 
+/// A failed DWARF read, compiler or I/O stays in the report, per metric.
+fn infrastructure(error: anyhow::Error) -> Value {
+    json!({"status": "infrastructure_error", "reason": format!("{error:#}")})
+}
+
+fn metric<T: serde::Serialize>(result: Result<T>) -> Value {
+    result
+        .and_then(|report| Ok(serde_json::to_value(report)?))
+        .unwrap_or_else(infrastructure)
+}
+
 /// The caller supplies an independently selected source or MIR artifact and
 /// compiler record. The binary/entry/DIE key alone does not prove that source
 /// correspondence; a qualified corpus must establish that independently.
@@ -118,23 +129,34 @@ pub fn compare(
         !compiler_record.trim().is_empty(),
         "missing compiler record"
     );
-    let subs = dwarf::subprograms(binary)?;
+    let (subs, unreadable) = match dwarf::subprograms(binary) {
+        Ok(subs) => (subs, None),
+        Err(error) => (Vec::new(), Some(infrastructure(error))),
+    };
     let mut at = subs.iter().filter(|sub| sub.entry == entry);
     let sub = at
         .next()
         .filter(|sub| sub.origin.is_none() && at.next().is_none());
-    let mut data_flow = unsupported("missing_or_ambiguous_concrete_die");
+    let mut data_flow =
+        unreadable.unwrap_or_else(|| unsupported("missing_or_ambiguous_concrete_die"));
     let mut layout = data_flow.clone();
     let mut semantics = data_flow.clone();
 
-    let matching = match sub {
-        Some(sub) => cu_matches(binary, sub, language)?,
-        None => false,
-    };
-    if sub.is_some() && !matching {
-        data_flow = unsupported("unsupported_cu_language_or_implicit_receiver");
-        layout = data_flow.clone();
-        semantics = data_flow.clone();
+    let mut matching = false;
+    if let Some(sub) = sub {
+        let refused = match cu_matches(binary, sub, language) {
+            Ok(true) => {
+                matching = true;
+                None
+            }
+            Ok(false) => Some(unsupported("unsupported_cu_language_or_implicit_receiver")),
+            Err(error) => Some(infrastructure(error)),
+        };
+        if let Some(value) = refused {
+            data_flow = value;
+            layout = data_flow.clone();
+            semantics = data_flow.clone();
+        }
     }
     if let Some(sub) = sub.filter(|_| matching) {
         data_flow = if language == Language::Rust && function.is_none() {
@@ -150,33 +172,30 @@ pub fn compare(
         };
         match language {
             Language::Cpp => {
-                layout = serde_json::to_value(type_layout::compare_cpp(
-                    binary, entry, output, evidence,
-                )?)?;
+                layout = metric(type_layout::compare_cpp(binary, entry, output, evidence));
                 // Never infer an ABI from the decompiled code. The original
                 // verifier checks concrete DWARF, exact symbol range, and
                 // normal SysV integer state; the caller establishes SysV.
                 semantics = if !sysv {
                     unsupported("sysv_abi_not_confirmed")
                 } else if let Some(symbol) = sub.linkage_name.as_deref().or(sub.name.as_deref()) {
-                    let report = semantic_equivalence::verify_cpp(binary, symbol, output, gcc)?;
-                    if report.entry == Some(entry) {
-                        serde_json::to_value(report)?
-                    } else {
-                        unsupported("symbol_entry_mismatch")
+                    match semantic_equivalence::verify_cpp(binary, symbol, output, gcc) {
+                        Ok(report) if report.entry == Some(entry) => serde_json::to_value(report)?,
+                        Ok(_) => unsupported("symbol_entry_mismatch"),
+                        Err(error) => infrastructure(error),
                     }
                 } else {
                     unsupported("missing_original_symbol")
                 };
             }
             Language::Go => {
-                layout = serde_json::to_value(type_layout::compare_go(
+                layout = metric(type_layout::compare_go(
                     binary,
                     entry,
                     output,
                     evidence,
                     compiler_record.trim(),
-                )?)?;
+                ));
                 semantics = unsupported("go_register_abi_semantics_unmodeled");
             }
             Language::Rust => {
@@ -253,6 +272,38 @@ pub fn compare(
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn a_broken_compiler_or_binary_is_an_infrastructure_error_not_a_lost_report() -> Result<()> {
+        let code = "unsigned int f(unsigned int a,unsigned int b){return a-b;}";
+        let run = |binary: &[u8]| {
+            compare(
+                Language::Cpp,
+                binary,
+                crate::type_layout::fixtures::ENTRY,
+                code,
+                "clang",
+                None,
+                Some(code),
+                None,
+                true,
+                Path::new("/nonexistent/gcc"),
+            )
+        };
+        let report = run(&crate::type_layout::fixtures::cpp_sub())?;
+        assert_eq!(report["data_flow"]["status"], "measured");
+        assert_eq!(report["type_layout"]["status"], "not_applicable");
+        assert_eq!(
+            report["semantic_equivalence"]["status"],
+            "infrastructure_error"
+        );
+        let report = run(b"not an ELF")?;
+        for metric in ["data_flow", "type_layout", "semantic_equivalence"] {
+            assert_eq!(report[metric]["status"], "infrastructure_error", "{metric}");
+        }
+        assert!(report["die_offset"].is_null());
+        Ok(())
+    }
 
     #[test]
     fn compiled_cpp_fixture_is_never_executed() -> Result<()> {
