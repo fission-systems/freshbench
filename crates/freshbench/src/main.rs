@@ -317,6 +317,17 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Local instruction provenance and cross-build robustness diagnostics (C).
+    QualityDiagnostics {
+        /// Directory containing scored rows
+        rows: PathBuf,
+        /// Complete, unmodified corpus with unstripped binaries
+        #[arg(long)]
+        corpus: PathBuf,
+        /// Pinned corpus manifest
+        #[arg(long)]
+        manifest: PathBuf,
+    },
     /// The Fission quality sweep: decompile a corpus with one fission_cli, score
     /// it, and keep a run directory that can be resumed, reported and compared.
     Sweep {
@@ -788,6 +799,18 @@ enum SweepCmd {
 
 #[derive(Subcommand)]
 enum PilotCmd {
+    /// Prepare a pinned compiler-input-recorded Go diagnostic pilot.
+    PrepareGo {
+        pilot: PathBuf,
+        #[arg(long, value_parser = parse_sha256)]
+        pin: String,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, value_delimiter = ',')]
+        builds: Vec<String>,
+        #[arg(long, default_value = "zstd")]
+        zstd: String,
+    },
     /// Prepare an unpublished Rust diagnostic corpus from a rebuilt, pinned raw pilot.
     RustPrepare {
         pilot: PathBuf,
@@ -1136,10 +1159,11 @@ fn run() -> Result<ExitCode> {
             };
             let t0 = std::time::Instant::now();
             let store = match &truth {
-                Some(dir) => Some(freshbench::truth::Store::open(
+                Some(dir) => Some(freshbench::truth::Store::open_for_targets(
                     dir,
                     &builds,
                     truth_digest.as_deref(),
+                    &freshbench::dataset::targets(&root)?,
                 )?),
                 None => None,
             };
@@ -1910,6 +1934,13 @@ fn run() -> Result<ExitCode> {
                 print!("{}", freshbench::speed::render(&s))
             }
         }
+        Cmd::QualityDiagnostics {
+            rows,
+            corpus,
+            manifest,
+        } => {
+            print_json(&freshbench::quality::run(&corpus, &rows, &manifest)?)?;
+        }
         Cmd::Sweep { action } => match action {
             SweepCmd::Run {
                 root,
@@ -2448,6 +2479,18 @@ fn run() -> Result<ExitCode> {
             }
         },
         Cmd::Pilot { action } => match action {
+            PilotCmd::PrepareGo {
+                pilot,
+                pin,
+                out,
+                builds,
+                zstd,
+            } => {
+                let opened = freshbench::pilot::open(&pilot, &pin)?;
+                print_json(&freshbench::lang::go_prepare::prepare(
+                    &opened, &out, &builds, &zstd,
+                )?)?;
+            }
             PilotCmd::RustPrepare {
                 pilot,
                 pin,

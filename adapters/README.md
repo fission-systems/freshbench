@@ -21,6 +21,12 @@ these once per binary (and once per function after a failed call):
    "return_type": "int" | null, "timed_out": true}
   ```
 
+The harness rejects duplicate or unrequested addresses and retries the call
+by bisection; neither can overwrite another function's answer. Captured
+result files and stderr have a uniform 256 MiB per-file limit. Script adapter
+stdout is discarded (results belong in `--out`); oversized or unreadable
+results are infrastructure failures, not tool scores.
+
 **`timed_out`** (optional; only with `"code": null`): the function stopped at
 a per-function time limit **this adapter sets for FreshBench** (Ghidra's
 `GHIDRA_FUNCTION_TIMEOUT`, read from `DecompileResults.isTimedOut()`;
@@ -53,7 +59,7 @@ of function starts, as any user who knows a function's address would give it.
 
 | tool | adapter | needs |
 |---|---|---|
-| ghidra | `ghidra/run` + `FreshBenchDecompile.java` (the C is rendered from Ghidra's token lines, so line N carries its tokens' addresses; variables from the HighFunction's symbols; list mode: `FreshBenchFunctions.java`) | `GHIDRA_INSTALL_DIR`, JDK 21 |
+| ghidra | `ghidra/run` + `FreshBenchDecompile.java` (the C is rendered from Ghidra's token lines, so line N carries its tokens' addresses; variables from the HighFunction's symbols; list mode: `FreshBenchFunctions.java`) | `GHIDRA_INSTALL_DIR`, JDK 25 (`JAVA_VERSION`; `ci/ghidra_jdk_check.sh`) |
 | kuna | `kuna/run` (`common/kuna_family.py`: `decompile-all --json` with the given starts, which carries Kuna's own line mappings and variables; `decompile --addr --json` for the rest) | `KUNA_BIN` |
 | angr | `angr/run` (line mappings from the codegen position map, arguments from `cfunc.arg_list`, locals with stack offsets) | Python with `angr` |
 | unlace | `unlace/run` (the same `common/kuna_family.py`; list mode: `unlace functions --json`) | `UNLACE_BIN`, `UNLACE_SPECS`; built from the pinned commit, no binary releases |

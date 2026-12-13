@@ -38,6 +38,16 @@ enum Ref {
     Unresolved,
 }
 
+#[derive(Default)]
+struct SignatureParts {
+    params: Vec<TypeClass>,
+    results: Vec<TypeClass>,
+    locals: Vec<TypeClass>,
+    slots: Vec<(i64, TypeClass)>,
+    // An unrecognized result marker must not become a scalar signature.
+    ambiguous_role: bool,
+}
+
 impl<'a> Cx<'a, '_> {
     fn resolve(&self, unit: usize, v: Option<AttributeValue<R<'a>>>) -> Ref {
         match v {
@@ -133,6 +143,68 @@ impl<'a> Cx<'a, '_> {
         Ref::Unresolved
     }
 
+    /// Go result markers follow abstract origins just like types. A missing,
+    /// malformed or unresolved marker is unknown, not assumed to be an input.
+    fn go_result(&self, unit: usize, off: UnitOffset) -> Option<bool> {
+        let (mut ui, mut off) = (unit, off);
+        for _ in 0..4 {
+            let d = self.units[ui].entry(off).ok()?;
+            match d.attr_value(gimli::DW_AT_variable_parameter) {
+                Some(AttributeValue::Flag(value)) => return Some(value),
+                Some(_) => return None,
+                None => {}
+            }
+            match self.resolve(
+                ui,
+                d.attr_value(gimli::DW_AT_abstract_origin)
+                    .or_else(|| d.attr_value(gimli::DW_AT_specification)),
+            ) {
+                Ref::At(u, o) => {
+                    ui = u;
+                    off = o;
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Go's complex and other non-integer base encodings must not accidentally
+    /// become scalar integers by the C reader's historical fallback rule.
+    fn go_class(&self, r: Ref, depth: u32) -> TypeClass {
+        let Ref::At(ui, off) = r else {
+            return TypeClass::Unknown;
+        };
+        if depth > 16 {
+            return TypeClass::Unknown;
+        }
+        let Ok(d) = self.units[ui].entry(off) else {
+            return TypeClass::Unknown;
+        };
+        match d.tag() {
+            gimli::DW_TAG_typedef
+            | gimli::DW_TAG_const_type
+            | gimli::DW_TAG_volatile_type
+            | gimli::DW_TAG_restrict_type
+            | gimli::DW_TAG_atomic_type => {
+                self.go_class(self.resolve(ui, d.attr_value(gimli::DW_AT_type)), depth + 1)
+            }
+            gimli::DW_TAG_base_type => match d.attr_value(gimli::DW_AT_encoding) {
+                Some(AttributeValue::Encoding(
+                    gimli::DW_ATE_signed
+                    | gimli::DW_ATE_unsigned
+                    | gimli::DW_ATE_signed_char
+                    | gimli::DW_ATE_unsigned_char
+                    | gimli::DW_ATE_float
+                    | gimli::DW_ATE_boolean,
+                )) => self.class_of_type(r, depth),
+                _ => TypeClass::Unknown,
+            },
+            gimli::DW_TAG_subroutine_type => TypeClass::Unknown,
+            _ => self.class_of_type(r, depth),
+        }
+    }
+
     /// Does the variable live somewhere at run time? A location list counts
     /// only when it has at least one entry (DWARF 4 `.debug_loc` offsets and
     /// DWARF 5 `DW_FORM_loclistx` / `DW_FORM_sec_offset` alike).
@@ -160,29 +232,41 @@ impl<'a> Cx<'a, '_> {
         unit: usize,
         node: gimli::EntriesTreeNode<'_, '_, R<'a>>,
         direct: bool,
-        params: &mut Vec<TypeClass>,
-        locals: &mut Vec<TypeClass>,
-        slots: &mut Vec<(i64, TypeClass)>,
+        go: bool,
+        parts: &mut SignatureParts,
     ) -> gimli::Result<()> {
         let mut ch = node.children();
         while let Some(c) = ch.next()? {
             let d = c.entry().clone();
             match d.tag() {
                 gimli::DW_TAG_formal_parameter if direct => {
-                    params.push(self.class_of_type(self.entry_type(unit, d.offset()), 0))
+                    let r = self.entry_type(unit, d.offset());
+                    if go {
+                        let class = self.go_class(r, 0);
+                        match self.go_result(unit, d.offset()) {
+                            Some(true) => parts.results.push(class),
+                            Some(false) => parts.params.push(class),
+                            None => parts.ambiguous_role = true,
+                        }
+                    } else {
+                        parts.params.push(self.class_of_type(r, 0));
+                    }
                 }
                 gimli::DW_TAG_variable => {
                     if self.has_runtime_location(unit, &d) {
-                        let class = self.class_of_type(self.entry_type(unit, d.offset()), 0);
+                        let r = self.entry_type(unit, d.offset());
+                        let class = if go {
+                            self.go_class(r, 0)
+                        } else {
+                            self.class_of_type(r, 0)
+                        };
                         if let Some(off) = fbreg(&d) {
-                            slots.push((off, class.clone()));
+                            parts.slots.push((off, class.clone()));
                         }
-                        locals.push(class);
+                        parts.locals.push(class);
                     }
                 }
-                gimli::DW_TAG_lexical_block => {
-                    self.collect(unit, c, false, params, locals, slots)?
-                }
+                gimli::DW_TAG_lexical_block => self.collect(unit, c, false, go, parts)?,
                 _ => {} // inlined subroutines and nested types are not this function's variables
             }
         }
@@ -242,7 +326,18 @@ pub type Ranges = HashMap<u64, Vec<(u64, u64)>>;
 /// stay where they were. A `low_pc` DIE keeps its key when a split one has the
 /// same entry.
 pub fn ranges(data: &[u8]) -> Result<Ranges> {
-    let file = object::File::parse(data)?;
+    ranges_in(&object::File::parse(data)?)
+}
+
+pub(crate) fn ranges_in(file: &object::File<'_>) -> Result<Ranges> {
+    with_dwarf(file, ranges_from)
+}
+
+/// Load (and decompress) each DWARF section only once for multiple queries.
+pub(crate) fn with_dwarf<T>(
+    file: &object::File<'_>,
+    query: impl FnOnce(&gimli::Dwarf<R<'_>>) -> Result<T>,
+) -> Result<T> {
     let endian = if file.is_little_endian() {
         RunTimeEndian::Little
     } else {
@@ -256,12 +351,16 @@ pub fn ranges(data: &[u8]) -> Result<Ranges> {
     };
     let owned = gimli::DwarfSections::load(load)?;
     let dwarf = owned.borrow(|s| EndianSlice::new(s, endian));
+    query(&dwarf)
+}
+
+pub(crate) fn ranges_from(dwarf: &gimli::Dwarf<R<'_>>) -> Result<Ranges> {
     let mut out = HashMap::new();
     let mut split = Vec::new();
     let mut units = dwarf.units();
     while let Some(header) = units.next()? {
         let unit = dwarf.unit(header)?;
-        let u = unit.unit_ref(&dwarf);
+        let u = unit.unit_ref(dwarf);
         let mut cursor = unit.entries();
         while let Some(die) = cursor.next_dfs()? {
             if die.tag() != gimli::DW_TAG_subprogram {
@@ -269,7 +368,7 @@ pub fn ranges(data: &[u8]) -> Result<Ranges> {
             }
             let Some(lv) = die.attr_value(gimli::DW_AT_low_pc) else {
                 // no low_pc: a function with only a range list (hot/cold)
-                if let Some(c) = code_of(&dwarf, &unit, die)? {
+                if let Some(c) = code_of(dwarf, &unit, die)? {
                     let parts = normalize_ranges(c.listed);
                     if entry_part(c.entry, &parts).is_some() {
                         split.push((c.entry, parts));
@@ -456,32 +555,19 @@ impl<'a> Cx<'a, '_> {
 /// hot and a cold part (one DIE, `DW_AT_ranges`) is returned with all of its
 /// ranges.
 pub fn subprograms(data: &[u8]) -> Result<Vec<Subprogram>> {
-    let file = object::File::parse(data)?;
-    let endian = if file.is_little_endian() {
-        RunTimeEndian::Little
-    } else {
-        RunTimeEndian::Big
-    };
-    let load = |id: gimli::SectionId| -> Result<Cow<[u8]>, object::Error> {
-        match file.section_by_name(id.name()) {
-            Some(s) => s.uncompressed_data(),
-            None => Ok(Cow::Borrowed(&[][..])),
-        }
-    };
-    let owned = gimli::DwarfSections::load(load)?;
-    let dwarf = owned.borrow(|s| EndianSlice::new(s, endian));
+    with_dwarf(&object::File::parse(data)?, subprograms_from)
+}
+
+pub(crate) fn subprograms_from(dwarf: &gimli::Dwarf<R<'_>>) -> Result<Vec<Subprogram>> {
     let mut all = Vec::new();
     let mut headers = dwarf.units();
     while let Some(header) = headers.next()? {
         all.push(dwarf.unit(header)?);
     }
-    let cx = Cx {
-        dwarf: &dwarf,
-        units: all,
-    };
+    let cx = Cx { dwarf, units: all };
     let mut out = Vec::new();
     for (ui, unit) in cx.units.iter().enumerate() {
-        let u = unit.unit_ref(&dwarf);
+        let u = unit.unit_ref(dwarf);
         let cu_offset = unit.header.offset().0 as u64;
         let mut cu_name = String::new();
         let mut cursor = unit.entries();
@@ -502,7 +588,7 @@ pub fn subprograms(data: &[u8]) -> Result<Vec<Subprogram>> {
                 low_pc,
                 entry,
                 listed,
-            }) = code_of(&dwarf, unit, die)?
+            }) = code_of(dwarf, unit, die)?
             else {
                 continue;
             };
@@ -546,54 +632,81 @@ pub fn subprograms(data: &[u8]) -> Result<Vec<Subprogram>> {
 /// another function's types.
 pub fn signatures(data: &[u8]) -> Result<HashMap<u64, Signature>> {
     let file = object::File::parse(data)?;
-    let endian = if file.is_little_endian() {
-        RunTimeEndian::Little
-    } else {
-        RunTimeEndian::Big
-    };
-    let load = |id: gimli::SectionId| -> Result<Cow<[u8]>, object::Error> {
-        match file.section_by_name(id.name()) {
-            Some(s) => s.uncompressed_data(),
-            None => Ok(Cow::Borrowed(&[][..])),
-        }
-    };
-    let owned = gimli::DwarfSections::load(load)?;
-    let dwarf = owned.borrow(|s| EndianSlice::new(s, endian));
+    with_dwarf(&file, |dwarf| signatures_from(dwarf, file.architecture()))
+}
+
+pub(crate) fn signatures_from(
+    dwarf: &gimli::Dwarf<R<'_>>,
+    architecture: object::Architecture,
+) -> Result<HashMap<u64, Signature>> {
     let mut all = Vec::new();
     let mut headers = dwarf.units();
     while let Some(header) = headers.next()? {
         all.push(dwarf.unit(header)?);
     }
-    let cx = Cx {
-        dwarf: &dwarf,
-        units: all,
-    };
+    let cx = Cx { dwarf, units: all };
     let mut found = Vec::new();
     for (ui, unit) in cx.units.iter().enumerate() {
         let mut subprograms = Vec::new();
         let mut cursor = unit.entries();
+        let mut go = false;
+        let mut known_go_abi = false;
+        if let Some(root) = cursor.next_dfs()? {
+            go = matches!(
+                root.attr_value(gimli::DW_AT_language),
+                Some(AttributeValue::Language(gimli::DW_LANG_Go))
+            );
+            if go {
+                let u = unit.unit_ref(dwarf);
+                known_go_abi = matches!(
+                    architecture,
+                    object::Architecture::X86_64 | object::Architecture::Aarch64
+                ) && root
+                    .attr_value(gimli::DW_AT_producer)
+                    .and_then(|p| u.attr_string(p).ok())
+                    .is_some_and(|p| {
+                        let p = p.to_string_lossy();
+                        p.starts_with("Go cmd/compile go")
+                            && p.split_whitespace().any(|v| v == "regabi")
+                    });
+            }
+        }
         while let Some(die) = cursor.next_dfs()? {
             if die.tag() != gimli::DW_TAG_subprogram {
                 continue;
             }
-            if let Some(c) = code_of(&dwarf, unit, die)? {
+            if let Some(c) = code_of(dwarf, unit, die)? {
                 subprograms.push((c.entry, die.offset()));
             }
         }
         for (entry, off) in subprograms {
-            let ret = cx.class_of_type(cx.entry_type(ui, off), 0);
-            let (mut params, mut locals, mut slots) = (Vec::new(), Vec::new(), Vec::new());
+            let mut parts = SignatureParts::default();
             let mut tree = unit.entries_tree(Some(off))?;
-            cx.collect(ui, tree.root()?, true, &mut params, &mut locals, &mut slots)?;
-            locals.sort();
-            slots.sort();
+            cx.collect(ui, tree.root()?, true, go, &mut parts)?;
+            let ret = if go {
+                // Signature currently represents a single C-like return.
+                // Multi-result and unresolved roles cannot be compared by it.
+                if parts.ambiguous_role || !known_go_abi {
+                    TypeClass::Unknown
+                } else {
+                    match parts.results.as_slice() {
+                        [] => TypeClass::Void,
+                        [one] => one.clone(),
+                        _ => TypeClass::Unknown,
+                    }
+                }
+            } else {
+                cx.class_of_type(cx.entry_type(ui, off), 0)
+            };
+            parts.locals.sort();
+            parts.slots.sort();
             found.push((
                 entry,
                 Signature {
                     ret: Some(ret),
-                    params,
-                    locals,
-                    local_slots: slots,
+                    params: parts.params,
+                    locals: parts.locals,
+                    local_slots: parts.slots,
                 },
             ));
         }

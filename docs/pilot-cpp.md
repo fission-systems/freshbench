@@ -17,3 +17,28 @@ freshbench report rows --out site --corpus data/cpp-corpus     # a table of one 
 `qualify-language` measures the share of the corpus a tool returns code with valid line mappings for (RFC D8).
 No threshold is set by the owner, so without `--min-share` it reports `threshold_unset`, and no tool is declared
 for `cpp` in `ci/tools.json` (a test fails if one is, until its qualification run is cited).
+
+## Reproducible diagnostic E2E
+
+After downloading the pinned raw pilot and installing a registered tool at its
+version in `ci/pins.env`, run (Kuna is an example):
+
+```bash
+python3 ci/cpp_pilot_e2e.py --freshbench target/release/freshbench \
+  --pilot data/pilot-cpp --out work/cpp-pilot-kuna --tool kuna \
+  --build gcc-O0 --adapter adapters/kuna/run
+```
+
+Set the adapter's environment as documented by `ci/setup_tool.sh`. The output
+directory must not exist. The script verifies the raw pilot pin during prepare,
+verifies the resulting truth by rebuilding it, compares live and artifact
+rescoring byte for byte, checks the entire selected population and requires at
+least one scored row. The qualification has no threshold; the report is a local
+diagnostic, not a ranking or a declaration of C++ support. Preserve the logs,
+prepare summary, qualification JSON, timing and exact tool version for review.
+
+Once a frozen M2 corpus has its committed metadata and manifest, the manual
+`truth.yml` workflow accepts `corpus=m2-cpp` and reads that corpus's dataset,
+subtree and revision. A supplied revision is an assertion, not an override.
+The build must contain the complete population named in metadata; the workflow
+does not publish it. This does not bypass image or candidate qualification.

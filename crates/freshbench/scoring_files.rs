@@ -55,14 +55,14 @@ pub const LANG_SCORING: &[(&str, &[&str])] = &[
             "lang/cpp_syntax.rs",
         ],
     ),
-    ("go", &["lang/go.rs"]),
+    ("go", &["lang/go.rs", "lang/go_cfg.rs", "lang/go_prepare.rs"]),
     ("rust", &["lang/rust.rs", "lang/rust_abi.rs", "lang/rust_cfg.rs", "lang/rust_mir.rs", "lang/rust_prepare.rs"]),
 ];
 
 /// Crates a language's reference needs that C does not: their locked versions
 /// (and those of their dependencies) enter that language's id only.
 pub const LANG_SCORING_CRATES: &[(&str, &[&str])] =
-    &[("cpp", &["tree-sitter-cpp"]), ("go", &[]), ("rust", &[])];
+    &[("cpp", &["tree-sitter-cpp"]), ("go", &["tree-sitter-go"]), ("rust", &[])];
 
 /// The labels of everything the C scorer id hashes, in hash order: SCORING
 /// files, the vendored Joern port, the scoring crates. `build.rs` hashes
@@ -130,6 +130,8 @@ pub const NON_SCORING: &[&str] = &[
     "provenance.rs",
     // the qualification run of a tool for a language
     "qualify.rs",
+    // read-only quality diagnostics, versioned separately from the scorer
+    "quality.rs",
     // RE tool track R5, robustness and cost, and the tracks page: its own
     // id (`r5::track_scorer_id`, RFC D14), never part of SCORER or the harness
     "r5.rs",

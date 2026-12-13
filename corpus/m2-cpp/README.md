@@ -1,9 +1,11 @@
 # FreshBench corpus `m2-cpp`
 
-**Not built.** The rule, the candidate list and the qualification pipeline exist; no candidate has a
-verdict, nothing was built and nothing is on Hugging Face. Every decision is in
-[`docs/rfc-m2-corpus.md`](../../docs/rfc-m2-corpus.md), section 5 (CPP-1 to CPP-9, decided by the owner
-on 2026-12-04, as recommended). M1 is untouched.
+**Build image pinned; corpus not yet qualified.** The M2 language build image was built from
+`build/Dockerfile.lang` on the pinned cross image. Its confined O0 smoke passed for GCC and Clang
+on x86_64 and AArch64. No candidate has a qualification verdict, no M2 corpus manifest or truth
+has been built, and nothing is on Hugging Face. The image and toolchain provenance are recorded in
+[`toolchains.txt`](toolchains.txt); the immutable image digest is pinned in `ci/pins.env`. The
+candidate order and qualification gates are unchanged. M1 is untouched.
 
 | | |
 |---|---|
@@ -11,7 +13,7 @@ on 2026-12-04, as recommended). M1 is untouched.
 | rule | [`selection/m2-cpp/rule.json`](../../selection/m2-cpp/rule.json) |
 | candidates | [`selection/m2-cpp/candidates.json`](../../selection/m2-cpp/candidates.json): 1,152, ordered and pinned |
 | qualification | `.github/workflows/qualify-m2-cpp.yml`, `build/m2_qualify.py`, `build/m2_license.py` |
-| build image | `build/Dockerfile.lang` on the pinned M1 cross image, checked by `build/m2_smoke/` and pushed by `image-lang.yml`, pinned as `BUILD_IMAGE_LANG` in `ci/pins.env` (**not yet built**) |
+| build image | `ghcr.io/fission-systems/freshbench-build-lang@sha256:a6329a7bd3fa2eb82c9851108b0656fb111c24c46adb458214a15fcfcbecc155` (image-lang.yml run 48517710081 at `04d6e313f8a034ade44877b6b843f98ab6854845`; GCC 16.2.0, Clang/LLVM 23.1.6; confined O0 smoke passed; see [`toolchains.txt`](toolchains.txt)) |
 | dataset | `sjkim1127/freshbench-m2-cpp` (M2-D19, decided: free plan, one dataset repository for this corpus), at a revision this README will pin |
 
 ## Candidates
@@ -146,15 +148,13 @@ first, the corpus is every qualifier and the shortfall is stated here. Every ver
 those after the 30th qualifier. A committed verdict whose index, repository or commit is not the
 candidate's is refused, and `plan` refuses a new window while a finished run's results are not committed.
 
-## What is not done
+## Remaining steps
 
-In order; each is its own change, and nothing is dispatched before the owner has been told.
+The image is built and pinned. The remaining steps are in order; each is its own change. Commit and review each qualification window's evidence before starting the next.
 
-1. **Image.** Run `image-lang.yml` (it builds `build/m2_smoke/` with the qualification's own confined
-   `docker run` before pushing), commit its digest as `BUILD_IMAGE_LANG` and its `toolchains.txt` here.
-2. **Qualification.** One `qualify-m2-cpp.yml` window at a time; commit each window's
+1. **Qualification.** One `qualify-m2-cpp.yml` window at a time; commit each window's
    `qualification.jsonl` to `selection/m2-cpp/` before the next.
-3. **Assembly and `prepare`** (the multi-range index, M2-D18, is on main since #123). Assemble the qualifying
+2. **Assembly and `prepare`** (the multi-range index, M2-D18, is on main since #123). Assemble the qualifying
    builds (`tree-<index>-<arch>`: `snap.tar.zst`, the runner's snapshots) and the licence texts
    (`license-<index>`) into the pilot layout. The archives hold no link, and assembly must still extract
    them refusing any link member and any path outside the destination (Python's `tarfile` `data`
@@ -165,17 +165,17 @@ In order; each is its own change, and nothing is dispatched before the owner has
    `prepare --rule` and the 150-row cap are available on main since #123: `--rule` applies
    `max_rows_per_project_build` (150, CPP-4); without it there is no cap. #123 also brought the C++
    `ranges_only` counter, so the C++ scorer id moved once.
-4. **Truth.** `freshbench truth build <corpus> truth-m2-cpp --manifest corpus/m2-cpp/manifest.jsonl.gz`;
+3. **Truth.** `freshbench truth build <corpus> truth-m2-cpp --manifest corpus/m2-cpp/manifest.jsonl.gz`;
    `truth.yml` reads `m1/` only and needs the corpus parameter. The RE-truth pack (#95) is built from the
    unstripped binaries; no builder for it exists in this repository yet.
-5. **Sample set** `m2-cpp-sample-v1` (CPP-8): `sample.rs` hard-codes `m1-sample-v1`; it needs the prefix and
+4. **Sample set** `m2-cpp-sample-v1` (CPP-8): `sample.rs` hard-codes `m1-sample-v1`; it needs the prefix and
    the one-binary-per-build shape as parameters.
-6. **This directory** then holds what CPP-9 lists, in M1's format: `README.md`, `manifest.jsonl.gz`,
+5. **This directory** then holds what CPP-9 lists, in M1's format: `README.md`, `manifest.jsonl.gz`,
    `digest.txt`, `toolchains.txt`, `qualification.jsonl`, `duplicates-x86_64.json`,
    `duplicates-aarch64.json`, `sample.jsonl`. The corpus key (`corpus: m2-cpp` in
    `ci/leaderboard_runs.json`, the gate's population from this manifest, a page per corpus,
    `sweep_plan --corpus`) is separate work (#122); publication also waits for M2-D20 (recompile).
-7. **Upload** (the owner), to `sjkim1127/freshbench-m2-cpp`: the `m2-cpp/` subtree, about 8.7 GB and about
+6. **Upload** (the owner), to `sjkim1127/freshbench-m2-cpp`: the `m2-cpp/` subtree, about 8.7 GB and about
    4,100 files (RFC 11.3), with the truth artifact and the RE-truth pack. A repository stays under 100k
    files and a folder under 10k entries. The free plan's storage beyond the first few gigabytes is
    best effort.
