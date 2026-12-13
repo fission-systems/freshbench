@@ -78,12 +78,19 @@ enum Step {
     Ret,
 }
 
+const ENDBR64: [u8; 4] = [0xf3, 0x0f, 0x1e, 0xfa];
+
 fn decode(bytes: &[u8]) -> Option<Vec<Step>> {
     if bytes.is_empty() || bytes.len() > MAX_CODE {
         return None;
     }
     let mut d = Decoder::new(64, bytes, DecoderOptions::NONE);
     let mut steps = Vec::new();
+    // A CET landing pad at entry changes no register or memory, so it is not
+    // part of the modeled behavior. Anywhere else it stays unsupported.
+    if bytes.starts_with(&ENDBR64) {
+        let _ = d.decode();
+    }
     while d.can_decode() {
         let i = d.decode();
         if i.is_invalid()
@@ -668,6 +675,23 @@ mod tests {
         let e = decode(&[0x89, 0xf8, 0x83, 0xc0, 0x00, 0xc3]).unwrap();
         let f = decode(&[0x89, 0xf8, 0xc3]).unwrap();
         assert_eq!(compare_steps(&e, &f, 1).0, "unknown");
+    }
+
+    #[test]
+    fn leading_endbr64_is_accepted_and_only_there() {
+        // Distribution GCCs default to -fcf-protection: endbr64; mov eax,edi; sub eax,esi; ret
+        let marked = decode(&[0xf3, 0x0f, 0x1e, 0xfa, 0x89, 0xf8, 0x29, 0xf0, 0xc3]).unwrap();
+        let plain = decode(&[0x89, 0xf8, 0x29, 0xf0, 0xc3]).unwrap();
+        assert_eq!(compare_steps(&marked, &plain, 2).0, "equivalent");
+        for bytes in [
+            // not first, twice, the 32-bit marker, and a rep-prefixed ordinary instruction
+            &[0x89, 0xf8, 0xf3, 0x0f, 0x1e, 0xfa, 0xc3][..],
+            &[0xf3, 0x0f, 0x1e, 0xfa, 0xf3, 0x0f, 0x1e, 0xfa, 0xc3][..],
+            &[0xf3, 0x0f, 0x1e, 0xfb, 0x89, 0xf8, 0xc3][..],
+            &[0xf3, 0x89, 0xf8, 0xc3][..],
+        ] {
+            assert!(decode(bytes).is_none(), "{bytes:?}");
+        }
     }
 
     #[test]

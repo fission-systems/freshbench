@@ -16,7 +16,8 @@ Original linked ELF and recompiled object must have unique text symbols and
 no relocations in the function. No binary is executed. The independent
 instruction model accepts only register-only 32-bit MOV, ADD, SUB, AND, OR,
 XOR, two-operand IMUL, LEA (low 32 bits of effective address), and final
-near RET; flags never read, no stores, control transfers, accesses to
+near RET, optionally preceded by one ENDBR64 as the first instruction (a CET
+landing pad that changes no register or memory); flags never read, no stores, control transfers, accesses to
 callee-saved registers or reads of undefined inputs. RET assumes an ordinary
 valid ABI call frame. No stack beyond RET or observable effects except
 return bits; volatile state and caller-saved registers/flags are outside the
