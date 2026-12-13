@@ -120,6 +120,8 @@ pub const NON_SCORING: &[&str] = &[
     "intervals.rs",
     "lib.rs",
     "main.rs",
+    // Auxiliary non-C recovery research, never ranked.
+    "multilang_research.rs",
     // the pilot corpora's reading, manifest check and assembly; what is a row is
     // decided in lang/
     "pilot.rs",
@@ -141,6 +143,8 @@ pub const NON_SCORING: &[&str] = &[
     "sample.rs",
     // per-row comparison of two sample runs (the tool-CI action); reads rows only
     "sample_diff.rs",
+    // D5 static verifier, own definition id
+    "semantic_equivalence.rs",
     "shard.rs",
     "speed.rs",
     "sweep.rs",

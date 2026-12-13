@@ -66,10 +66,31 @@ impl Layout {
 fn number(d: &gimli::DebuggingInformationEntry<R<'_>>, a: gimli::DwAt) -> Option<u64> {
     d.attr_value(a)?.udata_value()
 }
-fn reference(d: &gimli::DebuggingInformationEntry<R<'_>>) -> Option<UnitOffset> {
-    match d.attr_value(gimli::DW_AT_type)? {
-        AttributeValue::UnitRef(off) => Some(off),
-        _ => None,
+/// A DIE: index into `Types::units`, and its offset there.
+type Die = (usize, UnitOffset);
+
+/// The units type references may reach. `units[0]` is the subprogram's own. Only
+/// Go has more: its linker refers to types in other units by DW_FORM_ref_addr.
+struct Types<'a> {
+    units: Vec<gimli::Unit<R<'a>>>,
+}
+
+impl<'a> Types<'a> {
+    fn entry(&self, (unit, off): Die) -> Option<gimli::DebuggingInformationEntry<R<'a>>> {
+        self.units[unit].entry(off).ok()
+    }
+    /// The DW_AT_type of `d`, which lives in `unit`.
+    fn reference(&self, unit: usize, d: &gimli::DebuggingInformationEntry<R<'a>>) -> Option<Die> {
+        match d.attr_value(gimli::DW_AT_type)? {
+            AttributeValue::UnitRef(off) => Some((unit, off)),
+            AttributeValue::DebugInfoRef(off) => self
+                .units
+                .iter()
+                .enumerate()
+                .skip(1)
+                .find_map(|(i, u)| Some((i, off.to_unit_offset(&u.header)?))),
+            _ => None,
+        }
     }
 }
 fn bytes(d: &gimli::DebuggingInformationEntry<R<'_>>) -> Option<u64> {
@@ -79,9 +100,9 @@ fn has(d: &gimli::DebuggingInformationEntry<R<'_>>, attrs: &[gimli::DwAt]) -> bo
     attrs.iter().any(|a| d.attr_value(*a).is_some())
 }
 
-fn resolve<'a>(unit: &gimli::Unit<R<'a>>, mut off: UnitOffset) -> Option<UnitOffset> {
+fn resolve(types: &Types<'_>, mut at: Die) -> Option<Die> {
     for _ in 0..DEPTH {
-        let d = unit.entry(off).ok()?;
+        let d = types.entry(at)?;
         if matches!(
             d.tag(),
             gimli::DW_TAG_typedef
@@ -89,26 +110,22 @@ fn resolve<'a>(unit: &gimli::Unit<R<'a>>, mut off: UnitOffset) -> Option<UnitOff
                 | gimli::DW_TAG_volatile_type
                 | gimli::DW_TAG_restrict_type
         ) {
-            off = reference(&d)?;
+            at = types.reference(at.0, &d)?;
         } else {
-            return Some(off);
+            return Some(at);
         }
     }
     None
 }
 
-fn layout(
-    unit: &gimli::Unit<R<'_>>,
-    off: UnitOffset,
-    depth: usize,
-    budget: &mut usize,
-) -> Option<Layout> {
+fn layout(types: &Types<'_>, at: Die, depth: usize, budget: &mut usize) -> Option<Layout> {
     if depth > DEPTH || *budget == 0 {
         return None;
     }
     *budget -= 1;
-    let off = resolve(unit, off)?;
-    let d = unit.entry(off).ok()?;
+    let at = resolve(types, at)?;
+    let (unit, off) = at;
+    let d = types.entry(at)?;
     if has(
         &d,
         &[
@@ -136,7 +153,7 @@ fn layout(
         }
         gimli::DW_TAG_structure_type => {
             let bits = bytes(&d)?;
-            let mut tree = unit.entries_tree(Some(off)).ok()?;
+            let mut tree = types.units[unit].entries_tree(Some(off)).ok()?;
             let mut children = tree.root().ok()?.children();
             let mut fields = Vec::new();
             while let Some(c) = children.next().ok()? {
@@ -157,7 +174,7 @@ fn layout(
                 }
                 fields.push(Field {
                     offset_bits: number(m, gimli::DW_AT_data_member_location)?.checked_mul(8)?,
-                    layout: layout(unit, reference(m)?, depth + 1, budget)?,
+                    layout: layout(types, types.reference(unit, m)?, depth + 1, budget)?,
                 });
             }
             Some(Layout::Struct { bits, fields })
@@ -173,7 +190,7 @@ fn layout(
             ) {
                 return None;
             }
-            let mut tree = unit.entries_tree(Some(off)).ok()?;
+            let mut tree = types.units[unit].entries_tree(Some(off)).ok()?;
             let mut children = tree.root().ok()?.children();
             let c = children.next().ok()??;
             let sub = c.entry();
@@ -200,7 +217,12 @@ fn layout(
             } // one rank only
             let mut arr = Layout::Array {
                 count,
-                element: Box::new(layout(unit, reference(&d)?, depth + 1, budget)?),
+                element: Box::new(layout(
+                    types,
+                    types.reference(unit, &d)?,
+                    depth + 1,
+                    budget,
+                )?),
             };
             let calculated = arr.validate(0, &mut { NODES })?;
             if d.attr_value(gimli::DW_AT_byte_size).is_some() && bytes(&d) != Some(calculated) {
@@ -223,6 +245,15 @@ pub struct Truth {
 }
 
 fn truth(data: &[u8], entry: u64) -> Result<Option<Truth>> {
+    truth_for(data, entry, false, None)
+}
+
+fn truth_for(
+    data: &[u8],
+    entry: u64,
+    cpp: bool,
+    go_version: Option<&str>,
+) -> Result<Option<Truth>> {
     let file = object::File::parse(data)?;
     if file.format() != object::BinaryFormat::Elf
         || !file.is_little_endian()
@@ -268,15 +299,57 @@ fn truth(data: &[u8], entry: u64) -> Result<Option<Truth>> {
         let Some(cu) = cursor.next_dfs()? else {
             return Ok(None);
         };
-        if !matches!(
-            cu.attr_value(gimli::DW_AT_language),
-            Some(AttributeValue::Language(
-                gimli::DW_LANG_C | gimli::DW_LANG_C89 | gimli::DW_LANG_C99 | gimli::DW_LANG_C11
-            ))
-        ) {
+        let language = cu.attr_value(gimli::DW_AT_language);
+        let supported = if let Some(version) = go_version {
+            // Scope to the independently recorded Go compiler version and
+            // the register ABI used by the M3 pilot, never infer from names.
+            pointer_bits == 64
+                && matches!(language, Some(AttributeValue::Language(gimli::DW_LANG_Go)))
+                && version == "go1.27.4"
+                && cu
+                    .attr_value(gimli::DW_AT_producer)
+                    .and_then(|p| unit.unit_ref(&dwarf).attr_string(p).ok())
+                    .is_some_and(|p| {
+                        // "Go cmd/compile go1.27.4; <flags> regabi"
+                        p.to_string_lossy()
+                            .split_once(';')
+                            .is_some_and(|(id, flags)| {
+                                id.split_whitespace().eq(["Go", "cmd/compile", version])
+                                    && flags.split_whitespace().any(|v| v == "regabi")
+                            })
+                    })
+        } else if cpp {
+            matches!(
+                language,
+                Some(AttributeValue::Language(
+                    gimli::DW_LANG_C_plus_plus
+                        | gimli::DW_LANG_C_plus_plus_03
+                        | gimli::DW_LANG_C_plus_plus_11
+                        | gimli::DW_LANG_C_plus_plus_14
+                ))
+            )
+        } else {
+            matches!(
+                language,
+                Some(AttributeValue::Language(
+                    gimli::DW_LANG_C | gimli::DW_LANG_C89 | gimli::DW_LANG_C99 | gimli::DW_LANG_C11
+                ))
+            )
+        };
+        if !supported {
             return Ok(None);
         }
         let off = UnitOffset(usize::try_from(target.die_offset - target.cu_offset)?);
+        let mut types = Types { units: vec![unit] };
+        if go_version.is_some() {
+            let mut all = dwarf.units();
+            while let Some(header) = all.next()? {
+                if u64::from(header.address_size()) * 8 == pointer_bits {
+                    types.units.push(dwarf.unit(header)?);
+                }
+            }
+        }
+        let unit = &types.units[0];
         let d = unit.entry(off)?;
         if has(
             &d,
@@ -289,12 +362,15 @@ fn truth(data: &[u8], entry: u64) -> Result<Option<Truth>> {
             return Ok(None);
         }
         // Restrict to void/integer returns, so no hidden sret argument.
+        if go_version.is_some() && d.attr_value(gimli::DW_AT_type).is_some() {
+            return Ok(None);
+        }
         if d.attr_value(gimli::DW_AT_type).is_some() {
-            let Some(ret) = reference(&d).and_then(|r| resolve(&unit, r)) else {
+            let Some(ret) = types.reference(0, &d).and_then(|r| resolve(&types, r)) else {
                 return Ok(None);
             };
             if !matches!(
-                layout(&unit, ret, 0, &mut { NODES }),
+                layout(&types, ret, 0, &mut { NODES }),
                 Some(Layout::Integer { .. })
             ) {
                 return Ok(None);
@@ -307,10 +383,32 @@ fn truth(data: &[u8], entry: u64) -> Result<Option<Truth>> {
             if c.entry().tag() == gimli::DW_TAG_unspecified_parameters {
                 return Ok(None);
             }
+            if go_version.is_some() && c.entry().tag() == gimli::DW_TAG_formal_parameter {
+                // Only a single thin input pointer, no result or additional
+                // arguments. No assumptions about split aggregate ABI slots.
+                if !matches!(
+                    c.entry().attr_value(gimli::DW_AT_variable_parameter),
+                    Some(AttributeValue::Flag(false))
+                ) || arg.is_some()
+                    || c.entry().attr_value(gimli::DW_AT_artificial).is_some()
+                    || c.entry().attr_value(gimli::DW_AT_abstract_origin).is_some()
+                {
+                    return Ok(None);
+                }
+            }
+            if cpp
+                && c.entry().tag() == gimli::DW_TAG_formal_parameter
+                && (c.entry().attr_value(gimli::DW_AT_artificial).is_some()
+                    || c.entry().attr_value(gimli::DW_AT_abstract_origin).is_some())
+            {
+                return Ok(None);
+            }
             if c.entry().tag() != gimli::DW_TAG_formal_parameter || arg.is_some() {
                 continue;
             }
-            arg = reference(c.entry()).and_then(|r| resolve(&unit, r));
+            arg = types
+                .reference(0, c.entry())
+                .and_then(|r| resolve(&types, r));
             if arg.is_none() {
                 return Ok(None);
             }
@@ -318,15 +416,18 @@ fn truth(data: &[u8], entry: u64) -> Result<Option<Truth>> {
         let Some(arg) = arg else {
             return Ok(None);
         };
-        let pointer = unit.entry(arg)?;
+        let Some(pointer) = types.entry(arg) else {
+            return Ok(None);
+        };
         if pointer.tag() != gimli::DW_TAG_pointer_type
             || (pointer.attr_value(gimli::DW_AT_byte_size).is_some()
                 && bytes(&pointer) != Some(pointer_bits))
         {
             return Ok(None);
         }
-        let Some(mut layout) =
-            reference(&pointer).and_then(|r| layout(&unit, r, 0, &mut { NODES }))
+        let Some(mut layout) = types
+            .reference(arg.0, &pointer)
+            .and_then(|r| layout(&types, r, 0, &mut { NODES }))
         else {
             return Ok(None);
         };
@@ -381,9 +482,49 @@ pub fn compare(
     output: Option<&str>,
     claim: Option<&[u8]>,
 ) -> Result<Report> {
+    compare_for(data, entry, output, claim, false, None)
+}
+
+/// C++ free functions with concrete DWARF and disjoint integer records.
+/// No implicit this, inheritance, virtual layouts, or hidden ABI parameters.
+pub fn compare_cpp(
+    data: &[u8],
+    entry: u64,
+    output: Option<&str>,
+    claim: Option<&[u8]>,
+) -> Result<Report> {
+    compare_for(data, entry, output, claim, true, None)
+}
+
+/// Go physical pointee layout; never a by-value aggregate ABI score.
+pub fn compare_go(
+    data: &[u8],
+    entry: u64,
+    output: Option<&str>,
+    claim: Option<&[u8]>,
+    version: &str,
+) -> Result<Report> {
+    compare_for(data, entry, output, claim, false, Some(version))
+}
+
+fn compare_for(
+    data: &[u8],
+    entry: u64,
+    output: Option<&str>,
+    claim: Option<&[u8]>,
+    cpp: bool,
+    go_version: Option<&str>,
+) -> Result<Report> {
+    let definition = if go_version.is_some() {
+        "d2-go-regabi-pointee-v1"
+    } else if cpp {
+        "d2-cpp-declared-layout-v1"
+    } else {
+        "d2-declared-layout-v1"
+    };
     let mut r = Report {
         definition: format!(
-            "d2-declared-layout-v1+{}.{}",
+            "{definition}+{}.{}",
             crate::score::SCORER,
             &crate::manifest::sha256_bytes(include_bytes!("type_layout.rs"))[..16]
         ),
@@ -393,7 +534,11 @@ pub fn compare(
         evidence_sha256: claim.map(crate::manifest::sha256_bytes),
         status: "not_applicable",
         reason: Some("unsupported_or_ambiguous_dwarf"),
-        truth: truth(data, entry)?,
+        truth: if cpp || go_version.is_some() {
+            truth_for(data, entry, cpp, go_version)?
+        } else {
+            truth(data, entry)?
+        },
         total_size_match: None,
         true_positive: None,
         false_positive: None,
@@ -491,9 +636,193 @@ pub fn compare(
     Ok(r)
 }
 
+/// Hand-built linked x86-64 ELF images with DWARF, so these paths are tested on
+/// every platform and without a second toolchain. Nothing is executed.
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use gimli::write::{
+        Address, AttributeValue as V, DebugInfoRef, Dwarf, EndianVec, LineProgram, Sections, Unit,
+        UnitEntryId, UnitId,
+    };
+    use gimli::{Encoding, Format, RunTimeEndian};
+    use object::write::{Object, StandardSection, Symbol, SymbolSection};
+
+    pub const ENTRY: u64 = 16;
+
+    fn unit(dwarf: &mut Dwarf, language: gimli::DwLang) -> UnitId {
+        let encoding = Encoding {
+            format: Format::Dwarf32,
+            version: 4,
+            address_size: 8,
+        };
+        let id = dwarf.units.add(Unit::new(encoding, LineProgram::none()));
+        let unit = dwarf.units.get_mut(id);
+        let root = unit.root();
+        unit.get_mut(root)
+            .set(gimli::DW_AT_language, V::Language(language));
+        id
+    }
+    fn child(unit: &mut Unit, parent: UnitEntryId, tag: gimli::DwTag) -> UnitEntryId {
+        unit.add(parent, tag)
+    }
+    fn u32_type(unit: &mut Unit) -> UnitEntryId {
+        let base = child(unit, unit.root(), gimli::DW_TAG_base_type);
+        let die = unit.get_mut(base);
+        die.set(gimli::DW_AT_encoding, V::Encoding(gimli::DW_ATE_unsigned));
+        die.set(gimli::DW_AT_byte_size, V::Udata(4));
+        base
+    }
+    fn subprogram(unit: &mut Unit, name: &str, size: u64) -> UnitEntryId {
+        let f = child(unit, unit.root(), gimli::DW_TAG_subprogram);
+        let die = unit.get_mut(f);
+        die.set(gimli::DW_AT_name, V::String(name.into()));
+        die.set(gimli::DW_AT_low_pc, V::Address(Address::Constant(ENTRY)));
+        die.set(gimli::DW_AT_high_pc, V::Udata(size));
+        f
+    }
+    fn elf(mut dwarf: Dwarf, symbol: &str, code: &[u8]) -> Vec<u8> {
+        let mut object = Object::new(
+            object::BinaryFormat::Elf,
+            object::Architecture::X86_64,
+            object::Endianness::Little,
+        );
+        let text = object.section_id(StandardSection::Text);
+        let mut bytes = vec![0x90; ENTRY as usize];
+        bytes.extend_from_slice(code);
+        object.append_section_data(text, &bytes, 16);
+        object.add_symbol(Symbol {
+            name: symbol.into(),
+            value: ENTRY,
+            size: code.len() as u64,
+            kind: object::SymbolKind::Text,
+            scope: object::SymbolScope::Linkage,
+            weak: false,
+            section: SymbolSection::Section(text),
+            flags: object::SymbolFlags::None,
+        });
+        let mut sections = Sections::new(EndianVec::new(RunTimeEndian::Little));
+        dwarf.write(&mut sections).unwrap();
+        sections
+            .for_each(|id, data| -> Result<(), ()> {
+                if !data.slice().is_empty() {
+                    let s = object.add_section(
+                        Vec::new(),
+                        id.name().into(),
+                        object::SectionKind::Debug,
+                    );
+                    object.append_section_data(s, data.slice(), 1);
+                }
+                Ok(())
+            })
+            .unwrap();
+        let mut image = object.write().unwrap();
+        // The writer only produces ET_REL; mark it ET_EXEC. Addresses are constants.
+        image[16..18].copy_from_slice(&2u16.to_le_bytes());
+        image
+    }
+
+    /// `func f(p *struct{ a uint32 })`. With `split`, the types live in their own
+    /// unit and are referenced by DW_FORM_ref_addr, as Go's linker writes them.
+    pub fn go(producer: &str, split: bool) -> Vec<u8> {
+        let mut dwarf = Dwarf::new();
+        let code_unit = unit(&mut dwarf, gimli::DW_LANG_Go);
+        let type_unit = if split {
+            unit(&mut dwarf, gimli::DW_LANG_Go)
+        } else {
+            code_unit
+        };
+        let types = dwarf.units.get_mut(type_unit);
+        let base = u32_type(types);
+        let record = child(types, types.root(), gimli::DW_TAG_structure_type);
+        types
+            .get_mut(record)
+            .set(gimli::DW_AT_byte_size, V::Udata(4));
+        let member = child(types, record, gimli::DW_TAG_member);
+        types
+            .get_mut(member)
+            .set(gimli::DW_AT_type, V::UnitRef(base));
+        types
+            .get_mut(member)
+            .set(gimli::DW_AT_data_member_location, V::Udata(0));
+        let pointer = child(types, types.root(), gimli::DW_TAG_pointer_type);
+        types
+            .get_mut(pointer)
+            .set(gimli::DW_AT_type, V::UnitRef(record));
+        types
+            .get_mut(pointer)
+            .set(gimli::DW_AT_byte_size, V::Udata(8));
+
+        let code = dwarf.units.get_mut(code_unit);
+        let root = code.root();
+        code.get_mut(root)
+            .set(gimli::DW_AT_producer, V::String(producer.into()));
+        let f = subprogram(code, "main.f", 1);
+        let p = child(code, f, gimli::DW_TAG_formal_parameter);
+        code.get_mut(p)
+            .set(gimli::DW_AT_variable_parameter, V::Flag(false));
+        let ty = if split {
+            V::DebugInfoRef(DebugInfoRef::Entry(type_unit, pointer))
+        } else {
+            V::UnitRef(pointer)
+        };
+        code.get_mut(p).set(gimli::DW_AT_type, ty);
+        elf(dwarf, "main.f", &[0xc3])
+    }
+
+    /// `extern "C" uint32_t f(uint32_t a, uint32_t b) { return a - b; }`
+    pub fn cpp_sub() -> Vec<u8> {
+        let mut dwarf = Dwarf::new();
+        let id = unit(&mut dwarf, gimli::DW_LANG_C_plus_plus_14);
+        let unit = dwarf.units.get_mut(id);
+        let base = u32_type(unit);
+        let code = [0x89, 0xf8, 0x29, 0xf0, 0xc3];
+        let f = subprogram(unit, "f", code.len() as u64);
+        unit.get_mut(f).set(gimli::DW_AT_type, V::UnitRef(base));
+        for _ in 0..2 {
+            let p = child(unit, f, gimli::DW_TAG_formal_parameter);
+            unit.get_mut(p).set(gimli::DW_AT_type, V::UnitRef(base));
+        }
+        elf(dwarf, "f", &code)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn go_status(producer: &str, split: bool) -> &'static str {
+        let elf = fixtures::go(producer, split);
+        compare_go(&elf, fixtures::ENTRY, None, None, "go1.27.4")
+            .unwrap()
+            .status
+    }
+
+    #[test]
+    fn go_producer_flags_follow_a_semicolon() {
+        // eligible, with no tool evidence yet
+        for producer in [
+            "Go cmd/compile go1.27.4; regabi",
+            "Go cmd/compile go1.27.4; -l regabi",
+        ] {
+            assert_eq!(go_status(producer, false), "unknown", "{producer}");
+        }
+        for producer in [
+            "Go cmd/compile go1.27.4",
+            "Go cmd/compile go1.27.4; -l",
+            "Go cmd/compile go1.27.40; regabi",
+            "Go cmd/compile go1.27.4 X:rangefunc; regabi",
+        ] {
+            assert_eq!(go_status(producer, false), "not_applicable", "{producer}");
+        }
+    }
+
+    #[test]
+    fn go_types_in_another_unit_are_resolved() {
+        assert_eq!(
+            go_status("Go cmd/compile go1.27.4; regabi", true),
+            "unknown"
+        );
+    }
 
     #[test]
     fn rejects_overlapping_and_out_of_bounds_fields() {
