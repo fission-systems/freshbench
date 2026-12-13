@@ -67,6 +67,8 @@ An unqualified printed name is never sufficient. A direct same-CU
 cross-unit declarations, ambiguous crate/source/body matches and
 unsupported MIR/CFG are not guessed. Anonymous closures and macro/derive
 generated functions lacking an ordinary source declaration are excluded.
+An `async fn` is refused as `coroutine_function`: its MIR body only builds
+the coroutine, so its graph would not reflect its source body.
 Inline DIEs are counted, not separate targets. Generic instances may
 share one source body and one representative. Library instances emitted
 in another crate's CU are refused when the matching input cannot be

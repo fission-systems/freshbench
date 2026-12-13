@@ -26,8 +26,14 @@ pub enum Ineligible {
     UnsupportedMir,
     NonFunction,
     Closure,
+    /// An `async fn` (or `gen`/`async gen fn`): its MIR body only builds the
+    /// coroutine, and the source body is the separate coroutine closure body.
+    CoroutineFunction,
     InvalidGraph,
-    UnsupportedTerminator { block: u32, kind: TerminatorKind },
+    UnsupportedTerminator {
+        block: u32,
+        kind: TerminatorKind,
+    },
 }
 
 /// Lower one independently associated, validated reference MIR body.
@@ -48,6 +54,9 @@ pub fn build(source: SourceAssociation<'_>) -> Result<Graph, Ineligible> {
     // caller. RFC selection excludes them as separate source rows.
     if body.name.contains("::{closure#") {
         return Err(Ineligible::Closure);
+    }
+    if coroutine_function(&body.signature) {
+        return Err(Ineligible::CoroutineFunction);
     }
     if !body.blocks.get(&0).is_some_and(|b| !b.cleanup) {
         return Err(Ineligible::InvalidGraph);
@@ -181,6 +190,28 @@ pub fn build(source: SourceAssociation<'_>) -> Result<Graph, Ineligible> {
     full[exit] = true;
     reachable[exit] = true;
     normalize(full, reachable, succ, exit)
+}
+
+/// rustc prints the return type of a function whose body became a coroutine
+/// as `{async fn body of PATH}` (also `gen fn`, `async gen fn`). An `async`
+/// block returned by an ordinary function prints as `{async block@...}`: that
+/// function's own body is the source body, and the block is opaque in it like
+/// a closure, so it stays eligible.
+fn coroutine_function(signature: &str) -> bool {
+    signature
+        .strip_suffix(" {")
+        .and_then(|s| s.rsplit_once(") -> {"))
+        .is_some_and(|(_, ret)| {
+            ret.strip_suffix('}').is_some_and(|ret| {
+                [
+                    "async fn body of ",
+                    "gen fn body of ",
+                    "async gen fn body of ",
+                ]
+                .iter()
+                .any(|p| ret.starts_with(p))
+            })
+        })
 }
 
 fn bookkeeping(s: &str) -> bool {
@@ -496,6 +527,76 @@ mod tests {
             build(SourceAssociation::Unique(&bad)),
             Err(Ineligible::InvalidGraph)
         );
+    }
+
+    const FORMS: &str = include_str!("../../tests/fixtures/rust/forms_inputs.mir");
+
+    // #196: a call that can only unwind diverges to EXIT; its cleanup edge
+    // is dropped like every other unwind edge.
+    #[test]
+    fn unwind_only_call_diverges_to_exit() {
+        let forms = parsed(FORMS);
+        let g = graph(&forms, "unwind_only");
+        assert_invariants(&g);
+        assert_eq!(
+            (g.nodes(), &g.edges),
+            (4, &vec![(0, 1), (0, 2), (1, 3), (2, 3)])
+        );
+        let c = "int f(int x) { if (x) abort(); return len(); }";
+        let tree = csyntax::parse(c).unwrap();
+        let cg = cfg::build(csyntax::output_function(&tree, c, "f").unwrap(), c);
+        let d = ged::distance(&g, &cg);
+        assert_eq!((d.value, d.exact, d.lower_bound), (0, true, 0), "{cg:?}");
+        for name in ["read_static", "read_static_mut"] {
+            assert_eq!(graph(&forms, name).edges, vec![(0, 1)], "{name}");
+        }
+    }
+
+    // #198: an async fn's own body only builds the coroutine, so it gets no
+    // (trivial) reference graph; the coroutine body is a closure.
+    #[test]
+    fn async_fn_is_refused_not_given_a_trivial_graph() {
+        let forms = parsed(FORMS);
+        for (name, reason) in [
+            ("leaf", Ineligible::CoroutineFunction),
+            ("awaits", Ineligible::CoroutineFunction),
+            ("leaf::{closure#0}", Ineligible::Closure),
+            ("awaits::{closure#0}", Ineligible::Closure),
+            ("async_block::{closure#0}", Ineligible::Closure),
+            ("async_closure::{closure#0}", Ineligible::Closure),
+            (
+                "async_closure::{closure#0}::{synthetic#0}",
+                Ineligible::Closure,
+            ),
+        ] {
+            assert_eq!(
+                build(SourceAssociation::Unique(body(&forms, name))),
+                Err(reason),
+                "{name}"
+            );
+        }
+        // A function that returns an async block or closure: its own body is
+        // the source body, the block is opaque in it like a closure.
+        for name in ["async_block", "async_closure"] {
+            assert_eq!(graph(&forms, name).edges, vec![(0, 1)], "{name}");
+        }
+        assert_eq!(
+            graph(&forms, "ordinary").edges,
+            vec![(0, 1), (0, 2), (1, 3), (2, 3)]
+        );
+        for sig in [
+            "fn g(_1: u32) -> {gen fn body of g()} {",
+            "fn g(_1: u32) -> {async gen fn body of g()} {",
+        ] {
+            assert!(coroutine_function(sig), "{sig}");
+        }
+        for sig in [
+            "fn g(_1: u32) -> {async block@a.rs:1:1: 1:9} {",
+            "fn g(_1: u32) -> u32 {",
+            "fn g(_1: fn() -> {async fn body of h()}) -> u32 {",
+        ] {
+            assert!(!coroutine_function(sig), "{sig}");
+        }
     }
 
     #[test]
