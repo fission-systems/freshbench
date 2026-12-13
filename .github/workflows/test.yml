@@ -46,6 +46,14 @@ jobs:
           # the RE-truth tests strip with llvm-strip (llvm-strip or llvm-strip-<N>), as freshbench
           # prepare does; with FRESHBENCH_REQUIRE_TOOLCHAIN they fail without it
           ls /usr/bin/llvm-strip* | head -3
+      # the Rust ABI fixture tests are pinned to this rustc and also compile for i686
+      # (docs/rust-abi-reference.md); with FRESHBENCH_RUSTC_ABI set they fail instead of
+      # skipping when it is unavailable
+      - name: pinned rustc for the Rust ABI tests
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --target i686-unknown-linux-gnu
+          echo "FRESHBENCH_RUSTC_ABI=$(rustup which --toolchain 1.100.1 rustc)" >> "$GITHUB_ENV"
       - run: cargo fmt -p freshbench --check
       - run: cargo clippy --locked -p freshbench --all-targets -- -D warnings
       - run: cargo test --locked -p freshbench
