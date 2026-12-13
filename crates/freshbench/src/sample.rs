@@ -1,5 +1,5 @@
-//! The M1 sample set: a small, pinned, tool-blind subset of M1 that one tool
-//! can be run on in minutes, before a full sweep.
+//! The sample sets: a small, pinned, tool-blind subset of a corpus that one
+//! tool can be run on in minutes, before a full sweep.
 //!
 //! It is never a ranking. The selection never reads a tool's output or score;
 //! it reads the corpus truth (`truth/*/targets.json`), the source of the
@@ -23,6 +23,16 @@
 //!    renamed-clone group are set aside, the rest are put in the source CFG
 //!    size bands of `bands.rs`, and each band keeps its [`QUOTA`] functions
 //!    with the smallest sha256(`m1-sample-v1/function/<build>/<project>/<source>/<name>`).
+//!
+//! Rule `m2-cpp-sample-v1` (RFC M2, CPP-8) is the same rule with the prefix
+//! `m2-cpp-sample-v1` in both hashes, for the C++ corpus `m2-cpp`. Its size
+//! bands are read from the C++ source CFG (`lang::cpp`), the graph the C++
+//! scorer builds for the same function; a function `lang::cpp` cannot build
+//! a graph for is unbanded, as an unreadable C definition is in M1.
+//!
+//! The rule is chosen by the language of the corpus truth
+//! ([`Rule::for_language`]), never by a flag: a language without a rule here
+//! has no sample set, and a corpus that mixes languages is refused.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -34,11 +44,70 @@ use crate::bands::BANDS;
 use crate::clones::{Level, Report};
 use crate::corpus::{units, Unit};
 use crate::i18n::{sample as tx, Lang, Place};
+use crate::language::Language;
 use crate::manifest::sha256_bytes;
 use crate::prepare::PreparedBuild;
 use crate::rows::{Outcome, Row, RowKey, Table};
 
-pub const RULE: &str = "m1-sample-v1";
+/// A sample rule: its name, which is also the prefix of both of its hashes,
+/// and the one corpus and language it is defined for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub name: &'static str,
+    /// the `corpus` a sample file of this rule names in its header
+    pub corpus: &'static str,
+    pub language: Language,
+}
+
+pub const M1: Rule = Rule {
+    name: "m1-sample-v1",
+    corpus: "M1",
+    language: Language::C,
+};
+pub const M2_CPP: Rule = Rule {
+    name: "m2-cpp-sample-v1",
+    corpus: "m2-cpp",
+    language: Language::Cpp,
+};
+pub const RULES: [Rule; 2] = [M1, M2_CPP];
+/// The M1 rule's name.
+pub const RULE: &str = M1.name;
+
+impl Rule {
+    pub fn named(name: &str) -> Result<Rule> {
+        RULES
+            .into_iter()
+            .find(|r| r.name == name)
+            .with_context(|| format!("unknown sample rule {name}"))
+    }
+
+    /// The rule of a corpus of language `l`. C is M1's: M1 is the only C
+    /// corpus with a sample set.
+    pub fn for_language(l: Language) -> Result<Rule> {
+        RULES
+            .into_iter()
+            .find(|r| r.language == l)
+            .with_context(|| format!("no sample rule is defined for language {l}"))
+    }
+
+    /// The one language of `langs`; none or several is an error.
+    fn of_languages(langs: impl IntoIterator<Item = Language>, what: &str) -> Result<Rule> {
+        let set: BTreeSet<Language> = langs.into_iter().collect();
+        anyhow::ensure!(
+            set.len() == 1,
+            "{what} must all be of one language, found {}",
+            if set.is_empty() {
+                "none".to_string()
+            } else {
+                set.iter()
+                    .map(|l| l.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        );
+        Rule::for_language(*set.iter().next().expect("one language"))
+    }
+}
 pub const MIN_BINARY_FUNCTIONS: usize = 60;
 pub const PROJECT_CAP: usize = 3;
 /// Functions kept per size band, in `bands::BANDS` order.
@@ -147,7 +216,14 @@ impl Sample {
     /// Internal consistency: sorted, no duplicates, counts match the header.
     pub fn validate(&self) -> Result<()> {
         let h = &self.header;
-        anyhow::ensure!(h.rule == RULE, "unknown sample rule {}", h.rule);
+        let rule = Rule::named(&h.rule)?;
+        anyhow::ensure!(
+            h.corpus == rule.corpus,
+            "sample rule {} is defined for corpus {}, not {}",
+            rule.name,
+            rule.corpus,
+            h.corpus
+        );
         anyhow::ensure!(
             self.rows.windows(2).all(|w| w[0].key() < w[1].key()),
             "sample rows are not sorted by key or repeat a row"
@@ -239,7 +315,7 @@ pub fn clone_copies(reports: &[Report]) -> Result<BTreeMap<String, HashSet<Ident
 }
 
 /// Pick one (project, binary) per build. Pure function of the pool.
-fn choose_binaries(us: &[Unit]) -> Result<BTreeMap<String, (String, String)>> {
+fn choose_binaries(us: &[Unit], rule: Rule) -> Result<BTreeMap<String, (String, String)>> {
     let mut pairs: Vec<(String, String, String, String)> = Vec::new();
     let mut builds = BTreeSet::new();
     for u in us {
@@ -253,7 +329,10 @@ fn choose_binaries(us: &[Unit]) -> Result<BTreeMap<String, (String, String)>> {
             .min_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
         if let Some((_, bin)) = best {
             pairs.push((
-                h(format!("{RULE}/unit/{}/{}", u.build, u.targets.project)),
+                h(format!(
+                    "{}/unit/{}/{}",
+                    rule.name, u.build, u.targets.project
+                )),
                 u.build.clone(),
                 u.targets.project.clone(),
                 bin.clone(),
@@ -279,21 +358,22 @@ fn choose_binaries(us: &[Unit]) -> Result<BTreeMap<String, (String, String)>> {
     Ok(chosen)
 }
 
-/// Source CFG node count of every function of `binary`, by name; None when the
-/// TU or the definition cannot be read.
 /// Source CFG node count of every function of `binary`, by (translation unit
 /// file, name): two statics of one name in two TUs have their own counts.
+/// None when the definition cannot be read or has no graph in the language's
+/// source CFG; a TU file that cannot be read at all is an error.
 fn source_nodes(
     root: &Path,
     pb: &PreparedBuild,
     binary: &str,
+    language: Language,
 ) -> Result<BTreeMap<(String, String), Option<u32>>> {
     let mut out = BTreeMap::new();
-    let mut by_tu: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut by_tu: BTreeMap<&str, Vec<&crate::prepare::SelectedFunction>> = BTreeMap::new();
     for f in &pb.binaries[binary].functions {
-        by_tu.entry(&f.source_path).or_default().push(&f.name);
+        by_tu.entry(&f.source_path).or_default().push(f);
     }
-    for (sp, names) in by_tu {
+    for (sp, fs) in by_tu {
         let p = root.join(sp);
         let text = std::fs::read(&p)
             .map(|b| String::from_utf8_lossy(&b).into_owned())
@@ -303,18 +383,37 @@ fn source_nodes(
                     p.display()
                 )
             })?;
-        let tree = crate::csyntax::parse(&text).ok();
-        let defs = tree
-            .as_ref()
-            .map(|t| crate::csyntax::definitions(t, &text))
-            .unwrap_or_default();
-        for n in names {
-            let nodes = defs
-                .get(n)
-                .copied()
-                .flatten()
-                .map(|d| crate::cfg::build(d, &text).nodes() as u32);
-            out.insert((sp.to_string(), n.to_string()), nodes);
+        match language {
+            Language::C => {
+                let tree = crate::csyntax::parse(&text).ok();
+                let defs = tree
+                    .as_ref()
+                    .map(|t| crate::csyntax::definitions(t, &text))
+                    .unwrap_or_default();
+                for f in fs {
+                    let nodes = defs
+                        .get(f.name.as_str())
+                        .copied()
+                        .flatten()
+                        .map(|d| crate::cfg::build(d, &text).nodes() as u32);
+                    out.insert((sp.to_string(), f.name.clone()), nodes);
+                }
+            }
+            Language::Cpp => {
+                // the C++ scorer's own lookup (`lang::cpp::tu_truth`): the
+                // declaration site and the qualified name, never the name alone
+                let tu = crate::lang::cpp::Tu::from_text(text);
+                for f in fs {
+                    let nodes = tu.as_ref().and_then(|tu| {
+                        let name = f.qualified_name.as_deref().unwrap_or(&f.name);
+                        crate::lang::cpp::function(tu, &f.source, f.line?, name)
+                            .ok()
+                            .map(|found| found.graph.nodes() as u32)
+                    });
+                    out.insert((sp.to_string(), f.name.clone()), nodes);
+                }
+            }
+            other => bail!("no sample size bands for language {other}"),
         }
     }
     Ok(out)
@@ -359,7 +458,8 @@ pub fn generate(inp: &Inputs) -> Result<Sample> {
     let copies = clone_copies(inp.clone_audits)?;
     let us = units(inp.root)?;
     anyhow::ensure!(!us.is_empty(), "no truth under {}", inp.root.display());
-    let chosen = choose_binaries(&us)?;
+    let rule = Rule::of_languages(us.iter().map(|u| u.targets.language), "the corpus builds")?;
+    let chosen = choose_binaries(&us, rule)?;
     let by_unit: BTreeMap<(&str, &str), &Unit> = us
         .iter()
         .map(|u| ((u.build.as_str(), u.targets.project.as_str()), u))
@@ -372,7 +472,7 @@ pub fn generate(inp: &Inputs) -> Result<Sample> {
             .map(|(build, (project, bin))| {
                 let u = by_unit[&(build.as_str(), project.as_str())];
                 let pb = &u.targets;
-                let nodes = source_nodes(inp.root, pb, bin)?;
+                let nodes = source_nodes(inp.root, pb, bin, rule.language)?;
                 let mut unbanded = 0;
                 let mut bands: Vec<Vec<(String, SampleRow)>> = vec![Vec::new(); BANDS.len()];
                 for f in &pb.binaries[bin.as_str()].functions {
@@ -389,8 +489,8 @@ pub fn generate(inp: &Inputs) -> Result<Sample> {
                     let bi = BANDS.iter().position(|b| b.0 == label).unwrap_or(0);
                     bands[bi].push((
                         h(format!(
-                            "{RULE}/function/{build}/{}/{}/{}",
-                            pb.project, f.source, f.name
+                            "{}/function/{build}/{}/{}/{}",
+                            rule.name, pb.project, f.source, f.name
                         )),
                         SampleRow {
                             project: pb.project.clone(),
@@ -432,8 +532,8 @@ pub fn generate(inp: &Inputs) -> Result<Sample> {
         })
         .collect();
     let header = Header {
-        rule: RULE.into(),
-        corpus: "M1".into(),
+        rule: rule.name.into(),
+        corpus: rule.corpus.into(),
         corpus_revision: inp.revision.into(),
         manifest_sha256: manifest_sha,
         min_binary_functions: MIN_BINARY_FUNCTIONS,
@@ -832,6 +932,7 @@ pub fn baseline_of(rows: &[Row], tool: &str) -> Result<Baseline> {
     anyhow::ensure!(!rows.is_empty(), "no rows");
     let scorers: BTreeSet<_> = rows.iter().map(|r| r.scorer.clone()).collect();
     anyhow::ensure!(scorers.len() == 1, "rows from several scorers");
+    let rule = Rule::of_languages(rows.iter().map(|r| r.language), "the rows")?;
     let mut ged = BTreeMap::new();
     for r in rows {
         if let (Outcome::Scored, Some(g)) = (r.outcome, &r.ged) {
@@ -839,7 +940,7 @@ pub fn baseline_of(rows: &[Row], tool: &str) -> Result<Baseline> {
         }
     }
     Ok(Baseline {
-        sample_rule: RULE.into(),
+        sample_rule: rule.name.into(),
         tool: tool.into(),
         scorer: scorers.into_iter().next().unwrap_or_default(),
         rows: rows.len(),
@@ -855,6 +956,12 @@ pub fn baseline_of(rows: &[Row], tool: &str) -> Result<Baseline> {
 /// over the rows both scored is always shown next to the perfect count.
 pub fn check(base: &Baseline, now: &Baseline) -> std::result::Result<String, String> {
     let mut out = String::new();
+    if base.sample_rule != now.sample_rule {
+        return Err(format!(
+            "sample rule changed ({} -> {}): a baseline is only compared with rows of its own sample\n",
+            base.sample_rule, now.sample_rule
+        ));
+    }
     if base.scorer != now.scorer {
         return Err(format!(
             "scorer changed ({} -> {}): rebuild the baseline with `sample baseline`\n",
@@ -1638,24 +1745,57 @@ mod tests {
     /// Every (arch, build) x project gets the binaries `bins` (name, number of
     /// selected functions); function `i` of a TU has 1, 2 or 4+ CFG nodes.
     fn corpus_of(dir: &Path, builds: &[(&str, &str)], projects: &[&str], bins: &[(&str, usize)]) {
+        corpus_in(dir, builds, projects, bins, Language::C)
+    }
+
+    /// `corpus_of` in a language: C, or C++ (a preprocessed TU of `src/a.cpp`
+    /// whose functions sit in a namespace and are found by line and qualified
+    /// name, with a range-for and a try the C grammar cannot read).
+    fn corpus_in(
+        dir: &Path,
+        builds: &[(&str, &str)],
+        projects: &[&str],
+        bins: &[(&str, usize)],
+        language: Language,
+    ) {
+        let cpp = language == Language::Cpp;
         for (arch, b) in builds {
             let (compiler, config) = b.split_once('-').unwrap();
             let bn = crate::rows::build_name(arch, compiler, config);
             for p in projects {
-                let tu = format!("sources/{arch}/{p}/0123.main.c");
+                let tu = if cpp {
+                    format!("sources/{arch}/{p}/0123.a.ii")
+                } else {
+                    format!("sources/{arch}/{p}/0123.main.c")
+                };
                 let mut text = String::new();
+                if cpp {
+                    text.push_str("# 0 \"/w/src/a.cpp\"\n# 1 \"/w/src/a.cpp\"\nnamespace n {\n");
+                }
                 for i in 0..100 {
-                    let body = match i % 3 {
-                        0 => "return 1;".to_string(),
-                        1 => format!("if (x > {i}) {{ return 2; }} return 3;"),
-                        _ => "while (x) { if (x & 1) { x--; } else { x -= 2; } } return x;"
+                    let body = match (i % 3, cpp) {
+                        (0, _) => "return 1;".to_string(),
+                        (1, _) => format!("if (x > {i}) {{ return 2; }} return 3;"),
+                        (_, false) => {
+                            "while (x) { if (x & 1) { x--; } else { x -= 2; } } return x;"
+                                .to_string()
+                        }
+                        (_, true) => "for (int v : {1, 2}) { if (v == x) { return v; } } \
+                                      try { return x; } catch (...) { return 0; }"
                             .to_string(),
                     };
                     text.push_str(&format!("int f{i}(int x) {{ {body} }}\n"));
                 }
+                if cpp {
+                    text.push_str("}\n");
+                }
                 let mk = |i: usize| SelectedFunction {
-                    name: format!("f{i}"),
-                    source: "main.c".into(),
+                    name: if cpp {
+                        format!("n::f{i}")
+                    } else {
+                        format!("f{i}")
+                    },
+                    source: if cpp { "src/a.cpp" } else { "main.c" }.into(),
                     address: 0x1000 + i as u64 * 16,
                     high_pc: None,
                     selection_key: String::new(),
@@ -1665,8 +1805,9 @@ mod tests {
                     die_offset: None,
                     cu_offset: None,
                     ranges: Vec::new(),
-                    line: None,
-                    qualified_name: None,
+                    // the definition of f<i> is on line i + 2 of src/a.cpp
+                    line: cpp.then_some(i as u32 + 2),
+                    qualified_name: cpp.then(|| format!("n::f{i}")),
                     linkage_name: None,
                 };
                 std::fs::create_dir_all(dir.join(format!("sources/{arch}/{p}"))).unwrap();
@@ -1686,7 +1827,7 @@ mod tests {
                     })
                     .collect();
                 let pb = PreparedBuild {
-                    language: Default::default(),
+                    language,
                     project: p.to_string(),
                     arch: arch.to_string(),
                     compiler: compiler.into(),
@@ -1874,6 +2015,165 @@ mod tests {
             .iter()
             .map(|r| (r.build(), (r.project.clone(), r.binary.clone())))
             .collect()
+    }
+
+    /// `corpus` in C++.
+    fn cpp_corpus(dir: &Path) {
+        corpus_in(
+            dir,
+            &[
+                ("x86_64", "gcc-O0"),
+                ("x86_64", "clang-O2"),
+                ("aarch64", "gcc-O0"),
+                ("aarch64", "clang-O2"),
+            ],
+            &["a__a", "b__b", "c__c"],
+            &[("big", 70), ("tiny", 0)],
+            Language::Cpp,
+        );
+    }
+
+    /// Pinned on `cpp_corpus` like `GOLDEN_PICKS` on `corpus`: a change is a
+    /// change of `m2-cpp-sample-v1`. The picks differ from M1's on the same
+    /// layout because the prefix of the hash is the rule's name.
+    const GOLDEN_CPP_PICKS: [&str; 4] = [
+        "aarch64-clang-O2=b__b/big",
+        "aarch64-gcc-O0=a__a/big",
+        "clang-O2=b__b/big",
+        "gcc-O0=c__c/big",
+    ];
+    const GOLDEN_CPP_SHA: &str = "da47838763d9710b90898c6e4ceafdd643e2966dd44b83ce79a5c0f9b8cf3097";
+
+    #[test]
+    fn a_cpp_corpus_gets_the_m2_cpp_rule_and_cpp_size_bands() {
+        let d = tempfile::tempdir().unwrap();
+        cpp_corpus(d.path());
+        let s = gen(d.path());
+        assert_eq!(s.header.rule, "m2-cpp-sample-v1");
+        assert_eq!(s.header.corpus, "m2-cpp");
+        assert_eq!(Sample::parse(&s.render().unwrap()).unwrap(), s);
+        assert_eq!(gen(d.path()).render().unwrap(), s.render().unwrap());
+        // every function was found by the C++ lookup and banded, including
+        // the range-for and try bodies the C grammar has no rule for
+        assert_eq!(s.header.unbanded_functions, 0);
+        for band in ["straight-line", "3-5", "6-20"] {
+            assert!(s.rows.iter().any(|r| r.band == band), "no row in {band}");
+        }
+        assert!(s.rows.iter().all(|r| r.function.starts_with("n::")));
+        // the same counts the C++ scorer's graph gives
+        let tu =
+            crate::lang::cpp::Tu::read(&d.path().join("sources/x86_64/a__a/0123.a.ii")).unwrap();
+        for r in &s.rows {
+            let i: u32 = r.function["n::f".len()..].parse().unwrap();
+            let g = crate::lang::cpp::function(&tu, "src/a.cpp", i + 2, &r.function).unwrap();
+            assert_eq!(r.source_nodes, g.graph.nodes() as u32);
+        }
+        let picks: Vec<String> = chosen(&s)
+            .into_iter()
+            .map(|(b, (p, bin))| format!("{b}={p}/{bin}"))
+            .collect();
+        assert_eq!(picks, GOLDEN_CPP_PICKS);
+        assert_eq!(sha256_bytes(s.render().unwrap().as_bytes()), GOLDEN_CPP_SHA);
+    }
+
+    #[test]
+    fn a_cpp_function_without_a_declaration_line_is_unbanded_not_guessed() {
+        let d = tempfile::tempdir().unwrap();
+        cpp_corpus(d.path());
+        // drop the line of every odd target: the C++ lookup never falls back
+        // to the name, so those are unbanded and never sampled
+        for u in units(d.path()).unwrap() {
+            let p = d
+                .path()
+                .join("truth")
+                .join(&u.build)
+                .join(&u.targets.project)
+                .join("targets.json");
+            let mut pb = u.targets;
+            for b in pb.binaries.values_mut() {
+                for f in &mut b.functions {
+                    if f.address / 16 % 2 == 1 {
+                        f.line = None;
+                    }
+                }
+            }
+            std::fs::write(p, serde_json::to_vec(&pb).unwrap()).unwrap();
+        }
+        let s = gen(d.path());
+        assert!(!s.rows.is_empty());
+        assert!(s.rows.iter().all(|r| {
+            let i: u32 = r.function["n::f".len()..].parse().unwrap();
+            i.is_multiple_of(2)
+        }));
+        // 35 of the 70 functions of each of the four chosen binaries
+        assert_eq!(s.header.unbanded_functions, 4 * 35);
+    }
+
+    #[test]
+    fn a_corpus_of_mixed_or_unruled_languages_has_no_sample() {
+        let d = tempfile::tempdir().unwrap();
+        corpus_in(
+            d.path(),
+            &[("x86_64", "gcc-O0")],
+            &["a__a"],
+            &[("big", 70)],
+            Language::C,
+        );
+        corpus_in(
+            d.path(),
+            &[("x86_64", "clang-O2")],
+            &["a__a"],
+            &[("big", 70)],
+            Language::Cpp,
+        );
+        let e = generate(&Inputs {
+            root: d.path(),
+            manifest: None,
+            revision: "rev",
+            clone_audits: &[],
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("one language") && e.contains("c, cpp"), "{e}");
+
+        let g = tempfile::tempdir().unwrap();
+        corpus_in(
+            g.path(),
+            &[("x86_64", "gcc-O0")],
+            &["a__a"],
+            &[("big", 70)],
+            Language::Go,
+        );
+        let e = generate(&Inputs {
+            root: g.path(),
+            manifest: None,
+            revision: "rev",
+            clone_audits: &[],
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("no sample rule is defined for language go"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_sample_file_must_name_its_rules_corpus() {
+        let d = tempfile::tempdir().unwrap();
+        corpus(d.path());
+        let mut s = gen(d.path());
+        s.header.corpus = "m2-cpp".into();
+        assert!(Sample::parse(&s.render().unwrap())
+            .unwrap_err()
+            .to_string()
+            .contains("defined for corpus M1"));
+        s.header.corpus = "M1".into();
+        s.header.rule = "m2-c-sample-v1".into();
+        assert!(Sample::parse(&s.render().unwrap())
+            .unwrap_err()
+            .to_string()
+            .contains("unknown sample rule"));
     }
 
     #[test]
@@ -2132,6 +2432,14 @@ mod tests {
     fn civil_dates() {
         assert_eq!(civil_date(0), "1970-01-01");
         assert_eq!(civil_date(1_785_000_000), "2026-07-25");
+    }
+
+    #[test]
+    fn a_baseline_is_never_compared_across_sample_rules() {
+        let a = base("t", &[("k", 0.0)], "s");
+        let mut b = base("t", &[("k", 0.0)], "s");
+        b.sample_rule = M2_CPP.name.into();
+        assert!(check(&a, &b).unwrap_err().contains("sample rule changed"));
     }
 
     fn base(tool: &str, v: &[(&str, f64)], scorer: &str) -> Baseline {

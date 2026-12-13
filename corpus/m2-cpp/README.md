@@ -168,8 +168,10 @@ The image is built and pinned. The remaining steps are in order; each is its own
 3. **Truth.** `freshbench truth build <corpus> truth-m2-cpp --manifest corpus/m2-cpp/manifest.jsonl.gz`;
    `truth.yml` reads `m1/` only and needs the corpus parameter. The RE-truth pack (#95) is built from the
    unstripped binaries; no builder for it exists in this repository yet.
-4. **Sample set** `m2-cpp-sample-v1` (CPP-8): `sample.rs` hard-codes `m1-sample-v1`; it needs the prefix and
-   the one-binary-per-build shape as parameters.
+4. **Sample set** `m2-cpp-sample-v1` (CPP-8): `freshbench sample generate` picks the rule from the truth's
+   language, so a C++ corpus gets `m2-cpp-sample-v1` (its prefix, C++ source CFG size bands; see
+   [`docs/sample-set.md`](../../docs/sample-set.md#rules-per-corpus)). Run it on the built corpus with its
+   manifest and the two `duplicates-<arch>.json`, and pin the output as `corpus/m2-cpp/sample.jsonl`.
 5. **This directory** then holds what CPP-9 lists, in M1's format: `README.md`, `manifest.jsonl.gz`,
    `digest.txt`, `toolchains.txt`, `qualification.jsonl`, `duplicates-x86_64.json`,
    `duplicates-aarch64.json`, `sample.jsonl`. The corpus key (`corpus: m2-cpp` in

@@ -611,11 +611,14 @@ enum ProvCmd {
 
 #[derive(Subcommand)]
 enum SampleCmd {
-    /// Write the sample file from an M1 download (truth and the sources of the
-    /// chosen binaries) and the checked-in clone audits.
+    /// Write the sample file from a corpus download (truth and the sources of
+    /// the chosen binaries) and the checked-in clone audits. The rule follows
+    /// the truth's language: `m1-sample-v1` for M1 (C), `m2-cpp-sample-v1`
+    /// for `m2-cpp`.
     Generate {
         corpus: PathBuf,
-        /// corpus/m1/manifest.jsonl.gz: the truth files are checked against it
+        /// the corpus manifest (corpus/m1/manifest.jsonl.gz): the truth files
+        /// are checked against it
         #[arg(long)]
         manifest: PathBuf,
         #[arg(long)]
