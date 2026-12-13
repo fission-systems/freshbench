@@ -1,0 +1,611 @@
+// WARNING: This output format is intended for human consumers only
+// and is subject to change without notice. Knock yourself out.
+// HINT: See also -Z dump-mir for MIR at specific points during compilation.
+fn unwind_only(_1: String, _2: bool) -> usize {
+    debug s => _1;
+    debug x => _2;
+    let mut _0: usize;
+    let _3: !;
+    let mut _4: std::fmt::Arguments<'_>;
+    let mut _5: &std::string::String;
+
+    bb0: {
+        switchInt(copy _2) -> [0: bb3, otherwise: bb1];
+    }
+
+    bb1: {
+        _4 = Arguments::<'_>::from_str(const "boom") -> [return: bb2, unwind: bb6];
+    }
+
+    bb2: {
+        _3 = std::rt::panic_fmt(move _4) -> bb6;
+    }
+
+    bb3: {
+        _5 = &_1;
+        _0 = String::len(move _5) -> [return: bb4, unwind: bb6];
+    }
+
+    bb4: {
+        drop(_1) -> [return: bb5, unwind continue];
+    }
+
+    bb5: {
+        return;
+    }
+
+    bb6 (cleanup): {
+        drop(_1) -> [return: bb7, unwind terminate(cleanup)];
+    }
+
+    bb7 (cleanup): {
+        resume;
+    }
+}
+
+alloc5 (size: 4, align: 1) {
+    62 6f 6f 6d                                     │ boom
+}
+
+static G: u32 = {
+    let mut _0: u32;
+
+    bb0: {
+        _0 = const 7_u32;
+        return;
+    }
+}
+
+fn read_static() -> &u32 {
+    let mut _0: &u32;
+
+    bb0: {
+        _0 = const {alloc1: &u32};
+        return;
+    }
+}
+
+alloc1 (static: G, size: 4, align: 4) {
+    07 00 00 00                                     │ ....
+}
+
+static mut M: u32 = {
+    let mut _0: u32;
+
+    bb0: {
+        _0 = const 1_u32;
+        return;
+    }
+}
+
+fn read_static_mut() -> u32 {
+    let mut _0: u32;
+    let mut _1: *mut u32;
+
+    bb0: {
+        _1 = const {alloc2: *mut u32};
+        _0 = copy (*_1);
+        return;
+    }
+}
+
+alloc2 (static: M, size: 4, align: 4) {
+    01 00 00 00                                     │ ....
+}
+
+fn leaf(_1: u32) -> {async fn body of leaf()} {
+    debug x => _1;
+    let mut _0: {async fn body of leaf()};
+
+    bb0: {
+        _0 = {coroutine@forms_inputs.rs:6:34: 6:63 (#0)} { x: copy _1 };
+        return;
+    }
+}
+
+fn leaf::{closure#0}(_1: Pin<&mut {async fn body of leaf()}>, _2: &mut Context<'_>) -> Poll<u32> {
+    coroutine layout {
+        variant_fields = {
+            Unresumed(0): [],
+            Returned (1): [],
+            Panicked (2): [],
+        }
+        storage_conflicts = BitMatrix(0x0) {}
+    }
+    debug _task_context => _8;
+    debug x => ((*_7).0: u32);
+    let mut _0: std::task::Poll<u32>;
+    let _3: u32;
+    let mut _4: bool;
+    let mut _5: u32;
+    let mut _6: u32;
+    let mut _7: &mut {async fn body of leaf()};
+    let mut _8: std::future::ResumeTy;
+    let mut _9: std::ptr::NonNull<std::task::Context<'_>>;
+    scope 1 {
+        debug x => _3;
+    }
+
+    bb0: {
+        _9 = move _2 as std::ptr::NonNull<std::task::Context<'_>> (Transmute);
+        _8 = std::future::ResumeTy(move _9);
+        _7 = copy (_1.0: &mut {async fn body of leaf()});
+        _6 = discriminant((*_7));
+        switchInt(move _6) -> [0: bb6, 1: bb4, otherwise: bb5];
+    }
+
+    bb1: {
+        _5 = const 2_u32;
+        goto -> bb3;
+    }
+
+    bb2: {
+        _5 = const 3_u32;
+        goto -> bb3;
+    }
+
+    bb3: {
+        _0 = Poll::<u32>::Ready(move _5);
+        discriminant((*_7)) = 1;
+        return;
+    }
+
+    bb4: {
+        assert(const false, "`async fn` resumed after completion") -> [success: bb4, unwind continue];
+    }
+
+    bb5: {
+        unreachable;
+    }
+
+    bb6: {
+        _3 = copy ((*_7).0: u32);
+        _4 = Gt(copy _3, const 1_u32);
+        switchInt(move _4) -> [0: bb2, otherwise: bb1];
+    }
+}
+
+fn awaits(_1: Vec<u32>) -> {async fn body of awaits()} {
+    debug v => _1;
+    let mut _0: {async fn body of awaits()};
+
+    bb0: {
+        _0 = {coroutine@forms_inputs.rs:7:43: 11:2 (#0)} { v: move _1 };
+        return;
+    }
+}
+
+fn awaits::{closure#0}(_1: Pin<&mut {async fn body of awaits()}>, _2: &mut Context<'_>) -> Poll<usize> {
+    coroutine layout {
+        field _s0: Vec<u32>;
+        field _s1: usize;
+        field _s2: std::slice::Iter<'_, u32>;
+        field _s3: {async fn body of leaf()};
+        variant_fields = {
+            Unresumed(0): [],
+            Returned (1): [],
+            Panicked (2): [],
+            Suspend0 (3): [_s0, _s1, _s2, _s3],
+        }
+        storage_conflicts = BitMatrix(4x4) {(_s0, _s0), (_s0, _s1), (_s0, _s2), (_s0, _s3), (_s1, _s0), (_s1, _s1), (_s1, _s2), (_s1, _s3), (_s2, _s0), (_s2, _s1), (_s2, _s2), (_s2, _s3), (_s3, _s0), (_s3, _s1), (_s3, _s2), (_s3, _s3)}
+    }
+    debug _task_context => _24;
+    debug v => ((*_23).0: std::vec::Vec<u32>);
+    coroutine debug v => _s0;
+    let mut _0: std::task::Poll<usize>;
+    let mut _3: std::slice::Iter<'_, u32>;
+    let mut _4: &std::vec::Vec<u32>;
+    let mut _5: std::option::Option<&u32>;
+    let mut _6: &mut std::slice::Iter<'_, u32>;
+    let mut _7: isize;
+    let mut _9: usize;
+    let mut _10: {async fn body of leaf()};
+    let mut _11: {async fn body of leaf()};
+    let mut _12: u32;
+    let mut _13: std::task::Poll<u32>;
+    let mut _14: std::pin::Pin<&mut {async fn body of leaf()}>;
+    let mut _15: &mut {async fn body of leaf()};
+    let mut _16: &mut std::task::Context<'_>;
+    let mut _17: std::future::ResumeTy;
+    let mut _18: isize;
+    let mut _20: std::future::ResumeTy;
+    let mut _21: usize;
+    let mut _22: u32;
+    let mut _23: &mut {async fn body of awaits()};
+    let mut _24: std::future::ResumeTy;
+    let mut _25: std::ptr::NonNull<std::task::Context<'_>>;
+    scope 1 {
+        debug v => (((*_23) as variant#3).0: std::vec::Vec<u32>);
+        coroutine debug t => _s1;
+        scope 2 {
+            debug t => (((*_23) as variant#3).1: usize);
+            coroutine debug iter => _s2;
+            scope 3 {
+                debug iter => (((*_23) as variant#3).2: std::slice::Iter<'_, u32>);
+                let _8: &u32;
+                scope 4 {
+                    debug x => _8;
+                    coroutine debug __awaitee => _s3;
+                    scope 5 {
+                        debug __awaitee => (((*_23) as variant#3).3: {async fn body of leaf()});
+                        let _19: u32;
+                        scope 6 {
+                            debug result => _19;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    bb0: {
+        _25 = move _2 as std::ptr::NonNull<std::task::Context<'_>> (Transmute);
+        _24 = std::future::ResumeTy(move _25);
+        _23 = copy (_1.0: &mut {async fn body of awaits()});
+        _22 = discriminant((*_23));
+        switchInt(move _22) -> [0: bb22, 1: bb21, 2: bb20, 3: bb19, otherwise: bb4];
+    }
+
+    bb1: {
+        (((*_23) as variant#3).2: std::slice::Iter<'_, u32>) = move _3;
+        goto -> bb2;
+    }
+
+    bb2: {
+        _6 = &mut (((*_23) as variant#3).2: std::slice::Iter<'_, u32>);
+        _5 = <std::slice::Iter<'_, u32> as Iterator>::next(copy _6) -> [return: bb3, unwind: bb17];
+    }
+
+    bb3: {
+        _7 = discriminant(_5);
+        switchInt(move _7) -> [0: bb6, 1: bb5, otherwise: bb4];
+    }
+
+    bb4: {
+        unreachable;
+    }
+
+    bb5: {
+        _8 = copy ((_5 as Some).0: &u32);
+        _12 = copy (*_8);
+        _11 = leaf(move _12) -> [return: bb7, unwind: bb17];
+    }
+
+    bb6: {
+        _21 = copy (((*_23) as variant#3).1: usize);
+        drop((((*_23) as variant#3).0: std::vec::Vec<u32>)) -> [return: bb15, unwind: bb18];
+    }
+
+    bb7: {
+        _10 = <{async fn body of leaf()} as IntoFuture>::into_future(move _11) -> [return: bb8, unwind: bb17];
+    }
+
+    bb8: {
+        (((*_23) as variant#3).3: {async fn body of leaf()}) = move _10;
+        goto -> bb9;
+    }
+
+    bb9: {
+        _15 = &mut (((*_23) as variant#3).3: {async fn body of leaf()});
+        _14 = Pin::<&mut {async fn body of leaf()}>::new_unchecked(copy _15) -> [return: bb10, unwind: bb16];
+    }
+
+    bb10: {
+        _17 = copy _24;
+        _16 = copy (_17.0: std::ptr::NonNull<std::task::Context<'_>>) as &mut std::task::Context<'_> (Transmute);
+        _13 = <{async fn body of leaf()} as Future>::poll(move _14, copy _16) -> [return: bb11, unwind: bb16];
+    }
+
+    bb11: {
+        _18 = discriminant(_13);
+        switchInt(move _18) -> [0: bb13, 1: bb12, otherwise: bb4];
+    }
+
+    bb12: {
+        _0 = Poll::<usize>::Pending;
+        discriminant((*_23)) = 3;
+        return;
+    }
+
+    bb13: {
+        _19 = copy ((_13 as Ready).0: u32);
+        drop((((*_23) as variant#3).3: {async fn body of leaf()})) -> [return: bb14, unwind: bb17];
+    }
+
+    bb14: {
+        _9 = copy _19 as usize (IntToInt);
+        (((*_23) as variant#3).1: usize) = Add(copy (((*_23) as variant#3).1: usize), move _9);
+        goto -> bb2;
+    }
+
+    bb15: {
+        _0 = Poll::<usize>::Ready(move _21);
+        discriminant((*_23)) = 1;
+        return;
+    }
+
+    bb16 (cleanup): {
+        drop((((*_23) as variant#3).3: {async fn body of leaf()})) -> [return: bb17, unwind terminate(cleanup)];
+    }
+
+    bb17 (cleanup): {
+        drop((((*_23) as variant#3).0: std::vec::Vec<u32>)) -> [return: bb18, unwind terminate(cleanup)];
+    }
+
+    bb18 (cleanup): {
+        discriminant((*_23)) = 2;
+        resume;
+    }
+
+    bb19: {
+        _20 = move _24;
+        _24 = move _20;
+        goto -> bb9;
+    }
+
+    bb20: {
+        assert(const false, "`async fn` resumed after panicking") -> [success: bb20, unwind continue];
+    }
+
+    bb21: {
+        assert(const false, "`async fn` resumed after completion") -> [success: bb21, unwind continue];
+    }
+
+    bb22: {
+        (((*_23) as variant#3).0: std::vec::Vec<u32>) = move ((*_23).0: std::vec::Vec<u32>);
+        (((*_23) as variant#3).1: usize) = const 0_usize;
+        _4 = &(((*_23) as variant#3).0: std::vec::Vec<u32>);
+        _3 = <&Vec<u32> as IntoIterator>::into_iter(move _4) -> [return: bb1, unwind: bb17];
+    }
+}
+
+fn async_block(_1: u32) -> {async block@forms_inputs.rs:13:5: 13:15} {
+    debug x => _1;
+    let mut _0: {async block@forms_inputs.rs:13:5: 13:15};
+
+    bb0: {
+        _0 = {coroutine@forms_inputs.rs:13:5: 13:15 (#0)} { x: copy _1 };
+        return;
+    }
+}
+
+fn async_block::{closure#0}(_1: Pin<&mut {async block@forms_inputs.rs:13:5: 13:15}>, _2: &mut Context<'_>) -> Poll<u32> {
+    coroutine layout {
+        variant_fields = {
+            Unresumed(0): [],
+            Returned (1): [],
+            Panicked (2): [],
+        }
+        storage_conflicts = BitMatrix(0x0) {}
+    }
+    debug _task_context => _8;
+    debug x => ((*_7).0: u32);
+    let mut _0: std::task::Poll<u32>;
+    let mut _3: bool;
+    let mut _4: u32;
+    let mut _5: u32;
+    let mut _6: u32;
+    let mut _7: &mut {async block@forms_inputs.rs:13:5: 13:15};
+    let mut _8: std::future::ResumeTy;
+    let mut _9: std::ptr::NonNull<std::task::Context<'_>>;
+
+    bb0: {
+        _9 = move _2 as std::ptr::NonNull<std::task::Context<'_>> (Transmute);
+        _8 = std::future::ResumeTy(move _9);
+        _7 = copy (_1.0: &mut {async block@forms_inputs.rs:13:5: 13:15});
+        _6 = discriminant((*_7));
+        switchInt(move _6) -> [0: bb6, 1: bb4, otherwise: bb5];
+    }
+
+    bb1: {
+        _5 = const 2_u32;
+        goto -> bb3;
+    }
+
+    bb2: {
+        _5 = const 3_u32;
+        goto -> bb3;
+    }
+
+    bb3: {
+        _0 = Poll::<u32>::Ready(move _5);
+        discriminant((*_7)) = 1;
+        return;
+    }
+
+    bb4: {
+        assert(const false, "`async fn` resumed after completion") -> [success: bb4, unwind continue];
+    }
+
+    bb5: {
+        unreachable;
+    }
+
+    bb6: {
+        _4 = copy ((*_7).0: u32);
+        _3 = Gt(move _4, const 1_u32);
+        switchInt(move _3) -> [0: bb2, otherwise: bb1];
+    }
+}
+
+fn async_closure() -> {async closure@forms_inputs.rs:15:64: 15:73} {
+    let mut _0: {async closure@forms_inputs.rs:15:64: 15:73};
+
+    bb0: {
+        return;
+    }
+}
+
+fn async_closure::{closure#0}(_1: &{async closure@forms_inputs.rs:15:64: 15:73}, _2: u32) -> {async closure body@forms_inputs.rs:15:74: 15:79} {
+    debug x => _2;
+    let mut _0: {async closure body@forms_inputs.rs:15:74: 15:79};
+
+    bb0: {
+        _0 = {coroutine@forms_inputs.rs:15:74: 15:79 (#0)} { x: copy _2 };
+        return;
+    }
+}
+
+fn async_closure::{closure#0}::{closure#0}(_1: Pin<&mut {async closure body@forms_inputs.rs:15:74: 15:79}>, _2: &mut Context<'_>) -> Poll<u32> {
+    coroutine layout {
+        variant_fields = {
+            Unresumed(0): [],
+            Returned (1): [],
+            Panicked (2): [],
+        }
+        storage_conflicts = BitMatrix(0x0) {}
+    }
+    debug _task_context => _7;
+    debug x => ((*_6).0: u32);
+    let mut _0: std::task::Poll<u32>;
+    let _3: u32;
+    let mut _4: u32;
+    let mut _5: u32;
+    let mut _6: &mut {async closure body@forms_inputs.rs:15:74: 15:79};
+    let mut _7: std::future::ResumeTy;
+    let mut _8: std::ptr::NonNull<std::task::Context<'_>>;
+    scope 1 {
+        debug x => _3;
+    }
+
+    bb0: {
+        _8 = move _2 as std::ptr::NonNull<std::task::Context<'_>> (Transmute);
+        _7 = std::future::ResumeTy(move _8);
+        _6 = copy (_1.0: &mut {async closure body@forms_inputs.rs:15:74: 15:79});
+        _5 = discriminant((*_6));
+        switchInt(move _5) -> [0: bb3, 1: bb1, otherwise: bb2];
+    }
+
+    bb1: {
+        assert(const false, "`async fn` resumed after completion") -> [success: bb1, unwind continue];
+    }
+
+    bb2: {
+        unreachable;
+    }
+
+    bb3: {
+        _3 = copy ((*_6).0: u32);
+        _4 = Add(copy _3, const 1_u32);
+        _0 = Poll::<u32>::Ready(move _4);
+        discriminant((*_6)) = 1;
+        return;
+    }
+}
+
+fn ordinary(_1: u32) -> u32 {
+    debug x => _1;
+    let mut _0: u32;
+    let mut _2: bool;
+
+    bb0: {
+        _2 = Gt(copy _1, const 1_u32);
+        switchInt(move _2) -> [0: bb2, otherwise: bb1];
+    }
+
+    bb1: {
+        _0 = const 2_u32;
+        goto -> bb3;
+    }
+
+    bb2: {
+        _0 = const 3_u32;
+        goto -> bb3;
+    }
+
+    bb3: {
+        return;
+    }
+}
+
+fn <impl at forms_inputs.rs:19:1: 19:18>::get(_1: &Unit) -> &u32 {
+    debug self => _1;
+    let mut _0: &u32;
+
+    bb0: {
+        _0 = const {alloc3: &u32};
+        return;
+    }
+}
+
+alloc3 (static: <Unit as Get>::get::X, size: 4, align: 4) {
+    03 00 00 00                                     │ ....
+}
+
+static <impl at forms_inputs.rs:19:1: 19:18>::get::X: u32 = {
+    let mut _0: u32;
+
+    bb0: {
+        _0 = const 3_u32;
+        return;
+    }
+}
+
+fn <impl at forms_inputs.rs:20:1: 20:10>::other() -> &u32 {
+    let mut _0: &u32;
+
+    bb0: {
+        _0 = const {alloc4: &u32};
+        return;
+    }
+}
+
+alloc4 (static: Unit::other::X, size: 4, align: 4) {
+    04 00 00 00                                     │ ....
+}
+
+static <impl at forms_inputs.rs:20:1: 20:10>::other::X: u32 = {
+    let mut _0: u32;
+
+    bb0: {
+        _0 = const 4_u32;
+        return;
+    }
+}
+
+fn async_closure::{closure#0}::{synthetic#0}(_1: Pin<&mut {async closure body@forms_inputs.rs:15:74: 15:79}>, _2: &mut Context<'_>) -> Poll<u32> {
+    coroutine layout {
+        variant_fields = {
+            Unresumed(0): [],
+            Returned (1): [],
+            Panicked (2): [],
+        }
+        storage_conflicts = BitMatrix(0x0) {}
+    }
+    debug _task_context => _7;
+    debug x => ((*_6).0: u32);
+    let mut _0: std::task::Poll<u32>;
+    let _3: u32;
+    let mut _4: u32;
+    let mut _5: u32;
+    let mut _6: &mut {async closure body@forms_inputs.rs:15:74: 15:79};
+    let mut _7: std::future::ResumeTy;
+    let mut _8: std::ptr::NonNull<std::task::Context<'_>>;
+    scope 1 {
+        debug x => _3;
+    }
+
+    bb0: {
+        _8 = move _2 as std::ptr::NonNull<std::task::Context<'_>> (Transmute);
+        _7 = std::future::ResumeTy(move _8);
+        _6 = copy (_1.0: &mut {async closure body@forms_inputs.rs:15:74: 15:79});
+        _5 = discriminant((*_6));
+        switchInt(move _5) -> [0: bb3, 1: bb1, otherwise: bb2];
+    }
+
+    bb1: {
+        assert(const false, "`async fn` resumed after completion") -> [success: bb1, unwind continue];
+    }
+
+    bb2: {
+        unreachable;
+    }
+
+    bb3: {
+        _3 = copy ((*_6).0: u32);
+        _4 = Add(copy _3, const 1_u32);
+        _0 = Poll::<u32>::Ready(move _4);
+        discriminant((*_6)) = 1;
+        return;
+    }
+}

@@ -200,7 +200,15 @@ fn terminator(s: &str) -> Result<Option<Terminator>, String> {
             }
         }
     } else if kind == Call {
-        unw = Some(unwind(edges).ok_or_else(malformed)?);
+        // rustc prints a lone successor without brackets. A call with no
+        // normal target whose unwind action is a cleanup block has exactly
+        // that one successor (`-> bbN`); `parse` checks it is a cleanup block.
+        unw = Some(
+            bb(edges)
+                .map(Unwind::Block)
+                .or_else(|| unwind(edges))
+                .ok_or_else(malformed)?,
+        );
     } else {
         return Err(malformed());
     }
@@ -211,6 +219,51 @@ fn terminator(s: &str) -> Result<Option<Terminator>, String> {
         return Err(malformed());
     }
     Ok(Some(make(kind, normal, unw)))
+}
+
+/// Read a `coroutine layout { ... }` section up to its closing line and
+/// return the number of saved fields. Its contents are metadata: only their
+/// shape is checked (`field _sN: T;`, one `variant_fields` map, one
+/// `storage_conflicts` matrix last), so a changed format fails closed.
+fn coroutine_layout<'a>(
+    lines: &mut impl Iterator<Item = (usize, &'a str)>,
+) -> Result<u32, &'static str> {
+    let (mut fields, mut variants, mut conflicts) = (0, false, false);
+    loop {
+        let (_, l) = lines.next().ok_or("unterminated coroutine layout")?;
+        if l == "    }" && variants && conflicts {
+            return Ok(fields);
+        }
+        let l = l
+            .strip_prefix("        ")
+            .filter(|l| !l.starts_with(' ') && !conflicts)
+            .ok_or("invalid coroutine layout")?;
+        if let Some(field) = l.strip_prefix("field _s") {
+            let (id, ty) = field.split_once(": ").ok_or("invalid coroutine field")?;
+            if variants || number(id) != Some(fields) || !ty.ends_with(';') {
+                return Err("invalid coroutine field");
+            }
+            fields += 1;
+        } else if l == "variant_fields = {" && !variants {
+            variants = true;
+            loop {
+                let (_, v) = lines.next().ok_or("unterminated coroutine layout")?;
+                if v == "        }" {
+                    break;
+                }
+                let variant = v
+                    .strip_prefix("            ")
+                    .filter(|v| !v.starts_with(' ') && v.ends_with("],") && v.contains("): ["));
+                if variant.is_none() {
+                    return Err("invalid coroutine variant");
+                }
+            }
+        } else if l.starts_with("storage_conflicts = BitMatrix(") && l.ends_with('}') && variants {
+            conflicts = true;
+        } else {
+            return Err("invalid coroutine layout");
+        }
+    }
 }
 
 /// Parse a complete compiler artifact. The version comes from its build record,
@@ -247,7 +300,16 @@ pub fn parse(text: &str, rustc_version: &str) -> Result<Vec<Body>, String> {
         // Allocation dumps aren't code bodies. Retain no graph for them.
         if let Some((id, rest)) = header.split_once(" (") {
             if id.strip_prefix("alloc").and_then(number).is_some() {
-                if ctfe || !rest.starts_with("size: ") || !rest.ends_with(") {") {
+                // The allocation behind a `static` names it first:
+                // `allocN (static: PATH, size: S, align: A) {`.
+                let sized = match rest.strip_prefix("static: ") {
+                    Some(r) => r
+                        .split_once(", size: ")
+                        .filter(|(path, _)| !path.is_empty())
+                        .map(|(_, r)| r),
+                    None => rest.strip_prefix("size: "),
+                };
+                if ctfe || !sized.is_some_and(|r| r.ends_with(") {")) {
                     return Err(err("invalid allocation"));
                 }
                 let mut dump = vec![header];
@@ -313,6 +375,9 @@ pub fn parse(text: &str, rustc_version: &str) -> Result<Vec<Body>, String> {
             let mut scopes = 0;
             let mut scope_ids = BTreeSet::new();
             let mut local_ids = BTreeSet::new();
+            let mut metadata = false;
+            // Saved coroutine fields (`_sN`), once a layout has been read.
+            let mut coroutine_fields = None;
             loop {
                 let (_, l) = lines.next().ok_or_else(|| err("unterminated body"))?;
                 if l == "}" && scopes == 0 {
@@ -359,7 +424,16 @@ pub fn parse(text: &str, rustc_version: &str) -> Result<Vec<Body>, String> {
                 } else if blocks.is_empty() {
                     // Local declarations and nested debug scopes are metadata.
                     let prefix = "    ".repeat(scopes + 1);
-                    if l == "    ".repeat(scopes) + "}" && scopes > 0 {
+                    let first = !std::mem::replace(&mut metadata, true);
+                    if l == "    coroutine layout {" {
+                        // A coroutine body (async fn/block/closure) opens with
+                        // its saved-local layout. Only closure bodies carry one;
+                        // they are separate bodies that `rust_cfg` refuses.
+                        if !first || kind != BodyKind::Function || !name.contains("::{closure#") {
+                            return Err(err("unexpected coroutine layout"));
+                        }
+                        coroutine_fields = Some(coroutine_layout(&mut lines).map_err(&err)?);
+                    } else if l == "    ".repeat(scopes) + "}" && scopes > 0 {
                         scopes -= 1;
                     } else if let Some(l) = l.strip_prefix(&prefix) {
                         if let Some(id) = l
@@ -380,6 +454,15 @@ pub fn parse(text: &str, rustc_version: &str) -> Result<Vec<Body>, String> {
                                 .ok_or_else(|| err("invalid local identifier"))?;
                             if !l.ends_with(';') || !local_ids.insert(id) {
                                 return Err(err("invalid or duplicate local"));
+                            }
+                        } else if let Some(debug) = l.strip_prefix("coroutine debug ") {
+                            let field = debug
+                                .strip_suffix(';')
+                                .and_then(|d| d.split_once(" => "))
+                                .and_then(|(_, f)| f.strip_prefix("_s"))
+                                .and_then(number);
+                            if !field.is_some_and(|f| coroutine_fields.is_some_and(|n| f < n)) {
+                                return Err(err("invalid coroutine debug"));
                             }
                         } else if !(l.ends_with(';')
                             && l.starts_with("debug ")
@@ -470,6 +553,129 @@ mod tests {
             .iter()
             .any(|b| b.kind == BodyKind::Constant && b.name == "promoted::promoted[0]"));
         assert!(bodies.iter().any(|b| b.name == "closure::{closure#0}"));
+    }
+
+    const FORMS: &str = include_str!("../../tests/fixtures/rust/forms_inputs.mir");
+
+    fn function<'a>(bodies: &'a [Body], name: &str) -> &'a Body {
+        bodies
+            .iter()
+            .find(|b| b.name == name && b.kind == BodyKind::Function)
+            .unwrap()
+    }
+
+    // #196: a call that can only unwind prints its one successor bare.
+    #[test]
+    fn unwind_only_call_has_a_cleanup_successor_and_no_normal_edge() {
+        let bodies = parse(FORMS, &version()).unwrap();
+        let f = function(&bodies, "unwind_only");
+        let call = &f.blocks[&2].terminator;
+        assert_eq!(call.kind, TerminatorKind::Call);
+        assert!(call.normal.is_empty());
+        assert_eq!(call.unwind, Some(Unwind::Block(6)));
+        assert!(f.blocks[&6].cleanup);
+        let call = "_3 = std::rt::panic_fmt(move _4) -> bb6;";
+        for (old, new) in [
+            // not a cleanup block, a missing block, a non-call terminator
+            (call, "_3 = std::rt::panic_fmt(move _4) -> bb5;"),
+            (call, "_3 = std::rt::panic_fmt(move _4) -> bb99;"),
+            (
+                "drop(_1) -> [return: bb5, unwind continue];",
+                "drop(_1) -> bb5;",
+            ),
+            (
+                "switchInt(copy _2) -> [0: bb3, otherwise: bb1];",
+                "switchInt(copy _2) -> bb1;",
+            ),
+            (call, "_3 = std::rt::panic_fmt(move _4) -> bb6 bb7;"),
+        ] {
+            assert!(FORMS.contains(old), "{old}");
+            assert!(
+                parse(&FORMS.replacen(old, new, 1), &version()).is_err(),
+                "{old} -> {new}"
+            );
+        }
+    }
+
+    // #197: the allocation behind a static names it before its size.
+    #[test]
+    fn static_allocation_headers() {
+        let bodies = parse(FORMS, &version()).unwrap();
+        assert!(bodies.iter().any(|b| b.name == "read_static"));
+        assert!(bodies
+            .iter()
+            .any(|b| b.kind == BodyKind::Static && b.name == "G"));
+        // A static's path can contain spaces (`<Unit as Get>::get::X`).
+        assert!(FORMS.contains("(static: <Unit as Get>::get::X, size: 4, align: 4) {"));
+        assert!(bodies
+            .iter()
+            .any(|b| b.name == "<impl at forms_inputs.rs:19:1: 19:18>::get"));
+        for (old, new) in [
+            // a conflicting repeat (alloc2 is already the dump of M)
+            ("alloc1 (static: G,", "alloc2 (static: G,"),
+            ("alloc1 (static: G,", "alloc1 (mutable: G,"),
+            ("alloc1 (static: G,", "alloc1 (static: ,"),
+            ("(static: G, size: 4, align: 4) {", "(static: G) {"),
+            (
+                "(static: G, size: 4, align: 4) {",
+                "(static: G, align: 4) {",
+            ),
+        ] {
+            assert!(FORMS.contains(old), "{old}");
+            assert!(
+                parse(&FORMS.replacen(old, new, 1), &version()).is_err(),
+                "{old} -> {new}"
+            );
+        }
+    }
+
+    // #198: a coroutine body opens with its layout; it parses, and the
+    // artifact's other functions are kept.
+    #[test]
+    fn coroutine_layouts() {
+        let bodies = parse(FORMS, &version()).unwrap();
+        for name in [
+            "leaf",
+            "leaf::{closure#0}",
+            "awaits::{closure#0}",
+            "async_block::{closure#0}",
+            "async_closure::{closure#0}::{closure#0}",
+            "async_closure::{closure#0}::{synthetic#0}",
+            "ordinary",
+        ] {
+            assert!(!function(&bodies, name).blocks.is_empty(), "{name}");
+        }
+        for (old, new) in [
+            // a layout outside a closure body
+            ("fn leaf::{closure#0}(", "fn leaf_closure("),
+            (
+                "storage_conflicts = BitMatrix",
+                "storage_conflict = BitMatrix",
+            ),
+            ("        field _s1: usize;", "        field _s2: usize;"),
+            ("        field _s1: usize;", "        field: usize;"),
+            (
+                "    coroutine debug v => _s0;",
+                "    coroutine debug v => _s4;",
+            ),
+            (
+                "    coroutine debug v => _s0;",
+                "    coroutine debug v => _1;",
+            ),
+            // `coroutine debug` in a body without a layout (`ordinary`)
+            (
+                "    debug x => _1;\n    let mut _0: u32;\n    let mut _2: bool;",
+                "    coroutine debug x => _s0;\n    let mut _0: u32;\n    let mut _2: bool;",
+            ),
+            ("            Returned (1): [],", "            Returned (1)"),
+            ("        storage_conflicts = BitMatrix(0x0) {}\n", ""),
+        ] {
+            assert!(FORMS.contains(old), "{old}");
+            assert!(
+                parse(&FORMS.replacen(old, new, 1), &version()).is_err(),
+                "{old} -> {new}"
+            );
+        }
     }
 
     #[test]

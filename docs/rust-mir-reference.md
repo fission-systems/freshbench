@@ -71,6 +71,16 @@ statement text in order, terminator class and text, labelled normal
 successors and unwind action. Cleanup blocks and unwind targets are retained
 for the separate RFC D2 lowering, not discarded by the parser. Constants/statics and CTFE
 copies are classified separately; allocation dumps are non-code. The parser
+also accepts three forms that ordinary crates produce:
+
+| Form | Example | Parsed as |
+|---|---|---|
+| A call that can only unwind (a diverging call while a value needing drop is live) | `_3 = std::rt::panic_fmt(move _4) -> bb6;` | No normal successor; unwind to `bb6`, which must be a cleanup block (#196) |
+| The allocation behind a `static` | `alloc1 (static: G, size: 4, align: 4) {` | An allocation dump like any other; a repeated ID must still repeat byte for byte (#197) |
+| A coroutine body's layout (`async fn`, `async` block, async closure) | `coroutine layout { ... }`, `coroutine debug v => _s0;` | Metadata. Its shape is checked: the layout opens a closure body, its fields are numbered in order, and each `coroutine debug` names one of them (#198) |
+
+rustc prints a lone successor without brackets, so a bare `-> bbN` is only
+accepted on a call; on any other terminator it is still refused. The parser
 rejects an unknown header/compiler, unknown statement or terminator shape,
 duplicate body/block identifiers and missing or malformed successors. It
 does not attempt expression semantics or support every rustc MIR construct:
@@ -85,7 +95,14 @@ From `crates/freshbench/tests/fixtures/rust`, with the pinned rustc on PATH:
 rustc --crate-name mir_inputs --crate-type lib --edition 2021 \
   -C opt-level=0 -C panic=unwind -C overflow-checks=no -C debug-assertions=no \
   --emit=mir mir_inputs.rs
+rustc --crate-name forms_inputs --crate-type lib --edition 2021 \
+  -C opt-level=0 -C panic=unwind -C overflow-checks=no -C debug-assertions=no \
+  --emit=mir forms_inputs.rs
 ```
+
+`forms_inputs.mir` holds the three forms above: an unwind-only call,
+statics (one whose path is `<Unit as Get>::get::X`), `async fn`s, an `async`
+block and an async closure.
 
 `mir_inputs.mir` is the actual compiler output, not a hand-written CFG.
 The fixture includes generics, closures, match, question-mark propagation,
@@ -129,6 +146,8 @@ Lowering rules:
 | Explicit panic/assert/debug_assert (when compiled) | Ordinary source switch/call structure retained, including diverging EXIT |
 | Return | Edge to EXIT |
 | Cleanup or unwinder-only path | Excluded; reached unsupported non-cleanup resume/terminate is ineligible |
+| `async fn` (also `gen fn`, `async gen fn`): return type `{async fn body of ...}` | Ineligible (`CoroutineFunction`). Its MIR body only builds the coroutine; the source body is the coroutine's closure body, which is a closure and also ineligible |
+| A function returning an `async` block or closure | Eligible. Its own body is the source body, and the block is opaque in it like a closure |
 
 Empty one-successor glue (including empty return blocks and storage/debug
 bookkeeping) is eliminated; real empty cycles are retained, unreachable

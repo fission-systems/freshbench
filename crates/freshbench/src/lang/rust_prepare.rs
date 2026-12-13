@@ -290,6 +290,16 @@ impl Parsed {
     }
 }
 
+/// The refusal reason recorded for a function whose reference graph is not
+/// built. An async fn is named apart: it is a whole class of source functions,
+/// not an unsupported MIR shape.
+fn cfg_refusal(e: rust_cfg::Ineligible) -> &'static str {
+    match e {
+        rust_cfg::Ineligible::CoroutineFunction => "coroutine_function",
+        _ => "unsupported_cfg",
+    }
+}
+
 /// Reuse the same builder for prepare and the existing language truth seam.
 pub fn tu_truth(root: &Path, sp: &str, ts: &[&dataset::Target]) -> dataset::TuTruth {
     let mut out = dataset::TuTruth {
@@ -1119,7 +1129,7 @@ pub fn prepare(pilot: &crate::pilot::Opened, out: &Path, zstd: &str) -> Result<S
                     let p = parsed[idx].as_ref().map_err(|_| "unsupported_mir")?;
                     let body = p.find(&site.source, site.line, name)?;
                     let graph = rust_cfg::build(rust_cfg::SourceAssociation::Unique(body))
-                        .map_err(|_| "unsupported_cfg")?;
+                        .map_err(cfg_refusal)?;
                     let starts =
                         crate::evidence::starts_in(&data, &b.arch, s.entry, Some(&s.ranges))
                             .ok_or("missing_instruction_index")?;
@@ -1664,6 +1674,37 @@ mod tests {
         assert_eq!(
             r.parse().unwrap().find("src/main.rs", 1, "foo"),
             Err("missing_mir_source_span")
+        );
+    }
+
+    // #198: an async fn is found by its declaration and then refused with
+    // its own reason, never given the trivial graph of its MIR body.
+    #[test]
+    fn async_fn_is_found_then_refused_with_its_reason() {
+        let mut r = reference();
+        let sig = "fn foo(_1: u32) -> {async fn body of foo()} {";
+        let body = "_0 = {coroutine@src/main.rs:1:29: 1:34 (#0)} { x: copy _1 };";
+        r.mir = r
+            .mir
+            .replace("fn foo(_1: u32) -> u32 {", sig)
+            .replace("let mut _0: u32;", "let mut _0: {async fn body of foo()};")
+            .replace("_0 = copy _1;", body);
+        r.spans = r.mir.replace(
+            "let mut _0: {async fn body of foo()};",
+            "let mut _0: {async fn body of foo()}; // return place in scope 0 at src/main.rs:1:25: 1:28",
+        );
+        r.sources.insert(
+            "src/main.rs".into(),
+            "async fn foo(x: u32) -> u32 { x }\n".into(),
+        );
+        let p = r.parse().unwrap();
+        let found = p.find("src/main.rs", 1, "foo").unwrap();
+        assert_eq!(found.signature, sig);
+        let refused = rust_cfg::build(rust_cfg::SourceAssociation::Unique(found)).unwrap_err();
+        assert_eq!(cfg_refusal(refused), "coroutine_function");
+        assert_eq!(
+            cfg_refusal(rust_cfg::Ineligible::Closure),
+            "unsupported_cfg"
         );
     }
 
