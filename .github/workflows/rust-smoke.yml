@@ -53,7 +53,8 @@ jobs:
         run: |
           # freshbench is built inside the image (its glibc), with the image's GCC for the C
           # parsers; the fixture builds are --offline --locked (build_rust.py). The image's own
-          # linkers are passed, so no build is diagnostic.
+          # linkers are passed, so no build is diagnostic, and its pinned llvm-strip (as
+          # build/fb_postbuild.py), which reads both targets.
           docker run --rm -v "$PWD:/w" -w /w \
             -e CC=/usr/local/bin/gcc -e CXX=/usr/local/bin/g++ -e CARGO_TARGET_DIR=/w/target \
             "$FB_IMAGE" bash -euo pipefail -c '
@@ -61,5 +62,5 @@ jobs:
               cargo build --release --locked -p freshbench
               # outside /w: cargo would take the fixture for a member of FreshBench'"'"'s workspace
               python3 ci/rust_pilot_prepare_smoke.py --freshbench target/release/freshbench \
-                --linker /usr/local/bin/gcc --directory /tmp/smoke-out
+                --linker /usr/local/bin/gcc --strip /opt/llvm/bin/llvm-strip --directory /tmp/smoke-out
             '
