@@ -59,6 +59,7 @@ jobs:
             "$FB_IMAGE" bash -euo pipefail -c '
               rustc -Vv
               cargo build --release --locked -p freshbench
+              # outside /w: cargo would take the fixture for a member of FreshBench'"'"'s workspace
               python3 ci/rust_pilot_prepare_smoke.py --freshbench target/release/freshbench \
-                --linker /usr/local/bin/gcc --directory /w/smoke-out
+                --linker /usr/local/bin/gcc --directory /tmp/smoke-out
             '
