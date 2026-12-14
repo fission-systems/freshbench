@@ -119,23 +119,34 @@ metadata, not a substitute for the later tool qualification gate.
 
 The source-only `corpus_smoke` fixture exercises two monomorphizations,
 same-named methods in different impls, a closure, generated macro output,
-features, and optimized builds. With the pinned compiler on PATH, GNU
-gcc/strip and zstd available:
+features, and optimized builds. The smoke builds it for both M2 Rust
+targets, x86-64 and AArch64, at O0, O2 and Os (six builds; `--targets`
+narrows it), and requires every build to be a prepared unit with rows and
+at least one ABI-applicable signature.
+
+`.github/workflows/rust-smoke.yml` runs it in the pinned language image
+(`BUILD_IMAGE_LANG`) with the image's own linkers, so no build is
+diagnostic. It runs on pull requests that touch the Rust preparation path,
+and by hand; it is a test, never a benchmark result. Outside the image, with
+the pinned compiler and its AArch64 target on PATH, an AArch64 cross GCC,
+llvm-strip (or a strip that reads both targets) and zstd:
 
 ```sh
 cargo build --locked -p freshbench
 PATH="$(dirname "$(rustup which --toolchain 1.100.1 rustc)"):$PATH" \
-  python3 ci/rust_pilot_prepare_smoke.py --freshbench target/debug/freshbench
+  python3 ci/rust_pilot_prepare_smoke.py --freshbench target/debug/freshbench \
+    --linker /usr/bin/gcc --aarch64-linker /usr/bin/aarch64-linux-gnu-gcc
 ```
 
-The smoke is diagnostic only (the host linker is not the pinned image's
-linker); it tests clean build reproducibility, prepare, independent verify,
-tampered artifacts, ineligible generated/closure bodies, and the production
-gate. A separately installed adapter can run the static diagnostic command
+A linker other than the image's makes that build diagnostic (recorded in
+its `build.json` and in the smoke's output). The smoke tests clean build
+reproducibility, prepare, independent verify, tampered artifacts,
+ineligible generated/closure bodies, and the production gate. A separately installed adapter can run the static diagnostic command
 above against preserved smoke artifacts (`--directory`). No binary is
 executed.
 
-The old raw pilot is not downloaded or rebuilt by this PR. A full offline
-pinned image, both architectures, real candidate snapshot and independent
-tool qualification are required before publishing M3 or enabling Rust in
-the production scorer. M1 remains immutable.
+The old raw pilot is not downloaded or rebuilt here. A real candidate
+snapshot, the owner's frozen selection rule (`selection/m3-rust/rule.json` is
+still a proposal, with no build image pinned) and independent tool
+qualification are required before publishing M3 or enabling Rust in the
+production scorer. M1 remains immutable.
