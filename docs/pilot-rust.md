@@ -138,8 +138,10 @@ PATH="$(dirname "$(rustup which --toolchain 1.100.1 rustc)"):$PATH" \
     --linker /usr/bin/gcc --aarch64-linker /usr/bin/aarch64-linux-gnu-gcc
 ```
 
-A linker other than the image's makes that build diagnostic (recorded in
-its `build.json` and in the smoke's output). The smoke tests clean build
+A linker other than the image's makes that build diagnostic. `build.json`
+records it as `diagnostic_linker`, and the smoke reports those builds as
+`diagnostic_linker_builds`. In CI the smoke runs with
+`--require-pinned-linkers` and fails on any such build. The smoke tests clean build
 reproducibility, prepare, independent verify, tampered artifacts,
 ineligible generated/closure bodies, and the production gate. A separately installed adapter can run the static diagnostic command
 above against preserved smoke artifacts (`--directory`). No binary is

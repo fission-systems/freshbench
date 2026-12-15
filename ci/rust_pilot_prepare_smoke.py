@@ -71,7 +71,7 @@ def archive(source, dest):
         run("zstd", "-q", "-o", dest, stdin=tar)
 
 
-def smoke(cli, directory, linkers, strip):
+def smoke(cli, directory, linkers, strip, require_pinned=False):
     start = time.monotonic()
     fixture = directory / "project"
     shutil.copytree(FIXTURE, fixture)
@@ -85,6 +85,7 @@ def smoke(cli, directory, linkers, strip):
         dependency_licenses=[], dependency_license_bad=[])))
     archive(fixture, raw / "sources/smoke.tar.zst")
     builds = [(arch, cfg) for arch in linkers for cfg in ("O0", "O2", "Os")]
+    diagnostic = []
     for arch, cfg in builds:
         env = dict(os.environ, FB_RUST_WORK_ROOT=str(directory / "work"),
                    FB_RUST_TARGET=TARGETS[arch], FB_RUST_DIAGNOSTIC_LINKER=linkers[arch])
@@ -94,6 +95,9 @@ def smoke(cli, directory, linkers, strip):
         b = json.loads((built / "build.json").read_text())
         assert b["success"], b
         assert (b["arch"], b["target"]) == (arch, TARGETS[arch]), b
+        # what build_rust.py itself recorded, not a guess from the command line
+        if b["diagnostic_linker"]:
+            diagnostic.append(build)
         # Verify clean rebuild reproduces production binary and every capture
         # (not wall-clock timings embedded in the build record).
         expected = {p.relative_to(built): sha(p) for p in built.rglob("*")
@@ -146,8 +150,9 @@ def smoke(cli, directory, linkers, strip):
     print(json.dumps({"status": "diagnostic_prepare_verify_passed", "elapsed_seconds": round(time.monotonic()-start, 2),
                       "summary": summary["units"], "decompile_rescore_report": "not_executed",
                       "builds": sorted(build_name(a, c) for a, c in builds),
-                      "diagnostic_linkers": sorted(
-                          a for a in linkers if linkers[a] != DEFAULT_LINKERS[a])}, sort_keys=True))
+                      "diagnostic_linker_builds": sorted(diagnostic)}, sort_keys=True))
+    if require_pinned and diagnostic:
+        raise SystemExit(f"builds with a diagnostic (not the pinned) linker: {sorted(diagnostic)}")
 
 
 if __name__ == "__main__":
@@ -160,6 +165,8 @@ if __name__ == "__main__":
     parser.add_argument("--strip", default=shutil.which("llvm-strip") or "strip",
                         help="a strip that reads every target's ELF (default: llvm-strip if found)")
     parser.add_argument("--directory", type=Path, help="new directory to preserve diagnostic artifacts")
+    parser.add_argument("--require-pinned-linkers", action="store_true",
+                        help="fail when any build records a diagnostic linker (build.json diagnostic_linker)")
     args = parser.parse_args()
     chosen = args.targets.split(",")
     if not chosen or len(set(chosen)) != len(chosen) or not set(chosen) <= set(TARGETS):
@@ -168,7 +175,7 @@ if __name__ == "__main__":
     linkers = {a: given[a] for a in TARGETS if a in chosen}
     if args.directory:
         args.directory.mkdir()
-        smoke(args.freshbench.resolve(), args.directory.resolve(), linkers, args.strip)
+        smoke(args.freshbench.resolve(), args.directory.resolve(), linkers, args.strip, args.require_pinned_linkers)
         raise SystemExit(0)
     with tempfile.TemporaryDirectory(prefix="rust-corpus-smoke-") as tmp:
-        smoke(args.freshbench.resolve(), Path(tmp), linkers, args.strip)
+        smoke(args.freshbench.resolve(), Path(tmp), linkers, args.strip, args.require_pinned_linkers)

@@ -9,7 +9,16 @@ on:
   pull_request:
     paths:
       - "crates/freshbench/src/lang/rust*.rs"
+      - "crates/freshbench/src/lib.rs"
       - "crates/freshbench/src/main.rs"
+      - "crates/freshbench/src/pilot.rs"
+      - "crates/freshbench/src/dwarf.rs"
+      - "crates/freshbench/src/evidence.rs"
+      - "crates/freshbench/src/manifest.rs"
+      - "crates/freshbench/src/rows.rs"
+      - "crates/freshbench/src/truth.rs"
+      - "crates/freshbench/src/types.rs"
+      - "Cargo.lock"
       - "crates/freshbench/tests/fixtures/rust/corpus_smoke/**"
       - "build/build_rust.py"
       - "build/rust_mir_capture.py"
@@ -62,5 +71,5 @@ jobs:
               cargo build --release --locked -p freshbench
               # outside /w: cargo would take the fixture for a member of FreshBench'"'"'s workspace
               python3 ci/rust_pilot_prepare_smoke.py --freshbench target/release/freshbench \
-                --linker /usr/local/bin/gcc --strip /opt/llvm/bin/llvm-strip --directory /tmp/smoke-out
+                --linker /usr/local/bin/gcc --strip /opt/llvm/bin/llvm-strip --directory /tmp/smoke-out --require-pinned-linkers
             '
