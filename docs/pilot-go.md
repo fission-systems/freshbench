@@ -83,6 +83,37 @@ The shared build-name and manifest-kind readers gain Go support; the core
 scorer identity changes, so regenerate affected unfrozen truth/cache artifacts
 instead of mixing them with old results. M1's files are untouched.
 
+## Types: what the DWARF signature can say (RFC D15)
+
+Type truth is read from DWARF (`dwarf::signatures`). The types metric is applicable only when
+`lang::go::types_applicable` holds: every input and the single result are scalar (`Int` of 1, 2,
+4 or 8 bytes, `Float` of 4 or 8, `Bool`, `Ptr`), and the unit is a `Go cmd/compile ... regabi`
+unit on x86-64 or AArch64. A row that is not applicable has no types score. That is never a
+perfect score. `tests/go_dwarf.rs` builds the fixtures under `tests/fixtures/go/` with Go 1.25.5
+for linux/amd64 and linux/arm64: `abi.go` in both corpus configurations (`gc-Nl`, `gc-default`),
+`signatures.go` in `gc-Nl` only. The fixtures are compiled only, never executed. `test.yml` runs these tests and fails when they are skipped.
+
+| case | DWARF signature | applicable |
+|---|---|---|
+| `bool`, `byte`, `int16`, `int32`, `int64`, `uint`, `uintptr`, `float32`, `float64` | their widths | yes |
+| pointer, `unsafe.Pointer`, map, channel | `Ptr` | yes |
+| func value | `Unknown`: its DWARF type is a subroutine type that the reader does not classify | no |
+| string, slice, interface, struct, struct receiver | `Struct`: ABIInternal splits these across registers, and that split is not modelled | no |
+| `complex64`, `complex128` | `Unknown` | no |
+| one result, named or not | the return type. Results never count as inputs (`DW_AT_variable_parameter`) | if scalar |
+| two or more results | return `Unknown` | no |
+| generic shape instantiation (`f[go.shape.int]`) in `gc-Nl` | `.dict` (`Ptr`) is the first input, as in the ABI | if scalar |
+| generic shape instantiation in `gc-default` | return `Unknown`. The dictionary is still the first ABI argument (amd64: `AX`), but the DWARF does not list `.dict`, even when the body reads it. The listed inputs are then off by one position, and no dictionary parameter is invented in its place | no |
+
+The `gc-default` dictionary rule is a change to the shared reader (`dwarf.rs`). It therefore moves
+every scorer id, the C id included, as any change to a `SCORING` file does (`scoring_files.rs`).
+C and C++ signatures are unchanged. No current Go row can reach the rule: `lang::go` refuses
+generic declarations and generic receivers, and a `[go.shape.` symbol never equals a row's expected
+name. It is a guard for when shape instances are admitted (`docs/rfc-multilang-corpus.md`). The name
+test (`[go.shape.` in the subprogram name) also matches closures inside a shape function
+(`f[go.shape.int].func1`), which take no dictionary. Their signatures become not applicable in both
+configurations. That fails closed, and closures are not rows.
+
 ## Fixed population rule before qualification
 
 `selection/m3-go/rule.json` proposes the initial rule before any qualification:
