@@ -170,17 +170,30 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: "src-${{ matrix.index }}", path: "${{ runner.temp }}/tree" }
       - run: chmod +x "$RUNNER_TEMP/fb/freshbench" && echo "FRESHBENCH_BIN=$RUNNER_TEMP/fb/freshbench" >> "$GITHUB_ENV"
-      - name: free disk
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc && df -h /
+      # The disk cleanup runs beside the pull, not before it: the runner has about 86 GB free before
+      # the cleanup and the image is 7.3 GB compressed, so neither needs the other (windows 7-8: pull
+      # median 161 s, cleanup median 94 s, one after the other in every build job). A pull attempt
+      # is bounded (median 161 s, p90 233 s; a stalled pull took 1,003 s and 2,415 s and held the
+      # whole window): one cut at 480 s is run again, keeping the layers already pulled. The build
+      # starts only after both have finished; three cut attempts fail the job as a failed pull did.
       - name: image
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
           FB_IMAGE: ${{ needs.plan.outputs.image }}
         run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc &
+          freeing=$!
           echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-          docker pull -q "$FB_IMAGE"
+          pulled=0
+          for attempt in 1 2 3; do
+            if timeout 480 docker pull -q "$FB_IMAGE"; then pulled=1; break; fi
+            echo "::warning::docker pull attempt $attempt failed or ran past 480 s"; sleep 10
+          done
           docker logout ghcr.io
+          wait "$freeing"
+          df -h /
+          [ "$pulled" = 1 ]
       - name: qualify
         env:
           INDEX: ${{ matrix.index }}
