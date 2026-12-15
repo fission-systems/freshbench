@@ -68,6 +68,20 @@ jobs:
       - run: cargo fmt -p freshbench --check
       - run: cargo clippy --locked -p freshbench --all-targets -- -D warnings
       - run: cargo test --locked -p freshbench
+      # Go source CFG (#156): structural differential test against go/parser, go/types and
+      # go/cfg at the pins of crates/freshbench/tests/go-cfg-oracle/go.sum, built with an exact
+      # Go toolchain. A test oracle only: nothing it computes enters a score or the truth.
+      - name: Go CFG oracle differential test
+        env:
+          GOTOOLCHAIN: go1.25.5
+          GOFLAGS: -mod=readonly
+        run: |
+          set -o pipefail
+          go version | grep -q 'go1.25.5 '
+          (cd crates/freshbench/tests/go-cfg-oracle && go build -trimpath -o "$RUNNER_TEMP/go-cfg-oracle" .)
+          FRESHBENCH_GO_CFG_ORACLE="$RUNNER_TEMP/go-cfg-oracle" \
+            cargo test --locked -p freshbench --test go_cfg_oracle -- --nocapture 2>&1 | tee go-oracle.log
+          if grep -q SKIPPED go-oracle.log; then echo "the Go CFG oracle test was skipped" >&2; exit 1; fi
       - name: developer xtask checks
         run: |
           cargo fmt -p xtask --check

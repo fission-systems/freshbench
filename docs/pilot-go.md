@@ -100,3 +100,35 @@ the first pending/infrastructure verdict, never skips a candidate, and returns
 complete or exhausted by the fixed rule. A completed decision alone does not
 publish a milestone. Full qualification, frozen corpus assembly and language
 tool qualification are still separate work.
+
+## Source CFG differential test
+
+`lang::go_cfg` builds the Go reference CFG (RFC D3, D4). It is tested against an independent
+oracle, `crates/freshbench/tests/go-cfg-oracle`. The oracle uses `go/parser`, `go/types` and
+`golang.org/x/tools/go/cfg` v0.34.0 and is built with Go 1.25.5. `test.yml` builds it and runs
+`tests/go_cfg_oracle.rs` on every pull request. The test fails when it is skipped. The oracle is a
+test dependency only. Nothing it computes enters a score or the truth.
+
+How the comparison works:
+
+* For each function and literal of `testdata/agree.go`, the oracle writes go/cfg's raw block graph.
+  It also writes the `panic` calls that `go/types` resolves to the builtin.
+* The raw graph is normalised with `go_cfg::normalize`, the basic-block rule `go_cfg::build` ends
+  with. The builder takes the panic sites as its resolved set.
+* The two graphs must be **isomorphic** (`ged::isomorphic`). Equal node and edge counts are not
+  enough. Three injected builder bugs (`continue` to the loop header instead of the post statement,
+  `fallthrough` to the end of the switch, `panic` not ending the path) each fail the test. Two of
+  them keep the node and edge counts unchanged.
+* A `panic` that a local binding shadows is not resolved by `go/types`, and the builder refuses
+  the function (`unresolved panic binding`).
+
+Where the two policies differ, the construct is left out of `agree.go` and covered by golden tests
+in `go_cfg.rs`:
+
+| construct | FreshBench reference | go/cfg |
+|---|---|---|
+| `&&`, `\|\|`, `!` | short-circuit evaluation lowered to branches | one node per condition |
+| `range` | a per-iteration advance block on the back edge, like a `for` clause's post statement | none |
+| type switch, `select` | one multiway dispatch node | a chain of two-way tests |
+| `select {}` | no successor: it blocks forever | the path ends |
+| an implicit return at the end of the body | no node: the path goes straight to the exit, as in the C and C++ references | a synthetic `ReturnStmt` block. The oracle does not count that synthetic statement as a node. Every `return` the source writes is counted. |
