@@ -20,10 +20,11 @@ say so and fix the cause.
 ## Workflow roles
 
 - `qualify-arch.yml`, `evaluate.yml`, `image-cross.yml` and `pages.yml` are the v2 path.
-- `sample.yml` produces the sample section (`/sample/`): manual dispatch on `main` only, never a ranking. It
-  runs Fission on the pinned sample, rescors the newest successful sweep's outputs of the other tools
-  beside it and uploads `sample-preview`; `publish` also uploads `sample-site`, which `pages.yml` copies into
-  every deploy (`ci/fetch_sample_section.py`) after the gate, straight into `site/sample/`. It never dispatches pages.yml. While no official leaderboard was ever deployed, its `deploy` job (`sample-deploy.yml`, own concurrency group, `ci/sample_only_guard.py` before and right before the deploy) publishes landing page + `/sample/`; do not weaken those checks or give it the `pages` group. Keep it out of
+- `sample.yml` produces a sample preview: manual dispatch on `main` only, never a ranking. It runs Fission
+  on the pinned sample, rescores the newest successful sweep's outputs of the other tools beside it and
+  uploads only `sample-preview`. It has no Pages permission and never dispatches pages.yml, and no
+  `pages.yml` deploy carries a sample section (`docs/sample-set.md#not-on-the-site`): do not publish one
+  until every registered tool runs on the sample's addresses the same way. Keep it out of
   `ci/leaderboard_runs.json` and out of `dl/` and `site-src/`.
 - `tool-ci.yml` is the dogfood of the reusable action `actions/tool-ci` (`docs/tool-ci.md`), which a decompiler's
   own repository runs on its pull requests: base and head of one tool on the pinned sample, compared row by row,

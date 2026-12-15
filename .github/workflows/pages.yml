@@ -132,11 +132,6 @@ jobs:
             200) echo "Existing summary; refusing to overwrite it."; echo "publish=false" >> "$GITHUB_OUTPUT" ;;
             *) echo "Cannot safely determine published state (HTTP $status)" >&2; exit 1 ;;
           esac
-      # the landing page keeps carrying the sample section, as every official deploy does
-      - name: sample section, if one was published
-        if: steps.guard.outputs.publish == 'true'
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: python3 ci/fetch_sample_section.py bootstrap-site/sample
       - name: assemble landing page
         if: steps.guard.outputs.publish == 'true'
         run: python3 ci/assemble_landing.py bootstrap-site
@@ -199,12 +194,6 @@ jobs:
             [ -n "$d" ] && jq --arg t "$t" --arg d "$d" '.[$t]=$d' last.json > last.tmp && mv last.tmp last.json
           done
           cat last.json
-      # The sample section (sample.yml) is carried into every deploy: a Pages deploy
-      # replaces the whole site. It is fetched here, after the gate, straight into
-      # site/sample/ (never work/, the gate's and the report's inputs).
-      - name: sample section, if one was published
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: python3 ci/fetch_sample_section.py site/sample
       - name: report of every corpus, all rows and one function per renamed-clone group
         env:
           TABLES: "${{ needs.plan.outputs.tables }}"

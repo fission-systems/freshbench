@@ -55,8 +55,7 @@ class WorkflowEntrypointsTest(unittest.TestCase):
     def test_the_command_lines_are_found(self):
         targets = {t for _, _, t in commands()}
         # the scripts of the sample workflows and of the sweep are all seen
-        for want in ("ci/sample_sweep.py", "ci/fetch_sample_section.py",
-                     "ci/sample_only_guard.py", "ci/sweep_plan.py", "ci/leaderboard_gate.py",
+        for want in ("ci/sample_sweep.py", "ci/sweep_plan.py", "ci/leaderboard_gate.py",
                      "ci/corpora.py", "ci/corpus_pages.py"):
             self.assertIn(want, targets)
 
