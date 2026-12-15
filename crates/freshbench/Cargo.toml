@@ -6,6 +6,8 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
+# not published to crates.io (lets cargo-deny accept the rust-joern path dependency)
+publish = false
 
 [[bin]]
 name = "freshbench"
@@ -47,3 +49,7 @@ object = { version = "0.39", default-features = false, features = ["read", "std"
 [build-dependencies]
 sha2 = "0.11"
 
+[package.metadata.cargo-machete]
+# not imported directly: enables proc-macro2's `span-locations` feature, without which
+# syn spans carry no line numbers (lang/rust_prepare.rs reads `span.start().line`)
+ignored = ["proc-macro2"]
