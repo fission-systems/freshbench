@@ -8,6 +8,7 @@ classifier itself is ci/test_m2_license.py.
 import importlib.util
 import json
 import os
+import re
 import stat
 import struct
 import subprocess
@@ -865,6 +866,12 @@ class WorkflowTest(unittest.TestCase):
     def test_the_build_job_logs_out_and_reuses_the_screened_tree(self):
         image = next(s for s in self.jobs["build"]["steps"] if s.get("name") == "image")["run"]
         self.assertIn("docker logout", image)
+        # the cleanup is waited for before the build, and the pull's attempts fit the job overhead
+        self.assertIn("wait \"$freeing\"", image)
+        self.assertLess(image.index("docker logout"), image.index("[ \"$pulled\" = 1 ]"))
+        attempts = re.search(r"for attempt in ([\d ]+); do", image).group(1).split()
+        limit = int(re.search(r"timeout (\d+) docker pull", image).group(1))
+        self.assertLess(len(attempts) * limit, RULE["budget_s"]["build_job_overhead"])
         qualify = next(s for s in self.jobs["build"]["steps"] if s.get("name") == "qualify")["run"]
         self.assertIn("src.tar.gz", qualify)
         self.assertIn("src-${{ matrix.index }}", self.text)
