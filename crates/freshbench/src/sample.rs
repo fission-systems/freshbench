@@ -105,7 +105,8 @@ impl Rule {
                     .join(", ")
             }
         );
-        Rule::for_language(*set.iter().next().expect("one language"))
+        let one = set.into_iter().next().context("one language")?;
+        Rule::for_language(one)
     }
 }
 pub const MIN_BINARY_FUNCTIONS: usize = 60;
@@ -1002,7 +1003,9 @@ pub fn check(base: &Baseline, now: &Baseline) -> std::result::Result<String, Str
 }
 
 /// What the report says of itself.
-pub fn meta(s: &Sample, tool_note: &str, extra: Vec<String>) -> crate::report::Meta {
+/// The corpus and language are the sample rule's, never assumed to be M1's.
+pub fn meta(s: &Sample, tool_note: &str, extra: Vec<String>) -> Result<crate::report::Meta> {
+    let rule = Rule::named(&s.header.rule)?;
     let mut notes = vec![
         format!("{}. Rows are a pinned subset chosen without any tool's score ({}); results here are a check, never a ranking.", s.label(), s.header.rule),
         format!(
@@ -1012,13 +1015,16 @@ pub fn meta(s: &Sample, tool_note: &str, extra: Vec<String>) -> crate::report::M
         tool_note.to_string(),
     ];
     notes.extend(extra);
-    crate::report::Meta {
-        title: format!("FreshBench M1 {}", s.label()),
-        corpus: format!("M1 sample set (dataset {})", s.header.corpus_revision),
+    Ok(crate::report::Meta {
+        title: format!("FreshBench {} {}", rule.corpus, s.label()),
+        corpus: format!(
+            "{} sample set (dataset {})",
+            rule.corpus, s.header.corpus_revision
+        ),
         pins: BTreeMap::new(),
         notes,
-        language: Default::default(),
-    }
+        language: rule.language,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1257,6 +1263,14 @@ pub fn site(
     use crate::report::{esc, num};
     use std::fmt::Write as _;
 
+    // the section's text (i18n `SAMPLE_*`) describes M1's sample and compares it with M1;
+    // another corpus's sample would be published under M1's words
+    let rule = Rule::named(&s.header.rule)?;
+    anyhow::ensure!(
+        rule == M1,
+        "the sample section is written for M1's sample only; {} has no section text yet",
+        rule.name
+    );
     let scorers: BTreeSet<&str> = table
         .values()
         .flat_map(|m| m.values())
@@ -1789,12 +1803,14 @@ mod tests {
                 if cpp {
                     text.push_str("}\n");
                 }
+                // a C++ target's `name` is its linkage key, as `cpp_prepare` writes it
+                // (`Instance::key`), never its qualified name: the lookup must use the latter
+                let mangled = |i: usize| {
+                    let f = format!("f{i}");
+                    format!("_ZN1n{}{f}Ei", f.len())
+                };
                 let mk = |i: usize| SelectedFunction {
-                    name: if cpp {
-                        format!("n::f{i}")
-                    } else {
-                        format!("f{i}")
-                    },
+                    name: if cpp { mangled(i) } else { format!("f{i}") },
                     source: if cpp { "src/a.cpp" } else { "main.c" }.into(),
                     address: 0x1000 + i as u64 * 16,
                     high_pc: None,
@@ -1808,7 +1824,7 @@ mod tests {
                     // the definition of f<i> is on line i + 2 of src/a.cpp
                     line: cpp.then_some(i as u32 + 2),
                     qualified_name: cpp.then(|| format!("n::f{i}")),
-                    linkage_name: None,
+                    linkage_name: cpp.then(|| mangled(i)),
                 };
                 std::fs::create_dir_all(dir.join(format!("sources/{arch}/{p}"))).unwrap();
                 std::fs::write(dir.join(&tu), text).unwrap();
@@ -2042,7 +2058,18 @@ mod tests {
         "clang-O2=b__b/big",
         "gcc-O0=c__c/big",
     ];
-    const GOLDEN_CPP_SHA: &str = "da47838763d9710b90898c6e4ceafdd643e2966dd44b83ce79a5c0f9b8cf3097";
+    const GOLDEN_CPP_SHA: &str = "fcd0a3c2e282df7cf119e83c7ad903a77b73ea4c4fc9a9b2ca5dcd3f7241c6f3";
+
+    /// i of the fixture's `_ZN1n<len>f<i>Ei`
+    fn mangled_index(key: &str) -> u32 {
+        let rest = key.strip_prefix("_ZN1n").unwrap();
+        let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        rest.strip_prefix('f')
+            .and_then(|r| r.strip_suffix("Ei"))
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
 
     #[test]
     fn a_cpp_corpus_gets_the_m2_cpp_rule_and_cpp_size_bands() {
@@ -2059,13 +2086,15 @@ mod tests {
         for band in ["straight-line", "3-5", "6-20"] {
             assert!(s.rows.iter().any(|r| r.band == band), "no row in {band}");
         }
-        assert!(s.rows.iter().all(|r| r.function.starts_with("n::")));
+        // rows are keyed by the linkage key, as the scorer's rows are
+        assert!(s.rows.iter().all(|r| r.function.starts_with("_ZN1n")));
         // the same counts the C++ scorer's graph gives
         let tu =
             crate::lang::cpp::Tu::read(&d.path().join("sources/x86_64/a__a/0123.a.ii")).unwrap();
         for r in &s.rows {
-            let i: u32 = r.function["n::f".len()..].parse().unwrap();
-            let g = crate::lang::cpp::function(&tu, "src/a.cpp", i + 2, &r.function).unwrap();
+            let i = mangled_index(&r.function);
+            let g =
+                crate::lang::cpp::function(&tu, "src/a.cpp", i + 2, &format!("n::f{i}")).unwrap();
             assert_eq!(r.source_nodes, g.graph.nodes() as u32);
         }
         let picks: Vec<String> = chosen(&s)
@@ -2074,6 +2103,14 @@ mod tests {
             .collect();
         assert_eq!(picks, GOLDEN_CPP_PICKS);
         assert_eq!(sha256_bytes(s.render().unwrap().as_bytes()), GOLDEN_CPP_SHA);
+        // a report says which corpus and language it is of, never M1's by default
+        let m = meta(&s, "", vec![]).unwrap();
+        assert!(m.title.starts_with("FreshBench m2-cpp "), "{}", m.title);
+        assert!(m.corpus.starts_with("m2-cpp sample set"), "{}", m.corpus);
+        assert_eq!(m.language, Language::Cpp);
+        // the site section's words are M1's: another rule's sample is refused
+        let err = site(&Table::default(), 0, &[], &s, &BTreeMap::new(), &info()).unwrap_err();
+        assert!(err.to_string().contains("M1's sample only"), "{err}");
     }
 
     #[test]
@@ -2101,10 +2138,10 @@ mod tests {
         }
         let s = gen(d.path());
         assert!(!s.rows.is_empty());
-        assert!(s.rows.iter().all(|r| {
-            let i: u32 = r.function["n::f".len()..].parse().unwrap();
-            i.is_multiple_of(2)
-        }));
+        assert!(s
+            .rows
+            .iter()
+            .all(|r| mangled_index(&r.function).is_multiple_of(2)));
         // 35 of the 70 functions of each of the four chosen binaries
         assert_eq!(s.header.unbanded_functions, 4 * 35);
     }

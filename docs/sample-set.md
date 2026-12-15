@@ -26,7 +26,9 @@ alone. A sample file whose header names a rule with another rule's corpus is ref
 `sample check` refuses to compare a baseline with rows of another rule.
 
 No `m2-cpp` sample exists yet: it is generated from the corpus truth once the corpus is qualified and
-built (`corpus/m2-cpp/README.md`).
+built (`corpus/m2-cpp/README.md`). `sample report` labels a report with its rule's corpus and
+language. The `/sample/` site section (`sample site`) is written for M1's sample and refuses
+another rule's sample until it has its own text.
 
 ## Cost of one run
 

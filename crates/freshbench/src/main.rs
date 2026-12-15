@@ -2810,7 +2810,7 @@ fn sample_report(
             );
         }
     }
-    let meta = freshbench::sample::meta(s, tool_note, extra);
+    let meta = freshbench::sample::meta(s, tool_note, extra)?;
     let files = freshbench::report::site_with(&table, &meta, 2000, 5, &Default::default());
     let out = work.join("report");
     std::fs::create_dir_all(&out)?;
