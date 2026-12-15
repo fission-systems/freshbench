@@ -824,6 +824,10 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         self.assertEqual(uploads["site"], ["sample-preview"])
         self.assertEqual(uploads["run"], ["sample-out-${{ matrix.tool }}"])
         self.assertEqual(sorted(uploads["build"]), ["bins", "revng-dist", "sample-data"])
+        # corpus files and outputs named after a `.O__...` binary must survive the hand-over between jobs
+        for job, name in (("build", "sample-data"), ("run", "sample-out-${{ matrix.tool }}")):
+            step = next(s for s in wf["jobs"][job]["steps"] if s.get("with", {}).get("name") == name)
+            self.assertIs(step["with"].get("include-hidden-files"), True, name)
 
     def test_every_tool_runs_the_same_way_and_the_page_needs_all_of_them(self):
         wf = self.load("sample.yml")
