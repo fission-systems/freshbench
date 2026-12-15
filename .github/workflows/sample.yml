@@ -10,7 +10,8 @@ name: sample
 #   no schedule, and no input that names code, a ref or a path. `tools` is
 #   checked against ci/tools.json by ci/sample_tools.py, never interpolated.
 # * The tools: every registered decompiler that is not LLM-based (the rule
-#   language qualification uses), or a subset named in `tools`. Each is built
+#   language qualification uses) except one whose entry says "sample": false
+#   (rev.ng), or a subset named in `tools`, which may name it. Each is built
 #   and installed exactly as evaluate.yml does it, from ci/pins.env, with the
 #   same cache keys (ci/test_leaderboard_gate.py holds the build steps equal).
 # * Fail closed: the page is written only when every tool's job finished and
@@ -22,7 +23,7 @@ name: sample
 on:
   workflow_dispatch:
     inputs:
-      tools: { description: 'JSON list of registered decompilers to run; [] = every registered, non-LLM decompiler', default: "[]" }
+      tools: { description: 'JSON list of registered decompilers to run; [] = every registered, non-LLM decompiler without "sample": false (all but rev.ng)', default: "[]" }
       publish: { description: "also upload sample-site, which the next pages.yml deploy puts on the site (false = only the sample-preview artifact)", type: boolean, default: false }
 permissions: {}
 concurrency: { group: sample, cancel-in-progress: false }

@@ -64,7 +64,15 @@ only in being started through its built-in path instead of an adapter.
 
 * **Which tools.** The `tools` input: `[]` (the default) is every tool in `ci/tools.json` without
   `"llm": true` and without `"decompile": false`, the rule language qualification uses
-  (`ci/sample_tools.py`). A list names a subset; a name outside that set is refused.
+  (`ci/sample_tools.py`), except a tool whose entry says `"sample": false`. A list names a subset
+  and may name such a tool; a name outside that set is refused.
+* **rev.ng is not in the default list** (`"sample": false`, owner decision 2026-12-16). In run
+  49590212445 its job was cancelled at the 350-minute job limit (17:42 to 23:32 UTC) while every
+  other tool had finished, the longest (angr) in about 2 h 15 min; in run 49577895159 it was still
+  running after 2 hours. A job that does not finish leaves no page, so with rev.ng in the default
+  list no page could be written. This is a limit of the runner, not a result: rev.ng has no
+  rows on the page, no score and no failure count, and it stays registered. A
+  run that names it in `tools` still runs it, and the page then needs its job like any other.
 * **Fail closed.** A tool's failures inside its run (crash, timeout, unsupported target) are rows
   and count against it. A job that does not finish leaves no page at all, not a page without that
   tool: the page job needs every tool job, and `ci/sample_tools.py info` refuses a tool without rows
