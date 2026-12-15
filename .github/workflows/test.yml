@@ -46,21 +46,24 @@ jobs:
           # the RE-truth tests strip with llvm-strip (llvm-strip or llvm-strip-<N>), as freshbench
           # prepare does; with FRESHBENCH_REQUIRE_TOOLCHAIN they fail without it
           ls /usr/bin/llvm-strip* | head -3
-      # ABI layout fixtures use the pinned compiler for both LP64 and ILP32.
-      # They emit objects and link with ld directly; no 32-bit runtime is needed.
+      # ABI layout fixtures use the pinned compiler for x86-64 and AArch64 (LP64) and i686
+      # (ILP32). They emit objects and link with the toolchain's rust-lld; nothing is run.
       - name: pinned Rust ABI fixture toolchain
         run: |
           rustup toolchain install 1.100.1 --profile minimal
-          rustup target add --toolchain 1.100.1 i686-unknown-linux-gnu
+          rustup target add --toolchain 1.100.1 i686-unknown-linux-gnu aarch64-unknown-linux-gnu
           abi_rustc=$(rustup which --toolchain 1.100.1 rustc)
           # Cargo adds its own toolchain lib directory to LD_LIBRARY_PATH.
           # If it has the same rustc build, its driver may resolve that sysroot.
           if [ "$(rustc -Vv)" = "$("$abi_rustc" -Vv)" ]; then
-            rustup target add i686-unknown-linux-gnu
+            rustup target add i686-unknown-linux-gnu aarch64-unknown-linux-gnu
           fi
           rustup target list --installed --toolchain 1.100.1
           "$abi_rustc" --target i686-unknown-linux-gnu --crate-type lib --edition 2024 --emit obj \
             -o "$RUNNER_TEMP/rust-abi-probe.o" crates/freshbench/tests/fixtures/rust/abi_inputs.rs
+          "$abi_rustc" --target aarch64-unknown-linux-gnu --crate-type lib --edition 2024 --emit obj \
+            -o "$RUNNER_TEMP/rust-abi-probe-a64.o" crates/freshbench/tests/fixtures/rust/abi_inputs.rs
+          ls "$("$abi_rustc" --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld"
           printf 'FRESHBENCH_RUSTC_ABI=%s\n' "$abi_rustc" >> "$GITHUB_ENV"
       - run: cargo fmt -p freshbench --check
       - run: cargo clippy --locked -p freshbench --all-targets -- -D warnings
