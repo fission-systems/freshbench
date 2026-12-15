@@ -768,8 +768,8 @@ class SweepManifestTest(unittest.TestCase):
 
 
 class SampleSectionIsKeptApartTest(unittest.TestCase):
-    """The sample section (`/sample/`, sample.yml) reaches the site beside the
-    leaderboard, never through its inputs."""
+    """Sample results (sample.yml) never reach the leaderboard's inputs, and no
+    deploy publishes a sample section."""
 
     ROOT = Path(__file__).resolve().parent.parent
 
@@ -792,78 +792,36 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         import yaml
         return yaml.safe_load((SampleSectionIsKeptApartTest.ROOT / ".github" / "workflows" / name).read_text())
 
-    def test_pages_fetches_the_section_after_the_gate_straight_into_the_site(self):
-        steps = self.load("pages.yml")["jobs"]["build"]["steps"]
-        runs = [s.get("run", "") for s in steps]
-        index = lambda needle: next(i for i, r in enumerate(runs) if needle in r)
-        gate, fetch, report = index("ci/collect_runs.sh"), index("fetch_sample_section"), index("ci/corpus_pages.py report")
-        self.assertLess(gate, fetch)
-        self.assertLess(fetch, report)
-        # the fetch writes into site/sample/ and nowhere else
-        self.assertEqual(runs[fetch].strip(), "python3 ci/fetch_sample_section.py site/sample")
-        for r in runs:
-            if "fetch_sample_section" not in r:
-                self.assertNotIn("site/sample", r.replace("Path(\"site/sample/index.html\")", ""))
-        # the gate's and the report's inputs never name the section (the
+    def test_no_deploy_carries_a_sample_section(self):
+        # The sample section is unpublished until every registered tool runs on the
+        # sample's addresses the same way; a Pages deploy replaces the whole site, so
+        # leaving it out of both deploy paths takes it off the site.
+        pages = self.load("pages.yml")
+        for name, job in pages["jobs"].items():
+            for step in job.get("steps", []):
+                text = json.dumps(step)
+                self.assertNotIn("sample", text, name)
+        # the gate's and the report's inputs never name a sample section (the
         # report of every corpus is ci/corpus_pages.py's `report`)
         self.assertNotIn("sample", (self.ROOT / "ci" / "collect_runs.sh").read_text())
-        pages = (self.ROOT / "ci" / "corpus_pages.py").read_text()
-        self.assertNotIn("sample", pages[pages.index("def report("):pages.index("def main(")])
-        for r in runs:
-            if "freshbench report" in r:
-                self.assertNotIn("site/sample", "\n".join(l for l in r.splitlines() if "freshbench report" in l))
+        corpus_pages = (self.ROOT / "ci" / "corpus_pages.py").read_text()
+        self.assertNotIn("sample", corpus_pages[corpus_pages.index("def report("):corpus_pages.index("def main(")])
+        workflows = self.ROOT / ".github" / "workflows"
+        self.assertFalse((workflows / "sample-deploy.yml").exists())
+        self.assertEqual(pages["concurrency"]["group"], "pages")
 
-    def test_sample_yml_never_dispatches_pages_and_deploys_only_through_the_guarded_workflow(self):
+    def test_sample_yml_only_uploads_a_preview(self):
         wf = self.load("sample.yml")
-        self.assertEqual(set(wf["jobs"]), {"run", "deploy"})
-        jobs = json.dumps(wf["jobs"]["run"])  # no comments
-        for forbidden in ("pages.yml", "gh workflow run", "pages\": \"write", "deploy-pages", "id-token"):
+        self.assertEqual(set(wf["jobs"]), {"run"})
+        trigger = wf[True] if True in wf else wf["on"]  # PyYAML reads `on` as True
+        self.assertNotIn("publish", trigger["workflow_dispatch"]["inputs"])
+        jobs = json.dumps(wf["jobs"])  # no comments
+        for forbidden in ("pages.yml", "gh workflow run", "pages\": \"write", "deploy-pages", "id-token",
+                          "\"name\": \"sample-site\"", "upload-pages-artifact"):
             self.assertNotIn(forbidden, jobs, forbidden)
-        deploy = wf["jobs"]["deploy"]
-        self.assertEqual(deploy["uses"], "./.github/workflows/sample-deploy.yml")
-        self.assertEqual(deploy["needs"], "run")
-        self.assertIn("inputs.publish", deploy["if"])
-        self.assertIn("github.ref == 'refs/heads/main'", deploy["if"])
-        self.assertEqual(deploy["permissions"], {"contents": "read", "actions": "read", "pages": "write", "id-token": "write"})
-
-    def test_the_sample_only_deploy_checks_then_fetches_then_deploys_with_a_default_deny(self):
-        wf = self.load("sample-deploy.yml")
-        trigger = wf[True] if True in wf else wf["on"]
-        self.assertEqual(set(trigger), {"workflow_call"})  # callable only from sample.yml
-        self.assertEqual(wf["permissions"], {})
-        # its own concurrency group: never `pages`, which would let it evict a pending official run
-        self.assertEqual(wf["concurrency"]["group"], "sample-deploy")
-        self.assertFalse(wf["concurrency"]["cancel-in-progress"])
-        build, deploy = wf["jobs"]["build"]["steps"], wf["jobs"]["deploy"]["steps"]
-
-        def at(steps, needle):
-            return next(i for i, s in enumerate(steps) if needle in json.dumps(s))
-        guard, fetch, assemble, upload = (at(build, "sample_only_guard.py"), at(build, "fetch_sample_section.py --current"),
-                                          at(build, "assemble_landing.py"), at(build, "upload-pages-artifact"))
-        self.assertTrue(guard < fetch < assemble < upload)
-        # every step after the guard is conditional on its `ok` output
-        for s in build[guard + 1:]:
-            self.assertEqual(s.get("if"), "steps.guard.outputs.ok == 'true'", s)
-        # ... and the job that deploys runs only on build's ok, re-checks, then deploys: nothing between
-        self.assertEqual(wf["jobs"]["deploy"]["needs"], "build")
-        self.assertEqual(wf["jobs"]["deploy"]["if"], "needs.build.outputs.ok == 'true'")
-        g2, d2 = at(deploy, "sample_only_guard.py"), at(deploy, "deploy-pages")
-        self.assertEqual(d2, g2 + 1)
-        self.assertEqual(deploy[d2]["if"], "steps.guard.outputs.ok == 'true'")
-        # `ok` is set only on a passing guard (exit 0), never on a refusal
-        run = build[guard]["run"]
-        self.assertIn('if [ "$rc" = 0 ]; then echo "ok=true"', run)
-        self.assertEqual(run.count("ok=true"), 1)
-        # the deploy job's own guard sets `ok` only on a passing guard as well
-        run2 = deploy[g2]["run"]
-        self.assertIn('if [ "$rc" = 0 ]; then echo "ok=true"', run2)
-        self.assertEqual(run2.count("ok=true"), 1)
-        self.assertIn('elif [ "$rc" = 3 ]', run2)
-        # pages are written only by the job that deploys
-        self.assertNotIn("pages", {k for k, v in wf["jobs"]["build"]["permissions"].items() if v == "write"})
-        self.assertEqual(wf["jobs"]["deploy"]["permissions"]["pages"], "write")
-        for job in wf["jobs"].values():
-            self.assertNotIn("${{", "".join(s.get("run", "") for s in job["steps"]))
+        uploads = [s["with"]["name"] for s in wf["jobs"]["run"]["steps"]
+                   if "upload-artifact" in s.get("uses", "")]
+        self.assertEqual(uploads, ["sample-preview"])
 
     def test_the_bootstrap_history_check_counts_push_triggered_deploys_too(self):
         steps = self.load("pages.yml")["jobs"]["bootstrap"]["steps"]
@@ -871,15 +829,6 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         self.assertIn("workflows/pages.yml/runs?", guard)
         self.assertNotIn("event=", guard)  # a push-triggered run is a deploy too
         self.assertIn("filter=all", guard)  # and so is an earlier attempt of a re-run
-
-    def test_the_official_workflows_still_carry_the_section_and_pages_has_no_new_deploy_path(self):
-        pages = self.load("pages.yml")
-        for name in ("bootstrap", "build"):
-            runs = " ".join(s.get("run", "") for s in pages["jobs"][name]["steps"])
-            self.assertIn("fetch_sample_section.py", runs, name)
-        # the sample-only deploy is not in pages.yml, and pages' concurrency group is not shared
-        self.assertEqual(pages["concurrency"]["group"], "pages")
-        self.assertNotEqual(self.load("sample-deploy.yml")["concurrency"]["group"], "pages")
 
     def test_the_sample_job_is_guarded_to_main_and_a_trusted_trigger(self):
         wf = self.load("sample.yml")

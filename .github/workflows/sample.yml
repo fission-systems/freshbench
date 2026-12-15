@@ -1,8 +1,9 @@
 name: sample
-# The sample section of the site (/sample/): FreshBench's pinned sample set
-# (corpus/m1/sample.jsonl, rule m1-sample-v1), run for Fission and scored next
-# to the other tools' outputs of the newest fully successful M1 sweep. It is
-# never a ranking and never part of the leaderboard:
+# A preview of FreshBench's pinned sample set (corpus/m1/sample.jsonl, rule
+# m1-sample-v1), run for Fission and scored next to the other tools' outputs of
+# the newest fully successful M1 sweep. It is never a ranking, never part of the
+# leaderboard and not published: the site has no sample section until every
+# registered tool runs on the sample's addresses the same way.
 # * Trusted triggers only: manual dispatch on main. No pull_request(_target),
 #   no schedule, and no input that names code, a ref or a path.
 # * Fission is built from the pin in ci/pins.env, the way evaluate.yml does
@@ -14,14 +15,8 @@ name: sample
 #   Fission runs alone and the page says why. `sweep=<id>` uses only that sweep's
 #   successful runs and the page is labelled PARTIAL with the missing arch/track
 #   runs. Never a silent fallback to another sweep (ci/sample_sweep.py).
-# * The result is uploaded as `sample-preview` (always) and, when `publish` is
-#   set, as `sample-site`. This workflow never dispatches pages.yml. The section
-#   appears (a) with the next official deploy: every pages.yml build copies the newest
-#   `sample-site` of a successful sample.yml run on main into /sample/
-#   (ci/fetch_sample_section.py) without touching the ranking, or (b) at once,
-#   while no official leaderboard has ever been deployed: the `deploy` job
-#   (sample-deploy.yml) publishes the landing page plus /sample/ behind guards that
-#   refuse once an official deploy exists or is on its way.
+# * The result is uploaded only as the `sample-preview` artifact. This workflow
+#   has no Pages permission and never dispatches pages.yml.
 # * Load: one job (about an hour at most). It uses its own concurrency group, so it neither queues behind
 #   nor blocks sweep.yml, evaluate.yml or sweep-collect.yml; the sweep's own cap
 #   (total_parallel 40 of the organization's 60 jobs) leaves it room.
@@ -29,7 +24,6 @@ on:
   workflow_dispatch:
     inputs:
       sweep: { description: "sweep id whose outputs the other tools come from, or latest (the newest sweep whose evaluate runs all succeeded)", default: "latest" }
-      publish: { description: "put the result on the site (false = only the sample-preview artifact)", type: boolean, default: false }
 permissions: {}
 concurrency: { group: sample, cancel-in-progress: false }
 jobs:
@@ -147,13 +141,3 @@ jobs:
             sample-run/info.json
           retention-days: 90
           if-no-files-found: error
-      # the artifact pages.yml takes the section from; only a publishing run uploads it
-      - if: inputs.publish
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with: { name: sample-site, path: sample-site, retention-days: 90, if-no-files-found: error }
-  # Only while no official leaderboard has ever been deployed (guarded, see the file).
-  deploy:
-    needs: run
-    if: inputs.publish && github.ref == 'refs/heads/main'
-    permissions: { contents: read, actions: read, pages: write, id-token: write }
-    uses: ./.github/workflows/sample-deploy.yml
