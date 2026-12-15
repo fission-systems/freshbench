@@ -2,12 +2,19 @@
 
 Diagnostic only: no change to the corpus, registry, leaderboard inputs or site.
 The caller installs the registered tool at its pinned version and supplies its
-adapter command. All corpus binaries are data inputs, never executed here.
+adapter command, or for Fission, whose path is built into `freshbench decompile`
+as in evaluate.yml, its `fission_cli` and resource root (ci/pilot_tool.py). All
+corpus binaries are data inputs, never executed here.
 """
 import argparse
 import json
 from pathlib import Path
 import subprocess
+
+try:
+    from ci.pilot_tool import add_arguments, check, tool_args
+except ImportError:  # run as a script: ci/ is the script's directory
+    from pilot_tool import add_arguments, check, tool_args
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -16,6 +23,7 @@ def run_pipeline(args, run=subprocess.run):
     registry = json.loads((ROOT / "ci/tools.json").read_text())
     if args.tool not in registry or registry[args.tool].get("decompile") is False:
         raise ValueError("tool must be a registered decompiler")
+    decompile_with = tool_args(args)
     # No overwriting or accidentally reusing results from a previous attempt.
     args.out.mkdir(parents=True, exist_ok=False)
     pin = args.pin
@@ -44,7 +52,7 @@ def run_pipeline(args, run=subprocess.run):
     fb("truth", "verify", truth, "--corpus", corpus, "--manifest", manifest, "--digest", digest)
     fb("decompile", corpus, "--tool", args.tool, "--jobs", args.jobs,
        "--binary-timeout-s", args.binary_timeout, "--function-timeout-s",
-       args.function_timeout, "--adapter", *args.adapter)
+       args.function_timeout, *decompile_with)
     result = rows / f"{args.tool}.jsonl"
     fb("rescore", corpus, "--tool", args.tool, "--out", result,
        "--truth", truth, "--truth-digest", digest)
@@ -76,10 +84,9 @@ def main():
     p.add_argument("--jobs", type=int, default=1)
     p.add_argument("--binary-timeout", type=int, default=1800)
     p.add_argument("--function-timeout", type=int, default=300)
-    p.add_argument("--adapter", nargs=argparse.REMAINDER, required=True)
+    add_arguments(p)
     args = p.parse_args()
-    if not args.adapter or min(args.jobs,args.binary_timeout,args.function_timeout) < 1:
-        p.error("adapter and positive limits required")
+    check(p, args)
     run_pipeline(args)
 
 

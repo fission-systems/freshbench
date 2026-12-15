@@ -11,21 +11,12 @@ import json
 from pathlib import Path
 import subprocess
 
+try:
+    from ci.pilot_tool import add_arguments, check, tool_args
+except ImportError:  # run as a script: ci/ is the script's directory
+    from pilot_tool import add_arguments, check, tool_args
+
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def tool_args(args):
-    """How `freshbench decompile` runs the tool: Fission's built-in path, every other
-    tool through its adapter. Exactly one of the two is given, and it must fit the tool."""
-    fission = (getattr(args, "fission_cli", None), getattr(args, "resource_root", None))
-    adapter = getattr(args, "adapter", None)
-    if args.tool == "fission":
-        if adapter or not all(fission):
-            raise ValueError("fission runs through --fission-cli and --resource-root, not an adapter")
-        return ["--fission-cli", fission[0], "--resource-root", fission[1]]
-    if any(fission) or not adapter:
-        raise ValueError(f"{args.tool} runs through its --adapter command")
-    return ["--adapter", *adapter]
 
 
 def run_pipeline(args, run=subprocess.run):
@@ -89,16 +80,9 @@ def main():
     p.add_argument("--jobs", type=int, default=1)
     p.add_argument("--binary-timeout", type=int, default=1800)
     p.add_argument("--function-timeout", type=int, default=300)
-    p.add_argument("--fission-cli", type=Path, help="fission_cli (tool fission only)")
-    p.add_argument("--resource-root", type=Path, help="Fission's utils directory (tool fission only)")
-    p.add_argument("--adapter", nargs=argparse.REMAINDER, help="adapter command (every other tool); last")
+    add_arguments(p)
     args = p.parse_args()
-    if min(args.jobs,args.binary_timeout,args.function_timeout) < 1:
-        p.error("positive limits required")
-    try:
-        tool_args(args)
-    except ValueError as e:
-        p.error(str(e))
+    check(p, args)
     run_pipeline(args)
 
 

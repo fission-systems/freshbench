@@ -40,7 +40,7 @@ python3 ci/cpp_pilot_e2e.py --freshbench target/release/freshbench \
 ```
 
 The runner refuses Fission with an adapter, and any other tool without one or with Fission's
-options. Set the adapter's environment as documented by `ci/setup_tool.sh`. The output
+options (`ci/pilot_tool.py`, shared with the Go runner). Set the adapter's environment as documented by `ci/setup_tool.sh`. The output
 directory must not exist. The script verifies the raw pilot pin during prepare,
 verifies the resulting truth by rebuilding it, compares live and artifact
 rescoring byte for byte, checks the entire selected population and requires at
