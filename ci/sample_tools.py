@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Which tools sample.yml runs on the sample, and what its page says about them.
+
+    sample_tools.py matrix --registry R --want JSON
+    sample_tools.py info --registry R --pins P --tools JSON --work DIR
+                         --run-id ID --run-date DATE --commit SHA --out FILE
+
+`matrix` prints the JSON list of tools to run, one job each. WANT `[]` is every
+registered decompiler that is not LLM-based (`language_qualification.candidate`,
+the rule language qualification uses), in registry order. A non-empty WANT is a
+subset of those, each named once; anything else is refused, so a tool can be
+left out only by naming the others, never by failing.
+
+`info` checks that every tool of the run left rows and outputs under DIR, and
+nothing else did, then writes the site info `freshbench sample site --info`
+reads. Every tool is a re-run tool (`rerun`), its version the one provenance
+records for its pins; no output of a sweep is imported, so `others` is left
+unstated and the page imports nothing.
+"""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+# Run as `python3 ci/sample_tools.py` (how the workflows call every ci script),
+# sys.path[0] is ci/, not the repository root, so `ci.` imports need the root.
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from ci.language_qualification import candidate, pinned_version  # noqa: E402
+
+
+def runnable(registry):
+    return [t for t, info in registry.items() if candidate(info)]
+
+
+def matrix(registry, want):
+    every = runnable(registry)
+    if not isinstance(want, list) or not all(isinstance(t, str) for t in want):
+        raise ValueError("tools must be a JSON list of tool names")
+    if not want:
+        return every
+    if len(set(want)) != len(want):
+        raise ValueError(f"a tool is named twice: {want}")
+    bad = [t for t in want if t not in every]
+    if bad:
+        raise ValueError(f"not a registered, non-LLM decompiler: {bad} (choose from {every})")
+    return [t for t in every if t in want]
+
+
+def info(registry, pins, tools, work, run_id, run_date, commit):
+    work = Path(work)
+    rows = {p.stem for p in (work / "rows").glob("*.jsonl")}
+    results = {p.name for p in (work / "root" / "results").iterdir() if p.is_dir()} \
+        if (work / "root" / "results").is_dir() else set()
+    for t in tools:
+        rows_file = work / "rows" / f"{t}.jsonl"
+        if not rows_file.is_file() or rows_file.stat().st_size == 0:
+            raise ValueError(f"{t}: no rows (its job did not finish)")
+        if t not in results:
+            raise ValueError(f"{t}: no outputs under root/results")
+    extra = (rows | results) - set(tools)
+    if extra:
+        raise ValueError(f"rows or outputs of a tool this run did not start: {sorted(extra)}")
+    return {
+        "run_id": run_id,
+        "run_date": run_date,
+        "freshbench_commit": commit,
+        "sweep": None,
+        "rerun": {t: {"version": pinned_version(t, registry, pins)} for t in tools},
+        "evaluate_run_dates": {},
+        "others": {"status": "", "reason": "", "missing": [], "skipped": []},
+    }
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    m = sub.add_parser("matrix")
+    m.add_argument("--registry", required=True)
+    m.add_argument("--want", required=True)
+    i = sub.add_parser("info")
+    i.add_argument("--registry", required=True)
+    i.add_argument("--pins", required=True)
+    i.add_argument("--tools", required=True)
+    i.add_argument("--work", required=True)
+    i.add_argument("--run-id", required=True)
+    i.add_argument("--run-date", required=True)
+    i.add_argument("--commit", required=True)
+    i.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    registry = json.loads(Path(a.registry).read_text())
+    try:
+        if a.cmd == "matrix":
+            print(json.dumps(matrix(registry, json.loads(a.want)), separators=(",", ":")))
+        else:
+            doc = info(registry, a.pins, matrix(registry, json.loads(a.tools)), a.work,
+                       a.run_id, a.run_date, a.commit)
+            Path(a.out).write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
+    except (ValueError, json.JSONDecodeError) as e:
+        print(f"sample_tools.py: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

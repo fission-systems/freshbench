@@ -812,16 +812,76 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
 
     def test_sample_yml_only_uploads_a_preview(self):
         wf = self.load("sample.yml")
-        self.assertEqual(set(wf["jobs"]), {"run"})
+        self.assertEqual(set(wf["jobs"]), {"build", "run", "site"})
         trigger = wf[True] if True in wf else wf["on"]  # PyYAML reads `on` as True
-        self.assertNotIn("publish", trigger["workflow_dispatch"]["inputs"])
+        self.assertEqual(set(trigger["workflow_dispatch"]["inputs"]), {"tools"})
         jobs = json.dumps(wf["jobs"])  # no comments
         for forbidden in ("pages.yml", "gh workflow run", "pages\": \"write", "deploy-pages", "id-token",
-                          "\"name\": \"sample-site\"", "upload-pages-artifact"):
+                          "\"name\": \"sample-site\"", "upload-pages-artifact", "--others"):
             self.assertNotIn(forbidden, jobs, forbidden)
-        uploads = [s["with"]["name"] for s in wf["jobs"]["run"]["steps"]
-                   if "upload-artifact" in s.get("uses", "")]
-        self.assertEqual(uploads, ["sample-preview"])
+        uploads = {job: [s["with"]["name"] for s in wf["jobs"][job]["steps"] if "upload-artifact" in s.get("uses", "")]
+                   for job in wf["jobs"]}
+        self.assertEqual(uploads["site"], ["sample-preview"])
+        self.assertEqual(uploads["run"], ["sample-out-${{ matrix.tool }}"])
+        self.assertEqual(sorted(uploads["build"]), ["bins", "revng-dist", "sample-data"])
+
+    def test_every_tool_runs_the_same_way_and_the_page_needs_all_of_them(self):
+        wf = self.load("sample.yml")
+        run, site = wf["jobs"]["run"], wf["jobs"]["site"]
+        self.assertEqual(run["strategy"]["matrix"], {"tool": "${{ fromJSON(needs.build.outputs.tools) }}"})
+        self.assertFalse(run["strategy"]["fail-fast"])
+        # the page is written only after every tool's job succeeded (no `if:` that lets a failure through)
+        self.assertEqual(site["needs"], ["build", "run"])
+        self.assertNotIn("if", site)
+        step = next(s for s in run["steps"] if s.get("name") == "the tool on the sample")["run"]
+        # one command for every tool, the sample's addresses only; Fission differs only in how it is started
+        self.assertEqual(step.count("sample run data/m1 --sample corpus/m1/sample.jsonl --work sample-run --tool"), 2)
+        self.assertNotIn("--others", step)
+        info = next(s for s in site["steps"] if "sample_tools.py info" in s.get("run", ""))
+        self.assertIn('--tools "$TOOLS"', info["run"])
+        self.assertEqual(site["env"]["TOOLS"], "${{ needs.build.outputs.tools }}")
+
+    def test_the_tools_are_built_exactly_as_evaluate_builds_them(self):
+        # same pinned inputs, same cache keys: a tool on the sample is the tool of the sweep
+        ev, sa = self.load("evaluate.yml")["jobs"]["build"]["steps"], self.load("sample.yml")["jobs"]["build"]["steps"]
+        ids = ("fc", "uc", "grc", "rc", "r2c", "rvc")
+
+        def after(steps, cache_id, n):
+            i = next(i for i, s in enumerate(steps) if s.get("id") == cache_id)
+            return steps[i:i + n]
+
+        for cache_id in ids:
+            n = 3 if cache_id == "rvc" else 2  # revng also uploads its archive
+            with self.subTest(cache=cache_id):
+                for e, s in zip(after(ev, cache_id, n), after(sa, cache_id, n)):
+                    self.assertEqual({k: v for k, v in e.items() if k != "if"}, {k: v for k, v in s.items() if k != "if"})
+                    if "if" in e:
+                        self.assertEqual(e["if"].replace("contains(inputs.tools,", "contains(fromJSON(steps.tools.outputs.list),"),
+                                         s["if"])
+        ev_run = self.load("evaluate.yml")["jobs"]["run"]["steps"]
+        sa_run = self.load("sample.yml")["jobs"]["run"]["steps"]
+        for name in ("memory cap",):
+            self.assertEqual(next(s for s in ev_run if s.get("name") == name), next(s for s in sa_run if s.get("name") == name))
+        self.assertIn({"run": 'ci/setup_tool.sh "$MATRIX_TOOL"'}, sa_run)
+
+    def test_the_sample_job_is_guarded_to_main_and_a_trusted_trigger(self):
+        wf = self.load("sample.yml")
+        self.assertEqual(wf["jobs"]["build"]["if"], "github.ref == 'refs/heads/main'")
+        self.assertEqual(wf["permissions"], {})
+        for job in wf["jobs"].values():
+            self.assertEqual(job["permissions"], {"contents": "read"})
+        trigger = wf[True] if True in wf else wf["on"]  # PyYAML reads `on` as True
+        self.assertEqual(set(trigger), {"workflow_dispatch"})
+        # inputs reach a shell only through env, never expanded into a script
+        for job in wf["jobs"].values():
+            for step in job["steps"]:
+                self.assertNotIn("${{", step.get("run", ""))
+        # the input that picks the tools is validated by ci/sample_tools.py, not interpolated
+        steps = wf["jobs"]["build"]["steps"]
+        step = next(s for s in steps if "inputs.tools" in json.dumps(s))
+        self.assertEqual(step["env"], {"WANT": "${{ inputs.tools }}"})
+        self.assertIn("sample_tools.py matrix", step["run"])
+        self.assertEqual(json.dumps(wf["jobs"]).count("inputs.tools"), 1)
 
     def test_the_bootstrap_history_check_counts_push_triggered_deploys_too(self):
         steps = self.load("pages.yml")["jobs"]["bootstrap"]["steps"]
@@ -829,22 +889,6 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         self.assertIn("workflows/pages.yml/runs?", guard)
         self.assertNotIn("event=", guard)  # a push-triggered run is a deploy too
         self.assertIn("filter=all", guard)  # and so is an earlier attempt of a re-run
-
-    def test_the_sample_job_is_guarded_to_main_and_a_trusted_trigger(self):
-        wf = self.load("sample.yml")
-        self.assertEqual(wf["jobs"]["run"]["if"], "github.ref == 'refs/heads/main'")
-        self.assertEqual(wf["permissions"], {})
-        self.assertEqual(wf["jobs"]["run"]["permissions"], {"contents": "read", "actions": "read"})
-        trigger = wf[True] if True in wf else wf["on"]  # PyYAML reads `on` as True
-        self.assertEqual(set(trigger), {"workflow_dispatch"})
-        text = (self.ROOT / ".github" / "workflows" / "sample.yml").read_text()
-        # inputs reach a shell only through env, never expanded into a script
-        for step in wf["jobs"]["run"]["steps"]:
-            self.assertNotIn("${{", step.get("run", ""))
-        # the input that picks the sweep is validated by ci/sample_sweep.py, not interpolated
-        step = next(s for s in wf["jobs"]["run"]["steps"] if "inputs.sweep" in json.dumps(s))
-        self.assertEqual(step["env"], {"WANT": "${{ inputs.sweep }}"})
-        self.assertEqual(json.dumps(wf["jobs"]["run"]["steps"]).count("inputs.sweep"), 1)
 
 
 class BoundaryGateTest(unittest.TestCase):

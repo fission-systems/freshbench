@@ -51,35 +51,46 @@ artifacts are refused. Outputs left in `sample-run/root/results` by an earlier
 run are deleted when `run` starts. If the artifacts lack some binaries, the report is
 restricted to the rows every tool has and says PARTIAL.
 
+## Every tool on the sample
+
+The manually dispatched [sample](../../../actions/workflows/sample.yml) workflow (no schedule, no
+pull-request trigger) runs every registered decompiler that is not LLM-based on the sample, one job
+per tool, and writes one page from all of them. Each tool is asked for the same addresses (about 20
+per binary), with the same `freshbench sample run` command, and its rows are scored by the same
+scorer (`load_table` refuses rows of two scorers). Each tool is built and installed exactly as
+`evaluate.yml` builds it, from `ci/pins.env` and with the same cache keys; a test
+(`ci/test_leaderboard_gate.py`) holds the build steps equal. Fission is no exception: it differs
+only in being started through its built-in path instead of an adapter.
+
+* **Which tools.** The `tools` input: `[]` (the default) is every tool in `ci/tools.json` without
+  `"llm": true` and without `"decompile": false`, the rule language qualification uses
+  (`ci/sample_tools.py`). A list names a subset; a name outside that set is refused.
+* **Fail closed.** A tool's failures inside its run (crash, timeout, unsupported target) are rows
+  and count against it. A job that does not finish leaves no page at all, not a page without that
+  tool: the page job needs every tool job, and `ci/sample_tools.py info` refuses a tool without rows
+  or outputs.
+* **Same rows for every tool.** As before, rows of a binary some tool has no output for are left
+  out for every tool, and the page says how many (PARTIAL).
+* **What it shows.** Tools in alphabetical order, each with its pinned version, the run and date,
+  the scorer id, scored/rows and the perfect rate and mean GED with their 95% intervals over unique
+  functions (#84). Every tool is listed under "run on the sample"; nothing is imported from a sweep.
+  The leaderboard's publication policy decides which tools are shown (registered, maintained, not
+  LLM-based) and the page notes the ones it leaves out.
+
+The result is the `sample-preview` artifact (the page, every tool's rows, the report and each tool's
+environment). Locally: `freshbench sample site sample-run --info info.json --out DIR`.
+
 ## Not on the site
 
-The site has no sample section. One was published at `/sample/` from 2026-12-03, and it was taken
-off because only Fission was run on the sample's addresses; every other tool was rescored from
-sweep outputs that asked for every selected function of the binary (up to 300), so the two kinds
-were not like for like. It returns only when every registered tool runs on the sample's
-addresses the same way, in a change of its own. `ci/site_i18n.py` keeps `sample` reserved, so no
-corpus can publish under that name in the meantime.
-
-The page itself still exists as a preview. The manually dispatched
-[sample](../../../actions/workflows/sample.yml) workflow (`sample run` and `sample site`; no
-schedule, no pull-request trigger) uploads only the `sample-preview` artifact. It has no Pages
-permission and never dispatches `pages.yml`, and no `pages.yml` deploy carries a sample section.
-The page is never part of the leaderboard: tools are listed alphabetically, and `freshbench report`
-refuses sample data (a `SAMPLE.json` marker or `"sample": true` provenance), as does the
-publication gate (`refuse_sample`, unchanged). For each tool it shows its version, the run and date
-its output is from, the scorer id, scored/rows and the perfect rate and mean GED with their 95%
-intervals over unique functions (#84), and it separates two kinds of tool:
-
-1. *run on the sample*: Fission, started by the workflow on the sample's addresses (about 20 per binary);
-2. *rescored from sweep outputs*: the other tools, taken from the newest fully successful sweep's `eval-*`
-   artifacts with `--others` and rescored by the same scorer. Their sweep jobs asked for every selected
-   function of the binary (up to 300), so the two kinds are not like for like (see the README).
-
-The other tools' outputs (`ci/sample_sweep.py`): `sweep=latest` takes the newest sweep whose evaluate runs
-all succeeded. If there is none, or the artifacts cannot be downloaded (e.g. HTTP 503 egress limit), Fission
-runs alone and the page says plainly why. `sweep=<id>` uses only that sweep's successful runs and is
-labelled PARTIAL with the missing arch/track runs; there is never a silent fallback to another sweep.
-Locally: `freshbench sample site sample-run --info info.json --out DIR`.
+The site has no sample section. One was published at `/sample/` from 2026-12-03 to 2026-12-15, and
+it was taken off because only Fission was run on the sample's addresses; every other tool was
+rescored from sweep outputs that asked for every selected function of the binary (up to 300), so
+the two kinds were not like for like. The workflow above removes that difference; publishing its
+page again is a separate change. Until then it has no Pages permission and never dispatches
+`pages.yml`, and no `pages.yml` deploy carries a sample section. `ci/site_i18n.py` keeps `sample`
+reserved, so no corpus can publish under that name. The page is never part of the leaderboard:
+`freshbench report` refuses sample data (a `SAMPLE.json` marker or `"sample": true` provenance), as
+does the publication gate (`refuse_sample`, unchanged).
 
 ## A regression gate for your tool
 
