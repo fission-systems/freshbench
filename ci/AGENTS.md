@@ -72,7 +72,10 @@ change is a benchmark change.
   it: rustc needs ~14 GB for its crate, and on a 16 GB runner the build is killed (with 16 GB of
   swap, the runner was lost after 50 minutes). rev.ng has it too (owner, 2026-12-08): it took 82% of the
   finished job-hours of sweep `a66f087e1` (972 of 1,182) and kept that sweep running for days; it stays
-  registered, with its shards, for a run dispatched by hand.
+  registered, with its shards, for a run dispatched by hand. One with `"sample": false` is left out of
+  `sample.yml`'s default list (`ci/sample_tools.py`) and runs there only when named; rev.ng has it
+  (owner, 2026-12-16): its sample job did not finish within the 350-minute job limit, and an unfinished
+  job leaves no sample page (`docs/sample-set.md`).
 - **r2sleigh's environment** is the inputs of its build (`ci/r2sleigh_build_info.sh`: pinned commit, Cargo.lock,
   rustc, cargo, C++ compiler), not the bytes of `r2s`: that build is not bit-reproducible and its output does not
   depend on the bits (identical on 3 builds). A toolchain or lock change is a new environment.

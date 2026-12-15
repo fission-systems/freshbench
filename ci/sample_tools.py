@@ -7,9 +7,11 @@
 
 `matrix` prints the JSON list of tools to run, one job each. WANT `[]` is every
 registered decompiler that is not LLM-based (`language_qualification.candidate`,
-the rule language qualification uses), in registry order. A non-empty WANT is a
-subset of those, each named once; anything else is refused, so a tool can be
-left out only by naming the others, never by failing.
+the rule language qualification uses), in registry order, except one whose
+registry entry says `"sample": false`. A non-empty WANT is a subset of the
+candidates, each named once, and may name a `"sample": false` tool; anything
+else is refused, so a tool is left out only by the registry or by naming the
+others, never by failing.
 
 `info` checks that every tool of the run left rows and outputs under DIR, and
 nothing else did, then writes the site info `freshbench sample site --info`
@@ -34,12 +36,22 @@ def runnable(registry):
     return [t for t, info in registry.items() if candidate(info)]
 
 
+def default(registry):
+    """The tools `[]` runs: the candidates whose entry does not say `"sample": false`.
+
+    rev.ng has it: its job did not finish within the 350-minute job limit on the
+    sample, and a job that does not finish leaves no page (owner, 2026-12-16).
+    It stays a candidate, so a run that names it still runs it.
+    """
+    return [t for t in runnable(registry) if registry[t].get("sample", True) is not False]
+
+
 def matrix(registry, want):
     every = runnable(registry)
     if not isinstance(want, list) or not all(isinstance(t, str) for t in want):
         raise ValueError("tools must be a JSON list of tool names")
     if not want:
-        return every
+        return default(registry)
     if len(set(want)) != len(want):
         raise ValueError(f"a tool is named twice: {want}")
     bad = [t for t in want if t not in every]

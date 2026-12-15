@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ci.sample_tools import info, main, matrix, runnable
+from ci.sample_tools import default, info, main, matrix, runnable
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY = {
@@ -12,6 +12,7 @@ REGISTRY = {
     "llm-tool": {"repo": "l/l", "llm": True, "version": "llm {X}"},
     "boundaries-only": {"repo": "b/b", "decompile": False, "version": "b {X}"},
     "beta": {"repo": "b/b", "version": "beta {BETA_TAG} sha256:{BETA_SHA256}"},
+    "slow": {"repo": "s/s", "version": "slow {X}", "sample": False},
 }
 REGISTRY["alpha"]["version"] = "alpha {ALPHA_SHA}"
 
@@ -19,6 +20,15 @@ REGISTRY["alpha"]["version"] = "alpha {ALPHA_SHA}"
 class MatrixTest(unittest.TestCase):
     def test_all_means_every_registered_non_llm_decompiler_in_registry_order(self):
         self.assertEqual(matrix(REGISTRY, []), ["alpha", "fission", "beta"])
+
+    def test_a_tool_the_registry_keeps_off_the_sample_runs_only_when_named(self):
+        self.assertNotIn("slow", matrix(REGISTRY, []))
+        self.assertIn("slow", runnable(REGISTRY))
+        self.assertEqual(matrix(REGISTRY, ["slow", "alpha"]), ["alpha", "slow"])
+        # only an explicit false leaves a tool out
+        for value in (True, None, 0, "false"):
+            with self.subTest(value=value):
+                self.assertEqual(default({"t": {"repo": "t/t", "sample": value}}), ["t"])
 
     def test_a_subset_keeps_registry_order(self):
         self.assertEqual(matrix(REGISTRY, ["beta", "alpha"]), ["alpha", "beta"])
@@ -35,6 +45,16 @@ class MatrixTest(unittest.TestCase):
         self.assertGreater(len(tools), 1)  # never Fission alone
         for t, i in registry.items():
             self.assertEqual(t in tools, not i.get("llm", False) and i.get("decompile", True) is not False, t)
+
+    def test_the_real_registry_keeps_only_revng_off_the_default_list(self):
+        # owner decision 2026-12-16: rev.ng's sample job did not finish within the
+        # job limit; every other decompiler stays in the default list
+        registry = json.loads((ROOT / "ci" / "tools.json").read_text())
+        self.assertEqual(sorted(set(runnable(registry)) - set(default(registry))), ["revng"])
+        self.assertIn("fission", default(registry))
+        self.assertGreater(len(default(registry)), 1)  # never Fission alone
+        for t, i in registry.items():
+            self.assertIn(i.get("sample", True), (True, False), t)
 
 
 class InfoTest(unittest.TestCase):
