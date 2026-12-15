@@ -3,7 +3,7 @@
 The README's [Sample set](../README.md#sample-set) section says what the sample is, how it is
 chosen, what it is [biased towards](../README.md#sample-biases) and how to run one tool on it.
 This page holds the rest, moved from the README: the measured cost of one run, the rescoring
-of other tools, the sample page (`sample site`, not published) and the optional regression gate.
+of other tools, the `/sample/` section of the site and the optional regression gate.
 
 **It is never a ranking.** Nothing on this page changes that.
 
@@ -78,19 +78,33 @@ only in being started through its built-in path instead of an adapter.
   LLM-based) and the page notes the ones it leaves out.
 
 The result is the `sample-preview` artifact (the page, every tool's rows, the report and each tool's
-environment). Locally: `freshbench sample site sample-run --info info.json --out DIR`.
+environment); with `publish`, also the page as `sample-site` (see below). Locally: `freshbench sample site sample-run --info info.json --out DIR`.
 
-## Not on the site
+## On the site
 
-The site has no sample section. One was published at `/sample/` from 2026-12-03 to 2026-12-15, and
-it was taken off because only Fission was run on the sample's addresses; every other tool was
-rescored from sweep outputs that asked for every selected function of the binary (up to 300), so
-the two kinds were not like for like. The workflow above removes that difference; publishing its
-page again is a separate change. Until then it has no Pages permission and never dispatches
-`pages.yml`, and no `pages.yml` deploy carries a sample section. `ci/site_i18n.py` keeps `sample`
-reserved, so no corpus can publish under that name. The page is never part of the leaderboard:
-`freshbench report` refuses sample data (a `SAMPLE.json` marker or `"sample": true` provenance), as
-does the publication gate (`refuse_sample`, unchanged).
+The page is published at `/sample/` (linked from the site's navigation as "Sample set (not a
+ranking)"). It is never part of the leaderboard: no row of it is in the official table, its
+ranking, its Pareto chart or the dedup view, and `freshbench report` refuses sample data (a
+`SAMPLE.json` marker or `"sample": true` provenance), as does the publication gate
+(`refuse_sample`, unchanged).
+
+* **How it gets there.** A `sample.yml` run dispatched with `publish` also uploads `sample-site`.
+  Every `pages.yml` deploy (the landing-page bootstrap and the official build, after the gate)
+  copies the `sample-site` of the newest successful `sample.yml` run on main into `site/sample/`
+  (`ci/fetch_sample_section.py`: workflow file, branch, event and head repository are checked, and
+  the artifact must be exactly `index.html`, `results.json`, `SAMPLE.json` and their two
+  translations), because a Pages deploy replaces the whole site. `sample.yml` itself never deploys
+  and never dispatches `pages.yml`: the section appears with the next deploy. While no official
+  leaderboard has been deployed, that is a landing-page-only dispatch of `pages.yml`
+  (`evaluate_runs=[]`, `deploy=true`).
+* **Never the earlier section.** Only runs of the all-tools workflow are accepted (run id
+  49567125672 or later, `FIRST_RUN`). From 2026-12-03 to 2026-12-15 the site showed a section in
+  which only Fission was run on the sample's addresses and every other tool was rescored from sweep
+  outputs that asked for every selected function of the binary (up to 300); it was taken off for
+  that reason (#221), and its artifact can never be picked again, even when no newer section exists.
+* **Never an older one either.** If the newest publishing run's artifact does not download or is
+  not exactly those files, nothing is published; an older section is never substituted. A section
+  older than its artifact's 90 days drops out of the next deploy.
 
 ## A regression gate for your tool
 
