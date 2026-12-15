@@ -89,9 +89,9 @@ Type truth is read from DWARF (`dwarf::signatures`). The types metric is applica
 `lang::go::types_applicable` holds: every input and the single result are scalar (`Int` of 1, 2,
 4 or 8 bytes, `Float` of 4 or 8, `Bool`, `Ptr`), and the unit is a `Go cmd/compile ... regabi`
 unit on x86-64 or AArch64. A row that is not applicable has no types score. That is never a
-perfect score. `tests/go_dwarf.rs` builds `tests/fixtures/go/*.go` with Go 1.25.5 for linux/amd64
-and linux/arm64, in both corpus configurations (`gc-Nl`, `gc-default`). The fixtures are compiled
-only, never executed. `test.yml` runs these tests and fails when they are skipped.
+perfect score. `tests/go_dwarf.rs` builds the fixtures under `tests/fixtures/go/` with Go 1.25.5
+for linux/amd64 and linux/arm64: `abi.go` in both corpus configurations (`gc-Nl`, `gc-default`),
+`signatures.go` in `gc-Nl` only. The fixtures are compiled only, never executed. `test.yml` runs these tests and fails when they are skipped.
 
 | case | DWARF signature | applicable |
 |---|---|---|
@@ -107,7 +107,12 @@ only, never executed. `test.yml` runs these tests and fails when they are skippe
 
 The `gc-default` dictionary rule is a change to the shared reader (`dwarf.rs`). It therefore moves
 every scorer id, the C id included, as any change to a `SCORING` file does (`scoring_files.rs`).
-C and C++ signatures are unchanged.
+C and C++ signatures are unchanged. No current Go row can reach the rule: `lang::go` refuses
+generic declarations and generic receivers, and a `[go.shape.` symbol never equals a row's expected
+name. It is a guard for when shape instances are admitted (`docs/rfc-multilang-corpus.md`). The name
+test (`[go.shape.` in the subprogram name) also matches closures inside a shape function
+(`f[go.shape.int].func1`), which take no dictionary. Their signatures become not applicable in both
+configurations. That fails closed, and closures are not rows.
 
 ## Fixed population rule before qualification
 
