@@ -11,6 +11,10 @@ repository.workspace = true
 name = "freshbench"
 path = "src/main.rs"
 
+[[bench]]
+name = "scoring"
+harness = false
+
 [features]
 # Opt-in error reporting to Sentry. Off by default: without this feature no
 # Sentry code is compiled, and with it the CLI still sends nothing unless
@@ -43,6 +47,8 @@ proc-macro2 = { version = "1", features = ["span-locations"] }
 [dev-dependencies]
 gimli = { version = "0.34", default-features = false, features = ["read", "std", "write"] }
 object = { version = "0.39", default-features = false, features = ["read", "std", "write"] }
+# benches only (benches/); no rayon or plotters: reports are text, one thread
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 
 [build-dependencies]
 sha2 = "0.11"
