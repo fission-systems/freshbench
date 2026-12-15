@@ -7,6 +7,29 @@ of other tools, the `/sample/` section of the site and the optional regression g
 
 **It is never a ranking.** Nothing on this page changes that.
 
+## Rules per corpus
+
+The rule is chosen by the language of the corpus truth (`sample::Rule::for_language`), never by a
+flag. A language without a rule has no sample set, and `sample generate` refuses a corpus whose
+builds are of more than one language.
+
+| rule | corpus | language | size bands from |
+|---|---|---|---|
+| `m1-sample-v1` | `M1` | C | the C source CFG (`csyntax`, `cfg`) |
+| `m2-cpp-sample-v1` | `m2-cpp` | C++ | the C++ source CFG (`lang::cpp`): the function at its declaration line, checked by its qualified name, the graph the C++ scorer builds |
+
+`m2-cpp-sample-v1` is `m1-sample-v1` with its name as the prefix of both hashes (RFC M2, CPP-8): one
+binary per build, at most three binaries per project, at least 60 selected functions in a binary, and
+the same band quotas (20 rows per binary at most). A C++ function with no declaration line, or one
+`lang::cpp` cannot build a graph for, is unbanded and never sampled; it is never looked up by name
+alone. A sample file whose header names a rule with another rule's corpus is refused, and
+`sample check` refuses to compare a baseline with rows of another rule.
+
+No `m2-cpp` sample exists yet: it is generated from the corpus truth once the corpus is qualified and
+built (`corpus/m2-cpp/README.md`). `sample report` labels a report with its rule's corpus and
+language. The `/sample/` site section (`sample site`) is written for M1's sample and refuses
+another rule's sample until it has its own text.
+
 ## Cost of one run
 
 Measured once, Fission (quick-release build, `--jobs 2`) on the whole sample: 910
