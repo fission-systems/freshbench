@@ -23,10 +23,11 @@ say so and fix the cause.
 - `sample.yml` runs every registered, non-LLM decompiler on the pinned sample: manual dispatch on `main` only,
   never a ranking. One job per tool, each built as `evaluate.yml` builds it (same steps and cache keys, held
   equal by `ci/test_leaderboard_gate.py`) and started with the same `sample run` command; the page job needs
-  every tool job and uploads only `sample-preview`. Never give one tool a path the others do not have. It has
-  no Pages permission and never dispatches pages.yml, and no `pages.yml` deploy carries a sample section
-  (`docs/sample-set.md#not-on-the-site`); publishing it again is a separate change. Keep it out of
-  `ci/leaderboard_runs.json` and out of `dl/` and `site-src/`.
+  every tool job. Never give one tool a path the others do not have. It uploads `sample-preview`, and with
+  `publish` also `sample-site`, which every `pages.yml` deploy copies into `site/sample/` after the gate
+  (`ci/fetch_sample_section.py`, which accepts only all-tools runs, `FIRST_RUN`). It has no Pages
+  permission and never dispatches pages.yml. Keep it out of `ci/leaderboard_runs.json` and out of `dl/`
+  and `site-src/`.
 - `tool-ci.yml` is the dogfood of the reusable action `actions/tool-ci` (`docs/tool-ci.md`), which a decompiler's
   own repository runs on its pull requests: base and head of one tool on the pinned sample, compared row by row,
   failing on any regressed row by default. It runs on pull requests that touch the action or what it runs

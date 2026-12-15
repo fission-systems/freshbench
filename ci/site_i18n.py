@@ -28,7 +28,7 @@ CODES = [code for code, _, _, _ in LANGS]
 # may publish under one of these names (ci/corpora.py `reserved_ids`).
 # the renamed-clone-deduplicated view of a corpus's ranking (`<site_path>dedup/`)
 DEDUP = "dedup"
-# the sample section (`freshbench sample site`), at the site root; reserved, not published now
+# the sample section (sample.yml, ci/fetch_sample_section.py), at the site root
 SAMPLE = "sample"
 # the RE tool tracks of a corpus (`freshbench report --tracks`, crates/freshbench/src/r5.rs
 # `site`): `<site_path>tracks/`, so M1's are at the site root

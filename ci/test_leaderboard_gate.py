@@ -792,36 +792,53 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         import yaml
         return yaml.safe_load((SampleSectionIsKeptApartTest.ROOT / ".github" / "workflows" / name).read_text())
 
-    def test_no_deploy_carries_a_sample_section(self):
-        # The sample section is unpublished until every registered tool runs on the
-        # sample's addresses the same way; a Pages deploy replaces the whole site, so
-        # leaving it out of both deploy paths takes it off the site.
-        pages = self.load("pages.yml")
-        for name, job in pages["jobs"].items():
-            for step in job.get("steps", []):
-                text = json.dumps(step)
-                self.assertNotIn("sample", text, name)
-        # the gate's and the report's inputs never name a sample section (the
+    def test_pages_fetches_the_section_after_the_gate_straight_into_the_site(self):
+        steps = self.load("pages.yml")["jobs"]["build"]["steps"]
+        runs = [s.get("run", "") for s in steps]
+        index = lambda needle: next(i for i, r in enumerate(runs) if needle in r)
+        gate, fetch, report = index("ci/collect_runs.sh"), index("fetch_sample_section"), index("ci/corpus_pages.py report")
+        self.assertLess(gate, fetch)
+        self.assertLess(fetch, report)
+        # the fetch writes into site/sample/ and nowhere else
+        self.assertEqual(runs[fetch].strip(), "python3 ci/fetch_sample_section.py site/sample")
+        for r in runs:
+            if "fetch_sample_section" not in r:
+                self.assertNotIn("site/sample", r.replace("Path(\"site/sample/index.html\")", ""))
+        # the gate's and the report's inputs never name the section (the
         # report of every corpus is ci/corpus_pages.py's `report`)
         self.assertNotIn("sample", (self.ROOT / "ci" / "collect_runs.sh").read_text())
-        corpus_pages = (self.ROOT / "ci" / "corpus_pages.py").read_text()
-        self.assertNotIn("sample", corpus_pages[corpus_pages.index("def report("):corpus_pages.index("def main(")])
-        workflows = self.ROOT / ".github" / "workflows"
-        self.assertFalse((workflows / "sample-deploy.yml").exists())
+        pages = (self.ROOT / "ci" / "corpus_pages.py").read_text()
+        self.assertNotIn("sample", pages[pages.index("def report("):pages.index("def main(")])
+        for r in runs:
+            if "freshbench report" in r:
+                self.assertNotIn("site/sample", "\n".join(l for l in r.splitlines() if "freshbench report" in l))
+
+    def test_both_deploy_paths_carry_the_section_and_nothing_else_deploys_it(self):
+        pages = self.load("pages.yml")
+        for name in ("bootstrap", "build"):
+            runs = " ".join(s.get("run", "") for s in pages["jobs"][name]["steps"])
+            self.assertIn("fetch_sample_section.py", runs, name)
         self.assertEqual(pages["concurrency"]["group"], "pages")
+        # no sample-only deploy: the section reaches the site only with a pages.yml deploy
+        self.assertFalse((self.ROOT / ".github" / "workflows" / "sample-deploy.yml").exists())
 
     def test_sample_yml_only_uploads_a_preview(self):
         wf = self.load("sample.yml")
         self.assertEqual(set(wf["jobs"]), {"build", "run", "site"})
         trigger = wf[True] if True in wf else wf["on"]  # PyYAML reads `on` as True
-        self.assertEqual(set(trigger["workflow_dispatch"]["inputs"]), {"tools"})
+        self.assertEqual(set(trigger["workflow_dispatch"]["inputs"]), {"tools", "publish"})
+        self.assertIs(trigger["workflow_dispatch"]["inputs"]["publish"]["default"], False)
         jobs = json.dumps(wf["jobs"])  # no comments
         for forbidden in ("pages.yml", "gh workflow run", "pages\": \"write", "deploy-pages", "id-token",
-                          "\"name\": \"sample-site\"", "upload-pages-artifact", "--others"):
+                          "upload-pages-artifact", "--others"):
             self.assertNotIn(forbidden, jobs, forbidden)
         uploads = {job: [s["with"]["name"] for s in wf["jobs"][job]["steps"] if "upload-artifact" in s.get("uses", "")]
                    for job in wf["jobs"]}
-        self.assertEqual(uploads["site"], ["sample-preview"])
+        self.assertEqual(uploads["site"], ["sample-preview", "sample-site"])
+        # the section pages.yml takes is uploaded only by a publishing run, after every tool's job
+        site = next(s for s in wf["jobs"]["site"]["steps"] if s.get("with", {}).get("name") == "sample-site")
+        self.assertEqual(site["if"], "inputs.publish")
+        self.assertEqual(site["with"]["path"], "sample-site")
         self.assertEqual(uploads["run"], ["sample-out-${{ matrix.tool }}"])
         self.assertEqual(sorted(uploads["build"]), ["bins", "revng-dist", "sample-data"])
         # corpus files and outputs named after a `.O__...` binary must survive the hand-over between jobs
