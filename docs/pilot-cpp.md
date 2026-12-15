@@ -29,7 +29,18 @@ python3 ci/cpp_pilot_e2e.py --freshbench target/release/freshbench \
   --build gcc-O0 --adapter adapters/kuna/run
 ```
 
-Set the adapter's environment as documented by `ci/setup_tool.sh`. The output
+Fission has no adapter: `freshbench decompile` runs it through its built-in path, as
+`evaluate.yml` does. Build `fission_cli` at `FISSION_SHA` from `ci/pins.env` (`cargo build -p
+fission-cli --release --locked`) and pass it and its `utils` directory instead of `--adapter`:
+
+```bash
+python3 ci/cpp_pilot_e2e.py --freshbench target/release/freshbench \
+  --pilot data/pilot-cpp --out work/cpp-pilot-fission --tool fission \
+  --build gcc-O0 --fission-cli fission-bin/fission_cli --resource-root fission-bin/utils
+```
+
+The runner refuses Fission with an adapter, and any other tool without one or with Fission's
+options. Set the adapter's environment as documented by `ci/setup_tool.sh`. The output
 directory must not exist. The script verifies the raw pilot pin during prepare,
 verifies the resulting truth by rebuilding it, compares live and artifact
 rescoring byte for byte, checks the entire selected population and requires at

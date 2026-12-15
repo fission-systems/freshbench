@@ -2,7 +2,9 @@
 
 Diagnostic only: no change to the corpus, registry, leaderboard inputs or site.
 The caller installs the registered tool at its pinned version and supplies its
-adapter command. All corpus binaries are data inputs, never executed here.
+adapter command, or for Fission, whose path is built into `freshbench decompile`
+as in evaluate.yml, its `fission_cli` and resource root. All corpus binaries are
+data inputs, never executed here.
 """
 import argparse
 import json
@@ -12,10 +14,25 @@ import subprocess
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def tool_args(args):
+    """How `freshbench decompile` runs the tool: Fission's built-in path, every other
+    tool through its adapter. Exactly one of the two is given, and it must fit the tool."""
+    fission = (getattr(args, "fission_cli", None), getattr(args, "resource_root", None))
+    adapter = getattr(args, "adapter", None)
+    if args.tool == "fission":
+        if adapter or not all(fission):
+            raise ValueError("fission runs through --fission-cli and --resource-root, not an adapter")
+        return ["--fission-cli", fission[0], "--resource-root", fission[1]]
+    if any(fission) or not adapter:
+        raise ValueError(f"{args.tool} runs through its --adapter command")
+    return ["--adapter", *adapter]
+
+
 def run_pipeline(args, run=subprocess.run):
     registry = json.loads((ROOT / "ci/tools.json").read_text())
     if args.tool not in registry or registry[args.tool].get("decompile") is False:
         raise ValueError("tool must be a registered decompiler")
+    decompile_with = tool_args(args)
     # No overwriting or accidentally reusing results from a previous attempt.
     args.out.mkdir(parents=True, exist_ok=False)
     pin = (ROOT / "corpus/pilot-cpp/digest.txt").read_text().strip()
@@ -41,7 +58,7 @@ def run_pipeline(args, run=subprocess.run):
     fb("truth", "verify", truth, "--corpus", corpus, "--digest", digest)
     fb("decompile", corpus, "--tool", args.tool, "--jobs", args.jobs,
        "--binary-timeout-s", args.binary_timeout, "--function-timeout-s",
-       args.function_timeout, "--adapter", *args.adapter)
+       args.function_timeout, *decompile_with)
     result = rows / f"{args.tool}.jsonl"
     fb("rescore", corpus, "--tool", args.tool, "--out", result,
        "--truth", truth, "--truth-digest", digest)
@@ -72,10 +89,16 @@ def main():
     p.add_argument("--jobs", type=int, default=1)
     p.add_argument("--binary-timeout", type=int, default=1800)
     p.add_argument("--function-timeout", type=int, default=300)
-    p.add_argument("--adapter", nargs=argparse.REMAINDER, required=True)
+    p.add_argument("--fission-cli", type=Path, help="fission_cli (tool fission only)")
+    p.add_argument("--resource-root", type=Path, help="Fission's utils directory (tool fission only)")
+    p.add_argument("--adapter", nargs=argparse.REMAINDER, help="adapter command (every other tool); last")
     args = p.parse_args()
-    if not args.adapter or min(args.jobs,args.binary_timeout,args.function_timeout) < 1:
-        p.error("adapter and positive limits required")
+    if min(args.jobs,args.binary_timeout,args.function_timeout) < 1:
+        p.error("positive limits required")
+    try:
+        tool_args(args)
+    except ValueError as e:
+        p.error(str(e))
     run_pipeline(args)
 
 
