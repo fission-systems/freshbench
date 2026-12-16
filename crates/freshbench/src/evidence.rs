@@ -219,20 +219,14 @@ impl Starts {
                 }
             }
             _ => {
-                let state_at = |a: u64| {
-                    regions
-                        .iter()
-                        .take_while(|(r, _)| *r <= a)
-                        .last()
-                        .map(|(_, s)| *s)
-                };
-                let next_change = |a: u64| {
-                    regions
-                        .iter()
-                        .map(|(r, _)| *r)
-                        .find(|r| *r > a)
-                        .unwrap_or(high)
-                        .min(high)
+                // `regions` is sorted: one binary search finds the last change
+                // at or before pc (its state) and the next change after it,
+                // instead of two scans of the whole list per step.
+                let lookup = |a: u64| {
+                    let i = regions.partition_point(|(r, _)| *r <= a);
+                    let state = i.checked_sub(1).map(|prev| regions[prev].1);
+                    let end = regions.get(i).map_or(high, |(r, _)| (*r).min(high));
+                    (state, end)
                 };
                 let half = |a: u64| -> Option<u16> {
                     let o = usize::try_from(a.checked_sub(low)?).ok()?;
@@ -240,8 +234,8 @@ impl Starts {
                 };
                 let mut pc = low;
                 while pc < high {
-                    let end = next_change(pc);
-                    match state_at(pc) {
+                    let (state, end) = lookup(pc);
+                    match state {
                         None | Some(Region::Data) => pc = end,
                         Some(Region::A32 | Region::A64) => {
                             pc = pc.next_multiple_of(4);
@@ -750,6 +744,100 @@ mod tests {
         assert!(s.contains(0) && s.contains(4) && !s.contains(8) && !s.contains(12));
         assert_eq!(mapping_region("$d.42"), Some(Region::Data));
         assert_eq!(mapping_region("$tx"), None);
+    }
+
+    /// The binary search in `Starts::with_regions` finds the same state and
+    /// next change as a linear scan of the sorted list, including duplicate
+    /// addresses (the last one wins), changes before `low`, at `high` and past
+    /// it, and an empty list.
+    #[test]
+    fn region_lookup_matches_a_linear_scan() {
+        fn linear(low: u64, high: u64, code: &[u8], regions: &[(u64, Region)]) -> Vec<u64> {
+            let state_at = |a: u64| {
+                regions
+                    .iter()
+                    .take_while(|(r, _)| *r <= a)
+                    .last()
+                    .map(|(_, s)| *s)
+            };
+            let next_change = |a: u64| {
+                regions
+                    .iter()
+                    .map(|(r, _)| *r)
+                    .find(|r| *r > a)
+                    .unwrap_or(high)
+                    .min(high)
+            };
+            let half = |a: u64| -> Option<u16> {
+                let o = usize::try_from(a.checked_sub(low)?).ok()?;
+                Some(u16::from_le_bytes([*code.get(o)?, *code.get(o + 1)?]))
+            };
+            let mut starts = Vec::new();
+            let mut pc = low;
+            while pc < high {
+                let end = next_change(pc);
+                match state_at(pc) {
+                    None | Some(Region::Data) => pc = end,
+                    Some(Region::A32 | Region::A64) => {
+                        pc = pc.next_multiple_of(4);
+                        while pc + 4 <= end {
+                            starts.push(pc);
+                            pc += 4;
+                        }
+                        pc = pc.max(end);
+                    }
+                    Some(Region::T32) => {
+                        pc = pc.next_multiple_of(2);
+                        while pc + 2 <= end {
+                            let Some(h) = half(pc) else {
+                                pc = end;
+                                break;
+                            };
+                            let len = if h >> 11 >= 0b11101 { 4 } else { 2 };
+                            if pc + len > end {
+                                break;
+                            }
+                            starts.push(pc);
+                            pc += len;
+                        }
+                        pc = pc.max(end);
+                    }
+                }
+            }
+            starts.sort_unstable();
+            starts.dedup();
+            starts
+        }
+        // deterministic pseudo-random inputs (64-bit LCG)
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |m: u64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % m
+        };
+        let states = [Region::A32, Region::T32, Region::A64, Region::Data];
+        for case in 0..2_000 {
+            let low = 0x1000 + next(8);
+            let high = low + next(96);
+            let code: Vec<u8> = (0..(high - low)).map(|_| next(256) as u8).collect();
+            let mut regions: Vec<(u64, Region)> = (0..next(12))
+                .map(|_| (low - 4 + next(high - low + 12), states[next(4) as usize]))
+                .collect();
+            if case % 5 == 0 {
+                // a duplicate address: the later entry decides the state
+                if let Some(&(a, _)) = regions.first() {
+                    regions.push((a, states[next(4) as usize]));
+                }
+            }
+            regions.sort_by_key(|(a, _)| *a);
+            let got = Starts::with_regions("armv7", low, high, &code, &regions);
+            assert_eq!(
+                got.addresses(),
+                linear(low, high, &code, &regions).as_slice(),
+                "case {case}: low {low:#x} high {high:#x} regions {regions:?}"
+            );
+        }
     }
 
     /// M2-D18: a function split into a hot and a cold part (`split` of
