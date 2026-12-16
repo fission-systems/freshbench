@@ -46,22 +46,56 @@ def default(registry):
     return [t for t in runnable(registry) if registry[t].get("sample", True) is not False]
 
 
-def matrix(registry, want):
-    every = runnable(registry)
+def listers(registry):
+    """The tools the boundary track runs: every non-LLM tool that runs on the
+    standard runners (not `"sweep": false`), analysis-only ones included, as a
+    sweep's boundary track has them."""
+    return [t for t, info in registry.items()
+            if not info.get("llm", False) and info.get("sweep", True) is not False]
+
+
+def _named(registry, want):
     if not isinstance(want, list) or not all(isinstance(t, str) for t in want):
         raise ValueError("tools must be a JSON list of tool names")
-    if not want:
-        return default(registry)
     if len(set(want)) != len(want):
         raise ValueError(f"a tool is named twice: {want}")
+    every = runnable(registry) + [t for t in listers(registry) if t not in runnable(registry)]
     bad = [t for t in want if t not in every]
     if bad:
-        raise ValueError(f"not a registered, non-LLM decompiler: {bad} (choose from {every})")
-    return [t for t in every if t in want]
+        raise ValueError(f"not a registered, non-LLM tool the sample runs: {bad} (choose from {every})")
 
 
-def info(registry, pins, tools, work, run_id, run_date, commit):
+def matrix(registry, want):
+    """The decompile jobs: `[]` is `default`, a list its decompilers."""
+    _named(registry, want)
+    if not want:
+        return default(registry)
+    tools = [t for t in runnable(registry) if t in want]
+    if not tools:
+        raise ValueError(f"no decompiler among {want}: the page needs decompile rows")
+    return tools
+
+
+def bound_matrix(registry, want):
+    """The boundary jobs: `[]` is every lister without `"sample": false`, a
+    list the listers it names."""
+    _named(registry, want)
+    if not want:
+        return [t for t in listers(registry) if registry[t].get("sample", True) is not False]
+    return [t for t in listers(registry) if t in want]
+
+
+def info(registry, pins, tools, work, run_id, run_date, commit, bound=()):
     work = Path(work)
+    bdir = work / "bound"
+    present = {p.name for p in bdir.iterdir() if p.is_dir()} if bdir.is_dir() else set()
+    for t in bound:
+        for v in ("as-built", "no-unwind"):
+            f = bdir / t / "boundaries" / f"{t}-{v}.jsonl"
+            if not f.is_file() or f.stat().st_size == 0:
+                raise ValueError(f"{t}: no {v} boundary rows (its boundary job did not finish)")
+    if present - set(bound):
+        raise ValueError(f"boundary rows of a tool this run did not start: {sorted(present - set(bound))}")
     rows = {p.stem for p in (work / "rows").glob("*.jsonl")}
     results = {p.name for p in (work / "root" / "results").iterdir() if p.is_dir()} \
         if (work / "root" / "results").is_dir() else set()
@@ -79,10 +113,11 @@ def info(registry, pins, tools, work, run_id, run_date, commit):
         "run_date": run_date,
         "freshbench_commit": commit,
         "sweep": None,
-        "rerun": {t: {"version": pinned_version(t, registry, pins)} for t in tools},
+        "rerun": {t: {"version": pinned_version(t, registry, pins)}
+                  for t in sorted(set(tools) | set(bound))},
         "evaluate_run_dates": {},
         "others": {"status": "", "reason": "", "missing": [], "skipped": []},
-        "not_run": not_run(registry, tools),
+        "not_run": not_run(registry, set(tools) | set(bound)),
     }
 
 
@@ -92,8 +127,9 @@ def not_run(registry, tools):
     `sample_false`: the registry leaves it out of the default list; `not_named`:
     the run named a list without it. The reasons are `sample.rs`'s constants.
     """
+    every = runnable(registry) + [t for t in listers(registry) if t not in runnable(registry)]
     return {t: "sample_false" if registry[t].get("sample", True) is False else "not_named"
-            for t in runnable(registry) if t not in tools}
+            for t in every if t not in tools}
 
 
 def main(argv=None):
@@ -102,10 +138,12 @@ def main(argv=None):
     m = sub.add_parser("matrix")
     m.add_argument("--registry", required=True)
     m.add_argument("--want", required=True)
+    m.add_argument("--track", choices=("decompile", "boundaries"), default="decompile")
     i = sub.add_parser("info")
     i.add_argument("--registry", required=True)
     i.add_argument("--pins", required=True)
     i.add_argument("--tools", required=True)
+    i.add_argument("--bound-tools", default="[]")
     i.add_argument("--work", required=True)
     i.add_argument("--run-id", required=True)
     i.add_argument("--run-date", required=True)
@@ -115,10 +153,14 @@ def main(argv=None):
     registry = json.loads(Path(a.registry).read_text())
     try:
         if a.cmd == "matrix":
-            print(json.dumps(matrix(registry, json.loads(a.want)), separators=(",", ":")))
+            pick = matrix if a.track == "decompile" else bound_matrix
+            print(json.dumps(pick(registry, json.loads(a.want)), separators=(",", ":")))
         else:
+            bound = json.loads(a.bound_tools)
+            if bound:
+                _named(registry, bound)
             doc = info(registry, a.pins, matrix(registry, json.loads(a.tools)), a.work,
-                       a.run_id, a.run_date, a.commit)
+                       a.run_id, a.run_date, a.commit, bound=[t for t in listers(registry) if t in bound])
             Path(a.out).write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
     except (ValueError, json.JSONDecodeError) as e:
         print(f"sample_tools.py: {e}", file=sys.stderr)
