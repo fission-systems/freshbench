@@ -2,11 +2,21 @@
   <img src="assets/logo.svg" width="112" height="112" alt="FreshBench 标志：一株嫩芽在花括号之间，从一把刻度可读作二进制位的尺子上长出">
 </p>
 
+<h1 align="center">FreshBench</h1>
+
 <p align="center"><a href="README.md">English</a> | <a href="README.ko.md">한국어</a> | <b>简体中文</b></p>
 
-# FreshBench
+<p align="center"><b>基于近期 C 程序的静态反编译器基准；这些程序选自反编译器通常用来调优的语料库之外。</b><br>
+285,875 个评测行 · 20 个开源 C 项目 · x86-64、i686、AArch64、ARMv7 · GCC 与 Clang</p>
 
-[![test](https://github.com/fission-systems/freshbench/actions/workflows/test.yml/badge.svg)](https://github.com/fission-systems/freshbench/actions/workflows/test.yml)
+<p align="center">
+  <a href="https://github.com/fission-systems/freshbench/actions/workflows/test.yml"><img src="https://github.com/fission-systems/freshbench/actions/workflows/test.yml/badge.svg" alt="test"></a>
+  <a href="https://bench.fission-systems.dev"><img src="https://img.shields.io/badge/leaderboard-bench.fission--systems.dev-1f9d55" alt="Leaderboard: bench.fission-systems.dev"></a>
+  <a href="https://huggingface.co/datasets/sjkim1127/freshbench-v2"><img src="https://img.shields.io/badge/dataset-Hugging_Face-0f766e" alt="Dataset on Hugging Face"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
+</p>
+
+<p align="center"><b><a href="https://bench.fission-systems.dev">排行榜</a></b> · <b><a href="#工作原理">工作原理</a></b> · <b><a href="corpus/m1/README.md">M1 语料库</a></b> · <b><a href="https://huggingface.co/datasets/sjkim1127/freshbench-v2">数据集</a></b> · <b><a href="https://github.com/fission-systems/freshbench/issues">问题反馈</a></b></p>
 
 FreshBench 是一个静态反编译器基准。它衡量反编译器的输出与原始 C 函数有多接近，并指出每个
 反编译器可以在哪里改进。它不衡量输出是否正确。
@@ -102,6 +112,10 @@ cargo fmt -p freshbench --check
 cargo clippy --locked -p freshbench --all-targets -- -D warnings
 cargo test --locked -p freshbench
 ```
+
+开发者可以通过 `cargo xtask doctor`、`cargo xtask check` 和 `cargo xtask test`
+在统一 CLI 中运行现有工具。本地评测、资格验证和机器可读的预执行计划见
+[开发任务](docs/xtask.md)。
 
 最低支持的 Rust 版本是 1.90（`Cargo.toml` 中的 `rust-version`）。
 
@@ -255,12 +269,23 @@ M1 包含 20 个项目、285,875 条记录（每个构建中的函数）以及 7
 
 ## 发布
 
-GitHub Pages 工作流（[pages](../../actions/workflows/pages.yml)）根据
-[`ci/leaderboard_runs.json`](ci/leaderboard_runs.json) 中列出的已完成 `evaluate` 运行构建公开
-排行榜。向 `main` 推送且修改了该文件时，会重新构建并部署排行榜。手动触发时可以提供其他运行 ID。
-工作流只下载固定的 M1 目标清单，校验其 SHA-256 摘要，并检查至少有两个已登记的非 LLM 工具对每个
-M1 目标都有记录。显式的失败记录或不支持记录都算数；缺失的记录无法通过检查。未通过检查的运行列表
-不会部署任何内容，因此当前已发布的排名保持不变。
+GitHub Pages 工作流（[pages](../../actions/workflows/pages.yml)）为每个冻结的语料库各构建一个公开
+排行榜，依据是 [`ci/leaderboard_runs.json`](ci/leaderboard_runs.json) 中为该语料库列出的已完成
+`evaluate` 运行；该文件按语料库 id 各存一个列表（`{"m1": [...], "m2-cpp": [...]}`）。M1（`m1`）
+仍在站点根目录，其他语料库位于 `/<id>/`，页面之间有语料库切换链接。语料库从不合并：每个语料库都有
+自己的表、发布检查、去重视图和记录数。向 `main` 推送且修改了该文件时，会重新构建并部署排行榜。
+手动触发时可以为一个语料库提供其他运行 ID。对每个语料库，工作流只下载它固定的目标清单，校验其
+SHA-256 摘要，并检查至少有两个已登记的非 LLM 工具对该语料库的每个目标都有记录。显式的失败记录或
+不支持记录都算数；缺失的记录无法通过检查。未通过检查的运行列表不会部署任何内容，因此当前已发布的
+排名保持不变。
+
+语料库就是目录 `corpus/<id>/`：其中有固定的清单和 `corpus.json`，后者写明语言、数据集修订版本、
+qualify-arch 运行、架构、编译器与优化级别、总体规模、页面路径，以及是否有重编译列
+（[`ci/corpora.py`](ci/corpora.py)）。发布检查、全量评测和页面都从这里读取一切，因此添加语料库只需
+提交这些文件，而不必修改任何脚本。每个 `evaluate` 作业都会在 `provenance.json` 中记录它所运行的
+语料库及该语料库清单的摘要；若一张表的作业指向两个语料库，或指向与运行列表不同的语料库，发布检查
+会拒绝它。没有重编译列的语料库（所有者决定 M2-D20：首次发布时的非 C 语料库）不发布重编译列，发布
+检查也会拒绝它的重编译附属文件。
 
 发布规则：
 
@@ -276,11 +301,11 @@ M1 目标都有记录。显式的失败记录或不支持记录都算数；缺�
   报告在注释中给出它们的数量。
 * 去重视图（每个重命名克隆组保留一个函数）与全部记录视图一起发布。
 
-完整重跑 M1 只需在 `main` 上触发一次 [sweep](../../actions/workflows/sweep.yml) 工作流。它会给该
-提交打标签，从该标签启动所有 `evaluate` 运行；运行结束后，
-[sweep-collect](../../actions/workflows/sweep-collect.yml) 用同一个检查验证这些运行。通过检查时，
-它通过 pages 工作流发布结果，并在一个 issue 中记录运行列表；被拒绝时不发布任何内容，issue 中会
-说明原因。
+完整重跑一个语料库只需在 `main` 上为该语料库（`corpus`，默认 `m1`）触发一次
+[sweep](../../actions/workflows/sweep.yml) 工作流。它会给该提交打标签，从该标签启动所有 `evaluate`
+运行；运行结束后，[sweep-collect](../../actions/workflows/sweep-collect.yml) 用同一个检查验证这些
+运行。通过检查时，它通过 pages 工作流发布结果，并在一个 issue 中记录运行列表；被拒绝时不发布任何
+内容，issue 中会说明原因。同一时间只运行一次全量评测：另一次全量评测的运行尚未结束时，新的不会启动。
 
 输入未变时，固定版本的工具不会重新运行：当工具、其版本和适配器、运行环境、测试框架、二进制文件、
 请求的函数和各项限制全部相同时，全量评测会从之前的运行中取出该二进制文件的输出并重新评分。每个

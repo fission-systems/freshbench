@@ -156,6 +156,13 @@ enter with M2, not with an M1 revision. Compiler clones that M1 did select stay 
 its truth and are excluded from every metric when scored (`compiler_clone`, see the
 top-level README).
 
+Owner decision 2026-12-04 (M2-D18): a split function's instruction index covers
+every part of it, and the boundary track counts its cold part as part of it, not
+as a function of its own. No M1 target is a split function (0 of the 35,659
+local targets in 6 builds), so no M1 decompilation row changes; the boundary
+truth of the gcc `-O2` builds loses the cold parts' symbol starts (2,066 on
+`gcc-O2`, 2,072 on `i686-gcc-O2` locally).
+
 ## Projects
 
 Every project ships its license file(s) under `projects/<project>/`. GPL

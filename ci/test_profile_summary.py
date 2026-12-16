@@ -69,6 +69,41 @@ class Summary(unittest.TestCase):
             self.assertAlmostEqual(ged["max_ms"], 2000.0)  # CPU, not the 5 s wall
             self.assertAlmostEqual(s["parallel_efficiency"], 4.0 / (8.0 * 2))
 
+    def test_median_separates_jobs_and_refuses_mixed_provenance(self):
+        with tempfile.TemporaryDirectory() as d:
+            paths = [os.path.join(d, f"small-r{i}.jsonl") for i in (1, 2, 3)]
+            for p, jobs in zip(paths, (1, 2, 1)):
+                log(p, jobs, 8_000_000_000, 6_000_000_000)
+            out = io.StringIO()
+            with redirect_stdout(out):
+                ps.main(paths + ["--median", "--json"])
+            runs = json.loads(out.getvalue())["runs"]
+            self.assertEqual([(r["jobs"], r["repetitions"]) for r in runs], [(1, 2), (2, 1)])
+            with open(paths[2]) as f:
+                records = [json.loads(l) for l in f]
+            records[0]["commit"] = "another"
+            with open(paths[2], "w") as f:
+                for r in records:
+                    f.write(json.dumps(r) + "\n")
+            with self.assertRaisesRegex(SystemExit, "different run metadata"):
+                ps.main(paths + ["--median"])
+
+    def test_dwarf_ranges_not_counted_in_parallel_efficiency(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "p.jsonl")
+            log(p, 2, 8_000_000_000, 6_000_000_000)
+            with open(p, "a") as f:
+                f.write(json.dumps({"kind": "agg", "stage": "dwarf_ranges", "count": 1,
+                                    "busy_ns": 4_000_000_000, "max_ns": 4_000_000_000}) + "\n")
+            run = ps.summarise(ps.read_runs([p])[0])
+            self.assertAlmostEqual(run["parallel_efficiency"], 0.5)
+            self.assertEqual(run["busy_s"], 12.0)
+
+    def test_amdahl_json_has_no_infinity(self):
+        a = ps.amdahl(10.0, {"wall_s": 90.0})
+        self.assertIsNone(a["table"][-1]["scoring_speedup"])
+        json.dumps(a, allow_nan=False)
+
     def test_text_render(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "p.jsonl")

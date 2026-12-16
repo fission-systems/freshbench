@@ -32,6 +32,17 @@ python3 ci/profile_summary.py --median run-r1.jsonl run-r2.jsonl run-r3.jsonl   
   `FRESHBENCH_PROFILE=1` (about 1%, inside run-to-run noise). Rows were byte-identical
   (`cmp`), and `dataset::tests::profiling_does_not_change_rows` checks that on every CI run.
 
+## Comparing repetitions
+
+Use distinct file prefixes for each workload/cache state and the same corpus and
+tool. The summary separates job counts, refuses mixed recorded provenance or
+stage sets, and includes metadata in JSON. Legacy logs may have null identity
+fields; matching nulls cannot establish matching inputs. The tool-time Amdahl
+table uses summed per-binary wall times (serial-equivalent work), not concurrent
+job makespan. It is an illustration, not a measured whole-sweep speedup.
+DWARF range indexing is outside the scoring-parallel phase, so its CPU is not
+included in that phase's efficiency numerator.
+
 ## What was measured, and what could not be
 
 Machine: Apple M4 Pro, 14 cores (10 performance + 4 efficiency), 24 GiB, macOS 26.5.1 (Darwin 25.5.0), rustc 1.100.0,

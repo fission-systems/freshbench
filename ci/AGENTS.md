@@ -11,6 +11,10 @@ change is a benchmark change.
 - `ci/angr-constraints.txt` pins every package angr installs; `setup_tool.sh` refuses one not
   listed. Regenerate it (`pip install angr==$ANGR_VERSION; pip freeze --all`) when ANGR_VERSION
   changes: a floating dependency changes angr's reuse key in every job.
+- **Ghidra's JVM** is `JAVA_VERSION` (setup-java's `JAVA_HOME`), and only that: Ghidra's launcher silently
+  falls back to any JDK it finds when it rejects `JAVA_HOME` (with 21 pinned, Ghidra 12.2 ran on the runner
+  image's JDK 25 until 2026-12-09). `ci/ghidra_jdk_check.sh` (called by `setup_tool.sh`) stops the job unless
+  Ghidra's LaunchSupport picks `JAVA_HOME`. A Ghidra pin that needs a newer Java changes `JAVA_VERSION` with it.
 - `ci/tools.json` is the publishable-tool registry. A new tool needs a maintained upstream
   repository, a working adapter, an evaluation path and a registration entry. LLM-based
   decompilers are not added to the public ranking.
@@ -20,13 +24,44 @@ change is a benchmark change.
 - `tracks` of a `ci/tools.json` entry (callgraph, jumptables, xrefs, disasm) is the tool's
   pre-registered declaration of the analysis exports it prints (`docs/rfc-re-tool-tracks.md`, D6):
   it changes only by a reviewed PR, only together with an adapter that prints the track, and a
-  track left out is `not_applicable` for the tool, never a failure. `languages` (default `["c"]`)
+  track left out is `not_applicable` for the tool, never a failure. R5 (robustness and cost) needs no
+  declaration: `freshbench report --tracks` (`r5.rs`) gives every tool that runs a status per binary and
+  mode; while a run is an `infrastructure_error` (the job's deadline, unreadable output, a kill, timeout or
+  crash-after-kill beside other binaries never rerun alone) it writes no tracks pages and warns, and the
+  other pages and its exit status are unchanged (owner decision 2026-12-04). `pages.yml` does not pass
+  `--tracks` yet, so publishing R5 is a reviewed one-line change there (a corpus's nav gets the tab once its
+  `<site_path>tracks/` exists; `tracks` is a reserved root name). `engine` of an entry names the registered
+  tool whose engine its list mode runs (r2dec: radare2): R5 counts that analysis once, under the engine's
+  own entry, never with the other's runs (D12, owner decision 2026-12-04). `languages` (default `["c"]`)
   is the same for corpora (`docs/rfc-multilang-corpus.md`). radare2 core is the one entry of its
   engine: r2dec and r2sleigh declare nothing, and its entry has `"boundaries": false` (its boundary rows repeat r2dec's analysis; the job still runs to export the tracks, the row is not in the boundary table). Fission declares nothing until D15 has a mechanism.
 - Never replace a pinned commit with a branch, tag or "latest".
-- `ci/leaderboard_runs.json` lists the `evaluate` run IDs the public ranking is built from. A push
-  to `main` that changes it publishes the ranking, so change it only with a reviewed PR.
-- A full M1 sweep is `sweep.yml` (manual dispatch on `main`): it tags the commit `sweep/<id>`,
+- **Corpora** (RFC M2, CPP-9): a frozen corpus is `corpus/<id>/` with its pinned `manifest.jsonl.gz`
+  and `corpus.json` (`ci/corpora.py` lists and checks the fields: language, dataset revision,
+  qualify-arch run, manifest sha256, arches, compilers, configs, projects, truth files, targets,
+  `recompile`, `site_path`, `split`, `dedup`). M1 is `m1`. The gate, `sweep_plan.py`, `sweep.yml`,
+  `sweep-collect.yml`, `collect_runs.sh` and `pages.yml` read a corpus from there and never from
+  constants, so a corpus is added by committing its files, never by a code edit; never branch on a
+  corpus id. A record written before corpora (a bare run list, a provenance or sweep manifest
+  without `corpus`) is M1's. No corpus may have the id of a top-level entry of the site
+  (`corpora.reserved_ids`, derived from `ci/site_i18n.py`: the language mirrors, `dedup`, `sample`,
+  the landing and speed files): a corpus publishes at `/<id>/`.
+- `ci/leaderboard_runs.json` lists, per corpus id, the `evaluate` run IDs its public ranking is
+  built from (`{"m1": [...], "m2-cpp": [...]}`): each list is one table, so a table cannot mix
+  corpora, and a run is in one list. A push to `main` that changes it publishes the rankings, so
+  change it only with a reviewed PR.
+- **Never pooled**: every evaluate job records `corpus` and `corpus_manifest_sha256` in its
+  `provenance.json` (`evaluate.yml` input `corpus`, default `m1`). The gate (`--corpus-id`) reads
+  the population from that corpus's files, requires every row to be one of its targets, and
+  refuses a table whose jobs name two corpora, another corpus, another manifest or another
+  qualify-arch run (`validate_corpus_provenance`); `provenance meta` refuses two corpora too. A
+  corpus with `"recompile": false` (owner decision M2-D20: a non-C corpus at first publication)
+  has no recompile column: the gate refuses its recompile side files and `report --no-recompile`
+  leaves the column out.
+- A full sweep of one corpus is `sweep.yml` (manual dispatch on `main`, input `corpus`, default
+  `m1`; its arches, default split and qualify run from `corpus.json`). Only one sweep runs at a
+  time, of one corpus or two: the start refuses while another sweep's evaluate runs are not done,
+  and reuse and job times come from earlier sweeps of the same corpus. It tags the commit `sweep/<id>`,
   dispatches every `evaluate` run from that tag as `ci/sweep_plan.py` splits them, and records the
   run IDs in the artifact `sweep-<id>`. Each run asks `sweep-collect.yml` to check the sweep when
   it ends (an hourly schedule does too); once all are done it runs the publication gate
@@ -35,7 +70,12 @@ change is a benchmark change.
   with the refusal. The issue says "published" only once the pages deploy succeeded. A tool whose
   registry entry has `"decompile": false` (no evidence to score) runs in the boundary track only; one with `"sweep": false` is left out of sweeps. Manifold has
   it: rustc needs ~14 GB for its crate, and on a 16 GB runner the build is killed (with 16 GB of
-  swap, the runner was lost after 50 minutes).
+  swap, the runner was lost after 50 minutes). rev.ng has it too (owner, 2026-12-08): it took 82% of the
+  finished job-hours of sweep `a66f087e1` (972 of 1,182) and kept that sweep running for days; it stays
+  registered, with its shards, for a run dispatched by hand. One with `"sample": false` is left out of
+  `sample.yml`'s default list (`ci/sample_tools.py`) and runs there only when named; rev.ng has it
+  (owner, 2026-12-16): its sample job did not finish within the 350-minute job limit, and an unfinished
+  job leaves no sample page (`docs/sample-set.md`).
 - **r2sleigh's environment** is the inputs of its build (`ci/r2sleigh_build_info.sh`: pinned commit, Cargo.lock,
   rustc, cargo, C++ compiler), not the bytes of `r2s`: that build is not bit-reproducible and its output does not
   depend on the bits (identical on 3 builds). A toolchain or lock change is a new environment.
@@ -55,6 +95,10 @@ change is a benchmark change.
   run) is refused, fail-closed, so a partial recompile column is never published; a `truth_gap` line (the target
   has no `high_pc`, a property of the target and the same for every tool) is published as not measured, and no
   tool may have a score for that target. Do not relax the coverage refusal, and do not classify by reason text.
+  An entirely absent recompile track is unmeasured (evaluate does not currently run it); once any side
+  file is present, every non-clone row with a nonempty output hash must have a matching side line.
+  The gate refuses missing lines, orphan lines and mismatched hashes. Reuse entries for one tool must
+  agree on their recorded execution environment hash as well as version, adapter and harness.
 - **Memory-cap kills and reuse**: decided per binary in `reuse.rs` (`reusable`, `listing_reusable`), not per job.
   A failed call's text ends with how the process ended (`[signal: 9 (SIGKILL)]`, `[exit status: 137]`); a kill
   is the tool's result only for a binary that ran alone (J=1, rev.ng on armv7); beside other binaries it is never
@@ -90,8 +134,9 @@ change is a benchmark change.
     any such row makes the gate refuse the whole leaderboard (`ci/leaderboard_gate.py`): it is never the tool's
     failure. `reuse-mark-kills` leaves a binary that ran alone (`jobs` 1 in its timing) reusable. Never raise
     the limits or change J for this. The boundary track does not rerun alone yet.
-- **Shards**: a tool entry with `"shards": {"<arch>": N}` (revng: 4 on every arch; armv7 since a3615ac00, x86_64/i686/aarch64 by the owner
-  on 2026-12-03 with the solo rerun) runs that arch in N jobs per (project, build) job
+- **Shards**: a tool entry with `"shards": {"<arch>": N}` (revng, out of sweeps since 2026-12-08: 4 on every arch; armv7 since 2d643fb on 2026-12-03,
+  x86_64/i686/aarch64 by the owner on 2026-12-03 with the solo rerun; earlier sweeps, `a3615ac00` and
+  `6c8f06a2f` included, ran it unsharded) runs that arch in N jobs per (project, build) job
   (`freshbench decompile|boundaries|rescore --shard KofN`). It is for a tool whose work does not fit the
   290-minute job deadline; reuse keys are per binary and do not mention the shard. Artifacts are named
   `...-sKofN`. **Which shard holds a binary is balanced by pinned cost** (owner decision 2026-12-03): the
@@ -106,6 +151,12 @@ change is a benchmark change.
   binary that moves to another shard is not found by the next job's reuse (its artifact name is per shard),
   so the change costs one cold run of the moved binaries. The boundary track is balanced by the same
   (decompile) costs.
+- **Sample publication**: `ci/sample_publish.py` checks the `tool_set` record in a sample section's
+  `results.json` against `ci/tools.json` (the default sample tool set from `ci/sample_tools.py`, the
+  evaluated tools and exclusion reasons), `left_out_rows == 0` and the listed tools. A `tools` subset of
+  `sample.yml` is preview-only; `sample-site` is uploaded and fetched only after this gate passes, and
+  the Rust record (`sample::tool_set`, same registry rules and reason strings) must agree with it.
+  Never weaken the gate to publish a partial or subset sample.
 - **Collection volume**: `ci/collect_runs.sh` (gate and pages) fetches artifacts with `ci/fetch_artifacts.py`,
   which leaves out `records.jsonl.gz` (83% of an evaluate artifact; only the sample section reads it).
   Do not go back to `gh run download` there: a sweep's whole collection then runs into the account's
@@ -127,7 +178,10 @@ change is a benchmark change.
 - `ci/qualify_arch.sh` requires `owner/repo@full-sha`; it builds in the pinned cross image with
   no network, applies both O0 gates (at least 300 eligible functions each), then runs
   `freshbench prepare`. `FRESHBENCH_BIN` must be a Linux build used inside the image; do not
-  substitute a host binary.
+  substitute a host binary. Each build container is confined (`--cap-drop ALL`,
+  `no-new-privileges`, memory and process limits) and mounts only its own `builds/<cfg>/`; the
+  script writes its logs to `logs/`, which no container mounts, and copies licence texts as
+  regular files only (`ci/test_qualify_sandbox.py`). Keep any host write out of a mounted dir.
 - `ci/setup_tool.sh` installs one decompiler from the pins and exports `FB_ADAPTER`.
   Adapters must not download or update a tool while a benchmark run is in progress.
 - The `qualify-arch` and `evaluate` workflows are the v2 entry points. Their artifacts are inputs
@@ -157,3 +211,23 @@ There is no shell unit-test suite. For a script change, run `bash -n` on every c
 file, then exercise the relevant workflow on one project with the pinned image. If that cannot be
 done, report the check as **Blocked**. Do not claim a qualification or evaluation passed from a
 local syntax check alone.
+
+## New-language qualification (#163)
+
+The owner approved 50% valid line-mapping coverage of a fixed, manifest-ranked
+sample (100 targets per build stratum, or all if smaller).
+`qualify-language.yml` and `ci/language_qualification.py` generate evidence only;
+a passing certificate and maintenance record are pinned by digest in
+`tools.json` per immutable corpus before a language declaration. Missing rows,
+infrastructure errors, and unqualified tools cannot enter a non-C sweep.
+`ci/language_inputs.py` verifies the exact pinned input subset before any
+non-C evaluation; the gate replays the certificate and checks current version,
+scorer, budget, context and full row/timing coverage. C/M1 behavior is not
+changed. See `docs/language-qualification.md`. Never commit raw results or
+declare support from a pilot. `python -m unittest ci.test_language_qualification`
+exercises synthetic evidence and rejection, not actual qualification.
+
+## Research coverage
+`research_coverage.py` is local, unranked coverage for D1/D2/D5 reports.
+The independently prepared population, not reports, determines denominators.
+Never feed it to pages, sweep, or leaderboard publication.

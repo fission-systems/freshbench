@@ -1,0 +1,74 @@
+name: tool-ci
+# Dogfood of the reusable tool-CI action (.github/actions/tool-ci, docs/tool-ci.md): the action
+# run the way a decompiler's repository runs it, base then head, on the whole pinned sample set.
+# * Only on pull requests that change the action or what it runs or reads (paths below), not on
+#   every PR: it decompiles the sample twice. It is a test of the action, not a benchmark result.
+# * One pinned tool, Fission at FISSION_SHA (ci/pins.env), on both sides: the binary evaluate.yml
+#   and sample.yml cache under `fission-cli-<sha>` on main, restored read-only here, so the job
+#   builds nothing of the tool (on a miss it builds the pin as evaluate.yml does). Both sides run
+#   the same build (`allow-identical`), so the expected diff is empty and the check passes; a row
+#   that moves anyway is a nondeterminism of the tool or the harness, and the job fails on it, as a
+#   caller's would. The pass/fail wiring itself is tested in ci/test_tool_ci_action.py.
+# * Cost: about 8 minutes (run 47134785731: freshbench build 1.5 min when not cached, corpus
+#   fetch 2 min, each side 2 min 10 s); docs/tool-ci.md#cost.
+# * The comment on the pull request needs pull-requests: write; a fork's pull request gets a
+#   read-only token, and the action then writes the job summary only.
+on:
+  pull_request:
+    # the action and everything it runs or reads: the freshbench sources (scorer, CLI, sample),
+    # the pins it checks against and the scripts it calls
+    paths:
+      - .github/actions/tool-ci/**
+      - .github/workflows/tool-ci.yml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/freshbench/**
+      - crates/rust-joern/**
+      - ci/fetch_sample_corpus.sh
+      - ci/leaderboard_gate.py
+      - ci/retry.sh
+      - ci/tools.json
+      - corpus/m1/sample.jsonl
+      - corpus/m1/manifest.jsonl.gz
+permissions: {}
+concurrency:
+  group: tool-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  fission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions: { contents: read, pull-requests: write }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - id: pin
+        run: |
+          source ci/pins.env
+          echo "sha=$FISSION_SHA" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: fc
+        with: { path: fission-bin, key: "fission-cli-${{ steps.pin.outputs.sha }}" }
+      - if: steps.fc.outputs.cache-hit != 'true'
+        run: |
+          source ci/pins.env
+          git init -q fsrc && ci/retry.sh git -C fsrc fetch -q --depth 1 "$FISSION_REPO" "$FISSION_SHA" && git -C fsrc checkout -q FETCH_HEAD
+          (cd fsrc && cargo build -p fission-cli --release --locked)
+          mkdir -p fission-bin && cp fsrc/target/release/fission_cli fission-bin/ && cp -r fsrc/utils fission-bin/utils
+          rm -rf fsrc
+      - uses: ./.github/actions/tool-ci
+        with:
+          side: base
+          tool: fission
+          fission-cli: fission-bin/fission_cli
+          resource-root: fission-bin/utils
+          version: "fission ${{ steps.pin.outputs.sha }}"
+      - uses: ./.github/actions/tool-ci
+        with:
+          side: head
+          tool: fission
+          fission-cli: fission-bin/fission_cli
+          resource-root: fission-bin/utils
+          version: "fission ${{ steps.pin.outputs.sha }} (again)"
+          # one build on both sides on purpose: the action notes it instead of warning
+          allow-identical: "true"

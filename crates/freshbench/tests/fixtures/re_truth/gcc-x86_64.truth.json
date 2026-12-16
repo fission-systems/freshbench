@@ -1,0 +1,337 @@
+{
+  "arch": "x86_64",
+  "audit": {
+    "callers": 3,
+    "status": "done",
+    "truth_incomplete": []
+  },
+  "callgraph": {
+    "address_taken": [],
+    "dwarf_call_sites": 9,
+    "edges": [
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "reloc"
+        ],
+        "from": "0x4003e0",
+        "kind": "call",
+        "to": "0x400500"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "reloc"
+        ],
+        "from": "0x4003e0",
+        "kind": "call",
+        "to": "0x400520"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "reloc"
+        ],
+        "from": "0x4003e0",
+        "kind": "call",
+        "to": "0x400540"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "reloc"
+        ],
+        "from": "0x4003e0",
+        "kind": "call",
+        "to": "0x400570"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site"
+        ],
+        "from": "0x400570",
+        "kind": "call",
+        "to": "0x400500"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "plt_jump_slot",
+          "reloc"
+        ],
+        "from": "0x400570",
+        "import": "ext_exit",
+        "kind": "call"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "plt_jump_slot",
+          "reloc"
+        ],
+        "from": "0x400570",
+        "import": "ext_put",
+        "kind": "call"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "reloc"
+        ],
+        "from": "0x4005c0",
+        "kind": "call",
+        "to": "0x4003e0"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "plt_jump_slot",
+          "reloc"
+        ],
+        "from": "0x4005c0",
+        "import": "ext_exit",
+        "kind": "call"
+      }
+    ]
+  },
+  "functions": [
+    {
+      "dies": 1,
+      "entry": "0x4003e0",
+      "identity": "a6905070ffd6215ceb3b86b6edee7bcc4d15d7127949f5978808993ffff27eef:0x4003e0:0x14b",
+      "indirect_call_sites": 0,
+      "names": [
+        "main"
+      ],
+      "parts": [
+        [
+          "0x4003e0",
+          "0x40040d"
+        ]
+      ],
+      "project": true
+    },
+    {
+      "dies": 1,
+      "entry": "0x400500",
+      "identity": "a6905070ffd6215ceb3b86b6edee7bcc4d15d7127949f5978808993ffff27eef:0x400500:0x2e9",
+      "indirect_call_sites": 0,
+      "names": [
+        "helper"
+      ],
+      "parts": [
+        [
+          "0x400500",
+          "0x400513"
+        ]
+      ],
+      "project": true,
+      "truth_incomplete": [
+        "xrefs"
+      ]
+    },
+    {
+      "dies": 1,
+      "entry": "0x400520",
+      "identity": "a6905070ffd6215ceb3b86b6edee7bcc4d15d7127949f5978808993ffff27eef:0x400520:0x2bc",
+      "indirect_call_sites": 0,
+      "names": [
+        "touch_far"
+      ],
+      "parts": [
+        [
+          "0x400520",
+          "0x40052f"
+        ]
+      ],
+      "project": true,
+      "truth_incomplete": [
+        "xrefs"
+      ]
+    },
+    {
+      "dies": 1,
+      "entry": "0x400530",
+      "identity": "a6905070ffd6215ceb3b86b6edee7bcc4d15d7127949f5978808993ffff27eef:0x400530:0x29e",
+      "indirect_call_sites": 0,
+      "names": [
+        "past_x"
+      ],
+      "parts": [
+        [
+          "0x400530",
+          "0x400536"
+        ]
+      ],
+      "project": true
+    },
+    {
+      "dies": 1,
+      "entry": "0x400540",
+      "identity": "a6905070ffd6215ceb3b86b6edee7bcc4d15d7127949f5978808993ffff27eef:0x400540:0x275",
+      "indirect_call_sites": 0,
+      "names": [
+        "set_all"
+      ],
+      "parts": [
+        [
+          "0x400540",
+          "0x400561"
+        ]
+      ],
+      "project": true,
+      "truth_incomplete": [
+        "xrefs"
+      ]
+    },
+    {
+      "dies": 1,
+      "entry": "0x400570",
+      "identity": "a6905070ffd6215ceb3b86b6edee7bcc4d15d7127949f5978808993ffff27eef:0x400570:0x1f7",
+      "indirect_call_sites": 0,
+      "names": [
+        "checked"
+      ],
+      "parts": [
+        [
+          "0x400570",
+          "0x4005b4"
+        ]
+      ],
+      "project": true,
+      "truth_incomplete": [
+        "xrefs"
+      ]
+    },
+    {
+      "dies": 1,
+      "entry": "0x4005c0",
+      "identity": "a6905070ffd6215ceb3b86b6edee7bcc4d15d7127949f5978808993ffff27eef:0x4005c0:0x104",
+      "indirect_call_sites": 0,
+      "names": [
+        "_start"
+      ],
+      "parts": [
+        [
+          "0x4005c0",
+          "0x4005d7"
+        ]
+      ],
+      "project": true
+    }
+  ],
+  "jumptables": {
+    "status": "measured",
+    "tables": []
+  },
+  "xrefs": {
+    "ambiguous": [
+      {
+        "candidates": [
+          "object:a_first@0x4021a0",
+          "object:a_first@0x4021a0",
+          "object:a_first@0x4021a0",
+          "object:y@0x4021a4"
+        ],
+        "from": "0x400500",
+        "reason": "pc_bias"
+      },
+      {
+        "candidates": [
+          "object:x@0x4021a8",
+          "object:x@0x4021a8",
+          "object:x@0x4021a8",
+          "address@0x4021ac"
+        ],
+        "from": "0x400500",
+        "reason": "pc_bias"
+      },
+      {
+        "candidates": [
+          "object:a_far@0x402080",
+          "object:a_far@0x402080",
+          "object:a_far@0x402080",
+          "address@0x402084"
+        ],
+        "from": "0x400520",
+        "reason": "pc_bias"
+      },
+      {
+        "candidates": [
+          "object:a_first@0x4021a0",
+          "object:a_first@0x4021a0",
+          "object:a_first@0x4021a0",
+          "object:y@0x4021a4"
+        ],
+        "from": "0x400540",
+        "reason": "pc_bias"
+      },
+      {
+        "candidates": [
+          "object:x@0x4021a8",
+          "object:x@0x4021a8",
+          "address@0x4021ab",
+          "address@0x4021ad"
+        ],
+        "from": "0x400540",
+        "reason": "pc_bias"
+      },
+      {
+        "candidates": [
+          "object:y@0x4021a4",
+          "object:y@0x4021a4",
+          "object:x@0x4021a8",
+          "object:x@0x4021a8"
+        ],
+        "from": "0x400540",
+        "reason": "pc_bias"
+      },
+      {
+        "candidates": [
+          "object:y@0x4021a4",
+          "object:y@0x4021a4",
+          "object:y@0x4021a4",
+          "object:x@0x4021a8"
+        ],
+        "from": "0x400570",
+        "reason": "pc_bias"
+      }
+    ],
+    "refs": [
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x400530",
+        "kind": "address",
+        "to": "0x4021ab"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x400540",
+        "kind": "object",
+        "name": "pad",
+        "to": "0x4020a0"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x400570",
+        "kind": "address",
+        "to": "0x4005d7"
+      },
+      {
+        "evidence": [
+          "reloc"
+        ],
+        "from": "0x400570",
+        "kind": "object",
+        "name": "pad",
+        "to": "0x4020a0"
+      }
+    ]
+  }
+}

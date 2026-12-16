@@ -55,14 +55,14 @@ pub const LANG_SCORING: &[(&str, &[&str])] = &[
             "lang/cpp_syntax.rs",
         ],
     ),
-    ("go", &["lang/go.rs"]),
-    ("rust", &["lang/rust.rs"]),
+    ("go", &["lang/go.rs", "lang/go_cfg.rs", "lang/go_prepare.rs"]),
+    ("rust", &["lang/rust.rs", "lang/rust_abi.rs", "lang/rust_cfg.rs", "lang/rust_mir.rs", "lang/rust_prepare.rs"]),
 ];
 
 /// Crates a language's reference needs that C does not: their locked versions
 /// (and those of their dependencies) enter that language's id only.
 pub const LANG_SCORING_CRATES: &[(&str, &[&str])] =
-    &[("cpp", &["tree-sitter-cpp"]), ("go", &[]), ("rust", &[])];
+    &[("cpp", &["tree-sitter-cpp"]), ("go", &["tree-sitter-go"]), ("rust", &[])];
 
 /// The labels of everything the C scorer id hashes, in hash order: SCORING
 /// files, the vendored Joern port, the scoring crates. `build.rs` hashes
@@ -109,13 +109,19 @@ pub const NON_SCORING: &[&str] = &[
     "bands.rs",
     "callsites.rs",
     "clones.rs",
+    // D1 source data-flow experiment, own definition id
+    "data_flow.rs",
     // the typed analysis export (tracks) a tool prints beside its function list
     "export.rs",
     "headroom.rs",
+    // the site's strings in every language (report and sample pages)
+    "i18n.rs",
     "internal.rs",
     "intervals.rs",
     "lib.rs",
     "main.rs",
+    // Auxiliary non-C recovery research, never ranked.
+    "multilang_research.rs",
     // the pilot corpora's reading, manifest check and assembly; what is a row is
     // decided in lang/
     "pilot.rs",
@@ -124,13 +130,27 @@ pub const NON_SCORING: &[&str] = &[
     "provenance.rs",
     // the qualification run of a tool for a language
     "qualify.rs",
+    // read-only quality diagnostics, versioned separately from the scorer
+    "quality.rs",
+    // RE tool track R5, robustness and cost, and the tracks page: its own
+    // id (`r5::track_scorer_id`, RFC D14), never part of SCORER or the harness
+    "r5.rs",
     "report.rs",
+    // RE-track truth packs (re-truth build): own id, track_truth_id; not a harness file
+    "retruth.rs",
+    "retruth_image.rs",
     "reuse.rs",
     "sample.rs",
+    // per-row comparison of two sample runs (the tool-CI action); reads rows only
+    "sample_diff.rs",
+    // D5 static verifier, own definition id
+    "semantic_equivalence.rs",
     "shard.rs",
     "speed.rs",
     "sweep.rs",
     "telemetry.rs",
+    // D2 declared layout experiment, own definition id
+    "type_layout.rs",
 ];
 
 /// Crates whose code computes a score: C parsing, DWARF, ELF/object reading,

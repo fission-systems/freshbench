@@ -1,0 +1,59 @@
+name: pins
+# Every download ci/pins.env names must still be served: rev.ng deleted the archive REVNG_URL
+# named, and every revng job of a sweep failed at its download. On a pull request, a download
+# whose URL or hash changed is also fetched once and checked against its pinned hash.
+#
+# Not in test.yml: the liveness check depends on third parties (rev.ng, Hugging Face, GitHub
+# releases), and an outage there must not turn unrelated pull requests red. It runs
+#  * on every push to main and once a day, which is what finds a deleted archive;
+#  * on a pull request only when the PR changes ci/pins.env (or this file).
+# Not a required status check (the required ones are `rust` and `msrv`), so a skipped
+# path-filtered run blocks nothing; nothing here runs in the merge queue.
+on:
+  push: { branches: [main] }
+  schedule:
+    - cron: "41 3 * * *"
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: [ci/pins.env, .github/workflows/pins.yml]
+permissions: {}
+jobs:
+  pins:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - name: every pinned URL answers
+        run: |
+          set -euo pipefail
+          . ci/pins.env
+          bad=0
+          for k in $(sed -n 's/^\([A-Z0-9_]*_URL\)=.*/\1/p' ci/pins.env); do
+            if curl -fsSIL --retry 3 --retry-delay 10 --retry-all-errors -o /dev/null "${!k}"; then
+              echo "ok $k"
+            else
+              echo "::error::$k is not served: ${!k}"; bad=1
+            fi
+          done
+          exit "$bad"
+      - name: a changed download matches its pinned hash
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          . ci/pins.env
+          git fetch -q --depth 1 origin "$BASE_REF"
+          git show FETCH_HEAD:ci/pins.env > "$RUNNER_TEMP/base-pins.env"
+          for p in $(sed -n 's/^\([A-Z0-9_]*\)_URL=.*/\1/p' ci/pins.env); do
+            pat="^${p}_(URL|SHA256|SHA512)="
+            [ "$(grep -E "$pat" ci/pins.env)" = "$(grep -E "$pat" "$RUNNER_TEMP/base-pins.env" || true)" ] && continue
+            u="${p}_URL"; s256="${p}_SHA256"; s512="${p}_SHA512"; f="$RUNNER_TEMP/pin-download"
+            curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors -o "$f" "${!u}"
+            if [ -n "${!s256:-}" ]; then echo "${!s256}  $f" | sha256sum -c -
+            elif [ -n "${!s512:-}" ]; then echo "${!s512}  $f" | sha512sum -c -
+            else echo "::error::$p has no ${p}_SHA256 or ${p}_SHA512"; exit 1; fi
+            echo "ok $p $(stat -c %s "$f") bytes"; rm -f "$f"
+          done

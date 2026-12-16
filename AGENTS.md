@@ -152,9 +152,11 @@ CI (`.github/workflows/test.yml`) additionally runs:
 cargo test --locked --release -p rust-joern
 cargo test --locked -p freshbench elf_end_to_end -- --nocapture 2>&1 | tee e2e.log
 grep -q "cc is gcc = true" e2e.log
+cargo deny --locked check licenses bans sources   # policy in deny.toml (cargo-deny 0.20.2)
+cargo machete                                     # unused dependencies (cargo-machete 0.9.2)
 ```
 
-The last two steps are Linux-only: on macOS the `elf_end_to_end` test is compiled out, so that CI
+The two `elf_end_to_end` steps are Linux-only: on macOS the test is compiled out, so that CI
 gate cannot be claimed locally. There is no Python test suite for the v2 harness. The vendored
 crate's optional Python suite is described in `crates/rust-joern/AGENTS.md`.
 

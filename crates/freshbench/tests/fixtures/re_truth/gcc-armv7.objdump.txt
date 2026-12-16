@@ -1,0 +1,175 @@
+
+gcc-armv7.elf:	file format elf32-littlearm
+
+Disassembly of section .plt:
+
+00010278 <.plt>:
+   10278:      	str	lr, [sp, #-0x4]!
+   1027c:      	ldr	lr, [pc, #0x4]          @ 0x10288 <.plt+0x10>
+   10280:      	add	lr, pc, lr
+   10284:      	ldr	pc, [lr, #0x8]!
+   10288: 78 1d 00 00  	.word	0x00001d78
+
+0001028c <ext_exit@plt>:
+   1028c:      	add	r12, pc, #0, #12
+   10290:      	add	r12, r12, #4096
+   10294:      	ldr	pc, [r12, #0xd78]!
+
+00010298 <__deregister_frame_info@plt>:
+   10298:      	add	r12, pc, #0, #12
+   1029c:      	add	r12, r12, #4096
+   102a0:      	ldr	pc, [r12, #0xd70]!
+
+000102a4 <ext_put@plt>:
+   102a4:      	add	r12, pc, #0, #12
+   102a8:      	add	r12, r12, #4096
+   102ac:      	ldr	pc, [r12, #0xd68]!
+   102b0:      	add	r12, pc, #0, #12
+   102b4:      	add	r12, r12, #4096
+   102b8:      	ldr	pc, [r12, #0xd60]!
+
+Disassembly of section .text:
+
+000102bc <main>:
+   102bc:      	push	{r3, r4, r5, lr}
+   102be:      	mov	r5, r0
+   102c0:      	bl	0x103ec <set_all>       @ imm = #0x128
+   102c4:      	bl	0x103bc <helper>        @ imm = #0xf4
+   102c8:      	mov	r4, r0
+   102ca:      	mov	r0, r5
+   102cc:      	bl	0x10408 <checked>       @ imm = #0x138
+   102d0:      	mov	r3, r0
+   102d2:      	add	r4, r3
+   102d4:      	mov	r0, r5
+   102d6:      	bl	0x103d4 <touch_far>     @ imm = #0xfa
+   102da:      	add	r0, r4
+   102dc:      	adds	r0, #0x1
+   102de:      	pop	{r3, r4, r5, pc}
+
+000102e0 <deregister_tm_clones>:
+   102e0:      	ldr	r0, [pc, #0x18]         @ 0x10300 <deregister_tm_clones+0x20>
+   102e4:      	ldr	r3, [pc, #0x18]         @ 0x10304 <deregister_tm_clones+0x24>
+   102e8:      	cmp	r3, r0
+   102ec:      	bxeq	lr
+   102f0:      	ldr	r3, [pc, #0x10]         @ 0x10308 <deregister_tm_clones+0x28>
+   102f4:      	cmp	r3, #0
+   102f8:      	bxeq	lr
+   102fc:      	bx	r3
+   10300: 20 20 01 00  	.word	0x00012020
+   10304: 20 20 01 00  	.word	0x00012020
+   10308: 00 00 00 00  	.word	0x00000000
+
+0001030c <register_tm_clones>:
+   1030c:      	ldr	r0, [pc, #0x24]         @ 0x10338 <register_tm_clones+0x2c>
+   10310:      	ldr	r3, [pc, #0x24]         @ 0x1033c <register_tm_clones+0x30>
+   10314:      	sub	r3, r3, r0
+   10318:      	lsr	r1, r3, #31
+   1031c:      	add	r1, r1, r3, asr #2
+   10320:      	asrs	r1, r1, #1
+   10324:      	bxeq	lr
+   10328:      	ldr	r3, [pc, #0x10]         @ 0x10340 <register_tm_clones+0x34>
+   1032c:      	cmp	r3, #0
+   10330:      	bxeq	lr
+   10334:      	bx	r3
+   10338: 20 20 01 00  	.word	0x00012020
+   1033c: 20 20 01 00  	.word	0x00012020
+   10340: 00 00 00 00  	.word	0x00000000
+
+00010344 <__do_global_dtors_aux>:
+   10344:      	push	{r4, lr}
+   10348:      	ldr	r4, [pc, #0x2c]         @ 0x1037c <__do_global_dtors_aux+0x38>
+   1034c:      	ldrb	r3, [r4]
+   10350:      	cmp	r3, #0
+   10354:      	popne	{r4, pc}
+   10358:      	bl	0x102e0 <deregister_tm_clones> @ imm = #-0x80
+   1035c:      	ldr	r3, [pc, #0x1c]         @ 0x10380 <__do_global_dtors_aux+0x3c>
+   10360:      	cmp	r3, #0
+   10364:      	beq	0x10370 <__do_global_dtors_aux+0x2c> @ imm = #0x4
+   10368:      	ldr	r0, [pc, #0x14]         @ 0x10384 <__do_global_dtors_aux+0x40>
+   1036c:      	bl	0x10298 <__deregister_frame_info@plt> @ imm = #-0xdc
+   10370:      	mov	r3, #1
+   10374:      	strb	r3, [r4]
+   10378:      	pop	{r4, pc}
+   1037c: 20 20 01 00  	.word	0x00012020
+   10380: 00 00 00 00  	.word	0x00000000
+   10384: 7c 05 01 00  	.word	0x0001057c
+
+00010388 <frame_dummy>:
+   10388:      	ldr	r3, [pc, #0x20]         @ 0x103b0 <frame_dummy+0x28>
+   1038c:      	cmp	r3, #0
+   10390:      	beq	0x103ac <frame_dummy+0x24> @ imm = #0x14
+   10394:      	push	{r4, lr}
+   10398:      	ldr	r1, [pc, #0x14]         @ 0x103b4 <frame_dummy+0x2c>
+   1039c:      	ldr	r0, [pc, #0x14]         @ 0x103b8 <frame_dummy+0x30>
+   103a0:      	bl	0x102b0 <ext_put@plt+0xc> @ imm = #-0xf8
+   103a4:      	pop	{r4, lr}
+   103a8:      	b	0x1030c <register_tm_clones> @ imm = #-0xa4
+   103ac:      	b	0x1030c <register_tm_clones> @ imm = #-0xa8
+   103b0: 00 00 00 00  	.word	0x00000000
+   103b4: 24 20 01 00  	.word	0x00012024
+   103b8: 7c 05 01 00  	.word	0x0001057c
+
+000103bc <helper>:
+   103bc:      	movw	r3, #0x203c
+   103c0:      	movt	r3, #0x1
+   103c4:      	add.w	r0, r0, r0, lsl #1
+   103c8:      	ldrb	r2, [r3]
+   103ca:      	ldr	r3, [r3, #0x4]
+   103cc:      	add	r0, r2
+   103ce:      	add	r0, r3
+   103d0:      	bx	lr
+   103d2:      	nop
+
+000103d4 <touch_far>:
+   103d4:      	movw	r3, #0x203c
+   103d8:      	movt	r3, #0x1
+   103dc:      	ldr	r2, [r3, #0x8]
+   103de:      	add	r0, r2
+   103e0:      	str	r0, [r3, #0x8]
+   103e2:      	bx	lr
+
+000103e4 <past_x>:
+   103e4:      	ldr	r0, [pc, #0x0]          @ 0x103e8 <past_x+0x4>
+   103e6:      	bx	lr
+   103e8: 3f 20 01 00  	.word	0x0001203f
+
+000103ec <set_all>:
+   103ec:      	and	r2, r0, #0x3f
+   103f0:      	movw	r3, #0x203c
+   103f4:      	movt	r3, #0x1
+   103f8:      	uxtb	r1, r0
+   103fa:      	add.w	r2, r3, r2, lsl #2
+   103fe:      	strb	r1, [r3, #0x1]
+   10400:      	strb	r1, [r3, #0xe]
+   10402:      	str	r0, [r3, #0x4]
+   10404:      	str	r0, [r2, #0x10]
+   10406:      	bx	lr
+
+00010408 <checked>:
+   10408:      	subs	r1, r0, #0x0
+   1040a:      	push	{r3, lr}
+   1040c:      	blt	0x1042c <checked+0x24>  @ imm = #0x1c
+   1040e:      	and	r1, r1, #0x3f
+   10412:      	bl	0x103bc <helper>        @ imm = #-0x5a
+   10416:      	movw	r3, #0x203c
+   1041a:      	movt	r3, #0x1
+   1041e:      	add.w	r1, r3, r1, lsl #2
+   10422:      	ldrb	r3, [r3, #0xd]
+   10424:      	ldr	r2, [r1, #0x10]
+   10426:      	add	r0, r3
+   10428:      	add	r0, r2
+   1042a:      	pop	{r3, pc}
+   1042c:      	movw	r0, #0x4e0
+   10430:      	movt	r0, #0x1
+   10434:      	blx	0x102a4 <ext_put@plt>   @ imm = #-0x194
+   10438:      	movs	r0, #0x2
+   1043a:      	blx	0x1028c <ext_exit@plt>  @ imm = #-0x1b0
+   1043e:      	nop
+
+00010440 <_start>:
+   10440:      	movs	r1, #0x0
+   10442:      	push	{r3, lr}
+   10444:      	movs	r0, #0x1
+   10446:      	bl	0x102bc <main>          @ imm = #-0x18e
+   1044a:      	blx	0x1028c <ext_exit@plt>  @ imm = #-0x1c0
+   1044e:      	nop

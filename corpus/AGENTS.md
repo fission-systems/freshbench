@@ -5,7 +5,14 @@ Root `AGENTS.md` applies. This directory pins corpus identity; it does not hold 
 ## What is committed
 
 `corpus/m1/` contains the M1 manifest (`manifest.jsonl.gz`), its uncompressed digest, duplicate
-audits, toolchain/package lists and `README.md`. Binaries, stripped inputs, sources, truth files
+audits, toolchain/package lists, `README.md` and `corpus.json`.
+
+A frozen corpus is a directory `corpus/<id>/` with a `corpus.json` (M1 is `m1`; `ci/corpora.py`
+lists its fields). The gate, the sweep and the pages read the corpus's population, builds, revision,
+qualify-arch run, page path and recompile column from it and from the manifest whose uncompressed
+sha256 it pins, so a new corpus (for example `m2-cpp`) is added by committing its files, with no
+code edit. `corpus.json` restates what the README and the manifest already pin; it is written with
+the corpus and, like them, never edited afterwards. The pilots have none: they are not corpora. Binaries, stripped inputs, sources, truth files
 and licenses live on Hugging Face at the revision pinned in `corpus/m1/README.md`.
 
 - Do not commit corpus data, result trees, caches or downloads here.
@@ -21,6 +28,12 @@ Hugging Face dataset at the revision each README names. They are not milestones:
 score exists for them, nothing is published from them, and they are rebuilt rather than edited. The same
 rules apply: never hand-edit a manifest or digest, never add a project by hand, and a rebuild is a new directory
 revision with its own README.
+
+## M2 corpora
+
+`corpus/m2-cpp/` is the first M2 corpus (docs/rfc-m2-corpus.md, CPP-9). Until it is built, its README states
+what exists and what does not; no manifest, digest or sample is committed before the data they describe.
+Each M2 corpus is immutable once published like M1, and a rebuild is a new id (`m2-cpp-r2`).
 
 ## Immutability
 

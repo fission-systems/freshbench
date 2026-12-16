@@ -15,7 +15,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = re.compile(r"\bpython3?\s+(ci/[A-Za-z0-9_]+\.py)\b")
+# `python3 ci/x.py`, or `python "$here/ci/x.py"` from a ci script that runs from any directory
+SCRIPT = re.compile(r"\bpython3?\s+\"?(?:\$here/)?(ci/[A-Za-z0-9_]+\.py)\b")
 MODULE = re.compile(r"\bpython3?\s+-m\s+(ci\.[A-Za-z0-9_]+)\b")
 
 # Loads a script the way `python3 ci/x.py` does (sys.path[0] = the script's
@@ -54,8 +55,8 @@ class WorkflowEntrypointsTest(unittest.TestCase):
     def test_the_command_lines_are_found(self):
         targets = {t for _, _, t in commands()}
         # the scripts of the sample workflows and of the sweep are all seen
-        for want in ("ci/sample_sweep.py", "ci/fetch_sample_section.py",
-                     "ci/sample_only_guard.py", "ci/sweep_plan.py", "ci/leaderboard_gate.py"):
+        for want in ("ci/sample_tools.py", "ci/fetch_sample_section.py", "ci/sweep_plan.py", "ci/leaderboard_gate.py",
+                     "ci/corpora.py", "ci/corpus_pages.py"):
             self.assertIn(want, targets)
 
     def test_every_entrypoint_imports_as_the_workflow_runs_it(self):

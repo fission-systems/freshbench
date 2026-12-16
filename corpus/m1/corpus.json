@@ -1,0 +1,21 @@
+{
+  "id": "m1",
+  "label": "M1",
+  "language": "c",
+  "dataset": "sjkim1127/freshbench-v2",
+  "subtree": "m1",
+  "revision": "15b6f2c52c379cf9361f22edaa75886602e5e1ff",
+  "qualify_run": "45460924446",
+  "manifest_sha256": "d64f8af35369769b0fe0b49a3b15f7165bf800c2f1997d2f1e0eca7671318318",
+  "arches": ["x86_64", "i686", "aarch64", "armv7"],
+  "compilers": ["gcc", "clang"],
+  "configs": ["O0", "O1", "O2", "O3", "Os", "O2-noinline"],
+  "projects": 20,
+  "truth_files": 960,
+  "targets": 285875,
+  "recompile": true,
+  "site_path": "",
+  "sample_section": true,
+  "split": ["ComposersDesktop__CDP8"],
+  "dedup": ["duplicates-x86_64.json", "duplicates-i686.json", "duplicates-aarch64.json", "duplicates-armv7.json"]
+}

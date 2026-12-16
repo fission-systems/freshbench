@@ -1,0 +1,278 @@
+{
+  "arch": "aarch64",
+  "audit": {
+    "callers": 3,
+    "status": "done",
+    "truth_incomplete": []
+  },
+  "callgraph": {
+    "address_taken": [],
+    "dwarf_call_sites": 9,
+    "edges": [
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "reloc"
+        ],
+        "from": "0x4004e0",
+        "kind": "call",
+        "to": "0x400640"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "reloc"
+        ],
+        "from": "0x4004e0",
+        "kind": "call",
+        "to": "0x400660"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "reloc"
+        ],
+        "from": "0x4004e0",
+        "kind": "call",
+        "to": "0x400690"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "reloc"
+        ],
+        "from": "0x4004e0",
+        "kind": "call",
+        "to": "0x4006c0"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site"
+        ],
+        "from": "0x4006c0",
+        "kind": "call",
+        "to": "0x400640"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "plt_jump_slot",
+          "reloc"
+        ],
+        "from": "0x4006c0",
+        "import": "ext_exit",
+        "kind": "call"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "plt_jump_slot",
+          "reloc"
+        ],
+        "from": "0x4006c0",
+        "import": "ext_put",
+        "kind": "call"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "reloc"
+        ],
+        "from": "0x400710",
+        "kind": "call",
+        "to": "0x4004e0"
+      },
+      {
+        "evidence": [
+          "dwarf_call_site",
+          "plt_jump_slot",
+          "reloc"
+        ],
+        "from": "0x400710",
+        "import": "ext_exit",
+        "kind": "call"
+      }
+    ]
+  },
+  "functions": [
+    {
+      "dies": 1,
+      "entry": "0x4004e0",
+      "identity": "cea289f78613b3bc085592cc03a5442c9abdce75021ed9713f9767bf76087236:0x4004e0:0x14b",
+      "indirect_call_sites": 0,
+      "names": [
+        "main"
+      ],
+      "parts": [
+        [
+          "0x4004e0",
+          "0x400524"
+        ]
+      ],
+      "project": true
+    },
+    {
+      "dies": 1,
+      "entry": "0x400640",
+      "identity": "cea289f78613b3bc085592cc03a5442c9abdce75021ed9713f9767bf76087236:0x400640:0x2ef",
+      "indirect_call_sites": 0,
+      "names": [
+        "helper"
+      ],
+      "parts": [
+        [
+          "0x400640",
+          "0x400660"
+        ]
+      ],
+      "project": true,
+      "truth_incomplete": [
+        "xrefs"
+      ]
+    },
+    {
+      "dies": 1,
+      "entry": "0x400660",
+      "identity": "cea289f78613b3bc085592cc03a5442c9abdce75021ed9713f9767bf76087236:0x400660:0x2bc",
+      "indirect_call_sites": 0,
+      "names": [
+        "touch_far"
+      ],
+      "parts": [
+        [
+          "0x400660",
+          "0x400678"
+        ]
+      ],
+      "project": true,
+      "truth_incomplete": [
+        "xrefs"
+      ]
+    },
+    {
+      "dies": 1,
+      "entry": "0x400680",
+      "identity": "cea289f78613b3bc085592cc03a5442c9abdce75021ed9713f9767bf76087236:0x400680:0x29e",
+      "indirect_call_sites": 0,
+      "names": [
+        "past_x"
+      ],
+      "parts": [
+        [
+          "0x400680",
+          "0x400690"
+        ]
+      ],
+      "project": true,
+      "truth_incomplete": [
+        "xrefs"
+      ]
+    },
+    {
+      "dies": 1,
+      "entry": "0x400690",
+      "identity": "cea289f78613b3bc085592cc03a5442c9abdce75021ed9713f9767bf76087236:0x400690:0x274",
+      "indirect_call_sites": 0,
+      "names": [
+        "set_all"
+      ],
+      "parts": [
+        [
+          "0x400690",
+          "0x4006b8"
+        ]
+      ],
+      "project": true,
+      "truth_incomplete": [
+        "xrefs"
+      ]
+    },
+    {
+      "dies": 1,
+      "entry": "0x4006c0",
+      "identity": "cea289f78613b3bc085592cc03a5442c9abdce75021ed9713f9767bf76087236:0x4006c0:0x1f7",
+      "indirect_call_sites": 0,
+      "names": [
+        "checked"
+      ],
+      "parts": [
+        [
+          "0x4006c0",
+          "0x400710"
+        ]
+      ],
+      "project": true,
+      "truth_incomplete": [
+        "xrefs"
+      ]
+    },
+    {
+      "dies": 1,
+      "entry": "0x400710",
+      "identity": "cea289f78613b3bc085592cc03a5442c9abdce75021ed9713f9767bf76087236:0x400710:0x104",
+      "indirect_call_sites": 0,
+      "names": [
+        "_start"
+      ],
+      "parts": [
+        [
+          "0x400710",
+          "0x400728"
+        ]
+      ],
+      "project": true
+    }
+  ],
+  "jumptables": {
+    "reason": "aarch64: no relocation gives a jump table's targets (RFC 5.4)",
+    "status": "not_measured",
+    "tables": []
+  },
+  "xrefs": {
+    "ambiguous": [
+      {
+        "candidates": [
+          "object:x@0x402070"
+        ],
+        "from": "0x400640",
+        "reason": "section_anchor"
+      },
+      {
+        "candidates": [
+          "object:x@0x402070"
+        ],
+        "from": "0x400660",
+        "reason": "section_anchor"
+      },
+      {
+        "candidates": [
+          "object:x@0x402070"
+        ],
+        "from": "0x400680",
+        "reason": "section_anchor"
+      },
+      {
+        "candidates": [
+          "object:x@0x402070"
+        ],
+        "from": "0x400690",
+        "reason": "section_anchor"
+      },
+      {
+        "candidates": [
+          "address@0x400728"
+        ],
+        "from": "0x4006c0",
+        "reason": "section_anchor"
+      },
+      {
+        "candidates": [
+          "object:x@0x402070"
+        ],
+        "from": "0x4006c0",
+        "reason": "section_anchor"
+      }
+    ],
+    "refs": []
+  }
+}

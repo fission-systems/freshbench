@@ -7,19 +7,30 @@
 //!
 //! Ground truth, per binary: every `STT_FUNC` symbol with a size whose start
 //! lies in an executable section that has bytes in the file, and every DWARF
-//! subprogram with code there (`dwarf::ranges`: `[low_pc, high_pc)`, or for a
-//! function split into hot and cold parts, its entry to the end of the part
-//! that holds it). Addresses with the same
-//! start are one function (aliases); DWARF's end wins over the symbol size.
-//! Functions with DWARF are the project's own (`project`); the rest are
+//! subprogram with code there (`dwarf::ranges`: `[low_pc, high_pc)`, or every
+//! part of a function split into a hot and a cold part). Addresses with the
+//! same start are one function (aliases); DWARF's end wins over the symbol
+//! size. Functions with DWARF are the project's own (`project`); the rest are
 //! runtime and linker code (`_start`, `frame_dummy`, ...), counted separately
 //! because they are the same in every binary.
 //!
+//! A split function is one function: it starts at its entry, its `end` is the
+//! end of the part that holds the entry, and its other parts are in `parts`.
+//! Its cold part is not a function of its own, so the start of that part is
+//! not a true start even where a symbol names it (`split.cold`): a tool that
+//! lists it as a function has found a start that is not one, like a callee
+//! address inside a function that is not its entry in the RE-track RFC (#95,
+//! 5.3), and a tool that leaves it out misses nothing. The instruction index
+//! of the decompilation metrics covers the same parts (FreshBench M2-D18).
+//!
 //! Scores: a found start equal to a true start is a start match (precision
 //! over found, recall over truth). A start match whose end equals the true end
-//! is an exact boundary; ending anywhere in `[true end, next true start]`
-//! (alignment padding included) is a padded boundary. On ARM the Thumb bit is
-//! cleared on both sides.
+//! is an exact boundary; ending anywhere in `[true end, next start]`
+//! (alignment padding included) is a padded boundary, where the next start is
+//! the next true start or the next start of any function's part, whichever
+//! comes first: a split function's cold part is not a true start, but a tool
+//! that runs the function before it on over that part has not found a
+//! boundary. On ARM the Thumb bit is cleared on both sides.
 //!
 //! Found starts inside PLT sections (`.plt`, `.plt.sec`, `.plt.got`, `.iplt`)
 //! are not scored, for every tool alike: the truth has no functions there, and
@@ -35,8 +46,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrueFunction {
     pub start: u64,
+    /// the end of the range that holds the start
     pub end: u64,
     pub project: bool,
+    /// every address range of the function, sorted: `[start, end)`, and for a
+    /// function split into a hot and a cold part its other parts too
+    pub parts: Vec<(u64, u64)>,
 }
 
 fn exec_ranges(f: &object::File) -> Vec<(u64, u64)> {
@@ -80,22 +95,38 @@ pub fn truth(data: &[u8]) -> Result<Vec<TrueFunction>> {
             start,
             end: start + s.size(),
             project: false,
+            parts: vec![(start, start + s.size())],
         });
     }
-    for (lo, hi) in crate::dwarf::ranges(data)? {
-        let start = clear(lo);
+    // the parts of split functions that do not hold their entry
+    let mut other_parts = Vec::new();
+    for (entry, ranges) in crate::dwarf::ranges(data)? {
+        let start = clear(entry);
+        let Some((lo, hi)) = crate::dwarf::entry_part(entry, &ranges) else {
+            continue;
+        };
         if !inside(start) || hi <= lo {
             continue;
         }
+        let end = clear(hi).max(start + 1);
+        let mut parts = vec![(start, end)];
+        for &(a, b) in ranges.iter().filter(|&&r| r != (lo, hi)) {
+            parts.push((clear(a), clear(b)));
+            other_parts.push((clear(a), clear(b)));
+        }
+        parts.sort_unstable();
         out.insert(
             start,
             TrueFunction {
                 start,
-                end: clear(hi).max(start + 1),
+                end,
                 project: true,
+                parts,
             },
         );
     }
+    // a symbol at a cold part names a piece of that function, not a function
+    out.retain(|&a, f| f.project || !other_parts.iter().any(|&(lo, hi)| lo <= a && a < hi));
     Ok(out.into_values().collect())
 }
 
@@ -212,7 +243,13 @@ pub fn score(
             *slot = e.map(clear);
         }
     }
-    let starts: BTreeSet<u64> = truth.iter().map(|t| t.start).collect();
+    // where the padding after a function ends: the next true start, or the
+    // next part of any function (a cold part below its entry), whichever is
+    // first
+    let starts: BTreeSet<u64> = truth
+        .iter()
+        .flat_map(|t| std::iter::once(t.start).chain(t.parts.iter().map(|p| p.0)))
+        .collect();
     let mut c = Counts {
         truth: truth.len() as u64,
         truth_project: truth.iter().filter(|t| t.project).count() as u64,
@@ -453,6 +490,7 @@ mod tests {
             start,
             end,
             project,
+            parts: vec![(start, end)],
         }
     }
 
@@ -496,6 +534,34 @@ mod tests {
         // past the next function's start is not a boundary
         let c = score(&truth, &[(0x1020, Some(0x1068))], false, &[]);
         assert_eq!((c.start_match, c.padded), (1, 0));
+    }
+
+    /// A split function's cold part ends the padding of the function before
+    /// it, although its start is not a true start (`tests/fixtures/clones`:
+    /// `rare` is `[0x401000, 0x401009)`, `split.cold` starts at 0x401009,
+    /// `main` at 0x401040). A tool that runs `rare` on over the cold part has
+    /// not found `rare`'s boundary; one that stops in the padding has.
+    #[test]
+    fn a_cold_part_ends_the_padding_of_the_function_before_it() {
+        let data = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/clones/clones-x86_64.elf"
+        ))
+        .unwrap();
+        let t = truth(&data).unwrap();
+        let rare = t.iter().find(|f| f.start == 0x401000).unwrap();
+        assert_eq!(rare.end, 0x401009);
+        assert!(t.iter().all(|f| f.start != 0x401009));
+        assert!(t.iter().any(|f| f.parts.contains(&(0x401009, 0x401036))));
+        // rare absorbing the cold part: a start match, not a boundary
+        let c = score(&t, &[(0x401000, Some(0x401036))], false, &[]);
+        assert_eq!((c.start_match, c.exact, c.padded), (1, 0, 0));
+        // rare as it is
+        let c = score(&t, &[(0x401000, Some(0x401009))], false, &[]);
+        assert_eq!((c.exact, c.padded), (1, 1));
+        // the cold part itself is no function
+        let c = score(&t, &[(0x401009, Some(0x401036))], false, &[]);
+        assert_eq!((c.found, c.start_match), (1, 0));
     }
 
     /// Needs an LLVM clang with ELF targets (Homebrew's or the build image's).

@@ -1,0 +1,202 @@
+{
+ "snapshot": "2026-12-03T15:33:15Z",
+ "api": "gh api -X GET search/repositories -f q=<query> -f per_page=100 -f page=<n> -f sort=stars -f order=desc",
+ "queries": [
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "total_count": 863,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 1,
+   "items": 100,
+   "total_count": 863,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 2,
+   "items": 100,
+   "total_count": 863,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 3,
+   "items": 100,
+   "total_count": 863,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 4,
+   "items": 100,
+   "total_count": 863,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 5,
+   "items": 100,
+   "total_count": 863,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 6,
+   "items": 100,
+   "total_count": 863,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 7,
+   "items": 100,
+   "total_count": 863,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 8,
+   "items": 100,
+   "total_count": 863,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 9,
+   "items": 63,
+   "total_count": 863,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "total_count": 230,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 1,
+   "items": 100,
+   "total_count": 230,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 2,
+   "items": 100,
+   "total_count": 230,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 3,
+   "items": 30,
+   "total_count": 230,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsd-2-clause",
+   "total_count": 6,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsd-2-clause",
+   "page": 1,
+   "items": 6,
+   "total_count": 6,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsd-3-clause",
+   "total_count": 46,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsd-3-clause",
+   "page": 1,
+   "items": 46,
+   "total_count": 46,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:isc",
+   "total_count": 3,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:isc",
+   "page": 1,
+   "items": 3,
+   "total_count": 3,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:zlib",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:unlicense",
+   "total_count": 9,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:unlicense",
+   "page": 1,
+   "items": 9,
+   "total_count": 9,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:0bsd",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsl-1.0",
+   "total_count": 5,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsl-1.0",
+   "page": 1,
+   "items": 5,
+   "total_count": 5,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C++\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit-0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  }
+ ]
+}

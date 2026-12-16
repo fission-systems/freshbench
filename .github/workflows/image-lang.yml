@@ -1,0 +1,56 @@
+name: build-image-lang
+# The M2 build image (docs/rfc-m2-corpus.md, CPP-5): build/Dockerfile.lang on the pinned cross image
+# (BUILD_IMAGE_CROSS: GCC 16.2.0, Clang 23.1.6, llvm-strip, cross toolchains for aarch64) with the
+# repository's fbcc.py, so fbcxx-* add -ffunction-sections and -Wl,--emit-relocs (CPP-6). Pushes to
+# the org's GHCR and records the digest, the toolchain versions and the sha256 of the scripts baked
+# in. The digest is then committed as BUILD_IMAGE_LANG in ci/pins.env; qualify-m2-cpp.yml refuses
+# an image that is not pinned by digest. Before the push, the image builds build/m2_smoke/ with the
+# qualification's own confined `docker run` (build/m2_qualify.py smoke). Manual only.
+on:
+  workflow_dispatch:
+    inputs:
+      tag: { description: "image tag", required: true, default: "m2-gcc16.2.0-llvm23.1.6-r1" }
+permissions: { contents: read }
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - name: free disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      - env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+      - name: build and push
+        env:
+          IMAGE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then echo "invalid image tag: $IMAGE_TAG" >&2; exit 1; fi
+          source ci/pins.env
+          img="ghcr.io/fission-systems/freshbench-build-lang:$IMAGE_TAG"
+          docker build --progress=plain --build-arg "BASE=$BUILD_IMAGE_CROSS" -f build/Dockerfile.lang -t "$img" build/ > build.log 2>&1 \
+            || { tail -150 build.log; exit 1; }
+          # the image must build m2-cpp's way before it is pushed: every compiler at O0 on every
+          # architecture with qualify-m2-cpp's own confined docker run (non-root, no capabilities,
+          # no network), .rela.text and the strip verification
+          FB_IMAGE="$img" python3 build/m2_qualify.py smoke selection/m2-cpp/rule.json build/m2_smoke | tee smoke.txt
+          docker push "$img"
+          docker inspect --format '{{index .RepoDigests 0}}' "$img" | tee digest.txt
+          {
+            echo "base_image=$BUILD_IMAGE_CROSS"
+            echo "image=$(cat digest.txt)"
+            echo "dockerfile=build/Dockerfile.lang sha256=$(sha256sum build/Dockerfile.lang | cut -d' ' -f1)"
+            docker run --rm --network none "$img" sh -c '
+              echo "--- g++ / clang++ / llvm-strip"; g++ --version | head -1; /opt/llvm/bin/clang++ --version | head -1
+              /opt/llvm/bin/llvm-strip --version | head -2
+              for a in x86_64 aarch64; do for c in gcc clang; do printf "%s %s: " "$a" "$c"; FB_ARCH=$a fbcxx-$c --fb-version; done; done
+              echo "--- scripts in the image"; sha256sum /usr/local/bin/fbcc /usr/local/bin/fb_postbuild.py /usr/local/bin/build_project'
+          } | tee toolchains.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with: { name: image-lang, path: "*.txt\nbuild.log" }

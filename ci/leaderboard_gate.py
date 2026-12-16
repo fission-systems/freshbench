@@ -1,15 +1,38 @@
 #!/usr/bin/env python3
-"""Validate the M1 target population and result completeness before publication."""
+"""Validate one corpus's target population and result completeness before publication.
+
+A published table is of one frozen corpus (`--corpus-id`, M1 is `m1`) and is
+never pooled with another's. Everything the gate expects of the population is
+read from that corpus's pinned files (`corpus/<id>/corpus.json` and
+`manifest.jsonl.gz`, see ci/corpora.py), never from constants:
+- the manifest is the one the metadata pins (its uncompressed sha256);
+- the truth files are `truth_files` in number, every one of the metadata's
+  builds (arches x compilers x configs) and no other, of `projects` projects,
+  of the corpus's language, and hold `targets` targets;
+- every row is a target of that corpus (a name key, and its identity: the
+  binary's sha256 and address), so rows of two corpora cannot share a table
+  even where scorer and language agree (M1 and a later C corpus);
+- every job's `provenance.json` names the corpus (absent: written before
+  corpora, so M1), the manifest it pins and the corpus's qualify-arch run: a
+  table whose jobs name two corpora, or another corpus than the run list's,
+  is refused;
+- a corpus whose metadata says `"recompile": false` (owner decision M2-D20)
+  has no recompile column: any recompile side file is refused.
+"""
 import argparse
 from collections import Counter
 import gzip
 import hashlib
+import itertools
 import json
 from pathlib import Path
 
-REVISION = "15b6f2c52c379cf9361f22edaa75886602e5e1ff"
-QUALIFY_RUN = "45460924446"
-EXPECTED_TARGETS = 285875
+try:
+    from ci import corpora, language_qualification
+except ImportError:  # run as a script: ci/ is the script's directory
+    import corpora
+    import language_qualification
+
 KEY_FIELDS = ("project", "arch", "compiler", "config", "binary", "function")
 # The stable identity a row carries from row schema 2, in its `function_id`
 # field (crates/freshbench/src/identity.rs):
@@ -57,7 +80,7 @@ def base_key(identity):
 
 
 class Identities:
-    """The identity of every M1 target, by name key: from the truth (binary
+    """The identity of every target of the corpus, by name key: from the truth (binary
     sha256 and address, plus the DIE where the truth records it), completed by
     an identity map when one is given. The map is generated from the same
     truth and the binaries' DWARF (`freshbench identity-map generate`)."""
@@ -164,7 +187,7 @@ def load_identity_map(path, expected, digest=None):
             entries[name] = {f: e[f] for f in ("binary_sha256", "entry", "die_offset", "cu_offset",
                                                "ranges") if f in e}
     require(header.get("targets") == len(entries), "identity map header and entries disagree")
-    require(set(entries) == set(expected), "identity map is not of the M1 targets")
+    require(set(entries) == set(expected), "identity map is not of the corpus's targets")
     return entries
 
 
@@ -177,26 +200,41 @@ def truth_facts(unit, record):
             "requests_sha256": sha256_text("".join(f"{a:#x} {funcs[a]}\n" for a in sorted(funcs)))}
 
 
-def load_population(root, manifest):
-    """(every M1 target, every M1 binary, reuse facts of each binary by
-    (build, project, binary), the truth's identity of every target by name
-    key) from the pinned truth files."""
+def load_population(root, manifest, corpus):
+    """(every target, every binary, reuse facts of each binary by (build,
+    project, binary), the truth's identity of every target by name key, the
+    truth digest) of `corpus` (its metadata, ci/corpora.py) from the pinned
+    truth files, checked against what the metadata says the population is."""
     expected = set()
     binaries = set()
     facts = {}
     bases = {}
+    name = corpus["id"]
+    require(corpora.manifest_sha256(manifest) == corpus["manifest_sha256"],
+            f"{manifest} is not the manifest corpus {name} pins")
     with gzip.open(manifest, "rt") as source:
         entries = [json.loads(line) for line in source if line.strip()]
     truth = {entry["path"]: entry for entry in entries
              if entry["path"].startswith("truth/") and entry["path"].endswith("/targets.json")}
-    require(len(truth) == 960, f"expected 960 M1 truth files, got {len(truth)}")
+    require(len(truth) == corpus["truth_files"],
+            f"expected {corpus['truth_files']} {name} truth files, got {len(truth)}")
     actual = {p.relative_to(root).as_posix() for p in (root / "truth").rglob("targets.json")}
     require(actual == set(truth), "downloaded truth file set differs from pinned manifest")
+    builds, projects = set(), set()
     for rel, entry in sorted(truth.items()):
         data = (root / rel).read_bytes()
         require(len(data) == entry["size"] and hashlib.sha256(data).hexdigest() == entry["sha256"],
                 f"truth digest mismatch: {rel}")
         unit = json.loads(data)
+        build = (unit["arch"], unit["compiler"], unit["config"])
+        require(build[0] in corpus["arches"] and build[1] in corpus["compilers"] and build[2] in corpus["configs"],
+                f"{rel}: build {'/'.join(build)} is not one of corpus {name}'s")
+        require(all(entry.get(f) in (None, unit[f]) for f in ("project", "arch", "compiler", "config")),
+                f"{rel}: the manifest and the truth file disagree about its build")
+        require(unit.get("language", "c") == corpus["language"],
+                f"{rel}: a {unit.get('language', 'c')} unit in the {corpus['language']} corpus {name}")
+        builds.add(build)
+        projects.add(unit["project"])
         for binary, record in unit["binaries"].items():
             binaries.add((unit["project"], unit["arch"], unit["compiler"], unit["config"], binary))
             facts[(rel.split("/")[1], unit["project"], binary)] = truth_facts(unit, record)
@@ -212,11 +250,49 @@ def load_population(root, manifest):
                     if function.get(field) is not None:
                         identity[field] = function[field]
                 bases[key] = identity
-    require(len(expected) == EXPECTED_TARGETS, f"unexpected M1 row count: {len(expected)}")
+    grid = set(itertools.product(corpus["arches"], corpus["compilers"], corpus["configs"]))
+    require(builds == grid, f"corpus {name} has truth for {len(builds)} of its {len(grid)} builds; "
+                            f"missing {sorted(grid - builds)[:3]}")
+    require(len(projects) == corpus["projects"],
+            f"expected {corpus['projects']} {name} projects, got {len(projects)}")
+    require(len(expected) == corpus["targets"], f"unexpected {name} row count: {len(expected)}")
     return expected, binaries, facts, bases, truth_digest(entries)
 
 
-def validate_rows(rows, expected, registry, count_files=False, identities=None, language="c"):
+def validate_corpus_provenance(dirs, corpus):
+    """Every job of the table ran on `corpus`: its provenance names the
+    corpus, the manifest the corpus pins and the corpus's qualify-arch run.
+    A provenance written before corpora existed names neither and is M1's
+    (`corpora.LEGACY`); it can never be another corpus's. Jobs naming two
+    corpora are a mixed table, refused whatever their rows look like.
+    Returns the number of provenance files."""
+    seen, problems, n = {}, [], 0
+    for d in dirs:
+        for prov in sorted(Path(d).rglob("provenance.json")):
+            n += 1
+            doc = json.loads(prov.read_text())
+            named = doc.get("corpus")
+            sha = doc.get("corpus_manifest_sha256")
+            if named is None:
+                require(sha is None, f"{prov}: a manifest without its corpus")
+                named = corpora.LEGACY
+            elif sha != corpus["manifest_sha256"]:
+                problems.append(f"{prov}: corpus manifest {sha} is not {corpus['id']}'s")
+            seen.setdefault(named, []).append(str(prov))
+            if str(doc.get("qualify_run")) != corpus["qualify_run"]:
+                problems.append(f"{prov}: qualify-arch run {doc.get('qualify_run')} is not "
+                                f"{corpus['id']}'s {corpus['qualify_run']}")
+    require(len(seen) <= 1, "a table mixes corpora: " + "; ".join(
+        f"{c} ({len(p)} jobs, e.g. {p[0]})" for c, p in sorted(seen.items())))
+    other = sorted(set(seen) - {corpus["id"]})
+    require(not other, f"runs of corpus {', '.join(other)} listed for corpus {corpus['id']}: "
+                       f"{seen[other[0]][0] if other else ''}")
+    require(not problems, f"jobs not run on corpus {corpus['id']}: " + "; ".join(problems[:5]))
+    return n
+
+
+def validate_rows(rows, expected, registry, count_files=False, identities=None, language="c",
+                  recompile_outputs=None):
     """Every row is one of the expected targets, whichever way it is keyed.
 
     A row is keyed by its name key (rows before schema 2), by name key and
@@ -230,7 +306,9 @@ def validate_rows(rows, expected, registry, count_files=False, identities=None, 
     - a target is counted once per tool, whichever way its rows are keyed;
     - every row is of one language, the table's (`language`, C for M1): a C row
       has no `language` key (`crates/freshbench/src/language.rs`), and a table
-      is never built from the rows of another language."""
+      is never built from the rows of another language.
+    If recompile_outputs is supplied, collect each non-clone output hash
+    for the subsequent side-file completeness check."""
     seen = {}
     scorers = set()
     files = 0
@@ -247,8 +325,10 @@ def validate_rows(rows, expected, registry, count_files=False, identities=None, 
                     continue
                 row = json.loads(line)
                 tool = row["tool"]
+                require(row.get("failure") != "adapter",
+                        f"{file}: unreadable adapter output for {tool}")
                 require(tool in registry, f"unknown tool: {tool}")
-                require(not registry[tool].get("llm", False), f"LLM tool in M1 ranking: {tool}")
+                require(not registry[tool].get("llm", False), f"LLM tool in a ranking: {tool}")
                 require(row.get("language", "c") == language,
                         f"row of language {row.get('language', 'c')} in a {language} table: {tool}")
                 if identities is None:
@@ -291,6 +371,19 @@ def validate_rows(rows, expected, registry, count_files=False, identities=None, 
                                 if v == "infrastructure_error")
                 require(not broken,
                         f"row with an infrastructure error on {', '.join(broken)}: {tool} {key}")
+                # The Rust row reader validates the entire stored status against
+                # Statuses::derive. Reject this impossible outcome here too, so
+                # the sweep gate cannot approve a no-output row claiming success.
+                if row.get("outcome") == "no_output":
+                    require("pass" not in (row.get("status") or {}).values(),
+                            f"pass without output: {tool} {key}")
+                # Recompilation uses every nonempty output, not just scored ones.
+                # Compiler clones are intentionally excluded by recompile_all.
+                if (recompile_outputs is not None and row.get("code_sha256")
+                        and "compiler_clone" not in row.get("tags", [])):
+                    digest = row["code_sha256"]
+                    require(recompile_outputs.setdefault((tool, key), digest) == digest,
+                            f"conflicting output hashes: {tool} {key}")
                 seen.setdefault(tool, set()).add(key)
     require(len(scorers) == 1, f"expected one scorer ID, got {scorers}")
     require(len(seen) >= 2, "at least two tools with results are required for a leaderboard")
@@ -326,11 +419,22 @@ def table_scorer(rows):
     return None
 
 
-def validate_recompile(rows, expected, registry):
+def refuse_recompile(rows, corpus):
+    """A corpus without a recompile column (`"recompile": false`, owner
+    decision M2-D20) publishes no recompile result: a side file beside its
+    rows is refused, not ignored."""
+    if corpus["recompile"]:
+        return
+    found = sorted(Path(rows).rglob("*.recompile.jsonl"))
+    require(not found, f"corpus {corpus['id']} publishes no recompile column, "
+                       f"but recompile lines are beside its rows: {found[0] if found else ''}")
+
+
+def validate_recompile(rows, expected, registry, required_outputs=None):
     """Every recompile side file beside the rows (`*.recompile.jsonl`) is of
     this table and of one measurement (DecBench #69, #127): `load_table`'s rule,
     plus what a published table needs.
-    - every line names an M1 target and a registered, non-LLM tool, and the
+    - every line names a target of the corpus and a registered, non-LLM tool, and the
       output text it compiled (`code_sha256`);
     - every line carries a recompile id; the table has one, made by the rows'
       scorer, so a result of an older metric definition is never mixed in;
@@ -344,10 +448,13 @@ def validate_recompile(rows, expected, registry):
       line (the target has no `high_pc`: nothing to compare with, for any
       tool) is published as not measured, and no tool may have a score for
       that target.
-    Returns the number of lines."""
+    When required_outputs is supplied, every eligible output must have a
+    side line with its exact code hash. No-output and compiler-clone rows
+    are not eligible. Returns the number of lines."""
     scorer = table_scorer(rows)
     ids, toolchains, n = set(), {}, 0
     gaps, scored = set(), set()
+    covered = set()
     for file in sorted(rows.glob("*.recompile.jsonl")):
         with file.open() as source:
             for i, line in enumerate(source, 1):
@@ -362,6 +469,12 @@ def validate_recompile(rows, expected, registry):
                 require(tool in registry and not registry[tool].get("llm", False),
                         f"{at}: recompile line of an unregistered or LLM tool: {tool}")
                 require(bool(rec.get("code_sha256")), f"{at}: recompile line without its output's hash")
+                if required_outputs is not None:
+                    pair = (tool, key)
+                    require(pair in required_outputs, f"{at}: recompile line without an eligible output")
+                    require(rec["code_sha256"] == required_outputs[pair],
+                            f"{at}: recompile output hash disagrees with row")
+                    covered.add(pair)
                 rid = rec.get("recompile_id")
                 require(bool(rid), f"{at}: recompile line without a recompile id")
                 ids.add(rid)
@@ -382,6 +495,10 @@ def validate_recompile(rows, expected, registry):
                 require(toolchains.setdefault(build, toolchain) == toolchain,
                         f"recompile lines of two toolchains for the {build[0]} {build[1]} build: "
                         f"{toolchains[build]!r} and {toolchain!r}")
+    if required_outputs is not None:
+        missing = required_outputs.keys() - covered
+        require(not missing, f"missing recompile results for {len(missing)} outputs: "
+                             f"{sorted(missing)[:3]}")
     both = sorted(gaps & scored)
     require(not both, f"a truth gap of one tool's recompile line is scored for another: {both[:3]}")
     require(len(ids) <= 1, f"recompile lines of different recompile definitions: {sorted(ids)}")
@@ -515,7 +632,7 @@ def verify_sweep_runs(prov_dirs, manifests):
 
 
 def validate_boundaries(dirs, binaries, registry):
-    """Every tool with boundary rows has one for every M1 binary in both
+    """Every tool with boundary rows has one for every binary of the corpus in both
     variants. A binary without a row is not counted as found or missed by
     the summary, so a tool whose job was cancelled would be scored on fewer
     binaries than the others; an explicit failure (`error`) is a row."""
@@ -534,12 +651,15 @@ def validate_boundaries(dirs, binaries, registry):
                     # the job's own deadline, not the tool's limit: FreshBench's failure
                     require(JOB_BUDGET_TEXT not in (row.get("error") or ""),
                             f"{file}:{n}: boundary row cut off by the CI job's own deadline: {tool} {variant}")
-                    require(not registry[tool].get("llm", False), f"LLM tool in M1 boundaries: {tool}")
+                    require(not registry[tool].get("llm", False), f"LLM tool in boundaries: {tool}")
                     # an engine another entry counts (`"boundaries": false`, D12) runs
                     # the job to export its tracks; its rows are never published, so
                     # their completeness gates nothing
                     if registry[tool].get("boundaries", True) is False:
                         continue
+                    require(not any(marker in (row.get("error") or "") for marker in
+                                    ("output is not JSON", "adapter wrote no output")),
+                            f"{file}:{n}: unreadable adapter output for {tool} {variant}")
                     require(variant in VARIANTS, f"{file}:{n}: unknown variant {variant}")
                     key = tuple(row[field] for field in BINARY_FIELDS)
                     require(key in binaries, f"{file}:{n}: unexpected binary {key}")
@@ -647,9 +767,10 @@ def validate_reuse(dirs, facts, registry):
     key is the hash of its parts, the parts describe this job's tool, version
     and track and this corpus's binary and requests, an output taken from an
     earlier run was recorded there under exactly the same key, fission is
-    never reused, and one tool has one version, adapter and harness in the
-    whole table. Returns (entries, reused entries)."""
+    never reused, and one tool has one version, adapter, harness and
+    execution environment in the whole table. Returns (entries, reused entries)."""
     seen = {}
+    environments = {}
     total = reused = 0
     for d in dirs:
         for file in sorted(Path(d).rglob("provenance.json")):
@@ -666,7 +787,7 @@ def validate_reuse(dirs, facts, registry):
                 require(parts["track"] == job["track"], f"{where}: key of another track")
                 require(parts["project"] == job["project"], f"{where}: key of another project")
                 truth = facts.get((parts["build"], parts["project"], parts["binary"]))
-                require(truth is not None, f"{where}: not an M1 binary")
+                require(truth is not None, f"{where}: not a binary of the corpus")
                 require(parts["stripped_sha256"] == truth["stripped_sha256"],
                         f"{where}: key of another binary file")
                 if parts["track"] == "decompile":
@@ -683,6 +804,10 @@ def validate_reuse(dirs, facts, registry):
                             f"{where}: reused output's key does not match")
                     require(e.get("reusable") is True, f"{where}: reused an output marked unusable")
                 one = (parts["tool_version"], parts["adapter_sha256"], parts["harness_sha256"])
+                env = parts.get("env_sha256")
+                require(bool(env), f"{where}: missing environment hash")
+                require(environments.setdefault(tool, env) == env,
+                        f"{tool}: outputs of two environments in one table")
                 require(seen.setdefault(tool, one) == one,
                         f"{tool}: outputs of two versions, adapters or harnesses in one table")
     print(f"reuse: {reused} of {total} recorded outputs taken from earlier runs")
@@ -690,11 +815,16 @@ def validate_reuse(dirs, facts, registry):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--corpus", type=Path, required=True)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--corpus-id", default=corpora.LEGACY,
+                        help="the corpus of the table (corpus/<id>/corpus.json); default: m1")
+    parser.add_argument("--corpora", type=Path, default=corpora.CORPORA,
+                        help="the directory holding corpus/<id>/ (tests)")
+    parser.add_argument("--corpus", type=Path, required=True,
+                        help="the corpus's downloaded data (its truth/)")
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--identity-map", type=Path, default=None,
-                        help="identity map (freshbench identity-map generate) of the M1 targets: "
+                        help="identity map (freshbench identity-map generate) of the corpus's targets: "
                              "rows' DIEs are checked against it")
     parser.add_argument("--rows", type=Path, required=True)
     parser.add_argument("--meta", type=Path, required=True)
@@ -705,26 +835,48 @@ def main():
                         help="directories holding the jobs' provenance.json")
     parser.add_argument("--sweep-manifests", type=Path, required=True,
                         help="directory with sweep-<id>/sweep.json of every sweep the runs name")
+    parser.add_argument("--qualification-rule", type=Path, default=language_qualification.RULE)
+    parser.add_argument("--pins", type=Path, default=language_qualification.ROOT / "ci/pins.env")
+    parser.add_argument("--qualification-out", type=Path)
     args = parser.parse_args()
+    corpora.check_distinct(args.corpora)
+    corpus = corpora.load(args.corpus_id, args.corpora)
     meta = json.loads(args.meta.read_text())
-    require(meta["pins"]["corpus build (qualify-arch run)"] == QUALIFY_RUN,
-            "result provenance does not match M1 qualification run")
+    require(meta["pins"]["corpus build (qualify-arch run)"] == corpus["qualify_run"],
+            f"result provenance does not match {corpus['label']} qualification run")
     registry = json.loads(args.registry.read_text())
     refuse_sample(args.rows, *args.boundaries, *args.provenance)
     refuse_internal(args.rows, *args.boundaries, *args.provenance)
     require_one_sweep(*args.provenance)
     verify_sweep_runs(args.provenance, args.sweep_manifests)
-    targets, binaries, facts, bases, digest = load_population(args.corpus, args.manifest)
+    validate_corpus_provenance(args.provenance, corpus)
+    targets, binaries, facts, bases, digest = load_population(args.corpus, args.manifest, corpus)
     identities = Identities(bases)
     if args.identity_map is not None:
         identities.with_map(load_identity_map(args.identity_map, targets, digest))
+    # The evaluate workflow does not currently run recompilation. An entirely
+    # absent optional track is unmeasured, not a partially measured track.
+    # Once any side file exists, refuse a subset of eligible outputs.
+    has_recompile = any(args.rows.glob("*.recompile.jsonl"))
+    recompile_outputs = {} if corpus["recompile"] and has_recompile else None
+    if corpus["recompile"] and not has_recompile:
+        print("recompile: not measured (no side files)")
     row_files = validate_rows(args.rows, targets, registry, count_files=True,
-                              identities=identities)
-    validate_recompile(args.rows, targets, registry)
+                              identities=identities, language=corpus["language"],
+                              recompile_outputs=recompile_outputs)
+    refuse_recompile(args.rows, corpus)
+    validate_recompile(args.rows, targets, registry, required_outputs=recompile_outputs)
     validate_boundaries(args.boundaries, binaries, registry)
     validate_provenance_present(args.provenance, row_files)
     validate_reuse(args.provenance, facts, registry)
-    print(f"M1 publication gate passed: {REVISION}")
+    if corpus["language"] != "c":
+        audit = language_qualification.validate_publication(
+            corpus, registry, args.corpora, args.pins,
+            language_qualification.read_rule(args.qualification_rule),
+            targets, identities, args.rows, args.provenance, binaries)
+        if args.qualification_out:
+            args.qualification_out.write_bytes(language_qualification.canonical(audit))
+    print(f"{corpus['label']} publication gate passed: {corpus['revision']}")
 
 
 if __name__ == "__main__":

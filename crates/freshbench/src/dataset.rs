@@ -203,8 +203,130 @@ pub const METRICS_REV: &str = "fbcfg2+joern2+types2+text1";
 pub struct ScoreCache {
     map: std::sync::Mutex<HashMap<String, std::sync::Arc<std::sync::OnceLock<Cached>>>>,
     new: std::sync::Mutex<Vec<(String, Cached)>>,
+    ged: GedCache,
     pub hits: std::sync::atomic::AtomicU64,
     pub misses: std::sync::atomic::AtomicU64,
+}
+
+type GedCell = std::sync::Arc<std::sync::OnceLock<GedScore>>;
+
+/// Independent from whole-row caching: output text/evidence may change while
+/// the ordered CFG pair stays identical. Never bypass evidence validation.
+#[derive(Default)]
+struct GedCache {
+    map: std::sync::Mutex<HashMap<String, GedCell>>,
+    new: std::sync::Mutex<Vec<(String, GedScore)>>,
+}
+
+impl GedCache {
+    fn path(path: &Path) -> std::path::PathBuf {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(".ged.jsonl");
+        name.into()
+    }
+
+    fn key(
+        language: Language,
+        budget: u64,
+        backend: &str,
+        a: &cfg::Graph,
+        b: &cfg::Graph,
+    ) -> String {
+        // Keep raw node/edge order, direction and budget: approximate GED
+        // depends on the order in which the deterministic search expands.
+        manifest::sha256_bytes(
+            format!(
+                "ged-v1|{}|{METRICS_REV}|{budget}|{backend}|{a:?}|{b:?}",
+                score::scorer_of(language)
+            )
+            .as_bytes(),
+        )
+    }
+
+    fn get_or_compute(&self, key: String, compute: impl FnOnce() -> GedScore) -> GedScore {
+        let cell = {
+            let mut map = self.map.lock().unwrap();
+            map.entry(key.clone()).or_default().clone()
+        };
+        cell.get_or_init(|| {
+            let value = compute();
+            self.new.lock().unwrap().push((key, value.clone()));
+            value
+        })
+        .clone()
+    }
+
+    fn load(&self, path: &Path) -> Result<()> {
+        let path = Self::path(path);
+        if path.exists() {
+            let mut map = self.map.lock().unwrap();
+            for line in open_lines(&path)?.lines() {
+                let line = line?;
+                if line.trim().is_empty() {
+                    continue;
+                }
+                #[derive(Deserialize)]
+                struct Entry {
+                    key: String,
+                    value: GedScore,
+                }
+                let entry: Entry = serde_json::from_str(&line)?;
+                map.entry(entry.key)
+                    .or_insert_with(|| std::sync::Arc::new(std::sync::OnceLock::from(entry.value)));
+            }
+        }
+        Ok(())
+    }
+
+    fn save(&self, path: &Path) -> Result<()> {
+        use std::io::Write;
+        let mut new = self.new.lock().unwrap();
+        if new.is_empty() {
+            return Ok(());
+        }
+        new.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut f = std::io::BufWriter::new(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(Self::path(path))?,
+        );
+        for (key, value) in new.iter() {
+            serde_json::to_writer(&mut f, &serde_json::json!({"key": key, "value": value}))?;
+            f.write_all(b"\n")?;
+        }
+        f.flush()?;
+        new.clear();
+        Ok(())
+    }
+}
+
+fn metric_ged(
+    cache: Option<(&ScoreCache, Language)>,
+    backend: &str,
+    a: &cfg::Graph,
+    b: &cfg::Graph,
+    budget: u64,
+) -> GedScore {
+    let compute = || {
+        let d = ged::distance_with_budget(a, b, budget);
+        GedScore {
+            value: d.value as f64,
+            exact: d.exact,
+            lower_bound: Some(d.lower_bound as f64),
+            method: d.method.to_string(),
+            source_nodes: Some(a.nodes() as u32),
+            source_edges: Some(a.edges.len() as u32),
+            output_nodes: Some(b.nodes() as u32),
+            output_edges: Some(b.edges.len() as u32),
+        }
+    };
+    match cache {
+        Some((cache, language)) => cache
+            .ged
+            .get_or_compute(GedCache::key(language, budget, backend, a, b), compute),
+        None => compute(),
+    }
 }
 
 impl ScoreCache {
@@ -227,6 +349,7 @@ impl ScoreCache {
                     .or_insert_with(|| std::sync::Arc::new(std::sync::OnceLock::from(l.value)));
             }
         }
+        c.ged.load(path)?;
         Ok(c)
     }
 
@@ -305,6 +428,8 @@ impl ScoreCache {
             serde_json::to_writer(&mut f, &serde_json::json!({"key": key, "value": value}))?;
             f.write_all(b"\n")?;
         }
+        f.flush()?;
+        self.ged.save(path)?;
         Ok(new.len())
     }
 }
@@ -464,7 +589,14 @@ pub fn rescore_records_with(
     let sigs = SignatureCache::default();
     let starts = {
         let _p = profile::phase(Stage::InstructionIndex);
-        instruction_starts(root, &targets)?
+        match truth
+            .map(|store| store.instruction_starts(&targets))
+            .transpose()?
+            .flatten()
+        {
+            Some(index) => index,
+            None => instruction_starts(root, &targets)?,
+        }
     };
     let imports = {
         let _p = profile::phase(Stage::BinaryImports);
@@ -505,8 +637,9 @@ pub fn rescore_records_with(
     Ok(rows)
 }
 
-/// (unstripped binary, function low_pc) -> where an instruction of that
-/// function may start. Each binary is read once.
+/// (unstripped binary, function entry) -> where an instruction of that
+/// function may start, in any of its address ranges (`dwarf::ranges`). Each
+/// binary is read once.
 pub type StartsMap = HashMap<(String, u64), crate::evidence::Starts>;
 
 /// A binary that cannot be read or whose DWARF cannot be parsed is an error:
@@ -528,17 +661,20 @@ pub fn instruction_starts(root: &Path, targets: &[Target]) -> Result<StartsMap> 
             let p = root.join(bin);
             let data = std::fs::read(&p)
                 .with_context(|| format!("instruction index: read {}", p.display()))?;
+            let file = crate::evidence::InstructionFile::new(&data)
+                .with_context(|| format!("instruction index: DWARF ranges of {}", p.display()))?;
             let ranges = {
                 let _s = profile::span(Stage::DwarfRanges);
-                crate::dwarf::ranges(&data).with_context(|| {
+                crate::dwarf::ranges_in(file.file()).with_context(|| {
                     format!("instruction index: DWARF ranges of {}", p.display())
                 })?
             };
             Ok(fns
                 .iter()
                 .filter_map(|(arch, low)| {
-                    let st =
-                        crate::evidence::starts_in(&data, arch, *low, ranges.get(low).copied())?;
+                    // every range of the function: both parts of a split one
+                    let parts = ranges.get(low).map(Vec::as_slice);
+                    let st = file.starts(arch, *low, parts)?;
                     Some(((bin.to_string(), *low), st))
                 })
                 .collect())
@@ -1115,7 +1251,7 @@ fn score_tu(
         let c = cache.get_or_compute(key, || {
             // a parser or builder panic on one output costs that row only
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                score_output(
+                score_output_cached(
                     sg,
                     sf,
                     jg,
@@ -1126,6 +1262,7 @@ fn score_tu(
                     budget,
                     &ev,
                     t.language.has_text_truth().then_some(&names),
+                    Some((cache, t.language)),
                 )
             }))
             .unwrap_or_else(|_| Cached {
@@ -1169,6 +1306,35 @@ pub fn score_output(
     ev: &crate::evidence::Evidence,
     names: Option<&crate::recovery::Names>,
 ) -> Cached {
+    score_output_cached(
+        sg,
+        sf,
+        joern_source,
+        truth,
+        dm,
+        text,
+        function,
+        budget,
+        ev,
+        names,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn score_output_cached(
+    sg: &cfg::Graph,
+    sf: &csyntax::Features,
+    joern_source: Option<&cfg::Graph>,
+    truth: Option<&crate::types::Signature>,
+    dm: crate::types::DataModel,
+    text: &str,
+    function: &str,
+    budget: u64,
+    ev: &crate::evidence::Evidence,
+    names: Option<&crate::recovery::Names>,
+    cache: Option<(&ScoreCache, Language)>,
+) -> Cached {
     let unscored = |tag: &str| Cached {
         outcome: Outcome::Unscored,
         ged: None,
@@ -1193,7 +1359,7 @@ pub fn score_output(
     let of = csyntax::features(odef, text);
     drop(cfg_span);
     let ged_span = profile::span(Stage::Ged);
-    let d = ged::distance_with_budget(sg, &og, budget);
+    let d = metric_ged(cache, "freshbench", sg, &og, budget);
     drop(ged_span);
     let (sn, on) = (sg.nodes() as u32, og.nodes() as u32);
     let mut joern_recovered = false;
@@ -1205,17 +1371,7 @@ pub fn score_output(
         joern_recovered = jo.recovered;
         let jog = jo.graph;
         let _s = profile::span(Stage::JoernGed);
-        let jd = ged::distance_with_budget(jsg, &jog, budget);
-        Some(GedScore {
-            value: jd.value as f64,
-            exact: jd.exact,
-            lower_bound: Some(jd.lower_bound as f64),
-            method: jd.method.to_string(),
-            source_nodes: Some(jsg.nodes() as u32),
-            source_edges: Some(jsg.edges.len() as u32),
-            output_nodes: Some(jog.nodes() as u32),
-            output_edges: Some(jog.edges.len() as u32),
-        })
+        Some(metric_ged(cache, "joern", jsg, &jog, budget))
     });
     // types come from the tool's evidence only, never from the C text. Whether
     // the metric applies is the ground truth's call: a tool that reports no
@@ -1232,16 +1388,7 @@ pub fn score_output(
         joern_ged,
         types,
         text,
-        ged: Some(GedScore {
-            value: d.value as f64,
-            exact: d.exact,
-            lower_bound: Some(d.lower_bound as f64),
-            method: d.method.to_string(),
-            source_nodes: Some(sn),
-            source_edges: Some(sg.edges.len() as u32),
-            output_nodes: Some(on),
-            output_edges: Some(og.edges.len() as u32),
-        }),
+        ged: Some(d),
         tags: {
             let mut t = taxonomy::tags(Some(sn), Some(on), Some(sf), Some(&of));
             if recovered {
@@ -1284,7 +1431,7 @@ pub fn recompile_all(
     let code = records(root, tool)?;
     // a compiler clone is out of recompilation (owner decision 2026-12-03)
     let clones = compiler_clones(root, &targets)?;
-    let ranges: std::sync::Mutex<HashMap<String, std::sync::Arc<HashMap<u64, u64>>>> =
+    let ranges: std::sync::Mutex<HashMap<String, std::sync::Arc<crate::dwarf::Ranges>>> =
         Default::default();
     let todo: Vec<&Target> = targets
         .iter()
@@ -1362,8 +1509,14 @@ pub fn recompile_all(
                     }
                 };
                 let low = t.address.unwrap();
-                let score = match r.get(&low) {
-                    Some(&high) => crate::recompile::score(
+                // the original is cut at the end of the range that holds the
+                // entry: a split function's cold part is not compared
+                let high = r
+                    .get(&low)
+                    .and_then(|parts| crate::dwarf::entry_part(low, parts))
+                    .map(|(_, high)| high);
+                let score = match high {
+                    Some(high) => crate::recompile::score(
                         &tc,
                         &code[&t.key].0,
                         &t.key.function,
@@ -1952,7 +2105,7 @@ pub(crate) mod tests {
                     binaries: [(
                         "bin".to_string(),
                         PreparedBinary {
-                            sha256: String::new(),
+                            sha256: crate::manifest::sha256_bytes(&elf),
                             stripped_sha256: String::new(),
                             strip_tool: String::new(),
                             functions: specs
@@ -1964,7 +2117,9 @@ pub(crate) mod tests {
                                     high_pc: None,
                                     selection_key: String::new(),
                                     thumb: false,
-                                    tu_sha256: "0000".into(),
+                                    tu_sha256: crate::manifest::sha256_bytes(
+                                        &std::fs::read(root.join(sp)).unwrap(),
+                                    ),
                                     source_path: sp.clone(),
                                     die_offset: None,
                                     cu_offset: None,
@@ -2358,6 +2513,43 @@ pub(crate) mod tests {
         write("b", 2000);
         let e = format!("{:#}", crate::rows::load_table(d.path()).unwrap_err());
         assert!(e.contains("different scorers"), "{e}");
+    }
+
+    #[test]
+    fn ged_cache_reuses_ordered_graph_pairs_across_runs() {
+        let text = "int f(int x) { if (x) return 1; return 0; }";
+        let tree = csyntax::parse(text).unwrap();
+        let def = csyntax::output_function(&tree, text, "f").unwrap();
+        let graph = cfg::build(def, text);
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("scores.jsonl");
+        let cache = ScoreCache::default();
+        let expected = metric_ged(None, "freshbench", &graph, &graph, 10);
+        assert_eq!(
+            metric_ged(
+                Some((&cache, Language::C)),
+                "freshbench",
+                &graph,
+                &graph,
+                10,
+            ),
+            expected
+        );
+        assert_eq!(cache.ged.map.lock().unwrap().len(), 1);
+        cache.save(&path).unwrap();
+        let loaded = ScoreCache::load(&path).unwrap();
+        let key = GedCache::key(Language::C, 10, "freshbench", &graph, &graph);
+        assert_eq!(
+            loaded
+                .ged
+                .get_or_compute(key.clone(), || panic!("persisted GED missed")),
+            expected
+        );
+        assert_ne!(
+            key,
+            GedCache::key(Language::C, 11, "freshbench", &graph, &graph)
+        );
+        assert_ne!(key, GedCache::key(Language::C, 10, "joern", &graph, &graph));
     }
 
     #[test]

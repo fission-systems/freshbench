@@ -9,4 +9,4 @@ a63193dba85e65fbecdfcdb5e13655562e76c9be660e57547cf886ca4b7852ba  build/fb_postb
 # fb_analyze.py: the copy in the image predates the Go generic-shape fix and was not used for the published counts
 # (they were computed on the host with the final script, 3e566cee8e23c44392ff8d2838359cfb72214e0bd47f5bf2af36f2227b1c111f).
 # build_project.py: copied into the image as build_project.py but NOT run; the base image's own `build_project` is what builds C++.
-2ed5a49806ef30272f5dadc41680d3e66db66f03895f3b913fa4680fbae8a86b  build/build_project.py  (repo copy, unused)
+2ed5a49806ef30272f5dadc41680d3e66db66f03895f3b913fa4680fbae8a86b  build/build_project.py  (repo copy when the pilots were built, unused; since then only its docstring changed)

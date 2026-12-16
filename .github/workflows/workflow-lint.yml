@@ -1,6 +1,6 @@
 name: workflow-lint
 
-# actionlint + zizmor over .github/workflows, and the labeler config check.
+# actionlint over .github/workflows, zizmor over it and .github/actions, and the labeler config check.
 # Advisory: not a required status check. zizmor fails on high-severity
 # findings; .github/zizmor.yml suppresses none.
 on:
@@ -39,4 +39,4 @@ jobs:
       # Workflow security: unpinned actions, template injection into shell,
       # over-broad token permissions. High severity fails the job.
       - name: Audit GitHub workflows (zizmor)
-        run: pipx run zizmor==1.32.0 --offline --min-severity high --format github --config .github/zizmor.yml .github/workflows
+        run: pipx run zizmor==1.32.0 --offline --min-severity high --format github --config .github/zizmor.yml .github/workflows .github/actions

@@ -1,0 +1,206 @@
+
+i686.elf:	file format elf32-i386
+
+Disassembly of section .plt:
+
+08048200 <.plt>:
+ 8048200:      	pushl	0x8049ff8
+ 8048206:      	jmpl	*0x8049ffc
+ 804820c:      	addb	%al, (%eax)
+ 804820e:      	addb	%al, (%eax)
+
+08048210 <ext_exit@plt>:
+ 8048210:      	jmpl	*0x804a000
+ 8048216:      	pushl	$0x0
+ 804821b:      	jmp	0x8048200 <.plt>
+
+08048220 <ext_put@plt>:
+ 8048220:      	jmpl	*0x804a004
+ 8048226:      	pushl	$0x8
+ 804822b:      	jmp	0x8048200 <.plt>
+
+Disassembly of section .text:
+
+08048230 <add>:
+ 8048230:      	movl	0x8(%esp), %eax
+ 8048234:      	addl	0x4(%esp), %eax
+ 8048238:      	retl
+ 8048239:      	nopl	(%eax)
+
+08048240 <sub>:
+ 8048240:      	movl	0x4(%esp), %eax
+ 8048244:      	subl	0x8(%esp), %eax
+ 8048248:      	retl
+ 8048249:      	nopl	(%eax)
+
+08048250 <mul>:
+ 8048250:      	movl	0x8(%esp), %eax
+ 8048254:      	imull	0x4(%esp), %eax
+ 8048259:      	retl
+ 804825a:      	nopw	(%eax,%eax)
+
+08048260 <classify>:
+ 8048260:      	subl	$0xc, %esp
+ 8048263:      	movl	0x10(%esp), %eax
+ 8048267:      	cmpl	$0x7, %eax
+ 804826a:      	ja	0x804830a <classify+0xaa>
+ 8048270:      	jmpl	*0x80484a4(,%eax,4)
+ 8048277:      	movl	$0x3, 0x4(%esp)
+ 804827f:      	movl	$0x0, (%esp)
+ 8048286:      	calll	0x8048230 <add>
+ 804828b:      	addl	$0xc, %esp
+ 804828e:      	retl
+ 804828f:      	movl	0x804a00c, %eax
+ 8048294:      	addl	$-0x9, %eax
+ 8048297:      	addl	$0xc, %esp
+ 804829a:      	retl
+ 804829b:      	movl	$0x7, 0x4(%esp)
+ 80482a3:      	movl	$0x2, (%esp)
+ 80482aa:      	calll	0x8048250 <mul>
+ 80482af:      	incl	%eax
+ 80482b0:      	addl	$0xc, %esp
+ 80482b3:      	retl
+ 80482b4:      	movl	0x804a008, %eax
+ 80482b9:      	addl	$0x5, %eax
+ 80482bc:      	movl	%eax, 0x804a008
+ 80482c1:      	addl	$0xc, %esp
+ 80482c4:      	retl
+ 80482c5:      	movl	$0x80484dd, (%esp)      # imm = 0x80484DD
+ 80482cc:      	jmp	0x80482d5 <classify+0x75>
+ 80482ce:      	movl	$0x80484e1, (%esp)      # imm = 0x80484E1
+ 80482d5:      	calll	0x8048220 <ext_put@plt>
+ 80482da:      	addl	$0xc, %esp
+ 80482dd:      	retl
+ 80482de:      	movl	$0xb, 0x4(%esp)
+ 80482e6:      	movl	$0x5, (%esp)
+ 80482ed:      	calll	0x8048240 <sub>
+ 80482f2:      	leal	(%eax,%eax,2), %eax
+ 80482f5:      	addl	$0xc, %esp
+ 80482f8:      	retl
+ 80482f9:      	movl	$0x6, %ecx
+ 80482fe:      	calll	0x8048320 <twice>
+ 8048303:      	addl	$0x2, %eax
+ 8048306:      	addl	$0xc, %esp
+ 8048309:      	retl
+ 804830a:      	movl	$0xffffffff, %eax       # imm = 0xFFFFFFFF
+ 804830f:      	addl	$0xc, %esp
+ 8048312:      	retl
+ 8048313:      	nopw	%cs:(%eax,%eax)
+
+08048320 <twice>:
+ 8048320:      	leal	(%ecx,%ecx), %eax
+ 8048323:      	addl	0x804a008, %eax
+ 8048329:      	retl
+ 804832a:      	nopw	(%eax,%eax)
+
+08048330 <tail_add>:
+ 8048330:      	subl	$0x14, %esp
+ 8048333:      	pushl	$0x1
+ 8048335:      	pushl	0x1c(%esp)
+ 8048339:      	calll	0x8048230 <add>
+ 804833e:      	addl	$0x1c, %esp
+ 8048341:      	retl
+ 8048342:      	nopw	%cs:(%eax,%eax)
+
+08048350 <apply>:
+ 8048350:      	subl	$0xc, %esp
+ 8048353:      	movl	0x10(%esp), %eax
+ 8048357:      	subl	$0x8, %esp
+ 804835a:      	pushl	0x20(%esp)
+ 804835e:      	pushl	0x20(%esp)
+ 8048362:      	calll	*0x80484cc(,%eax,4)
+ 8048369:      	addl	$0x10, %esp
+ 804836c:      	incl	%eax
+ 804836d:      	addl	$0xc, %esp
+ 8048370:      	retl
+ 8048371:      	nopw	%cs:(%eax,%eax)
+
+08048380 <die>:
+ 8048380:      	pushl	%esi
+ 8048381:      	subl	$0x8, %esp
+ 8048384:      	movl	0x10(%esp), %esi
+ 8048388:      	movl	$0x80484e5, (%esp)      # imm = 0x80484E5
+ 804838f:      	calll	0x8048220 <ext_put@plt>
+ 8048394:      	movl	%esi, (%esp)
+ 8048397:      	calll	0x8048210 <ext_exit@plt>
+ 804839c:      	nopl	(%eax)
+
+080483a0 <_start>:
+ 80483a0:      	pushl	%ebx
+ 80483a1:      	pushl	%edi
+ 80483a2:      	pushl	%esi
+ 80483a3:      	subl	$0x10, %esp
+ 80483a6:      	movl	0x804a00c, %eax
+ 80483ab:      	movl	%eax, (%esp)
+ 80483ae:      	calll	0x8048260 <classify>
+ 80483b3:      	movl	%eax, %edi
+ 80483b5:      	movl	$0x2, (%esp)
+ 80483bc:      	calll	0x8048330 <tail_add>
+ 80483c1:      	movl	%eax, %esi
+ 80483c3:      	addl	%edi, %esi
+ 80483c5:      	movl	0x804a00c, %eax
+ 80483ca:      	andl	$0x1, %eax
+ 80483cd:      	movl	%eax, (%esp)
+ 80483d0:      	movl	$0x5, 0x8(%esp)
+ 80483d8:      	movl	$0x4, 0x4(%esp)
+ 80483e0:      	calll	0x8048350 <apply>
+ 80483e5:      	movl	%eax, %edi
+ 80483e7:      	movl	$0x3, (%esp)
+ 80483ee:      	calll	0x8048430 <o0_caller>
+ 80483f3:      	movl	%eax, %ebx
+ 80483f5:      	addl	%edi, %ebx
+ 80483f7:      	addl	%esi, %ebx
+ 80483f9:      	movl	%ebx, %ecx
+ 80483fb:      	calll	0x8048320 <twice>
+ 8048400:      	addl	%ebx, %eax
+ 8048402:      	movl	%eax, 0x804a00c
+ 8048407:      	cmpl	$0x2a, %ebx
+ 804840a:      	jne	0x8048418 <_start+0x78>
+ 804840c:      	movl	$0x2a, (%esp)
+ 8048413:      	calll	0x8048380 <die>
+ 8048418:      	movl	$0x0, (%esp)
+ 804841f:      	calll	0x8048210 <ext_exit@plt>
+ 8048424:      	nop
+ 8048426:      	nop
+ 8048428:      	nop
+ 804842a:      	nop
+ 804842c:      	nop
+ 804842e:      	nop
+
+08048430 <o0_caller>:
+ 8048430:      	pushl	%ebp
+ 8048431:      	movl	%esp, %ebp
+ 8048433:      	subl	$0x8, %esp
+ 8048436:      	movl	0x8(%ebp), %eax
+ 8048439:      	movl	0x8(%ebp), %eax
+ 804843c:      	addl	0x804a010, %eax
+ 8048442:      	movl	%eax, 0x804a010
+ 8048447:      	cmpl	$0x2, 0x8(%ebp)
+ 804844b:      	jle	0x804845b <o0_caller+0x2b>
+ 804844d:      	leal	0x80484eb, %eax
+ 8048453:      	movl	%eax, (%esp)
+ 8048456:      	calll	0x8048220 <ext_put@plt>
+ 804845b:      	movl	0x8(%ebp), %eax
+ 804845e:      	movl	%eax, (%esp)
+ 8048461:      	calll	0x8048490 <s_helper>
+ 8048466:      	movl	%eax, -0x4(%ebp)
+ 8048469:      	movl	0x8(%ebp), %eax
+ 804846c:      	addl	$0x1, %eax
+ 804846f:      	movl	%eax, (%esp)
+ 8048472:      	calll	0x8048490 <s_helper>
+ 8048477:      	movl	%eax, %ecx
+ 8048479:      	movl	-0x4(%ebp), %eax
+ 804847c:      	addl	%ecx, %eax
+ 804847e:      	addl	$0x8, %esp
+ 8048481:      	popl	%ebp
+ 8048482:      	retl
+ 8048483:      	nopw	%cs:(%eax,%eax)
+
+08048490 <s_helper>:
+ 8048490:      	pushl	%ebp
+ 8048491:      	movl	%esp, %ebp
+ 8048493:      	movl	0x8(%ebp), %eax
+ 8048496:      	movl	0x8(%ebp), %eax
+ 8048499:      	addl	0x804a010, %eax
+ 804849f:      	popl	%ebp
+ 80484a0:      	retl

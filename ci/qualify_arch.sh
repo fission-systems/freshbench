@@ -19,7 +19,9 @@ repo="${spec%@*}"; pin="${spec#*@}"
 [ "$pin" = "$spec" ] && { echo "pinned commit required: owner/repo@sha" >&2; exit 2; }
 slug="${repo//\//__}"
 img="$BUILD_IMAGE_CROSS"
-mkdir -p "$out/builds" "$out/prep"
+# builds/ is written by the build containers (untrusted: the project's own build
+# system runs there); logs/ is written only by this script and mounted nowhere.
+mkdir -p "$out/builds" "$out/prep" "$out/logs"
 status() { "$FRESHBENCH_BIN_HOST" status "$out/status.json" "$@"; }
 status repo="$repo" arch="$arch" image="$img" stage=clone
 src="$RUNNER_TEMP/src/$slug"
@@ -30,10 +32,24 @@ git init -q "$src" && git -C "$src" fetch -q --depth 1 "https://github.com/$repo
 sha=$(git -C "$src" rev-parse HEAD)
 subs=$(git -C "$src" config --file .gitmodules --get-regexp path 2>/dev/null | awk '{print $2}' | paste -sd, -)
 status sha="$sha" submodules="$subs"
-mkdir -p "$out/license"; cp "$src"/LICENSE* "$src"/COPYING* "$src"/LICENCE* "$src"/NOTICE* "$out/license/" 2>/dev/null || true
+# Licence texts: regular files only. `find -type f` neither follows nor matches a
+# symbolic link, so a link named LICENSE in the project cannot copy a runner file
+# (such as the registry login) into the uploaded artifact.
+mkdir -p "$out/license"
+find "$src" -mindepth 1 -maxdepth 1 -type f \
+  \( -name 'LICENSE*' -o -name 'COPYING*' -o -name 'LICENCE*' -o -name 'NOTICE*' \) \
+  -exec cp -- {} "$out/license/" \; 2>/dev/null || true
+# One configuration's build. It runs untrusted code, so it gets no network, no
+# capabilities, no privilege gain, memory and process limits, and only its own
+# output directory (docker creates it, root-owned, on first mount). It cannot
+# see or plant files where another configuration or this script writes. Its log
+# goes to logs/, which no container mounts: a build that plants a link cannot
+# turn a write of this script into a write to a runner file.
 build() {  # compiler config
-  docker run --rm --network none -v "$src:/src:ro" -v "$out/builds:/out" "$img" \
-    timeout 1800 build_project /src "$1" "$2" "/out/$1-$2" "$arch" > "$out/builds/$1-$2.log" 2>&1
+  docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+    --pids-limit 4096 --memory 12g --memory-swap 12g \
+    -v "$src:/src:ro" -v "$out/builds/$1-$2:/out/$1-$2" "$img" \
+    timeout 1800 build_project /src "$1" "$2" "/out/$1-$2" "$arch" > "$out/logs/$1-$2.log" 2>&1
 }
 # freshbench (Rust) runs inside the image: its llvm-strip is the pinned 23.1.6
 fb() {

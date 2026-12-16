@@ -1,0 +1,186 @@
+
+armv7.elf:	file format elf32-littlearm
+
+Disassembly of section .plt:
+
+0001022c <.plt>:
+   1022c:      	str	lr, [sp, #-0x4]!
+   10230:      	ldr	lr, [pc, #0x4]          @ 0x1023c <.plt+0x10>
+   10234:      	add	lr, pc, lr
+   10238:      	ldr	pc, [lr, #0x8]!
+   1023c: c4 1d 00 00  	.word	0x00001dc4
+
+00010240 <ext_exit@plt>:
+   10240:      	add	r12, pc, #0, #12
+   10244:      	add	r12, r12, #4096
+   10248:      	ldr	pc, [r12, #0xdc4]!
+   1024c:      	bx	pc
+   1024e:      	b	0x1024c <ext_exit@plt+0xc> @ imm = #-0x6
+   10250:      	add	r12, pc, #0, #12
+   10254:      	add	r12, r12, #4096
+   10258:      	ldr	pc, [r12, #0xdb8]!
+
+Disassembly of section .text:
+
+0001025c <add>:
+   1025c:      	add	r0, r1
+   1025e:      	bx	lr
+
+00010260 <sub>:
+   10260:      	subs	r0, r0, r1
+   10262:      	bx	lr
+
+00010264 <mul>:
+   10264:      	muls	r0, r1, r0
+   10266:      	bx	lr
+
+00010268 <classify>:
+   10268:      	push	{r7, lr}
+   1026a:      	cmp	r0, #0x7
+   1026c:      	bhi	0x102e8 <classify+0x80> @ imm = #0x78
+   1026e:      	tbb	[pc, r0]
+   10272: 04 27 11 17  	.word	0x17112704
+   10276: 0a 2f 36 1f  	.word	0x1f362f0a
+   1027a:      	movs	r0, #0x0
+   1027c:      	movs	r1, #0x3
+   1027e:      	pop.w	{r7, lr}
+   10282:      	b.w	0x1025c <add>           @ imm = #-0x2a
+   10286:      	movw	r0, #0x2018
+   1028a:      	movt	r0, #0x1
+   1028e:      	ldr	r0, [r0]
+   10290:      	subs	r0, #0x9
+   10292:      	pop	{r7, pc}
+   10294:      	movs	r0, #0x2
+   10296:      	movs	r1, #0x7
+   10298:      	bl	0x10264 <mul>           @ imm = #-0x38
+   1029c:      	adds	r0, #0x1
+   1029e:      	pop	{r7, pc}
+   102a0:      	movw	r1, #0x2014
+   102a4:      	movt	r1, #0x1
+   102a8:      	ldr	r0, [r1]
+   102aa:      	adds	r0, #0x5
+   102ac:      	str	r0, [r1]
+   102ae:      	pop	{r7, pc}
+   102b0:      	movw	r0, #0x3e5
+   102b4:      	movt	r0, #0x1
+   102b8:      	pop.w	{r7, lr}
+   102bc:      	b.w	0x1024c <ext_exit@plt+0xc> @ imm = #-0x74
+   102c0:      	movw	r0, #0x3e9
+   102c4:      	movt	r0, #0x1
+   102c8:      	pop.w	{r7, lr}
+   102cc:      	b.w	0x1024c <ext_exit@plt+0xc> @ imm = #-0x84
+   102d0:      	movs	r0, #0x5
+   102d2:      	movs	r1, #0xb
+   102d4:      	bl	0x10260 <sub>           @ imm = #-0x78
+   102d8:      	add.w	r0, r0, r0, lsl #1
+   102dc:      	pop	{r7, pc}
+   102de:      	movs	r0, #0x6
+   102e0:      	bl	0x102ee <twice>         @ imm = #0xa
+   102e4:      	adds	r0, #0x2
+   102e6:      	pop	{r7, pc}
+   102e8:      	mov.w	r0, #0xffffffff
+   102ec:      	pop	{r7, pc}
+
+000102ee <twice>:
+   102ee:      	movw	r1, #0x2014
+   102f2:      	movt	r1, #0x1
+   102f6:      	ldr	r1, [r1]
+   102f8:      	add.w	r0, r1, r0, lsl #1
+   102fc:      	bx	lr
+
+000102fe <tail_add>:
+   102fe:      	movs	r1, #0x1
+   10300:      	b.w	0x1025c <add>           @ imm = #-0xa8
+
+00010304 <apply>:
+   10304:      	push	{r7, lr}
+   10306:      	movw	r3, #0x400
+   1030a:      	movt	r3, #0x1
+   1030e:      	ldr.w	r3, [r3, r0, lsl #2]
+   10312:      	mov	r0, r1
+   10314:      	mov	r1, r2
+   10316:      	blx	r3
+   10318:      	adds	r0, #0x1
+   1031a:      	pop	{r7, pc}
+
+0001031c <die>:
+   1031c:      	mov	r4, r0
+   1031e:      	movw	r0, #0x3ed
+   10322:      	movt	r0, #0x1
+   10326:      	blx	0x10250 <ext_exit@plt+0x10> @ imm = #-0xd8
+   1032a:      	mov	r0, r4
+   1032c:      	blx	0x10240 <ext_exit@plt>  @ imm = #-0xf0
+
+00010330 <_start>:
+   10330:      	movw	r6, #0x2018
+   10334:      	movt	r6, #0x1
+   10338:      	ldr	r0, [r6]
+   1033a:      	bl	0x10268 <classify>      @ imm = #-0xd6
+   1033e:      	mov	r4, r0
+   10340:      	movs	r0, #0x2
+   10342:      	bl	0x102fe <tail_add>      @ imm = #-0x48
+   10346:      	mov	r5, r0
+   10348:      	ldr	r0, [r6]
+   1034a:      	movs	r1, #0x4
+   1034c:      	movs	r2, #0x5
+   1034e:      	and	r0, r0, #0x1
+   10352:      	bl	0x10304 <apply>         @ imm = #-0x52
+   10356:      	adds	r1, r5, r4
+   10358:      	adds	r4, r1, r0
+   1035a:      	movs	r0, #0x3
+   1035c:      	bl	0x1037c <o0_caller>     @ imm = #0x1c
+   10360:      	add	r4, r0
+   10362:      	mov	r0, r4
+   10364:      	bl	0x102ee <twice>         @ imm = #-0x7a
+   10368:      	cmp	r4, #0x2a
+   1036a:      	add	r0, r4
+   1036c:      	str	r0, [r6]
+   1036e:      	itt	eq
+   10370:      	moveq	r0, #0x2a
+   10372:      	bleq	0x1031c <die>           @ imm = #-0x5a
+   10376:      	movs	r0, #0x0
+   10378:      	blx	0x10240 <ext_exit@plt>  @ imm = #-0x13c
+
+0001037c <o0_caller>:
+   1037c:      	push	{r7, lr}
+   1037e:      	mov	r7, sp
+   10380:      	sub	sp, #0x8
+   10382:      	str	r0, [sp, #0x4]
+   10384:      	ldr	r2, [sp, #0x4]
+   10386:      	movw	r1, #0x201c
+   1038a:      	movt	r1, #0x1
+   1038e:      	ldr	r0, [r1]
+   10390:      	add	r0, r2
+   10392:      	str	r0, [r1]
+   10394:      	ldr	r0, [sp, #0x4]
+   10396:      	cmp	r0, #0x3
+   10398:      	blt	0x103aa <o0_caller+0x2e> @ imm = #0xe
+   1039a:      	b	0x1039c <o0_caller+0x20> @ imm = #-0x2
+   1039c:      	movw	r0, #0x3f3
+   103a0:      	movt	r0, #0x1
+   103a4:      	blx	0x10250 <ext_exit@plt+0x10> @ imm = #-0x158
+   103a8:      	b	0x103aa <o0_caller+0x2e> @ imm = #-0x2
+   103aa:      	ldr	r0, [sp, #0x4]
+   103ac:      	bl	0x103c4 <s_helper>      @ imm = #0x14
+   103b0:      	str	r0, [sp]
+   103b2:      	ldr	r0, [sp, #0x4]
+   103b4:      	adds	r0, #0x1
+   103b6:      	bl	0x103c4 <s_helper>      @ imm = #0xa
+   103ba:      	mov	r1, r0
+   103bc:      	ldr	r0, [sp]
+   103be:      	add	r0, r1
+   103c0:      	add	sp, #0x8
+   103c2:      	pop	{r7, pc}
+
+000103c4 <s_helper>:
+   103c4:      	push	{r7, lr}
+   103c6:      	mov	r7, sp
+   103c8:      	sub	sp, #0x4
+   103ca:      	str	r0, [sp]
+   103cc:      	ldr	r0, [sp]
+   103ce:      	movw	r1, #0x201c
+   103d2:      	movt	r1, #0x1
+   103d6:      	ldr	r1, [r1]
+   103d8:      	add	r0, r1
+   103da:      	add	sp, #0x4
+   103dc:      	pop	{r7, pc}

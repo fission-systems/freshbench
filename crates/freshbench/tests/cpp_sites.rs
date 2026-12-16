@@ -106,6 +106,7 @@ fn overloads_that_share_a_site_are_refused_and_a_clang_lambda_is_not_a_row() {
             tu_log: &tu_log,
             ii_dir: &w.join("ii"),
             strip_tool: "ld.lld -s",
+            row_cap: None,
         },
         &out,
     )

@@ -6,9 +6,12 @@
   let saved;
   try { saved = localStorage.getItem("freshbench-theme"); } catch {}
   if (saved === "light" || saved === "dark") root.dataset.theme = saved;
+  // the page's language gives the labels (data-light, data-dark); English is
+  // the explicit fallback for a page that does not
+  const labels = { light: button.dataset.light || "Light mode", dark: button.dataset.dark || "Dark mode" };
   function label() {
     const theme = root.dataset.theme || preferred();
-    button.textContent = theme === "dark" ? "Light mode" : "Dark mode";
+    button.textContent = theme === "dark" ? labels.light : labels.dark;
   }
   button.hidden = false;
   label();
