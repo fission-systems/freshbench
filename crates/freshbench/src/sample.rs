@@ -4070,7 +4070,18 @@ mod tests {
             "s1-1 (not every evaluate run succeeded)".into(),
             "s2-2 (x)".into(),
         ];
-        let body = html_of(&site(&table, 0, &[], &s, &BTreeMap::new(), &i).unwrap());
+        let body = html_of(
+            &site(
+                &table,
+                0,
+                &[],
+                &s,
+                &BTreeMap::new(),
+                &i,
+                &SiteExtras::default(),
+            )
+            .unwrap(),
+        );
         assert!(body.contains(
             "<details><summary>2 newer sweeps passed over</summary><ul><li>s1-1 (not every evaluate run succeeded)</li><li>s2-2 (x)</li></ul></details>"
         ));
