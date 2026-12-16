@@ -2989,19 +2989,25 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
                 Some(r) => freshbench::policy::publishable(present, r, &last, &now, max_idle_days),
                 None => Ok((present.clone(), Vec::new())),
             };
-            let embedded = freshbench::policy::embedded_registry();
+            let effective_registry = registry
+                .clone()
+                .unwrap_or_else(freshbench::policy::embedded_registry);
             let sample::SiteInputs {
                 table,
                 left_out,
                 notes,
                 extras,
-            } = sample::site_inputs(
-                &work,
+            } = sample::site_inputs(&work, &s, Some(&policy), &effective_registry)?;
+            let files = sample::site_with_registry(
+                &table,
+                left_out,
+                &notes,
                 &s,
-                Some(&policy),
-                registry.as_ref().unwrap_or(&embedded),
+                &others,
+                &info,
+                &extras,
+                &effective_registry,
             )?;
-            let files = sample::site(&table, left_out, &notes, &s, &others, &info, &extras)?;
             for (n, b) in &files {
                 let path = out.join(n);
                 if let Some(parent) = path.parent() {

@@ -1321,6 +1321,59 @@ pub struct OthersStatus {
     pub skipped: Vec<String>,
 }
 
+/// The default sample tool set a published section must cover, and why
+/// registered tools are outside it. Derived from the tool registry exactly as
+/// `ci/sample_publish.py::tool_policy` does; the publication gate checks the
+/// record against the registry before the section reaches the site.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolSet {
+    pub complete: bool,
+    pub required: Vec<String>,
+    pub evaluated: Vec<String>,
+    pub missing: Vec<String>,
+    pub excluded: BTreeMap<String, String>,
+}
+
+/// The tool set record: actual tools, required tools and exclusion reasons.
+pub fn tool_set(
+    evaluated: &BTreeSet<String>,
+    registry: &BTreeMap<String, crate::policy::ToolInfo>,
+) -> ToolSet {
+    let (mut required, mut excluded) = (Vec::new(), BTreeMap::new());
+    for (tool, info) in registry {
+        let mut why = Vec::new();
+        if info.llm {
+            why.push("LLM-based, not in the sample");
+        }
+        if !info.decompile {
+            why.push("has no decompilation rows (decompile: false)");
+        }
+        if !info.sample {
+            why.push("excluded from the sample (sample: false)");
+        }
+        if why.is_empty() {
+            required.push(tool.clone());
+        } else {
+            excluded.insert(tool.clone(), why.join("; "));
+        }
+    }
+    required.sort();
+    let required_set: BTreeSet<&String> = required.iter().collect();
+    let missing: Vec<String> = required
+        .iter()
+        .filter(|t| !evaluated.contains(*t))
+        .cloned()
+        .collect();
+    let extra = evaluated.iter().any(|t| !required_set.contains(t));
+    ToolSet {
+        complete: missing.is_empty() && !extra,
+        required,
+        evaluated: evaluated.iter().cloned().collect(),
+        missing,
+        excluded,
+    }
+}
+
 /// "Sample set (m1-sample-v1: 910 rows, 786 distinct functions, 48 builds) — not a ranking"
 pub fn banner(s: &Sample) -> String {
     banner_in(s, Lang::En)
@@ -1373,8 +1426,6 @@ enum Origin<'a> {
     Rescored(&'a Imported),
 }
 
-/// The files of the sample section: `index.html`, `results.json` and the
-/// `SAMPLE.json` marker. `table` is what [`load_common`] returns.
 /// The boundaries, cost and R5 sections, alphabetical and never ranked; a
 /// section the run did not measure says so.
 fn tracks_sections(x: &SiteExtras, l: Lang) -> String {
@@ -1540,6 +1591,9 @@ fn tracks_sections(x: &SiteExtras, l: Lang) -> String {
     b
 }
 
+/// The files of the sample section: `index.html`, `results.json` and the
+/// `SAMPLE.json` marker. `table` is what [`load_common`] returns. The tool set
+/// record is checked against the registry embedded in this build.
 pub fn site(
     table: &Table,
     left_out: usize,
@@ -1548,6 +1602,30 @@ pub fn site(
     others: &BTreeMap<String, Imported>,
     info: &SiteInfo,
     extras: &SiteExtras,
+) -> Result<BTreeMap<String, Vec<u8>>> {
+    site_with_registry(
+        table,
+        left_out,
+        policy_notes,
+        s,
+        others,
+        info,
+        extras,
+        &crate::policy::embedded_registry(),
+    )
+}
+
+/// [`site`] with an explicit tool registry (the workflow's `--tools` file).
+#[allow(clippy::too_many_arguments)]
+pub fn site_with_registry(
+    table: &Table,
+    left_out: usize,
+    policy_notes: &[String],
+    s: &Sample,
+    others: &BTreeMap<String, Imported>,
+    info: &SiteInfo,
+    extras: &SiteExtras,
+    registry: &BTreeMap<String, crate::policy::ToolInfo>,
 ) -> Result<BTreeMap<String, Vec<u8>>> {
     use crate::report::{esc, num};
     use std::fmt::Write as _;
@@ -2116,6 +2194,7 @@ pub fn site(
             })
         })
         .collect();
+    let ts = tool_set(&tools.iter().cloned().collect(), registry);
     let json = serde_json::json!({
         "sample": true,
         "label": label,
@@ -2136,6 +2215,7 @@ pub fn site(
             None => serde_json::Value::Null,
         },
         "tools": per_tool,
+        "tool_set": ts,
     });
     let marker = serde_json::json!({"sample": true, "label": label});
     let mut out = BTreeMap::new();
@@ -3744,6 +3824,146 @@ mod tests {
         let both: BTreeMap<_, _> = [("alpha".to_string(), imported("1"))].into();
         let table = section_table(&s, &["alpha"], 4);
         assert!(site(&table, 0, &[], &s, &both, &info(), &SiteExtras::default()).is_err());
+    }
+
+    #[test]
+    fn the_tool_set_records_required_evaluated_missing_and_exclusion_reasons() {
+        let reg: BTreeMap<String, crate::policy::ToolInfo> = serde_json::from_str(
+            r#"{
+                "alpha": {"repo": "o/a"},
+                "beta": {"repo": "o/b"},
+                "zulu": {"repo": "o/z"},
+                "old": {"repo": "o/o", "sample": false},
+                "analysis": {"repo": "o/x", "decompile": false},
+                "both": {"repo": "o/m", "sample": false, "decompile": false},
+                "llm": {"repo": "o/l", "llm": true}
+            }"#,
+        )
+        .unwrap();
+        let all: BTreeSet<String> = ["alpha", "beta", "zulu"].map(String::from).into();
+        let ts = tool_set(&all, &reg);
+        assert!(ts.complete);
+        assert_eq!(ts.required, ["alpha", "beta", "zulu"]);
+        assert_eq!(ts.evaluated, ["alpha", "beta", "zulu"]);
+        assert!(ts.missing.is_empty());
+        assert_eq!(
+            ts.excluded["old"],
+            "excluded from the sample (sample: false)"
+        );
+        assert_eq!(
+            ts.excluded["analysis"],
+            "has no decompilation rows (decompile: false)"
+        );
+        assert_eq!(
+            ts.excluded["both"],
+            "has no decompilation rows (decompile: false); excluded from the sample (sample: false)"
+        );
+        assert_eq!(ts.excluded["llm"], "LLM-based, not in the sample");
+
+        let partial: BTreeSet<String> = ["alpha"].map(String::from).into();
+        let ts = tool_set(&partial, &reg);
+        assert!(!ts.complete);
+        assert_eq!(ts.evaluated, ["alpha"]);
+        assert_eq!(ts.missing, ["beta", "zulu"]);
+
+        // the embedded registry is the default evaluation the Python gate checks
+        let reg = crate::policy::embedded_registry();
+        let ts = tool_set(&BTreeSet::new(), &reg);
+        assert_eq!(
+            ts.required,
+            [
+                "angr",
+                "borer",
+                "fission",
+                "ghidra",
+                "ghidra-rs",
+                "kuna",
+                "r2dec",
+                "r2sleigh",
+                "unlace"
+            ]
+        );
+        let expected: BTreeMap<String, String> = [
+            ("b2r2", "has no decompilation rows (decompile: false)"),
+            ("manifold", "has no decompilation rows (decompile: false)"),
+            ("radare2", "has no decompilation rows (decompile: false)"),
+            ("reko", "has no decompilation rows (decompile: false)"),
+            ("revng", "excluded from the sample (sample: false)"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        assert_eq!(ts.excluded, expected);
+    }
+
+    #[test]
+    fn the_section_json_records_the_tool_set_checked_before_publication() {
+        let s = checked_in();
+        let reg: BTreeMap<String, crate::policy::ToolInfo> = serde_json::from_str(
+            r#"{
+                "alpha": {"repo": "o/a"},
+                "beta": {"repo": "o/b"},
+                "zulu": {"repo": "o/z"},
+                "old": {"repo": "o/o", "sample": false}
+            }"#,
+        )
+        .unwrap();
+        let table = section_table(&s, &["alpha", "beta", "zulu"], 6);
+        let others: BTreeMap<_, _> = [
+            ("zulu".to_string(), imported("1.2.3")),
+            ("beta".to_string(), imported("9.9")),
+        ]
+        .into();
+        let mut info = info();
+        info.others.status = "complete".into();
+        let files = site_with_registry(
+            &table,
+            0,
+            &[],
+            &s,
+            &others,
+            &info,
+            &SiteExtras::default(),
+            &reg,
+        )
+        .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        assert_eq!(json["tool_set"]["complete"], true);
+        assert_eq!(
+            json["tool_set"]["required"],
+            serde_json::json!(["alpha", "beta", "zulu"])
+        );
+        assert_eq!(
+            json["tool_set"]["evaluated"],
+            serde_json::json!(["alpha", "beta", "zulu"])
+        );
+        assert_eq!(json["tool_set"]["missing"], serde_json::json!([]));
+        assert_eq!(
+            json["tool_set"]["excluded"]["old"],
+            "excluded from the sample (sample: false)"
+        );
+
+        let partial = section_table(&s, &["alpha"], 6);
+        let mut partial_info = info;
+        partial_info.others.status = "none".into();
+        let files = site_with_registry(
+            &partial,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &partial_info,
+            &SiteExtras::default(),
+            &reg,
+        )
+        .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        assert_eq!(json["tool_set"]["complete"], false);
+        assert_eq!(json["tool_set"]["evaluated"], serde_json::json!(["alpha"]));
+        assert_eq!(
+            json["tool_set"]["missing"],
+            serde_json::json!(["beta", "zulu"])
+        );
     }
 
     #[test]

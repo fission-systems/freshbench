@@ -30,6 +30,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ci.language_qualification import candidate, pinned_version  # noqa: E402
+from ci.sample_publish import tool_policy  # noqa: E402
 
 
 def runnable(registry):
@@ -43,7 +44,9 @@ def default(registry):
     sample, and a job that does not finish leaves no page (owner, 2026-12-16).
     It stays a candidate, so a run that names it still runs it.
     """
-    return [t for t in runnable(registry) if registry[t].get("sample", True) is not False]
+    required, _ = tool_policy(registry)
+    wanted = set(required)
+    return [t for t in runnable(registry) if t in wanted]
 
 
 def listers(registry):

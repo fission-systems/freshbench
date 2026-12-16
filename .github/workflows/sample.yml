@@ -14,6 +14,9 @@ name: sample
 #   (rev.ng), or a subset named in `tools`, which may name it. Each is built
 #   and installed exactly as evaluate.yml does it, from ci/pins.env, with the
 #   same cache keys (ci/test_leaderboard_gate.py holds the build steps equal).
+#   A subset is preview-only: `publish` requires the sample publication gate
+#   (`ci/sample_publish.py`) to pass, meaning the complete default tool set
+#   with every sample row covered and recorded in results.json (`tool_set`).
 # * Fail closed: the page is written only when every tool's job finished and
 #   left rows and outputs. A tool's failures inside the run (crash, timeout,
 #   unsupported target) are rows, not a missing tool; a job that does not finish
@@ -421,6 +424,17 @@ jobs:
           "$FB" sample site sample-run --sample corpus/m1/sample.jsonl --info sample-run/info.json --out sample-site \
             --tools ci/tools.json --last-commits last.json --now "$(date -u +%F)"
           ls -l sample-site
+      - name: sample publication gate (complete default tool set only)
+        id: pub
+        env:
+          REGISTRY: ci/tools.json
+        run: |
+          set -euo pipefail
+          if python3 ci/sample_publish.py check sample-site/results.json --registry "$REGISTRY"; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sample-preview
@@ -433,7 +447,13 @@ jobs:
             sample-run/info.json
           retention-days: 90
           if-no-files-found: error
-      # the artifact pages.yml takes the section from; only a publishing run uploads it
-      - if: inputs.publish
+      # the artifact pages.yml takes the section from; only a publishing run with
+      # a complete evaluation uploads it
+      - if: inputs.publish && steps.pub.outputs.ok == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: sample-site, path: sample-site, retention-days: 90, if-no-files-found: error }
+      - name: refuse to publish a partial sample
+        if: inputs.publish && steps.pub.outputs.ok != 'true'
+        run: |
+          echo "publish refused: the sample is preview-only (uploaded as sample-preview)" >&2
+          exit 1

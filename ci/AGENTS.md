@@ -151,6 +151,12 @@ change is a benchmark change.
   binary that moves to another shard is not found by the next job's reuse (its artifact name is per shard),
   so the change costs one cold run of the moved binaries. The boundary track is balanced by the same
   (decompile) costs.
+- **Sample publication**: `ci/sample_publish.py` checks the `tool_set` record in a sample section's
+  `results.json` against `ci/tools.json` (the default sample tool set from `ci/sample_tools.py`, the
+  evaluated tools and exclusion reasons), `left_out_rows == 0` and the listed tools. A `tools` subset of
+  `sample.yml` is preview-only; `sample-site` is uploaded and fetched only after this gate passes, and
+  the Rust record (`sample::tool_set`, same registry rules and reason strings) must agree with it.
+  Never weaken the gate to publish a partial or subset sample.
 - **Collection volume**: `ci/collect_runs.sh` (gate and pages) fetches artifacts with `ci/fetch_artifacts.py`,
   which leaves out `records.jsonl.gz` (83% of an evaluate artifact; only the sample section reads it).
   Do not go back to `gh run download` there: a sweep's whole collection then runs into the account's

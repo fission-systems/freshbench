@@ -65,7 +65,13 @@ only in being started through its built-in path instead of an adapter.
 * **Which tools.** The `tools` input: `[]` (the default) is every tool in `ci/tools.json` without
   `"llm": true` and without `"decompile": false`, the rule language qualification uses
   (`ci/sample_tools.py`), except a tool whose entry says `"sample": false`. A list names a subset
-  and may name such a tool; a name outside that set is refused.
+  and may name such a tool; a name outside that set is refused. A subset is **preview-only**:
+  only a run of the complete default tool set can be published. `results.json` records `tool_set`
+  (the required tools, the tools actually evaluated, the missing ones and why other registered
+  tools are excluded), and `ci/sample_publish.py` checks it against `ci/tools.json` together with
+  `left_out_rows == 0` before `sample-site` is uploaded or fetched for a deploy. A partial tool
+  set, an extra tool outside the default set, missing sample rows or a missing record stays in
+  `sample-preview`; `publish` then fails rather than uploading a public section.
 * **rev.ng is not in the default list** (`"sample": false`, owner decision 2026-12-16). In run
   49590212445 its job was cancelled at the 350-minute job limit (17:42 to 23:32 UTC) while every
   other tool had finished, the longest (angr) in about 2 h 15 min; in run 49577895159 it was still
@@ -128,7 +134,8 @@ only in being started through its built-in path instead of an adapter.
   reason, so no tool is silently absent.
 
 The result is the `sample-preview` artifact (the page, every tool's rows, the report and each tool's
-environment); with `publish`, also the page as `sample-site` (see below). Locally: `freshbench sample site sample-run --info info.json --out DIR`.
+environment); with `publish` and a passing publication gate, also the page as `sample-site` (see
+below). Locally: `freshbench sample site sample-run --info info.json --out DIR`.
 
 ## On the site
 
@@ -138,23 +145,26 @@ ranking, its Pareto chart or the dedup view, and `freshbench report` refuses sam
 `SAMPLE.json` marker or `"sample": true` provenance), as does the publication gate
 (`refuse_sample`, unchanged).
 
-* **How it gets there.** A `sample.yml` run dispatched with `publish` also uploads `sample-site`.
-  Every `pages.yml` deploy (the landing-page bootstrap and the official build, after the gate)
-  copies the `sample-site` of the newest successful `sample.yml` run on main into `site/sample/`
-  (`ci/fetch_sample_section.py`: workflow file, branch, event and head repository are checked, and
-  the artifact must be exactly `index.html`, `results.json`, `SAMPLE.json` and their two
-  translations), because a Pages deploy replaces the whole site. `sample.yml` itself never deploys
-  and never dispatches `pages.yml`: the section appears with the next deploy. While no official
-  leaderboard has been deployed, that is a landing-page-only dispatch of `pages.yml`
-  (`evaluate_runs=[]`, `deploy=true`).
+* **How it gets there.** A `sample.yml` run dispatched with `publish` uploads `sample-site` only
+  after the sample publication gate (`ci/sample_publish.py`) passes: the complete default
+  decompilation tool set, every sample row covered and `results.json`'s `tool_set` record matching
+  `ci/tools.json`. Every `pages.yml` deploy (the landing-page bootstrap and the official build,
+  after the gate) copies the `sample-site` of the newest successful `sample.yml` run on main into
+  `site/sample/` (`ci/fetch_sample_section.py`: workflow file, branch, event and head repository
+  are checked, the artifact must be exactly `index.html`, `results.json`, `SAMPLE.json` and their
+  two translations, and its `results.json` must pass the same publication gate), because a Pages
+  deploy replaces the whole site. `sample.yml` itself never deploys and never dispatches
+  `pages.yml`: the section appears with the next deploy. While no official leaderboard has been
+  deployed, that is a landing-page-only dispatch of `pages.yml` (`evaluate_runs=[]`, `deploy=true`).
 * **Never the earlier section.** Only runs of the all-tools workflow are accepted (run id
   49567125672 or later, `FIRST_RUN`). From 2026-12-03 to 2026-12-15 the site showed a section in
   which only Fission was run on the sample's addresses and every other tool was rescored from sweep
   outputs that asked for every selected function of the binary (up to 300); it was taken off for
   that reason (#221), and its artifact can never be picked again, even when no newer section exists.
 * **Never an older one either.** If the newest publishing run's artifact does not download or is
-  not exactly those files, nothing is published; an older section is never substituted. A section
-  older than its artifact's 90 days drops out of the next deploy.
+  not exactly those files or its `results.json` fails the publication gate, nothing is published;
+  an older section is never substituted. A section older than its artifact's 90 days drops out of
+  the next deploy.
 
 ## A regression gate for your tool
 

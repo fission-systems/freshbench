@@ -1,10 +1,39 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from ci.fetch_sample_section import FILES, FIRST_RUN, TRANSLATIONS, accept_run, fetch, valid_files
+from ci.sample_publish import tool_policy
 
 REPO = "fission-systems/freshbench"
+REGISTRY = json.loads((Path(__file__).resolve().parent / "tools.json").read_text())
+REQUIRED, EXCLUDED = tool_policy(REGISTRY)
+
+
+def good_results():
+    return {
+        "sample": True,
+        "label": "sample set",
+        "tools": [{"tool": t, "kind": "rerun", "runs": ["42"]} for t in REQUIRED],
+        "left_out_rows": 0,
+        "info": {
+            "run_id": "42",
+            "run_date": "2026-12-01",
+            "freshbench_commit": "0123456789abcdef",
+            "sweep": None,
+            "rerun": {t: {"version": t} for t in REQUIRED},
+            "evaluate_run_dates": {},
+            "others": {"status": "", "reason": "", "missing": [], "skipped": []},
+        },
+        "tool_set": {
+            "complete": True,
+            "required": REQUIRED,
+            "evaluated": REQUIRED,
+            "missing": [],
+            "excluded": EXCLUDED,
+        },
+    }
 
 
 def run(i, created="2026-12-01T00:00:00Z", **kw):
@@ -14,11 +43,14 @@ def run(i, created="2026-12-01T00:00:00Z", **kw):
     return r
 
 
-def write(d, names=FILES):
+def write(d, names=FILES, results=None):
     d = Path(d)
     for n in names:
         (d / n).parent.mkdir(parents=True, exist_ok=True)
-        (d / n).write_text(n)
+        if n == "results.json":
+            (d / n).write_text(json.dumps(results if results is not None else good_results()))
+        else:
+            (d / n).write_text(n)
 
 
 class AcceptRun(unittest.TestCase):
@@ -96,7 +128,11 @@ class Fetch(unittest.TestCase):
             asked.append(rid)
             if rid not in contents:
                 return False
-            write(dest, contents[rid])
+            spec = contents[rid]
+            if isinstance(spec, tuple):
+                write(dest, spec[0], spec[1])
+            else:
+                write(dest, spec)
             return True
 
         return fetch(REPO, self.out, get, download, first=self.FIRST), asked
@@ -146,6 +182,38 @@ class Fetch(unittest.TestCase):
             got, asked = self.run_fetch(runs, arts, contents)
             self.assertEqual((got, asked), (None, [2]))
             self.assertFalse(self.out.exists())
+
+    def test_a_partial_tool_set_is_not_published_and_does_not_fall_back_to_an_older_section(self):
+        partial = good_results()
+        partial["tool_set"]["evaluated"] = REQUIRED[:-1]
+        partial["tool_set"]["missing"] = [REQUIRED[-1]]
+        partial["tool_set"]["complete"] = False
+        partial["tools"] = partial["tools"][:-1]
+        runs = [run(1, "2026-11-01T00:00:00Z"), run(2, "2026-12-01T00:00:00Z")]
+        arts = {1: self.ART, 2: self.ART}
+        got, asked = self.run_fetch(runs, arts, {1: FILES, 2: (FILES, partial)})
+        self.assertEqual((got, asked), (None, [2]))
+        self.assertFalse(self.out.exists())
+
+    def test_an_extra_tool_missing_rows_or_wrong_reasons_is_not_published(self):
+        cases = []
+        extra = good_results()
+        extra["tool_set"]["evaluated"] = REQUIRED + ["revng"]
+        extra["tool_set"]["complete"] = False
+        extra["tools"].append({"tool": "revng", "kind": "rerun", "runs": ["42"]})
+        cases.append(extra)
+        missing_rows = good_results()
+        missing_rows["left_out_rows"] = 2
+        cases.append(missing_rows)
+        wrong_reason = good_results()
+        wrong_reason["tool_set"]["excluded"] = {}
+        cases.append(wrong_reason)
+        for i, results in enumerate(cases):
+            rid = 2 + i
+            runs = [run(rid, "2026-12-01T00:00:00Z")]
+            got, asked = self.run_fetch(runs, {rid: self.ART}, {rid: (FILES, results)})
+            self.assertEqual((got, asked), (None, [rid]), i)
+            self.assertFalse(self.out.exists(), i)
 
     def test_expired_or_absent_artifacts_give_nothing(self):
         got, _ = self.run_fetch([run(1)], {1: [{"name": "sample-site", "expired": True}]}, {1: FILES})
