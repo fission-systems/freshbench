@@ -1423,10 +1423,13 @@ pub fn site(
         }
         let _ = writeln!(
             b,
-            "<nav class=section-nav aria-label=\"{}\"><a href=#rerun>{}</a><a href=#rescored>{}</a><a href=#biases>{}</a><a href=#provenance>{}</a><a href=#notation>{}</a></nav>",
+            "<nav class=section-nav aria-label=\"{}\"><a href=#rerun>{}</a><a href=#rescored>{}</a><a href=#metrics>{}</a><a href=#recovery>{}</a><a href=#breakdowns>{}</a><a href=#biases>{}</a><a href=#provenance>{}</a><a href=#notation>{}</a></nav>",
             tx::PAGE_SECTIONS.get(l),
             tx::RERUN_H.get(l),
             tx::RESCORED_H.get(l),
+            tx::METRICS_H.get(l),
+            crate::i18n::report::RECOVERY_H.get(l),
+            tx::BREAKDOWNS_H.get(l),
             tx::BIASES_H.get(l),
             crate::i18n::common::PROVENANCE.get(l),
             tx::NOTATION_H.get(l),
@@ -1582,6 +1585,52 @@ pub fn site(
             )
         );
 
+        // every other metric the rows carry, by the leaderboard's own
+        // renderers (one definition, one denominator), alphabetically and
+        // never ranked; the sample has no gap pages to link
+        {
+            use crate::i18n::report as tr;
+            let _ = write!(
+                b,
+                "<h2 id=metrics>{}</h2><p class=mute>{}</p>",
+                tx::METRICS_H.get(l),
+                tx::METRICS_P.fill(l, &[&num(sum.rows)])
+            );
+            b += &crate::report::aux_table(
+                &sum,
+                &crate::report::Extras::default(),
+                Language::C,
+                l,
+                crate::report::AuxOptions {
+                    alphabetical: true,
+                    gap_links: false,
+                },
+            );
+            b += &crate::report::render_partial(&sum, l);
+            b += &crate::report::render_recovery(&sum, l, "results.json");
+            let _ = write!(b, "<h2 id=breakdowns>{}</h2>", tx::BREAKDOWNS_H.get(l));
+            let band_order: Vec<&str> = crate::bands::labels()
+                .chain([crate::bands::UNKNOWN])
+                .collect();
+            for (h, dim, order) in [
+                (tr::SIZE_H, "band", band_order.as_slice()),
+                (
+                    tr::BY_ARCHITECTURE,
+                    "arch",
+                    &["x86_64", "i686", "aarch64", "armv7"][..],
+                ),
+                (tr::BY_COMPILER, "compiler", &["gcc", "clang"][..]),
+                (
+                    tr::BY_OPTIMIZATION,
+                    "config",
+                    &["O0", "O1", "O2", "O3", "Os"][..],
+                ),
+            ] {
+                let _ = write!(b, "<h3>{}</h3>", h.get(l));
+                b += &crate::report::dim_table(&sum, dim, order, l);
+            }
+        }
+
         // what the sample over-weights, from its own rows
         let _ = write!(
             b,
@@ -1695,6 +1744,28 @@ pub fn site(
                 "mean_ged": iv.and_then(|i| i.micro_mean),
                 "median_ged": d.median,
                 "mean_ged_common_rows": d.common_mean,
+                // the other metric families, as counts over `rows` (the page's
+                // "Every metric" and "Recovery" tables)
+                "metrics": {
+                    "joern_perfect": o.joern_perfect,
+                    "types_perfect": o.types_perfect,
+                    "types_rows": o.types_rows,
+                    "locals_coverage": o.locals_coverage,
+                    "union_perfect": o.union_perfect,
+                    "intersection_perfect": o.intersection_perfect,
+                    "strict_perfect": o.strict_perfect,
+                    "recompile_rows": o.recompile_rows,
+                    "recompile_compiles": o.recompile_compiles,
+                    "recompile_exact": o.recompile_exact,
+                    "no_output": o.no_output,
+                    "missing": o.missing,
+                    "unscored": o.unscored,
+                    "recovery": o.recovery,
+                    "arity_right": o.arity_right,
+                    "params_right_all": o.params_right_all,
+                    "return_rows": o.return_rows,
+                    "return_right": o.return_right,
+                },
             })
         })
         .collect();
@@ -2673,6 +2744,86 @@ mod tests {
         assert_eq!(marker["sample"], true);
         // deterministic
         assert_eq!(files, site(&table, 0, &[], &s, &others, &info()).unwrap());
+    }
+
+    /// Every metric family the rows carry is on the page, from the
+    /// leaderboard's renderers: alphabetical, without rank, links to gap pages
+    /// or Δ columns, recompilation shown as not measured, and the same counts
+    /// in results.json.
+    #[test]
+    fn the_section_shows_every_metric_alphabetically_and_never_ranks() {
+        let s = checked_in();
+        let mut table = section_table(&s, &["zulu", "alpha"], 8);
+        // alpha has type evidence on its first row and gets its types right
+        let first = table.keys().next().unwrap().clone();
+        let r = table.get_mut(&first).unwrap().get_mut("alpha").unwrap();
+        let mut v = serde_json::to_value(&*r).unwrap();
+        v["types"] = serde_json::json!({
+            "params_truth": 1, "params_output": 1, "params_right": 1,
+            "return_right": true, "return_reported": true, "return_truth": true,
+            "locals_truth": 0, "locals_output": 0, "locals_matched": 0,
+            "slots_truth": 0, "perfect": true
+        });
+        *r = serde_json::from_value(v).unwrap();
+        let mut i = info();
+        i.rerun.insert(
+            "zulu".into(),
+            Rerun {
+                version: "z1".into(),
+            },
+        );
+        let files = site(&table, 0, &[], &s, &BTreeMap::new(), &i).unwrap();
+        let html = String::from_utf8(files["index.html"].clone()).unwrap();
+        let metrics =
+            &html[html.find("<h2 id=metrics>").unwrap()..html.find("<h2 id=biases>").unwrap()];
+        for needle in [
+            "types perfect",
+            "locals coverage",
+            "strict",
+            "Union",
+            "<h2 id=recovery>",
+            "constants recall",
+            "return type",
+            "<h2 id=breakdowns>",
+            "By architecture",
+            "By optimization",
+            "not measured on the sample yet",
+        ] {
+            assert!(metrics.contains(needle), "metrics section lacks {needle}");
+        }
+        // alphabetical, never ranked, nothing links to a gap page
+        assert!(metrics.find("<td>alpha</td>").unwrap() < metrics.find("<td>zulu</td>").unwrap());
+        for banned in ["<th>rank</th>", "gaps-", "Δ", "summary.json"] {
+            assert!(!metrics.contains(banned), "metrics section has {banned}");
+        }
+        // recompilation was not measured: its cells are "-", never a rate
+        assert!(metrics.contains("<td>-</td><td>-</td>"));
+        // results.json carries the same counts
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        let alpha = &json["tools"][0];
+        assert_eq!(alpha["tool"], "alpha");
+        assert_eq!(alpha["metrics"]["types_perfect"], 1);
+        assert_eq!(json["tools"][1]["metrics"]["types_perfect"], 0);
+        assert_eq!(alpha["metrics"]["recompile_rows"], 0);
+        assert!(alpha["metrics"]["recovery"].is_object());
+        // the same in every language, cell for cell
+        let page = |n: &str| String::from_utf8(files[n].clone()).unwrap();
+        for n in ["ko/index.html", "zh/index.html"] {
+            let p = page(n);
+            assert!(
+                p.contains("<h2 id=metrics>") && p.contains("<h2 id=breakdowns>"),
+                "{n}"
+            );
+            assert_eq!(
+                crate::report::cells::data(&p),
+                crate::report::cells::data(&html),
+                "{n}"
+            );
+        }
+        assert_eq!(
+            files,
+            site(&table, 0, &[], &s, &BTreeMap::new(), &i).unwrap()
+        );
     }
 
     /// The section in Korean and Chinese: the same cells as the English page,

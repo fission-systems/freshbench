@@ -1236,11 +1236,12 @@ fn rate_of(v: Option<f64>, of: u64) -> String {
 
 /// What the source prints that the output kept, and the signature split
 /// into its parts.
-pub fn render_recovery(s: &Summary, l: Lang) -> String {
+/// `data` is the page's data file, which has the counts.
+pub fn render_recovery(s: &Summary, l: Lang, data: &str) -> String {
     let mut b = format!(
         "<h2 id=recovery>{}</h2><p class=mute>{}</p><table><tr>",
         tr::RECOVERY_H.get(l),
-        tr::RECOVERY_P.get(l)
+        tr::RECOVERY_P.fill(l, &[data])
     );
     for h in [
         tr::TOOL,
@@ -1411,7 +1412,7 @@ fn render_pareto(s: &Summary, x: &Extras, l: Lang) -> String {
 /// without a measurement for (`not_measured`: a truth gap or a step that was
 /// not run; `infrastructure_error`: FreshBench failed). Those rows are never
 /// counted as perfect; the rate of such a metric is over a partial population.
-fn render_partial(s: &Summary, l: Lang) -> String {
+pub fn render_partial(s: &Summary, l: Lang) -> String {
     if s.partial_metrics.is_empty() {
         return String::new();
     }
@@ -1497,7 +1498,7 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
         },
     );
     b += &render_partial(s, l);
-    b += &render_recovery(s, l);
+    b += &render_recovery(s, l, "summary.json");
     let band_order: Vec<&str> = bands::labels().chain([bands::UNKNOWN]).collect();
     let _ = write!(
         b,

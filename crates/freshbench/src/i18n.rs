@@ -479,7 +479,7 @@ pub mod report {
     counted, not matched by offset, so printing more than the source gains nothing). Recall is over every row whose source exists (a row without \
     a score keeps nothing); precision is over what scored outputs printed. Recall and precision are reported apart: neither ranks a tool alone. \
     Calls have no precision column: a callee the compiler inlined brings its calls into the caller's machine code but not into the caller's source, \
-    so at -O1 and above every tool prints imported calls the source function does not have (<code>summary.json</code> has the counts). \
+    so at -O1 and above every tool prints imported calls the source function does not have (<code>{0}</code> has the counts). \
     <b>Signature</b>, of scored rows with DWARF types: as many parameters as DWARF (<b>arity</b>), every parameter class right as well, \
     and the return type class where DWARF gives one. Auxiliary: the ranking above does not use them.",
             "소스 함수가 출력하는 것 중 디컴파일 출력에 남아 있는 것으로, 양쪽 모두 \
@@ -490,7 +490,7 @@ pub mod report {
     오프셋으로 대조하지 않고 개수만 세므로 소스보다 많이 출력해도 얻는 것이 없습니다). 재현율은 소스가 존재하는 모든 행에 대한 값이고(점수가 \
     없는 행은 아무것도 남기지 않은 것으로 봅니다), 정밀도는 채점된 출력이 출력한 것에 대한 값입니다. 재현율과 정밀도는 따로 보고하며, 어느 것도 단독으로 도구의 순위를 정하지 않습니다. \
     호출에는 정밀도 열이 없습니다. 컴파일러가 인라인한 피호출자는 그 호출을 호출자의 기계어에는 가져오지만 호출자의 소스에는 가져오지 않으므로, \
-    -O1 이상에서는 모든 도구가 소스 함수에 없는 임포트 함수 호출을 출력합니다(개수는 <code>summary.json</code>에 있습니다). \
+    -O1 이상에서는 모든 도구가 소스 함수에 없는 임포트 함수 호출을 출력합니다(개수는 <code>{0}</code>에 있습니다). \
     <b>시그니처</b>(DWARF 타입이 있는 채점된 행): DWARF와 같은 매개변수 개수(<b>인자 개수</b>), 모든 매개변수 클래스까지 일치, \
     그리고 DWARF가 반환 타입 클래스를 주는 경우 그것의 일치. 보조 지표이며 위의 순위에는 쓰이지 않습니다.",
             "源函数打印的内容中输出保留下来的部分，两侧\
@@ -501,7 +501,7 @@ pub mod report {
     只计数、不按偏移匹配，因此打印得比源码多也得不到任何好处）。召回率针对所有存在源码的行（没有\
     评分的行视为什么也没保留）；精确率针对已评分输出所打印的内容。召回率和精确率分开报告：两者都不能单独决定工具的排名。\
     调用没有精确率列：被编译器内联的被调用者会把它的调用带入调用者的机器码，却不会带入调用者的源码，\
-    因此在 -O1 及以上，每个工具都会打印源函数中没有的导入函数调用（计数见 <code>summary.json</code>）。\
+    因此在 -O1 及以上，每个工具都会打印源函数中没有的导入函数调用（计数见 <code>{0}</code>）。\
     <b>签名</b>（有 DWARF 类型的已评分行）：参数个数与 DWARF 相同（<b>参数个数</b>），且每个参数类别也正确，\
     以及 DWARF 给出返回类型类别时该类别正确。属于辅助指标：上面的排名不使用它们。";
 
@@ -826,6 +826,33 @@ pub mod sample {
     而不是样本的约 20 个地址；工具对某个函数的输出可能取决于同时请求了哪些其他函数。</li>\
     <li>只重新做了评分，由下方所示的评分器完成，因此本页每一行都只有一个评分器。</li>\
     <li>日期是该全量运行中 evaluate 运行的日期；作业何时从更早的运行中取用输出，见该运行自己的 provenance.json。</li></ul>";
+        METRICS_H: "Every metric", "모든 지표", "全部指标";
+        METRICS_P:
+            "Every metric FreshBench scores, over the same {0} rows, with the leaderboard's definitions \
+    and denominators: a rate is over all rows, and a row without evidence for a metric (no output, no line \
+    mappings, no type evidence) is not perfect. Tools are in alphabetical order; this is not a ranking. \
+    Recompilation is not measured on the sample yet, so its columns read <code>-</code>.",
+            "FreshBench가 채점하는 모든 지표를 같은 {0}개 행에서, 리더보드와 같은 정의와 분모로 보여 줍니다. \
+    비율의 분모는 모든 행이며, 어떤 지표의 증거가 없는 행(출력 없음, 줄 매핑 없음, 타입 증거 없음)은 \
+    완전 일치가 아닙니다. 도구는 알파벳순이며 순위가 아닙니다. \
+    재컴파일은 아직 샘플에서 측정하지 않으므로 해당 열은 <code>-</code>입니다.",
+            "FreshBench 评分的全部指标，基于同样的 {0} 行，采用与排行榜相同的定义和分母：\
+    比率的分母是全部行，缺少某项指标证据的行（无输出、无行映射、无类型证据）不算完全一致。\
+    工具按字母顺序排列；这不是排名。重新编译尚未在样本上测量，因此相应列为 <code>-</code>。";
+        BREAKDOWNS_H: "Perfect rate by group", "그룹별 완전 일치율", "按分组的完全一致率";
+        NOT_RUN:
+            "Registered decompilers not on this page: {0}.",
+            "이 페이지에 없는 등록된 디컴파일러: {0}.",
+            "未出现在本页的已注册反编译器：{0}。";
+        NOT_RUN_SAMPLE_FALSE:
+            "left out of the sample's default tool list by the registry (<code>\"sample\": false</code>), \
+    not a result of the tool",
+            "레지스트리가 샘플 기본 도구 목록에서 뺐음(<code>\"sample\": false</code>), 도구의 결과가 아님",
+            "注册表将其排除在样本默认工具列表之外（<code>\"sample\": false</code>），并非该工具的结果";
+        NOT_RUN_NOT_NAMED:
+            "not named in this run's tool list",
+            "이번 실행의 도구 목록에 없음",
+            "未列在本次运行的工具列表中";
         NO_IMPORTED: "No sweep outputs were imported in this publication.", "이번 게시에서는 가져온 스윕 출력이 없습니다.", "本次发布没有导入任何全量运行输出。";
         WHY: "Why: {0}.", "이유: {0}.", "原因：{0}。";
         INTERVALS:
