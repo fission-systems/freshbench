@@ -1183,6 +1183,18 @@ pub struct SiteInfo {
     pub not_run: BTreeMap<String, String>,
 }
 
+/// What the sample run measured besides the decompile rows: the function
+/// boundaries of every tool that lists functions, what each run cost
+/// (`timing.jsonl` and the boundary rows' usage), and R5 (robustness and
+/// cost per run) with the capability matrix. `None` when not measured.
+#[derive(Clone, Debug, Default)]
+pub struct SiteExtras {
+    pub boundaries: Option<crate::boundaries::Summary>,
+    pub speed: Option<crate::speed::Summary>,
+    /// R5, or why its table is not shown (`r5::refusal`)
+    pub r5: Option<std::result::Result<crate::r5::Summary, String>>,
+}
+
 /// The registry leaves the tool out of the sample's default list (`"sample": false`).
 pub const NOT_RUN_SAMPLE_FALSE: &str = "sample_false";
 /// The run named a list of tools without it.
@@ -1261,6 +1273,170 @@ enum Origin<'a> {
 
 /// The files of the sample section: `index.html`, `results.json` and the
 /// `SAMPLE.json` marker. `table` is what [`load_common`] returns.
+/// The boundaries, cost and R5 sections, alphabetical and never ranked; a
+/// section the run did not measure says so.
+fn tracks_sections(x: &SiteExtras, l: Lang) -> String {
+    use crate::report::{esc, num};
+    use std::fmt::Write as _;
+    let mut b = String::new();
+    let not_measured = |b: &mut String, id: &str, h: &str| {
+        let _ = write!(
+            b,
+            "<h2 id={id}>{h}</h2><p class=mute>{}</p>",
+            tx::NOT_MEASURED.get(l)
+        );
+    };
+    // boundaries: the leaderboard's section without its rank column
+    if x.boundaries.is_some() {
+        let ex = crate::report::Extras {
+            boundaries: x.boundaries.clone(),
+            ..Default::default()
+        };
+        b += &crate::report::boundaries_section(&ex, l, false);
+    } else {
+        not_measured(
+            &mut b,
+            "boundaries",
+            crate::i18n::report::BOUNDARIES_H.get(l),
+        );
+    }
+    // cost, per track, from the runs' own measurements
+    match &x.speed {
+        Some(sp) => {
+            let _ = write!(
+                b,
+                "<h2 id=cost>{}</h2><p class=mute>{}</p>",
+                tx::COST_H.get(l),
+                tx::COST_P.get(l)
+            );
+            for (track, tools) in &sp.overall {
+                let _ = write!(b, "<h3>{}</h3><table><tr>", esc(track));
+                for h in [
+                    tx::TH_TOOL,
+                    tx::TH_BINARIES,
+                    tx::TH_FUNCTIONS,
+                    tx::TH_CPU_MS_FN,
+                    tx::TH_MEDIAN_CPU_BIN,
+                    tx::TH_MAX_CPU_BIN,
+                    tx::TH_MEDIAN_RSS,
+                    tx::TH_MAX_RSS,
+                    tx::TH_FAILED_CALLS,
+                ] {
+                    let _ = write!(b, "<th>{}</th>", h.get(l));
+                }
+                b += "</tr>";
+                // BTreeMap: alphabetical
+                for (t, v) in tools {
+                    let _ = write!(
+                        b,
+                        "<tr><td>{}</td><td>{}</td><td>{}</td><td>{:.1}</td><td>{:.1}</td><td>{:.1}</td><td>{:.0}</td><td>{:.0}</td><td>{}</td></tr>",
+                        esc(t),
+                        num(v.binaries),
+                        num(v.functions),
+                        v.cpu_ms_per_function,
+                        v.median_cpu_s_per_binary,
+                        v.max_cpu_s_per_binary,
+                        v.median_rss_mb,
+                        v.max_rss_mb,
+                        num(v.failed_calls)
+                    );
+                }
+                b += "</table>";
+            }
+        }
+        None => not_measured(&mut b, "cost", tx::COST_H.get(l)),
+    }
+    // R5: failures and cost per run, and what each tool declares
+    match &x.r5 {
+        Some(Ok(r5)) => {
+            let _ = write!(
+                b,
+                "<h2 id=r5>{}</h2><p class=mute>{}</p>",
+                tx::R5_H.get(l),
+                tx::R5_P.fill(l, &[&esc(&r5.track_scorer_id)])
+            );
+            for mode in crate::r5::Mode::ALL {
+                let rows: Vec<(&String, &crate::r5::ModeSummary)> = r5
+                    .tools
+                    .iter()
+                    .filter_map(|(t, s)| s.modes.get(&mode).map(|m| (t, m)))
+                    .collect();
+                if rows.is_empty() {
+                    continue;
+                }
+                let _ = write!(b, "<h3>{}</h3><table><tr>", esc(mode.as_str()));
+                for h in [
+                    tx::TH_TOOL,
+                    tx::TH_RUNS,
+                    tx::TH_FAILED_RUNS,
+                    tx::TH_MEDIAN_CPU_BIN,
+                    tx::TH_MAX_RSS,
+                ] {
+                    let _ = write!(b, "<th>{}</th>", h.get(l));
+                }
+                b += "</tr>";
+                for (t, m) in rows {
+                    let rate = match m.failure.rate {
+                        Some(r) => format!(
+                            "{:.1}% ({} of {})",
+                            100.0 * r,
+                            num(m.failure.failed),
+                            num(m.failure.measured)
+                        ),
+                        None => "-".into(),
+                    };
+                    let opt = |v: Option<f64>, d: usize| {
+                        v.map_or_else(|| "-".into(), |v| format!("{v:.d$}"))
+                    };
+                    let _ = write!(
+                        b,
+                        "<tr><td>{}</td><td>{}</td><td>{rate}</td><td>{}</td><td>{}</td></tr>",
+                        esc(t),
+                        num(m.runs),
+                        opt(m.cost.median_cpu_s, 1),
+                        opt(m.cost.max_rss_mb, 0),
+                    );
+                }
+                b += "</table>";
+            }
+            // the capability matrix: what each tool's registry entry declares
+            let _ = write!(
+                b,
+                "<h3>{}</h3><p class=mute>{}</p><table><tr><th>{}</th>",
+                tx::CAPABILITY_H.get(l),
+                tx::CAPABILITY_P.get(l),
+                tx::TH_TOOL.get(l)
+            );
+            for t in crate::export::Track::ALL {
+                let _ = write!(b, "<th>{}</th>", esc(t.as_str()));
+            }
+            b += "</tr>";
+            for (t, row) in &r5.capability {
+                let _ = write!(b, "<tr><td>{}</td>", esc(t));
+                for tr in crate::export::Track::ALL {
+                    let cell = match row.tracks.get(&tr) {
+                        Some(crate::r5::Cell::Declared) => "declared",
+                        _ => "-",
+                    };
+                    let _ = write!(b, "<td>{cell}</td>");
+                }
+                b += "</tr>";
+            }
+            b += "</table>";
+        }
+        Some(Err(why)) => {
+            let _ = write!(
+                b,
+                "<h2 id=r5>{}</h2><p class=mute>{}</p>",
+                tx::R5_H.get(l),
+                tx::R5_REFUSED.fill(l, &[&esc(why)])
+            );
+        }
+        None => not_measured(&mut b, "r5", tx::R5_H.get(l)),
+    }
+    b
+}
+
 pub fn site(
     table: &Table,
     left_out: usize,
@@ -1268,6 +1444,7 @@ pub fn site(
     s: &Sample,
     others: &BTreeMap<String, Imported>,
     info: &SiteInfo,
+    extras: &SiteExtras,
 ) -> Result<BTreeMap<String, Vec<u8>>> {
     use crate::report::{esc, num};
     use std::fmt::Write as _;
@@ -1331,6 +1508,7 @@ pub fn site(
     let label = banner(s);
     // the page in one language: the same cells in every language, only the
     // words around them differ (`crate::i18n`)
+    let recompile_measured = sum.overall.values().any(|o| o.recompile_rows > 0);
     let page = |l: Lang| -> String {
         let mut b = String::new();
         // the leaderboard's layout: heading, the stat cards, a status line,
@@ -1461,13 +1639,16 @@ pub fn site(
         }
         let _ = writeln!(
             b,
-            "<nav class=section-nav aria-label=\"{}\"><a href=#rerun>{}</a><a href=#rescored>{}</a><a href=#metrics>{}</a><a href=#recovery>{}</a><a href=#breakdowns>{}</a><a href=#biases>{}</a><a href=#provenance>{}</a><a href=#notation>{}</a></nav>",
+            "<nav class=section-nav aria-label=\"{}\"><a href=#rerun>{}</a><a href=#rescored>{}</a><a href=#metrics>{}</a><a href=#recovery>{}</a><a href=#breakdowns>{}</a><a href=#boundaries>{}</a><a href=#cost>{}</a><a href=#r5>{}</a><a href=#biases>{}</a><a href=#provenance>{}</a><a href=#notation>{}</a></nav>",
             tx::PAGE_SECTIONS.get(l),
             tx::RERUN_H.get(l),
             tx::RESCORED_H.get(l),
             tx::METRICS_H.get(l),
             crate::i18n::report::RECOVERY_H.get(l),
             tx::BREAKDOWNS_H.get(l),
+            crate::i18n::report::BOUNDARIES_H.get(l),
+            tx::COST_H.get(l),
+            tx::R5_H.get(l),
             tx::BIASES_H.get(l),
             crate::i18n::common::PROVENANCE.get(l),
             tx::NOTATION_H.get(l),
@@ -1632,7 +1813,12 @@ pub fn site(
                 b,
                 "<h2 id=metrics>{}</h2><p class=mute>{}</p>",
                 tx::METRICS_H.get(l),
-                tx::METRICS_P.fill(l, &[&num(sum.rows)])
+                if recompile_measured {
+                    tx::METRICS_P_RECOMPILE
+                } else {
+                    tx::METRICS_P
+                }
+                .fill(l, &[&num(sum.rows)])
             );
             b += &crate::report::aux_table(
                 &sum,
@@ -1668,6 +1854,9 @@ pub fn site(
                 b += &crate::report::dim_table(&sum, dim, order, l);
             }
         }
+
+        // the other tracks the run measured: boundaries, cost, R5
+        b += &tracks_sections(extras, l);
 
         // what the sample over-weights, from its own rows
         let _ = write!(
@@ -1818,6 +2007,9 @@ pub fn site(
         "clusters": sum.clustered.function.clusters,
         "left_out_rows": left_out,
         "info": info,
+        "boundaries": extras.boundaries,
+        "speed": extras.speed,
+        "r5": extras.r5.as_ref().and_then(|r| r.as_ref().ok()),
         "tools": per_tool,
     });
     let marker = serde_json::json!({"sample": true, "label": label});
@@ -2218,7 +2410,16 @@ mod tests {
         assert!(m.corpus.starts_with("m2-cpp sample set"), "{}", m.corpus);
         assert_eq!(m.language, Language::Cpp);
         // the site section's words are M1's: another rule's sample is refused
-        let err = site(&Table::default(), 0, &[], &s, &BTreeMap::new(), &info()).unwrap_err();
+        let err = site(
+            &Table::default(),
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &info(),
+            &SiteExtras::default(),
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("M1's sample only"), "{err}");
     }
 
@@ -2717,6 +2918,68 @@ mod tests {
         }
     }
 
+    /// The other tracks: boundaries without a rank column, cost per track and
+    /// R5 alphabetically, a refused R5 says why, and a track the run did not
+    /// measure says so instead of disappearing.
+    #[test]
+    fn the_other_tracks_are_shown_alphabetically_or_said_to_be_unmeasured() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha"], 8);
+        let none = html_of(
+            &site(
+                &table,
+                0,
+                &[],
+                &s,
+                &BTreeMap::new(),
+                &info(),
+                &SiteExtras::default(),
+            )
+            .unwrap(),
+        );
+        for id in ["boundaries", "cost", "r5"] {
+            let at = none.find(&format!("<h2 id={id}>")).unwrap();
+            assert!(none[at..].contains("Not measured in this run."), "{id}");
+        }
+        let timing = |tool: &str, cpu: f64| -> crate::speed::Timing {
+            serde_json::from_value(serde_json::json!({
+                "tool": tool, "track": "decompile", "project": "p", "arch": "x86_64",
+                "compiler": "gcc", "config": "O0", "binary": "b", "functions": 20,
+                "calls": 1, "failed_calls": 0, "jobs": 1,
+                "wall_s": cpu, "cpu_s": cpu, "max_rss_mb": 100.0
+            }))
+            .unwrap()
+        };
+        let x = SiteExtras {
+            boundaries: Some(crate::boundaries::Summary::default()),
+            speed: Some(crate::speed::summarize(&[
+                timing("zulu", 1.0),
+                timing("alpha", 9.0),
+            ])),
+            r5: Some(Err("a run was an infrastructure_error".into())),
+        };
+        let files = site(&table, 0, &[], &s, &BTreeMap::new(), &info(), &x).unwrap();
+        let html = html_of(&files);
+        let b = &html[html.find("<h2 id=boundaries>").unwrap()..html.find("<h2 id=cost>").unwrap()];
+        assert!(!b.contains("<th>rank</th>") && b.contains("not a ranking"));
+        let cost = &html[html.find("<h2 id=cost>").unwrap()..html.find("<h2 id=r5>").unwrap()];
+        // alphabetical, not by cost: alpha (9 s) before zulu (1 s)
+        assert!(cost.find("<td>alpha</td>").unwrap() < cost.find("<td>zulu</td>").unwrap());
+        assert!(cost.contains("not comparable with the leaderboard"));
+        assert!(html.contains("Not shown: a run was an infrastructure_error"));
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        assert!(json["speed"]["overall"]["decompile"]["alpha"].is_object());
+        assert!(json["r5"].is_null());
+        for n in ["ko/index.html", "zh/index.html"] {
+            let p = String::from_utf8(files[n].clone()).unwrap();
+            assert_eq!(
+                crate::report::cells::data(&p),
+                crate::report::cells::data(&html),
+                "{n}"
+            );
+        }
+    }
+
     /// A registered tool the run did not start is named on the page with why,
     /// never silently absent; a tool said not to have run cannot have rows,
     /// and an unknown reason is refused.
@@ -2731,14 +2994,34 @@ mod tests {
         let mut old = serde_json::to_value(&i).unwrap();
         old.as_object_mut().unwrap().remove("not_run");
         let old: SiteInfo = serde_json::from_value(old).unwrap();
-        let html = html_of(&site(&table, 0, &[], &s, &BTreeMap::new(), &old).unwrap());
+        let html = html_of(
+            &site(
+                &table,
+                0,
+                &[],
+                &s,
+                &BTreeMap::new(),
+                &old,
+                &SiteExtras::default(),
+            )
+            .unwrap(),
+        );
         assert!(!html.contains("not on this page"));
         i.not_run = [
             ("slow".to_string(), NOT_RUN_SAMPLE_FALSE.to_string()),
             ("other".to_string(), NOT_RUN_NOT_NAMED.to_string()),
         ]
         .into();
-        let files = site(&table, 0, &[], &s, &BTreeMap::new(), &i).unwrap();
+        let files = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &i,
+            &SiteExtras::default(),
+        )
+        .unwrap();
         let html = html_of(&files);
         assert!(html.contains(
             "Registered decompilers not on this page: other (not named in this run's tool list); \
@@ -2753,10 +3036,28 @@ mod tests {
         assert_eq!(json["info"]["not_run"]["slow"], NOT_RUN_SAMPLE_FALSE);
         let mut bad = i.clone();
         bad.not_run.insert("alpha".into(), NOT_RUN_NOT_NAMED.into());
-        assert!(site(&table, 0, &[], &s, &BTreeMap::new(), &bad).is_err());
+        assert!(site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &bad,
+            &SiteExtras::default()
+        )
+        .is_err());
         let mut bad = i.clone();
         bad.not_run.insert("x".into(), "too slow".into());
-        assert!(site(&table, 0, &[], &s, &BTreeMap::new(), &bad).is_err());
+        assert!(site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &bad,
+            &SiteExtras::default()
+        )
+        .is_err());
     }
 
     #[test]
@@ -2768,7 +3069,7 @@ mod tests {
             ("beta".to_string(), imported("9.9")),
         ]
         .into();
-        let files = site(&table, 0, &[], &s, &others, &info()).unwrap();
+        let files = site(&table, 0, &[], &s, &others, &info(), &SiteExtras::default()).unwrap();
         let html = String::from_utf8(files["index.html"].clone()).unwrap();
         // the label, built from the sample's header
         assert!(html.contains(
@@ -2824,7 +3125,10 @@ mod tests {
         let marker: serde_json::Value = serde_json::from_slice(&files[MARKER]).unwrap();
         assert_eq!(marker["sample"], true);
         // deterministic
-        assert_eq!(files, site(&table, 0, &[], &s, &others, &info()).unwrap());
+        assert_eq!(
+            files,
+            site(&table, 0, &[], &s, &others, &info(), &SiteExtras::default()).unwrap()
+        );
     }
 
     /// Every metric family the rows carry is on the page, from the
@@ -2853,7 +3157,16 @@ mod tests {
                 version: "z1".into(),
             },
         );
-        let files = site(&table, 0, &[], &s, &BTreeMap::new(), &i).unwrap();
+        let files = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &i,
+            &SiteExtras::default(),
+        )
+        .unwrap();
         let html = String::from_utf8(files["index.html"].clone()).unwrap();
         let metrics =
             &html[html.find("<h2 id=metrics>").unwrap()..html.find("<h2 id=biases>").unwrap()];
@@ -2903,7 +3216,16 @@ mod tests {
         }
         assert_eq!(
             files,
-            site(&table, 0, &[], &s, &BTreeMap::new(), &i).unwrap()
+            site(
+                &table,
+                0,
+                &[],
+                &s,
+                &BTreeMap::new(),
+                &i,
+                &SiteExtras::default()
+            )
+            .unwrap()
         );
     }
 
@@ -2919,7 +3241,16 @@ mod tests {
             ("beta".to_string(), imported("9.9")),
         ]
         .into();
-        let files = site(&table, 2, &["policy note".into()], &s, &others, &info()).unwrap();
+        let files = site(
+            &table,
+            2,
+            &["policy note".into()],
+            &s,
+            &others,
+            &info(),
+            &SiteExtras::default(),
+        )
+        .unwrap();
         let mut names: Vec<&str> = files.keys().map(|k| k.as_str()).collect();
         names.sort();
         assert_eq!(
@@ -2981,7 +3312,7 @@ mod tests {
         let s = checked_in();
         let table = section_table(&s, &["alpha", "zulu"], 8);
         let others: BTreeMap<_, _> = [("zulu".to_string(), imported("1.2.3"))].into();
-        let files = site(&table, 0, &[], &s, &others, &info()).unwrap();
+        let files = site(&table, 0, &[], &s, &others, &info(), &SiteExtras::default()).unwrap();
         let html = String::from_utf8(files["index.html"].clone()).unwrap();
         // the landing page's primary nav, this section current
         for link in [
@@ -3046,12 +3377,21 @@ mod tests {
     fn a_tool_without_provenance_is_refused_not_guessed() {
         let s = checked_in();
         let table = section_table(&s, &["alpha", "mystery"], 4);
-        let err = site(&table, 0, &[], &s, &BTreeMap::new(), &info()).unwrap_err();
+        let err = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &info(),
+            &SiteExtras::default(),
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("mystery"), "{err}");
         // a tool that is both run and imported is ambiguous
         let both: BTreeMap<_, _> = [("alpha".to_string(), imported("1"))].into();
         let table = section_table(&s, &["alpha"], 4);
-        assert!(site(&table, 0, &[], &s, &both, &info()).is_err());
+        assert!(site(&table, 0, &[], &s, &both, &info(), &SiteExtras::default()).is_err());
     }
 
     #[test]
@@ -3108,7 +3448,16 @@ mod tests {
                     .into(),
             ..Default::default()
         };
-        let files = site(&table, 0, &[], &s, &BTreeMap::new(), &i).unwrap();
+        let files = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &i,
+            &SiteExtras::default(),
+        )
+        .unwrap();
         let body = html_of(&files);
         assert!(
             body.contains("No other tools&#39;")
@@ -3137,7 +3486,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let body = html_of(&site(&table, 0, &[], &s, &others, &i).unwrap());
+        let body = html_of(&site(&table, 0, &[], &s, &others, &i, &SiteExtras::default()).unwrap());
         assert!(body.contains("PARTIAL sweep"));
         assert!(body.contains("armv7 decompile (run 7, failure)"));
         assert!(body.contains("armv7 boundaries (run 8, cancelled)"));
@@ -3145,7 +3494,10 @@ mod tests {
         // a complete sweep carries no such label
         i.others.status = "complete".into();
         i.others.missing.clear();
-        assert!(!html_of(&site(&table, 0, &[], &s, &others, &i).unwrap()).contains("PARTIAL sweep"));
+        assert!(
+            !html_of(&site(&table, 0, &[], &s, &others, &i, &SiteExtras::default()).unwrap())
+                .contains("PARTIAL sweep")
+        );
     }
 
     #[test]
@@ -3155,11 +3507,29 @@ mod tests {
         let others: BTreeMap<_, _> = [("zulu".to_string(), imported("1"))].into();
         let mut i = info();
         i.others.status = "none".into();
-        assert!(site(&table, 0, &[], &s, &others, &i).is_err());
+        assert!(site(&table, 0, &[], &s, &others, &i, &SiteExtras::default()).is_err());
         let table = section_table(&s, &["alpha"], 4);
         i.others.status = "complete".into();
-        assert!(site(&table, 0, &[], &s, &BTreeMap::new(), &i).is_err());
+        assert!(site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &i,
+            &SiteExtras::default()
+        )
+        .is_err());
         i.others.status = "bogus".into();
-        assert!(site(&table, 0, &[], &s, &BTreeMap::new(), &i).is_err());
+        assert!(site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &i,
+            &SiteExtras::default()
+        )
+        .is_err());
     }
 }
