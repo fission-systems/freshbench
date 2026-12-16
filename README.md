@@ -122,6 +122,10 @@ cargo clippy --locked -p freshbench --all-targets -- -D warnings
 cargo test --locked -p freshbench
 ```
 
+Developers can use `cargo xtask doctor`, `cargo xtask check`, and `cargo xtask test` to
+run the existing tools through a single CLI. See [Developer tasks](docs/xtask.md) for
+local benchmarks, qualification, and machine-readable dry-run plans.
+
 The minimum supported Rust version is 1.90 (`rust-version` in `Cargo.toml`).
 
 **Optional error reporting.** A build with `--features sentry` can report panics to

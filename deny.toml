@@ -1,0 +1,38 @@
+# cargo-deny policy (https://embarkstudios.github.io/cargo-deny/). CI runs
+# `cargo deny --locked check` in test.yml; see the job's comment for why advisories
+# run separately.
+
+[graph]
+# every optional dependency (the `sentry` feature) is checked too
+all-features = true
+
+[advisories]
+# a yanked crate is reported, not fatal: yanking says nothing about the code
+# FreshBench compiled, and the lockfile is pinned on purpose (scorer identity)
+yanked = "warn"
+
+[licenses]
+# FreshBench is Apache-2.0; every dependency must be under one of these
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+# duplicate versions are reported, not fatal: removing one may need a
+# dependency update that moves the scorer id
+multiple-versions = "warn"
+wildcards = "deny"
+# workspace members depend on each other by path
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

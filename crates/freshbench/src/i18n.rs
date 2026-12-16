@@ -468,6 +468,16 @@ pub mod report {
     包括只参加本赛道的工具。按去除展开表后的起始 F1 排名；F1（精确到小数点后三位）相同的\
     并列（=）。F1 针对所有二进制文件计算：工具失败的二进制文件视为什么也没找到。结束：真实函数中结束位置被准确找到的比例。";
 
+        BOUNDARIES_P_UNRANKED:
+            "Every tool that lists the functions of the stripped binary by \
+    itself, the ones that take part in this track only included, in alphabetical order: not a ranking. \
+    F1 is over every binary: a binary the tool failed on finds nothing. Ends: share of true functions whose end was found exactly.",
+            "스트립된 바이너리의 함수를 스스로 나열하는 모든 도구이며, \
+    이 트랙에만 참가하는 도구도 포함합니다. 알파벳순이며 순위가 아닙니다. \
+    F1은 모든 바이너리에 대한 값이며, 도구가 실패한 바이너리에서는 아무것도 찾지 못한 것으로 봅니다. 끝: 실제 함수 중 끝을 정확히 찾은 비율.",
+            "所有能自行列出剥离符号二进制文件中函数的工具，\
+    包括只参加本赛道的工具，按字母顺序排列：这不是排名。\
+    F1 针对所有二进制文件计算：工具失败的二进制文件视为什么也没找到。结束：真实函数中结束位置被准确找到的比例。";
         // recovery
         RECOVERY_H: "Recovery", "복원", "还原";
         RECOVERY_P:
@@ -479,7 +489,7 @@ pub mod report {
     counted, not matched by offset, so printing more than the source gains nothing). Recall is over every row whose source exists (a row without \
     a score keeps nothing); precision is over what scored outputs printed. Recall and precision are reported apart: neither ranks a tool alone. \
     Calls have no precision column: a callee the compiler inlined brings its calls into the caller's machine code but not into the caller's source, \
-    so at -O1 and above every tool prints imported calls the source function does not have (<code>summary.json</code> has the counts). \
+    so at -O1 and above every tool prints imported calls the source function does not have (<code>{0}</code> has the counts). \
     <b>Signature</b>, of scored rows with DWARF types: as many parameters as DWARF (<b>arity</b>), every parameter class right as well, \
     and the return type class where DWARF gives one. Auxiliary: the ranking above does not use them.",
             "소스 함수가 출력하는 것 중 디컴파일 출력에 남아 있는 것으로, 양쪽 모두 \
@@ -490,7 +500,7 @@ pub mod report {
     오프셋으로 대조하지 않고 개수만 세므로 소스보다 많이 출력해도 얻는 것이 없습니다). 재현율은 소스가 존재하는 모든 행에 대한 값이고(점수가 \
     없는 행은 아무것도 남기지 않은 것으로 봅니다), 정밀도는 채점된 출력이 출력한 것에 대한 값입니다. 재현율과 정밀도는 따로 보고하며, 어느 것도 단독으로 도구의 순위를 정하지 않습니다. \
     호출에는 정밀도 열이 없습니다. 컴파일러가 인라인한 피호출자는 그 호출을 호출자의 기계어에는 가져오지만 호출자의 소스에는 가져오지 않으므로, \
-    -O1 이상에서는 모든 도구가 소스 함수에 없는 임포트 함수 호출을 출력합니다(개수는 <code>summary.json</code>에 있습니다). \
+    -O1 이상에서는 모든 도구가 소스 함수에 없는 임포트 함수 호출을 출력합니다(개수는 <code>{0}</code>에 있습니다). \
     <b>시그니처</b>(DWARF 타입이 있는 채점된 행): DWARF와 같은 매개변수 개수(<b>인자 개수</b>), 모든 매개변수 클래스까지 일치, \
     그리고 DWARF가 반환 타입 클래스를 주는 경우 그것의 일치. 보조 지표이며 위의 순위에는 쓰이지 않습니다.",
             "源函数打印的内容中输出保留下来的部分，两侧\
@@ -501,7 +511,7 @@ pub mod report {
     只计数、不按偏移匹配，因此打印得比源码多也得不到任何好处）。召回率针对所有存在源码的行（没有\
     评分的行视为什么也没保留）；精确率针对已评分输出所打印的内容。召回率和精确率分开报告：两者都不能单独决定工具的排名。\
     调用没有精确率列：被编译器内联的被调用者会把它的调用带入调用者的机器码，却不会带入调用者的源码，\
-    因此在 -O1 及以上，每个工具都会打印源函数中没有的导入函数调用（计数见 <code>summary.json</code>）。\
+    因此在 -O1 及以上，每个工具都会打印源函数中没有的导入函数调用（计数见 <code>{0}</code>）。\
     <b>签名</b>（有 DWARF 类型的已评分行）：参数个数与 DWARF 相同（<b>参数个数</b>），且每个参数类别也正确，\
     以及 DWARF 给出返回类型类别时该类别正确。属于辅助指标：上面的排名不使用它们。";
 
@@ -826,6 +836,100 @@ pub mod sample {
     而不是样本的约 20 个地址；工具对某个函数的输出可能取决于同时请求了哪些其他函数。</li>\
     <li>只重新做了评分，由下方所示的评分器完成，因此本页每一行都只有一个评分器。</li>\
     <li>日期是该全量运行中 evaluate 运行的日期；作业何时从更早的运行中取用输出，见该运行自己的 provenance.json。</li></ul>";
+        METRICS_H: "Every metric", "모든 지표", "全部指标";
+        METRICS_P:
+            "Every metric FreshBench scores, over the same {0} rows, with the leaderboard's definitions \
+    and denominators: a rate is over all rows, and a row without evidence for a metric (no output, no line \
+    mappings, no type evidence) is not perfect. Tools are in alphabetical order; this is not a ranking. \
+    Recompilation is not measured on the sample yet, so its columns read <code>-</code>.",
+            "FreshBench가 채점하는 모든 지표를 같은 {0}개 행에서, 리더보드와 같은 정의와 분모로 보여 줍니다. \
+    비율의 분모는 모든 행이며, 어떤 지표의 증거가 없는 행(출력 없음, 줄 매핑 없음, 타입 증거 없음)은 \
+    완전 일치가 아닙니다. 도구는 알파벳순이며 순위가 아닙니다. \
+    재컴파일은 아직 샘플에서 측정하지 않으므로 해당 열은 <code>-</code>입니다.",
+            "FreshBench 评分的全部指标，基于同样的 {0} 行，采用与排行榜相同的定义和分母：\
+    比率的分母是全部行，缺少某项指标证据的行（无输出、无行映射、无类型证据）不算完全一致。\
+    工具按字母顺序排列；这不是排名。重新编译尚未在样本上测量，因此相应列为 <code>-</code>。";
+        METRICS_P_RECOMPILE:
+            "Every metric FreshBench scores, over the same {0} rows, with the leaderboard's definitions \
+    and denominators: a rate is over all rows, and a row without evidence for a metric (no output, no line \
+    mappings, no type evidence) is not perfect. Tools are in alphabetical order; this is not a ranking. \
+    Recompilation: each output compiled exactly as printed by the build image's compiler for its build, and \
+    compared instruction by instruction with the original.",
+            "FreshBench가 채점하는 모든 지표를 같은 {0}개 행에서, 리더보드와 같은 정의와 분모로 보여 줍니다. \
+    비율의 분모는 모든 행이며, 어떤 지표의 증거가 없는 행(출력 없음, 줄 매핑 없음, 타입 증거 없음)은 \
+    완전 일치가 아닙니다. 도구는 알파벳순이며 순위가 아닙니다. \
+    재컴파일: 각 출력을 출력된 그대로 빌드 이미지의 해당 빌드 컴파일러로 컴파일하고, 원본과 명령어 단위로 비교했습니다.",
+            "FreshBench 评分的全部指标，基于同样的 {0} 行，采用与排行榜相同的定义和分母：\
+    比率的分母是全部行，缺少某项指标证据的行（无输出、无行映射、无类型证据）不算完全一致。\
+    工具按字母顺序排列；这不是排名。重新编译：每个输出按原样由构建镜像中对应构建的编译器编译，并与原始代码逐条指令比较。";
+        NOT_MEASURED:
+            "Not measured in this run.",
+            "이번 실행에서는 측정하지 않았습니다.",
+            "本次运行未测量。";
+        COST_H: "Cost", "실행 비용", "开销";
+        COST_P:
+            "What each run cost, measured by the run itself (CPU time and peak memory of the tool's process tree), \
+    per track, in alphabetical order. The sample asks for about 20 functions per binary, while a sweep asks for up \
+    to 300, so the cost per function is not comparable with the leaderboard's.",
+            "각 실행이 쓴 비용을 실행 스스로 잰 값(도구 프로세스 트리의 CPU 시간과 최대 메모리)이며, \
+    트랙별·알파벳순입니다. 샘플은 바이너리당 약 20개 함수를 요청하고 스윕은 최대 300개를 요청하므로, \
+    함수당 비용은 리더보드와 비교할 수 없습니다.",
+            "每次运行的开销，由运行本身测量（工具进程树的 CPU 时间和峰值内存），按赛道、按字母顺序排列。\
+    样本每个二进制文件请求约 20 个函数，而全量运行最多请求 300 个，因此每个函数的开销不能与排行榜比较。";
+        TH_BINARIES: "binaries", "바이너리", "二进制文件";
+        TH_FUNCTIONS: "functions", "함수", "函数";
+        TH_CPU_MS_FN: "CPU ms / function", "함수당 CPU ms", "每函数 CPU 毫秒";
+        TH_MEDIAN_CPU_BIN: "median CPU s / binary", "바이너리당 CPU 초 중앙값", "每二进制文件 CPU 秒中位数";
+        TH_MAX_CPU_BIN: "max CPU s / binary", "바이너리당 최대 CPU 초", "每二进制文件最大 CPU 秒";
+        TH_MEDIAN_RSS: "median RSS MB", "RSS 중앙값 MB", "RSS 中位数 MB";
+        TH_MAX_RSS: "max RSS MB", "최대 RSS MB", "最大 RSS MB";
+        TH_FAILED_CALLS: "failed calls", "실패한 호출", "失败的调用";
+        TH_RUNS: "runs", "실행", "运行";
+        TH_FAILED_RUNS: "failed runs", "실패한 실행", "失败的运行";
+        R5_H: "Robustness and cost per run (R5)", "실행별 견고성과 비용 (R5)", "每次运行的稳健性与开销（R5）";
+        R5_P:
+            "One run per tool, binary and mode (decompile, boundaries as built, boundaries without unwind tables), \
+    its status from the run's own result; a run killed at the memory cap or past its deadline counts against the tool. \
+    Alphabetical, not a ranking. Track scorer <code>{0}</code>.",
+            "도구·바이너리·모드(디컴파일, 빌드된 그대로의 경계, 언와인드 테이블 없는 경계)마다 실행 하나이며, \
+    상태는 실행 자신의 결과에서 옵니다. 메모리 상한에 걸려 종료되거나 기한을 넘긴 실행은 도구의 실패로 셉니다. \
+    알파벳순이며 순위가 아닙니다. 트랙 채점기 <code>{0}</code>.",
+            "每个工具、二进制文件和模式（反编译、按构建原样的边界、去除展开表的边界）各一次运行，\
+    其状态来自运行本身的结果；因内存上限被终止或超过期限的运行计为工具的失败。\
+    按字母顺序，不是排名。赛道评分器 <code>{0}</code>。";
+        R5_REFUSED:
+            "Not shown: {0}",
+            "표시하지 않음: {0}",
+            "未显示：{0}";
+        BOUND_SCOPE:
+            "This track runs the tools a sweep runs it with: a tool the registry keeps off sweeps \
+    (<code>\"sweep\": false</code>) is not run here, whatever this run named.",
+            "이 트랙은 스윕이 이 트랙에 쓰는 도구만 실행합니다. 레지스트리가 스윕에서 뺀 도구\
+    (<code>\"sweep\": false</code>)는 이번 실행이 무엇을 지정했든 여기서 실행하지 않습니다.",
+            "本赛道只运行全量运行在本赛道使用的工具：注册表排除在全量运行之外的工具\
+    （<code>\"sweep\": false</code>）不论本次运行指定了什么，都不在此运行。";
+        CAPABILITY_H: "Analysis tracks each tool declares", "도구별로 선언한 분석 트랙", "各工具声明的分析赛道";
+        CAPABILITY_P:
+            "From the tool registry (<code>ci/tools.json</code>). FreshBench does not score these tracks yet: \
+    their truth packs and scorers do not exist, so no tool has a result in them.",
+            "도구 레지스트리(<code>ci/tools.json</code>)에서 가져왔습니다. FreshBench는 아직 이 트랙들을 채점하지 않습니다. \
+    정답 데이터와 채점기가 없으므로 어떤 도구도 결과가 없습니다.",
+            "来自工具注册表（<code>ci/tools.json</code>）。FreshBench 尚未为这些赛道评分：\
+    它们的真值包和评分器尚不存在，因此没有任何工具在其中有结果。";
+        BREAKDOWNS_H: "Perfect rate by group", "그룹별 완전 일치율", "按分组的完全一致率";
+        NOT_RUN:
+            "Registered tools this run did not start: {0}.",
+            "이번 실행에서 실행하지 않은 등록된 도구: {0}.",
+            "本次运行未启动的已注册工具：{0}。";
+        NOT_RUN_SAMPLE_FALSE:
+            "left out of the sample's default tool list by the registry (<code>\"sample\": false</code>), \
+    not a result of the tool",
+            "레지스트리가 샘플 기본 도구 목록에서 뺐음(<code>\"sample\": false</code>), 도구의 결과가 아님",
+            "注册表将其排除在样本默认工具列表之外（<code>\"sample\": false</code>），并非该工具的结果";
+        NOT_RUN_NOT_NAMED:
+            "not named in this run's tool list",
+            "이번 실행의 도구 목록에 없음",
+            "未列在本次运行的工具列表中";
         NO_IMPORTED: "No sweep outputs were imported in this publication.", "이번 게시에서는 가져온 스윕 출력이 없습니다.", "本次发布没有导入任何全量运行输出。";
         WHY: "Why: {0}.", "이유: {0}.", "原因：{0}。";
         INTERVALS:
@@ -864,6 +968,7 @@ pub mod sample {
         P_COMMIT: "freshbench commit", "freshbench 커밋", "freshbench 提交";
         P_SCORER: "scorer", "채점기", "评分器";
         P_SWEEP: "sweep of the imported outputs", "가져온 출력의 스윕", "导入输出所属的全量运行";
+        P_VERSIONS: "tools this run started, at their pinned versions (a tool the publication policy leaves out is in no table)", "이번 실행이 실행한 도구와 고정 버전(공개 정책이 뺀 도구는 어느 표에도 없음)", "本次运行启动的工具及其固定版本（公开政策排除的工具不出现在任何表中）";
         BACK: "\u{2190} Official leaderboard", "\u{2190} 공식 리더보드", "\u{2190} 官方排行榜";
         PAGE_SECTIONS: "Sections of this page", "이 페이지의 섹션", "本页各节";
         NOTATION_H: "How to read the table cells", "표 셀을 읽는 법", "如何阅读表格单元格";

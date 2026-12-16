@@ -20,11 +20,19 @@ say so and fix the cause.
 ## Workflow roles
 
 - `qualify-arch.yml`, `evaluate.yml`, `image-cross.yml` and `pages.yml` are the v2 path.
-- `sample.yml` produces the sample section (`/sample/`): manual dispatch on `main` only, never a ranking. It
-  runs Fission on the pinned sample, rescors the newest successful sweep's outputs of the other tools
-  beside it and uploads `sample-preview`; `publish` also uploads `sample-site`, which `pages.yml` copies into
-  every deploy (`ci/fetch_sample_section.py`) after the gate, straight into `site/sample/`. It never dispatches pages.yml. While no official leaderboard was ever deployed, its `deploy` job (`sample-deploy.yml`, own concurrency group, `ci/sample_only_guard.py` before and right before the deploy) publishes landing page + `/sample/`; do not weaken those checks or give it the `pages` group. Keep it out of
-  `ci/leaderboard_runs.json` and out of `dl/` and `site-src/`.
+- `sample.yml` runs every registered, non-LLM decompiler on the pinned sample (by default all but those with
+  `"sample": false` in `ci/tools.json`, only rev.ng; see `docs/sample-set.md`): manual dispatch on `main` only,
+  never a ranking. One job per tool and track (decompile with recompilation in the pinned build image;
+  boundaries in job `bound` with evaluate.yml's deadline and memory cap), each built as `evaluate.yml` builds it (same steps and cache keys, held
+  equal by `ci/test_leaderboard_gate.py`) and started with the same `sample run` command; the page job needs
+  every tool job. Never give one tool a path the others do not have. It uploads `sample-preview`, and with
+  `publish` also `sample-site` only when the sample publication gate (`ci/sample_publish.py`) passes: the
+  complete default tool set from `ci/tools.json`, every sample row covered and `results.json`'s `tool_set`
+  record (required/evaluated/missing tools and exclusion reasons) matching the registry. A `tools` subset is
+  preview-only; a partial evaluation never becomes `sample-site`. Every `pages.yml` deploy copies the newest
+  publishable `sample-site` into `site/sample/` after the gate (`ci/fetch_sample_section.py`, which accepts
+  only all-tools runs, `FIRST_RUN`, and applies the same publication gate). It has no Pages permission and
+  never dispatches pages.yml. Keep it out of `ci/leaderboard_runs.json` and out of `dl/` and `site-src/`.
 - `tool-ci.yml` is the dogfood of the reusable action `actions/tool-ci` (`docs/tool-ci.md`), which a decompiler's
   own repository runs on its pull requests: base and head of one tool on the pinned sample, compared row by row,
   failing on any regressed row by default. It runs on pull requests that touch the action or what it runs
@@ -39,6 +47,10 @@ say so and fix the cause.
   link does not strip to M1's sha256, or whose relocation copy is not its load image, is refused,
   never substituted.
 - `probe.yml` is a diagnostic. It is not a benchmark result.
+- `audit.yml` checks Cargo.lock against the RustSec advisory database (cargo-deny) weekly and when the
+  lockfile changes. It is not in `test.yml`, so a new advisory cannot turn unrelated pull requests red.
+  An advisory in a scoring crate's closure is fixed by a reviewed update that changes the scorer id,
+  never by an ignore entry added only to make the run green.
 - `free-model-draft.yml` runs when an issue is labelled `agent:free`. An OpenCode Zen free model drafts
   a documentation-only fix as a draft PR (`agent:free-draft`). `ci/free_model_draft.py` refuses any
   edit outside Markdown or under `crates/`, `ci/`, `corpus/`, `adapters/` and the other data

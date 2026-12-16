@@ -4,7 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ci.sweep_plan import TOTAL_PARALLEL, arch_of, plan, population, tools_for, weighted_share
+from ci.sweep_plan import (TOTAL_PARALLEL, arch_of, plan, population, predicted_finish,
+                           scheduled_share, tools_for, weighted_share)
 from ci.sweep_weights import weights as job_weights
 
 
@@ -225,6 +226,46 @@ class WeightedShareTest(unittest.TestCase):
         self.assertEqual([s["max_parallel"] for s in out], [1, 6])
         with self.assertRaises(ValueError):
             weighted_share(slices, 1, [1.0, 1.0])
+
+    def test_indivisible_long_job_does_not_steal_slots(self):
+        # The old allocation treats 100 + 1 as divisible work; the 100-minute
+        # job sets a floor no additional slot can improve.
+        slices = [{"tools": ["a"], "projects": ["p", "q"], "builds": [""]},
+                  {"tools": ["a"], "projects": list("abcdef"), "builds": [""]}]
+        durations = [[100.0, 1.0], [30.0] * 6]
+        old = weighted_share([dict(s) for s in slices], 3, [sum(d) for d in durations])
+        new = scheduled_share([dict(s) for s in slices], 3, durations)
+        finish = lambda ss: max(predicted_finish(d, s["max_parallel"])
+                                for d, s in zip(durations, ss))
+        self.assertLessEqual(finish(new), finish(old))
+        self.assertEqual(sum(s["max_parallel"] for s in new), 3)
+
+    def test_finish_time_allocation_matches_exhaustive_search(self):
+        import itertools
+
+        durations = [[70, 3, 3, 3], [25, 25, 25], [19, 11, 4, 4, 2]]
+        slices = [{"tools": ["a"], "projects": list(range(len(d))), "builds": [""]}
+                  for d in durations]
+        for cap in range(3, 13):
+            out = scheduled_share([dict(s) for s in slices], cap, durations)
+            got = tuple(s["max_parallel"] for s in out)
+            finish = lambda ns: max(predicted_finish(d, n) for d, n in zip(durations, ns))
+            feasible = [ns for ns in itertools.product(*(range(1, len(d) + 1)
+                                                        for d in durations))
+                        if sum(ns) <= cap]
+            self.assertLessEqual(sum(got), cap)
+            self.assertEqual(finish(got), min(map(finish, feasible)))
+
+    def test_weighted_plan_keeps_matrix_population(self):
+        registry = {"a": {}, "b": {"shards": {"armv7": 3}}}
+        weights = {"armv7 decompile big b": 150.0, "x86_64 decompile p a": 7.0}
+        old = plan(self.pop(), registry, ["big"], 40)
+        new = plan(self.pop(), registry, ["big"], 40, weights)
+        jobs = lambda ss: sorted((s["arch"], s["track"], p, t, b, sh)
+                                 for s in ss for p in s["projects"] for t in s["tools"]
+                                 for b in s["builds"] for sh in s["shards"])
+        self.assertEqual(jobs(old), jobs(new))
+        self.assertLessEqual(sum(s["max_parallel"] for s in new), 40)
 
     def test_weights_sum_builds_and_skip_unfinished_jobs(self):
         jobs = [

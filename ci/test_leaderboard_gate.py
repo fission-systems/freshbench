@@ -95,12 +95,40 @@ class LeaderboardGateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "infrastructure error on joern_ged"):
             validate_rows(self.rows, self.keys, self.registry)
 
+    def test_no_output_cannot_claim_perfect_metrics(self):
+        self.write("a", self.keys)
+        self.write("b", self.keys, status=dict(ged="pass", joern_ged="fail",
+                                               types="fail", recompile="fail", strict="fail"))
+        with self.assertRaisesRegex(ValueError, "pass without"):
+            validate_rows(self.rows, self.keys, self.registry)
+
+    def test_recompile_population_uses_output_not_scoring_success(self):
+        self.write("a", self.keys)
+        self.write("b", self.keys)
+        path = self.rows / "a.jsonl"
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        rows[0].update(outcome="unscored", code_sha256="c")
+        rows[1].update(outcome="unscored", code_sha256="clone", tags=["compiler_clone"])
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        required = {}
+        validate_rows(self.rows, self.keys, self.registry, recompile_outputs=required)
+        self.assertEqual(required, {("a", min(self.keys)): "c"})
+
     def test_llm_excluded(self):
         self.write("a", self.keys)
         self.write("llm", self.keys)
         with self.assertRaisesRegex(ValueError, "LLM tool"):
             validate_rows(self.rows, self.keys, self.registry)
 
+    def test_unreadable_adapter_output_is_not_a_tool_score(self):
+        self.write("a", self.keys)
+        self.write("b", self.keys)
+        path = self.rows / "b.jsonl"
+        records = [json.loads(line) for line in path.read_text().splitlines()]
+        records[0]["failure"] = "adapter"
+        path.write_text("".join(json.dumps(row) + "\n" for row in records))
+        with self.assertRaisesRegex(ValueError, "unreadable adapter output"):
+            validate_rows(self.rows, self.keys, self.registry)
 
 SHA = "ab" * 32
 
@@ -222,6 +250,24 @@ class RecompileGateTest(unittest.TestCase):
         self.side(code_sha256=None)
         with self.assertRaisesRegex(ValueError, "output's hash"):
             self.check()
+
+    def test_required_recompile_coverage_and_output_hash(self):
+        # Only actual non-clone outputs need side files, including outputs
+        # that failed source scoring. A missing file is not a truth gap.
+        required = {("a", k): "c" for k in self.keys}
+        with self.assertRaisesRegex(ValueError, "missing recompile"):
+            validate_recompile(self.rows, self.keys, self.registry, required_outputs=required)
+        self.side()
+        self.assertEqual(validate_recompile(self.rows, self.keys, self.registry,
+                                            required_outputs=required), 2)
+        path = self.rows / "a.recompile.jsonl"
+        lines = path.read_text().splitlines()
+        path.write_text(lines[0] + "\n")
+        with self.assertRaisesRegex(ValueError, "missing recompile"):
+            validate_recompile(self.rows, self.keys, self.registry, required_outputs=required)
+        self.side(code_sha256="stale")
+        with self.assertRaisesRegex(ValueError, "output hash"):
+            validate_recompile(self.rows, self.keys, self.registry, required_outputs=required)
 
     def test_the_gate_calls_it(self):
         main = (Path(__file__).parent / "leaderboard_gate.py").read_text().split("def main():")[1]
@@ -722,8 +768,8 @@ class SweepManifestTest(unittest.TestCase):
 
 
 class SampleSectionIsKeptApartTest(unittest.TestCase):
-    """The sample section (`/sample/`, sample.yml) reaches the site beside the
-    leaderboard, never through its inputs."""
+    """Sample results (sample.yml) never reach the leaderboard's inputs, and no
+    deploy publishes a sample section."""
 
     ROOT = Path(__file__).resolve().parent.parent
 
@@ -767,57 +813,149 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
             if "freshbench report" in r:
                 self.assertNotIn("site/sample", "\n".join(l for l in r.splitlines() if "freshbench report" in l))
 
-    def test_sample_yml_never_dispatches_pages_and_deploys_only_through_the_guarded_workflow(self):
+    def test_both_deploy_paths_carry_the_section_and_nothing_else_deploys_it(self):
+        pages = self.load("pages.yml")
+        for name in ("bootstrap", "build"):
+            runs = " ".join(s.get("run", "") for s in pages["jobs"][name]["steps"])
+            self.assertIn("fetch_sample_section.py", runs, name)
+        self.assertEqual(pages["concurrency"]["group"], "pages")
+        # no sample-only deploy: the section reaches the site only with a pages.yml deploy
+        self.assertFalse((self.ROOT / ".github" / "workflows" / "sample-deploy.yml").exists())
+
+    def test_sample_yml_only_uploads_a_preview(self):
         wf = self.load("sample.yml")
-        self.assertEqual(set(wf["jobs"]), {"run", "deploy"})
-        jobs = json.dumps(wf["jobs"]["run"])  # no comments
-        for forbidden in ("pages.yml", "gh workflow run", "pages\": \"write", "deploy-pages", "id-token"):
+        self.assertEqual(set(wf["jobs"]), {"build", "run", "bound", "site"})
+        trigger = wf[True] if True in wf else wf["on"]  # PyYAML reads `on` as True
+        self.assertEqual(set(trigger["workflow_dispatch"]["inputs"]), {"tools", "publish"})
+        self.assertIs(trigger["workflow_dispatch"]["inputs"]["publish"]["default"], False)
+        jobs = json.dumps(wf["jobs"])  # no comments
+        for forbidden in ("pages.yml", "gh workflow run", "pages\": \"write", "deploy-pages", "id-token",
+                          "upload-pages-artifact", "--others"):
             self.assertNotIn(forbidden, jobs, forbidden)
-        deploy = wf["jobs"]["deploy"]
-        self.assertEqual(deploy["uses"], "./.github/workflows/sample-deploy.yml")
-        self.assertEqual(deploy["needs"], "run")
-        self.assertIn("inputs.publish", deploy["if"])
-        self.assertIn("github.ref == 'refs/heads/main'", deploy["if"])
-        self.assertEqual(deploy["permissions"], {"contents": "read", "actions": "read", "pages": "write", "id-token": "write"})
+        uploads = {job: [s["with"]["name"] for s in wf["jobs"][job]["steps"] if "upload-artifact" in s.get("uses", "")]
+                   for job in wf["jobs"]}
+        self.assertEqual(uploads["site"], ["sample-preview", "sample-site"])
+        # the section pages.yml takes is uploaded only by a publishing run whose
+        # publication gate passed, after every tool's job
+        steps = wf["jobs"]["site"]["steps"]
+        gate = next(i for i, s in enumerate(steps) if "sample_publish.py check" in s.get("run", ""))
+        site = next(i for i, s in enumerate(steps) if s.get("with", {}).get("name") == "sample-site")
+        self.assertLess(gate, site)
+        self.assertEqual(steps[site]["if"], "inputs.publish && steps.pub.outputs.ok == 'true'")
+        self.assertEqual(steps[site]["with"]["path"], "sample-site")
+        refuse = next(s for s in steps if s.get("name") == "refuse to publish a partial sample")
+        self.assertEqual(refuse["if"], "inputs.publish && steps.pub.outputs.ok != 'true'")
+        self.assertEqual(uploads["run"], ["sample-out-${{ matrix.tool }}"])
+        self.assertEqual(uploads["bound"], ["sample-bound-${{ matrix.tool }}"])
+        self.assertEqual(sorted(uploads["build"]), ["bins", "revng-dist", "sample-data"])
+        # corpus files and outputs named after a `.O__...` binary must survive the hand-over between jobs
+        for job, name in (("build", "sample-data"), ("run", "sample-out-${{ matrix.tool }}")):
+            step = next(s for s in wf["jobs"][job]["steps"] if s.get("with", {}).get("name") == name)
+            self.assertIs(step["with"].get("include-hidden-files"), True, name)
 
-    def test_the_sample_only_deploy_checks_then_fetches_then_deploys_with_a_default_deny(self):
-        wf = self.load("sample-deploy.yml")
-        trigger = wf[True] if True in wf else wf["on"]
-        self.assertEqual(set(trigger), {"workflow_call"})  # callable only from sample.yml
+    def test_every_tool_runs_the_same_way_and_the_page_needs_all_of_them(self):
+        wf = self.load("sample.yml")
+        run, site = wf["jobs"]["run"], wf["jobs"]["site"]
+        self.assertEqual(run["strategy"]["matrix"], {"tool": "${{ fromJSON(needs.build.outputs.tools) }}"})
+        self.assertFalse(run["strategy"]["fail-fast"])
+        # the page is written only after every tool's job succeeded: its `if:` lets no
+        # failure through, only a boundary track with no lister to run
+        # (test_a_run_without_listers_still_makes_a_page_and_any_failure_stops_it)
+        self.assertEqual(site["needs"], ["build", "run", "bound"])
+        self.assertNotIn("failure()", site["if"])
+        self.assertNotIn("always()", site["if"])
+        step = next(s for s in run["steps"] if s.get("name") == "the tool on the sample")["run"]
+        # one command for every tool, the sample's addresses only; Fission differs only in how it is started
+        self.assertEqual(step.count("sample run data/m1 --sample corpus/m1/sample.jsonl --work sample-run --tool"), 2)
+        self.assertNotIn("--others", step)
+        info = next(s for s in site["steps"] if "sample_tools.py info" in s.get("run", ""))
+        self.assertIn('--tools "$TOOLS" --bound-tools "$BOUND"', info["run"])
+        self.assertEqual(site["env"]["TOOLS"], "${{ needs.build.outputs.tools }}")
+        self.assertEqual(site["env"]["BOUND"], "${{ needs.build.outputs.bound }}")
+
+    def test_the_boundary_track_runs_as_evaluate_runs_it(self):
+        wf, ev = self.load("sample.yml"), self.load("evaluate.yml")
+        bound, ev_run = wf["jobs"]["bound"], ev["jobs"]["run"]
+        self.assertEqual(bound["strategy"]["matrix"], {"tool": "${{ fromJSON(needs.build.outputs.bound) }}"})
+        self.assertFalse(bound["strategy"]["fail-fast"])
+        self.assertEqual(bound["timeout-minutes"], ev_run["timeout-minutes"])
+        # the same deadline and memory cap as an evaluate job of the track
+        for name in ("job deadline", "memory cap"):
+            self.assertEqual(next(s for s in ev_run["steps"] if s.get("name") == name),
+                             next(s for s in bound["steps"] if s.get("name") == name), name)
+        step = next(s for s in bound["steps"] if s.get("name") == "function boundaries")
+        ev_step = next(s for s in ev_run["steps"] if s.get("name") == "function boundaries")
+        self.assertEqual(step["env"], ev_step["env"])
+        # one command per variant for every tool; Fission differs only in how it is started
+        self.assertIn("for v in as-built no-unwind; do", step["run"])
+        self.assertEqual(step["run"].count('boundaries "$RUNNER_TEMP/root" --jobs $J --deadline "$FB_DEADLINE" --variant $v --out "$o" --tool'), 2)
+        self.assertIn('sample prepare data/m1 --sample corpus/m1/sample.jsonl', step["run"])
+        # kills where R5 reads them, above the boundary rows
+        self.assertIn('"$O/oom-kills.txt"', step["run"])
+
+    def test_a_run_without_listers_still_makes_a_page_and_any_failure_stops_it(self):
+        # naming only rev.ng (no lister) leaves the boundary matrix empty: the job is
+        # skipped, not failed, and the page is still made; a failed or cancelled job
+        # of either track stops it (fail closed)
+        jobs = self.load("sample.yml")["jobs"]
+        self.assertEqual(jobs["bound"]["if"], "needs.build.outputs.bound != '[]'")
+        self.assertEqual(jobs["site"]["if"], "${{ !cancelled() && needs.run.result == 'success' && "
+                                             "(needs.bound.result == 'success' || needs.bound.result == 'skipped') }}")
+
+    def test_recompilation_runs_in_the_pinned_image_offline_and_without_capabilities(self):
+        run = self.load("sample.yml")["jobs"]["run"]
+        step = next(s for s in run["steps"] if s.get("name") == "recompile the tool's outputs")["run"]
+        self.assertIn("source ci/pins.env", step)
+        for flag in ("--network none", "--cap-drop ALL", "--security-opt no-new-privileges", "--memory 12g"):
+            self.assertIn(flag, step)
+        self.assertIn('"$BUILD_IMAGE_CROSS" freshbench recompile /root-in --tool "$MATRIX_TOOL"', step)
+        # the corpus and outputs are mounted read-only
+        self.assertIn('sample-run/root:/root-in:ro', step)
+        self.assertIn('sample-run/rows/$MATRIX_TOOL.recompile.jsonl', step)
+        # inside the run job's 350 minutes, after the 290-minute decompile deadline
+        self.assertEqual(next(s for s in run["steps"] if s.get("name") == "recompile the tool's outputs")["timeout-minutes"], 45)
+
+    def test_the_tools_are_built_exactly_as_evaluate_builds_them(self):
+        # same pinned inputs, same cache keys: a tool on the sample is the tool of the sweep
+        ev, sa = self.load("evaluate.yml")["jobs"]["build"]["steps"], self.load("sample.yml")["jobs"]["build"]["steps"]
+        ids = ("fc", "uc", "grc", "rc", "r2c", "b2c", "rvc")
+
+        def after(steps, cache_id, n):
+            i = next(i for i, s in enumerate(steps) if s.get("id") == cache_id)
+            return steps[i:i + n]
+
+        for cache_id in ids:
+            n = 3 if cache_id == "rvc" else 2  # revng also uploads its archive
+            with self.subTest(cache=cache_id):
+                for e, s in zip(after(ev, cache_id, n), after(sa, cache_id, n)):
+                    self.assertEqual({k: v for k, v in e.items() if k != "if"}, {k: v for k, v in s.items() if k != "if"})
+                    if "if" in e:
+                        self.assertEqual(e["if"].replace("contains(inputs.tools,", "contains(fromJSON(steps.tools.outputs.all),"),
+                                         s["if"])
+        ev_run = self.load("evaluate.yml")["jobs"]["run"]["steps"]
+        sa_run = self.load("sample.yml")["jobs"]["run"]["steps"]
+        for name in ("memory cap",):
+            self.assertEqual(next(s for s in ev_run if s.get("name") == name), next(s for s in sa_run if s.get("name") == name))
+        self.assertIn({"run": 'ci/setup_tool.sh "$MATRIX_TOOL"'}, sa_run)
+
+    def test_the_sample_job_is_guarded_to_main_and_a_trusted_trigger(self):
+        wf = self.load("sample.yml")
+        self.assertEqual(wf["jobs"]["build"]["if"], "github.ref == 'refs/heads/main'")
         self.assertEqual(wf["permissions"], {})
-        # its own concurrency group: never `pages`, which would let it evict a pending official run
-        self.assertEqual(wf["concurrency"]["group"], "sample-deploy")
-        self.assertFalse(wf["concurrency"]["cancel-in-progress"])
-        build, deploy = wf["jobs"]["build"]["steps"], wf["jobs"]["deploy"]["steps"]
-
-        def at(steps, needle):
-            return next(i for i, s in enumerate(steps) if needle in json.dumps(s))
-        guard, fetch, assemble, upload = (at(build, "sample_only_guard.py"), at(build, "fetch_sample_section.py --current"),
-                                          at(build, "assemble_landing.py"), at(build, "upload-pages-artifact"))
-        self.assertTrue(guard < fetch < assemble < upload)
-        # every step after the guard is conditional on its `ok` output
-        for s in build[guard + 1:]:
-            self.assertEqual(s.get("if"), "steps.guard.outputs.ok == 'true'", s)
-        # ... and the job that deploys runs only on build's ok, re-checks, then deploys: nothing between
-        self.assertEqual(wf["jobs"]["deploy"]["needs"], "build")
-        self.assertEqual(wf["jobs"]["deploy"]["if"], "needs.build.outputs.ok == 'true'")
-        g2, d2 = at(deploy, "sample_only_guard.py"), at(deploy, "deploy-pages")
-        self.assertEqual(d2, g2 + 1)
-        self.assertEqual(deploy[d2]["if"], "steps.guard.outputs.ok == 'true'")
-        # `ok` is set only on a passing guard (exit 0), never on a refusal
-        run = build[guard]["run"]
-        self.assertIn('if [ "$rc" = 0 ]; then echo "ok=true"', run)
-        self.assertEqual(run.count("ok=true"), 1)
-        # the deploy job's own guard sets `ok` only on a passing guard as well
-        run2 = deploy[g2]["run"]
-        self.assertIn('if [ "$rc" = 0 ]; then echo "ok=true"', run2)
-        self.assertEqual(run2.count("ok=true"), 1)
-        self.assertIn('elif [ "$rc" = 3 ]', run2)
-        # pages are written only by the job that deploys
-        self.assertNotIn("pages", {k for k, v in wf["jobs"]["build"]["permissions"].items() if v == "write"})
-        self.assertEqual(wf["jobs"]["deploy"]["permissions"]["pages"], "write")
         for job in wf["jobs"].values():
-            self.assertNotIn("${{", "".join(s.get("run", "") for s in job["steps"]))
+            self.assertEqual(job["permissions"], {"contents": "read"})
+        trigger = wf[True] if True in wf else wf["on"]  # PyYAML reads `on` as True
+        self.assertEqual(set(trigger), {"workflow_dispatch"})
+        # inputs reach a shell only through env, never expanded into a script
+        for job in wf["jobs"].values():
+            for step in job["steps"]:
+                self.assertNotIn("${{", step.get("run", ""))
+        # the input that picks the tools is validated by ci/sample_tools.py, not interpolated
+        steps = wf["jobs"]["build"]["steps"]
+        step = next(s for s in steps if "inputs.tools" in json.dumps(s))
+        self.assertEqual(step["env"], {"WANT": "${{ inputs.tools }}"})
+        self.assertIn("sample_tools.py matrix", step["run"])
+        self.assertEqual(json.dumps(wf["jobs"]).count("inputs.tools"), 1)
 
     def test_the_bootstrap_history_check_counts_push_triggered_deploys_too(self):
         steps = self.load("pages.yml")["jobs"]["bootstrap"]["steps"]
@@ -825,31 +963,6 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         self.assertIn("workflows/pages.yml/runs?", guard)
         self.assertNotIn("event=", guard)  # a push-triggered run is a deploy too
         self.assertIn("filter=all", guard)  # and so is an earlier attempt of a re-run
-
-    def test_the_official_workflows_still_carry_the_section_and_pages_has_no_new_deploy_path(self):
-        pages = self.load("pages.yml")
-        for name in ("bootstrap", "build"):
-            runs = " ".join(s.get("run", "") for s in pages["jobs"][name]["steps"])
-            self.assertIn("fetch_sample_section.py", runs, name)
-        # the sample-only deploy is not in pages.yml, and pages' concurrency group is not shared
-        self.assertEqual(pages["concurrency"]["group"], "pages")
-        self.assertNotEqual(self.load("sample-deploy.yml")["concurrency"]["group"], "pages")
-
-    def test_the_sample_job_is_guarded_to_main_and_a_trusted_trigger(self):
-        wf = self.load("sample.yml")
-        self.assertEqual(wf["jobs"]["run"]["if"], "github.ref == 'refs/heads/main'")
-        self.assertEqual(wf["permissions"], {})
-        self.assertEqual(wf["jobs"]["run"]["permissions"], {"contents": "read", "actions": "read"})
-        trigger = wf[True] if True in wf else wf["on"]  # PyYAML reads `on` as True
-        self.assertEqual(set(trigger), {"workflow_dispatch"})
-        text = (self.ROOT / ".github" / "workflows" / "sample.yml").read_text()
-        # inputs reach a shell only through env, never expanded into a script
-        for step in wf["jobs"]["run"]["steps"]:
-            self.assertNotIn("${{", step.get("run", ""))
-        # the input that picks the sweep is validated by ci/sample_sweep.py, not interpolated
-        step = next(s for s in wf["jobs"]["run"]["steps"] if "inputs.sweep" in json.dumps(s))
-        self.assertEqual(step["env"], {"WANT": "${{ inputs.sweep }}"})
-        self.assertEqual(json.dumps(wf["jobs"]["run"]["steps"]).count("inputs.sweep"), 1)
 
 
 class BoundaryGateTest(unittest.TestCase):
@@ -889,6 +1002,14 @@ class BoundaryGateTest(unittest.TestCase):
         self.write("1", "b", "as-built", {min(self.bins)}, error="timeout after 17400s: the job's time budget is spent")
         self.write("1", "b", "as-built", self.bins - {min(self.bins)})
         with self.assertRaisesRegex(ValueError, "job's own deadline"):
+            validate_boundaries([self.root], self.bins, self.registry)
+
+    def test_unreadable_boundary_output_is_not_a_tool_score(self):
+        self.both("a", self.bins)
+        self.write("1", "b", "as-built", self.bins,
+                   error="adapter failed: output is not JSON: output exceeds limit")
+        self.write("1", "b", "no-unwind", self.bins)
+        with self.assertRaisesRegex(ValueError, "unreadable adapter output"):
             validate_boundaries([self.root], self.bins, self.registry)
 
     def test_a_cancelled_job_leaves_a_tool_incomplete(self):
@@ -1019,6 +1140,11 @@ class ReuseGateTest(unittest.TestCase):
         e["reusable"] = False
         self.refused("marked unusable", e)
         self.refused("from no run", self.entry(reused_from="not-a-run"))
+
+    def test_one_tool_one_environment(self):
+        self.run_gate(self.entry(reused_from=None), job=0)
+        with self.assertRaisesRegex(ValueError, "two environments"):
+            self.run_gate(self.entry(reused_from=None, env_sha256="different"), job=1)
 
     def test_one_tool_one_adapter_and_harness(self):
         for field in ("adapter_sha256", "harness_sha256"):

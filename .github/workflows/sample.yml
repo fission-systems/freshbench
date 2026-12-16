@@ -1,48 +1,65 @@
 name: sample
-# The sample section of the site (/sample/): FreshBench's pinned sample set
-# (corpus/m1/sample.jsonl, rule m1-sample-v1), run for Fission and scored next
-# to the other tools' outputs of the newest fully successful M1 sweep. It is
-# never a ranking and never part of the leaderboard:
+# Every registered decompiler on FreshBench's pinned sample set
+# (corpus/m1/sample.jsonl, rule m1-sample-v1), each asked for the same
+# addresses (about 20 per binary) and scored by one scorer. It is never a
+# ranking and never part of the leaderboard. The result is the `sample-preview`
+# artifact; with `publish`, also `sample-site`, which every pages.yml deploy
+# carries into /sample/ (ci/fetch_sample_section.py: the newest successful
+# publishing run on main). This workflow never deploys or dispatches pages.yml.
 # * Trusted triggers only: manual dispatch on main. No pull_request(_target),
-#   no schedule, and no input that names code, a ref or a path.
-# * Fission is built from the pin in ci/pins.env, the way evaluate.yml does
-#   (same cache key, same build); the freshbench binary is built from this
-#   commit. The other tools are not run: their outputs come from a sweep's
-#   eval-* artifacts (`sample run --others`) and are rescored by this scorer.
-#   `sweep=latest`: the newest sweep whose evaluate runs all succeeded. If there is
-#   none, or the artifacts cannot be downloaded (HTTP 503 egress limit included),
-#   Fission runs alone and the page says why. `sweep=<id>` uses only that sweep's
-#   successful runs and the page is labelled PARTIAL with the missing arch/track
-#   runs. Never a silent fallback to another sweep (ci/sample_sweep.py).
-# * The result is uploaded as `sample-preview` (always) and, when `publish` is
-#   set, as `sample-site`. This workflow never dispatches pages.yml. The section
-#   appears (a) with the next official deploy: every pages.yml build copies the newest
-#   `sample-site` of a successful sample.yml run on main into /sample/
-#   (ci/fetch_sample_section.py) without touching the ranking, or (b) at once,
-#   while no official leaderboard has ever been deployed: the `deploy` job
-#   (sample-deploy.yml) publishes the landing page plus /sample/ behind guards that
-#   refuse once an official deploy exists or is on its way.
-# * Load: one job (about an hour at most). It uses its own concurrency group, so it neither queues behind
-#   nor blocks sweep.yml, evaluate.yml or sweep-collect.yml; the sweep's own cap
-#   (total_parallel 40 of the organization's 60 jobs) leaves it room.
+#   no schedule, and no input that names code, a ref or a path. `tools` is
+#   checked against ci/tools.json by ci/sample_tools.py, never interpolated.
+# * The tools: every registered decompiler that is not LLM-based (the rule
+#   language qualification uses) except one whose entry says "sample": false
+#   (rev.ng), or a subset named in `tools`, which may name it. Each is built
+#   and installed exactly as evaluate.yml does it, from ci/pins.env, with the
+#   same cache keys (ci/test_leaderboard_gate.py holds the build steps equal).
+#   A subset is preview-only: `publish` requires the sample publication gate
+#   (`ci/sample_publish.py`) to pass, meaning the complete default tool set
+#   with every sample row covered and recorded in results.json (`tool_set`).
+# * Fail closed: the page is written only when every tool's job finished and
+#   left rows and outputs. A tool's failures inside the run (crash, timeout,
+#   unsupported target) are rows, not a missing tool; a job that does not finish
+#   leaves no page rather than a page without that tool.
+# * Every track FreshBench measures on the sample: decompile rows, scored as
+#   always, and recompiled in the pinned build image (offline, no capabilities);
+#   the function-boundaries track of every lister a sweep runs it with (job
+#   `bound`, evaluate.yml's step, deadline and memory cap); their cost
+#   (timing.jsonl, the boundary rows' usage) and R5 from both. The page needs
+#   every job of both tracks.
+# * Load: one job per tool and track, at most 6 at once each, in its own
+#   concurrency group, so it neither queues behind nor blocks sweep.yml,
+#   evaluate.yml or sweep-collect.yml.
 on:
   workflow_dispatch:
     inputs:
-      sweep: { description: "sweep id whose outputs the other tools come from, or latest (the newest sweep whose evaluate runs all succeeded)", default: "latest" }
-      publish: { description: "put the result on the site (false = only the sample-preview artifact)", type: boolean, default: false }
+      tools: { description: 'JSON list of registered decompilers to run; [] = every registered, non-LLM decompiler without "sample": false (all but rev.ng)', default: "[]" }
+      publish: { description: "also upload sample-site, which the next pages.yml deploy puts on the site (false = only the sample-preview artifact)", type: boolean, default: false }
 permissions: {}
 concurrency: { group: sample, cancel-in-progress: false }
 jobs:
-  run:
+  build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
-    permissions: { contents: read, actions: read }
-    env:
-      GH_TOKEN: "${{ github.token }}"
+    timeout-minutes: 120
+    permissions: { contents: read }
+    outputs:
+      tools: "${{ steps.tools.outputs.list }}"
+      bound: "${{ steps.tools.outputs.bound }}"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
+      - id: tools
+        env:
+          WANT: "${{ inputs.tools }}"
+        run: |
+          set -euo pipefail
+          list=$(python3 ci/sample_tools.py matrix --registry ci/tools.json --want "$WANT")
+          bound=$(python3 ci/sample_tools.py matrix --registry ci/tools.json --want "$WANT" --track boundaries)
+          # every tool a job of this run needs built: decompile or boundaries
+          all=$(jq -cn --argjson a "$list" --argjson b "$bound" '$a + $b | unique')
+          { echo "list=$list"; echo "bound=$bound"; echo "all=$all"; } >> "$GITHUB_OUTPUT"
+          echo "decompile: $list"; echo "boundaries: $bound"
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -50,32 +67,115 @@ jobs:
             target
           key: cargo-release-${{ hashFiles('Cargo.lock') }}
       - run: cargo build --release --locked -p freshbench
-      # Fission as evaluate.yml builds it: the pinned commit, the same cache key
-      - id: pin
+      # the pinned Fission commit, as evaluate.yml takes it without a fission_ref
+      - id: ref
         run: |
           source ci/pins.env
           echo "sha=$FISSION_SHA" >> "$GITHUB_OUTPUT"
+      # every tool that needs a build: evaluate.yml's steps, its cache keys
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: fc
-        with: { path: fission-bin, key: "fission-cli-${{ steps.pin.outputs.sha }}" }
-      - if: steps.fc.outputs.cache-hit != 'true'
+        with: { path: fission-bin, key: "fission-cli-${{ steps.ref.outputs.sha }}" }
+      - if: contains(fromJSON(steps.tools.outputs.all), 'fission') && steps.fc.outputs.cache-hit != 'true'
         run: |
           source ci/pins.env
           git init -q fsrc && ci/retry.sh git -C fsrc fetch -q --depth 1 "$FISSION_REPO" "$FISSION_SHA" && git -C fsrc checkout -q FETCH_HEAD
           (cd fsrc && cargo build -p fission-cli --release --locked)
           mkdir -p fission-bin && cp fsrc/target/release/fission_cli fission-bin/ && cp -r fsrc/utils fission-bin/utils
-      # ci/sample_sweep.py: the newest sweep whose evaluate runs all succeeded (or the
-      # explicit one, partial runs labelled); on no sweep or any download failure
-      # (HTTP 503 egress limit included) it gives status "none" and Fission runs alone.
-      - name: other tools' outputs from a sweep
-        env:
-          WANT: "${{ inputs.sweep }}"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: uc
+        if: contains(fromJSON(steps.tools.outputs.all), 'unlace')
+        with: { path: unlace-bin, key: "unlace-${{ hashFiles('ci/pins.env') }}" }
+      - if: contains(fromJSON(steps.tools.outputs.all), 'unlace') && steps.uc.outputs.cache-hit != 'true'
         run: |
-          set -euo pipefail
-          python3 ci/sample_sweep.py "$WANT" --sample corpus/m1/sample.jsonl --registry ci/tools.json \
-            --out sweep --status others-status.json
-          cat others-status.json
-          if [ "$(jq -r .status others-status.json)" = none ]; then rm -rf sweep; fi
+          source ci/pins.env
+          git init -q usrc && ci/retry.sh git -C usrc fetch -q --depth 1 "$UNLACE_REPO" "$UNLACE_SHA" && git -C usrc checkout -q FETCH_HEAD
+          (cd usrc && cargo build --release --locked -p unlace-cli)
+          mkdir -p unlace-bin && cp usrc/target/release/unlace unlace-bin/ && cp -r usrc/specs unlace-bin/specs
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: grc
+        if: contains(fromJSON(steps.tools.outputs.all), 'ghidra-rs')
+        with:
+          path: ghidra-rs-bin
+          key: "ghidra-rs-${{ hashFiles('ci/pins.env', 'adapters/ghidra-rs/Cargo.toml', 'adapters/ghidra-rs/Cargo.lock', 'adapters/ghidra-rs/src/**') }}"
+      - if: contains(fromJSON(steps.tools.outputs.all), 'ghidra-rs') && steps.grc.outputs.cache-hit != 'true'
+        run: |
+          source ci/pins.env
+          # the lock file must carry exactly the pinned crate
+          lock=adapters/ghidra-rs/Cargo.lock
+          grep -A3 '^name = "ghidra-decompiler"$' "$lock" | grep -qx "version = \"$GHIDRA_RS_VERSION\""
+          grep -A3 '^name = "ghidra-decompiler"$' "$lock" | grep -qx "checksum = \"$GHIDRA_RS_CRATE_SHA256\""
+          cargo build --release --locked --manifest-path adapters/ghidra-rs/Cargo.toml
+          mkdir -p ghidra-rs-bin && cp adapters/ghidra-rs/target/release/freshbench-ghidra-rs ghidra-rs-bin/
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: rc
+        if: contains(fromJSON(steps.tools.outputs.all), 'r2sleigh')
+        with: { path: r2sleigh-bin, key: "r2sleigh-v2-${{ hashFiles('ci/pins.env') }}" }
+      - if: contains(fromJSON(steps.tools.outputs.all), 'r2sleigh') && steps.rc.outputs.cache-hit != 'true'
+        run: |
+          source ci/pins.env
+          git init -q rsrc && ci/retry.sh git -C rsrc fetch -q --depth 1 "$R2SLEIGH_REPO" "$R2SLEIGH_SHA" && git -C rsrc checkout -q FETCH_HEAD
+          # the toolchain r2sleigh pins in its rust-toolchain.toml
+          (cd rsrc && rustup show active-toolchain || "$GITHUB_WORKSPACE/ci/retry.sh" rustup toolchain install)
+          # builds r2s and writes its build-info: its reuse key names the build's
+          # inputs, not the bytes of r2s (not reproducible)
+          ci/r2sleigh_build.sh rsrc r2sleigh-bin
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: r2c
+        if: contains(fromJSON(steps.tools.outputs.all), 'r2dec')
+        with: { path: r2dec-bin, key: "r2dec-${{ hashFiles('ci/pins.env') }}" }
+      - if: contains(fromJSON(steps.tools.outputs.all), 'r2dec') && steps.r2c.outputs.cache-hit != 'true'
+        run: |
+          source ci/pins.env
+          curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors -o radare2.deb "$RADARE2_DEB_URL" && echo "$RADARE2_DEB_SHA256  radare2.deb" | sha256sum -c -
+          curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors -o radare2-dev.deb "$RADARE2_DEV_DEB_URL" && echo "$RADARE2_DEV_DEB_SHA256  radare2-dev.deb" | sha256sum -c -
+          curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors -o r2dec-src.zip "$R2DEC_SRC_URL" && echo "$R2DEC_SRC_SHA256  r2dec-src.zip" | sha256sum -c -
+          sudo apt-get install -y -q ./radare2.deb ./radare2-dev.deb meson ninja-build pkg-config
+          mkdir r2dsrc && unzip -q r2dec-src.zip -d r2dsrc
+          # QuickJS is vendored in the zip: no download during the build
+          (cd r2dsrc && meson setup build --buildtype=release --wrap-mode=nodownload && ninja -C build)
+          mkdir -p r2dec-bin && cp r2dsrc/build/libcore_pdd.so r2dec-bin/
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: b2c
+        if: contains(fromJSON(steps.tools.outputs.all), 'b2r2')
+        with:
+          path: b2r2-bin
+          key: "b2r2-${{ hashFiles('ci/pins.env', 'adapters/b2r2/**') }}"
+      - if: contains(fromJSON(steps.tools.outputs.all), 'b2r2') && steps.b2c.outputs.cache-hit != 'true'
+        run: |
+          source ci/pins.env
+          # the lock file must be the pinned one and carry the pinned release
+          lock=adapters/b2r2/packages.lock.json
+          echo "$B2R2_LOCK_SHA256  $lock" | sha256sum -c -
+          grep -A3 '"B2R2.MiddleEnd.API": {' "$lock" | grep -q "\"resolved\": \"$B2R2_VERSION\""
+          grep -q "\"version\": \"$DOTNET10_SDK_VERSION\"" adapters/b2r2/global.json
+          ci/retry.sh curl -fsSL -o "$RUNNER_TEMP/dotnet-sdk.tgz" "$DOTNET10_SDK_URL"
+          echo "$DOTNET10_SDK_SHA512  $RUNNER_TEMP/dotnet-sdk.tgz" | sha512sum -c -
+          S="$RUNNER_TEMP/dotnet-sdk"; mkdir -p "$S" && tar -xzf "$RUNNER_TEMP/dotnet-sdk.tgz" -C "$S"
+          export DOTNET_ROOT="$S" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 NUGET_PACKAGES="$RUNNER_TEMP/nuget"
+          O="$PWD/b2r2-bin"
+          # in adapters/b2r2 (global.json); build outputs outside the checkout
+          (cd adapters/b2r2 &&
+            ../../ci/retry.sh "$S/dotnet" restore --locked-mode --artifacts-path "$RUNNER_TEMP/b2r2-build" B2r2Boundaries.fsproj &&
+            "$S/dotnet" publish --no-restore -c Release --artifacts-path "$RUNNER_TEMP/b2r2-build" -o "$O" B2r2Boundaries.fsproj)
+          test -f b2r2-bin/freshbench-b2r2.dll
+          rm -rf "$S" "$RUNNER_TEMP/dotnet-sdk.tgz" "$RUNNER_TEMP/nuget" "$RUNNER_TEMP/b2r2-build"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: rvc
+        if: contains(fromJSON(steps.tools.outputs.all), 'revng')
+        with: { path: revng-dist, key: "revng-${{ hashFiles('ci/pins.env') }}" }
+      - if: contains(fromJSON(steps.tools.outputs.all), 'revng') && steps.rvc.outputs.cache-hit != 'true'
+        run: |
+          source ci/pins.env
+          mkdir -p revng-dist && curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors -o revng-dist/revng.tar.xz "$REVNG_URL"
+          echo "$REVNG_SHA256  revng-dist/revng.tar.xz" | sha256sum -c -
+      # 7 days, not 1: sweep-collect reruns a sweep's failed jobs once after
+      # every run ends (a day or more later), and the rerun downloads this
+      # artifact from the first attempt. With 1 day every armv7 revng rerun of
+      # sweep a3615ac00 failed at this download, and the gate refused the sweep.
+      - if: contains(fromJSON(steps.tools.outputs.all), 'revng')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: revng-dist, path: revng-dist, compression-level: 0, retention-days: 7 }
       # the pinned corpus revision; every file is checked against the pinned manifest
       - name: the sample's corpus files
         run: |
@@ -98,15 +198,214 @@ jobs:
           [ "$(wc -l < checked.txt)" = "$(wc -l < fetched.sorted)" ] || { echo "a fetched file is not in the pinned manifest" >&2; exit 1; }
           awk '{print $2"  "$1}' checked.txt | (cd data/m1 && sha256sum -c --quiet -)
           wc -l checked.txt
-      - name: Fission on the sample, the sweep's outputs rescored beside it
+      # include-hidden-files: some corpus binaries are named `.O__...` (upload-artifact skips
+      # dot files by default since v4.4); every file here was checked against the manifest above
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: sample-data, path: data/m1, retention-days: 7, if-no-files-found: error, include-hidden-files: true }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bins
+          retention-days: 7
+          path: |
+            target/release/freshbench
+            fission-bin
+            unlace-bin
+            ghidra-rs-bin
+            r2sleigh-bin
+            r2dec-bin
+            b2r2-bin
+  run:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        tool: ${{ fromJSON(needs.build.outputs.tools) }}
+    env:
+      MATRIX_TOOL: ${{ matrix.tool }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - id: pins
+        run: |
+          source ci/pins.env
+          echo "python=$PYTHON_VERSION" >> "$GITHUB_OUTPUT"
+          echo "java=$JAVA_VERSION" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with: { python-version: "${{ steps.pins.outputs.python }}" }
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        if: matrix.tool == 'ghidra'
+        with: { distribution: temurin, java-version: "${{ steps.pins.outputs.java }}" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: bins, path: "${{ runner.temp }}/bins" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: matrix.tool == 'revng'
+        with: { name: revng-dist, path: "${{ runner.temp }}/revng-dist" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: sample-data, path: data/m1 }
+      - run: ci/setup_tool.sh "$MATRIX_TOOL"
+      - name: memory cap
+        run: |
+          ci/setup_systemd_user.sh
+          # a 16 GB runner, less 2 GB for the system and the runner agent
+          echo "FB_MEMORY_MAX=14G" >> "$GITHUB_ENV"
+          FB_MEMORY_MAX=14G ci/capped.sh true
+          if [ -f "$RUNNER_TEMP/tool-env.txt" ]; then echo "memory cap 14G" >> "$RUNNER_TEMP/tool-env.txt"; fi
+      # one tool, the sample's addresses only; its failures inside the run are rows
+      - name: the tool on the sample
         run: |
           set -euo pipefail
-          chmod +x target/release/freshbench fission-bin/fission_cli
-          others=()
-          if [ -d sweep ]; then others=(--others sweep/); fi
-          target/release/freshbench sample run data/m1 --sample corpus/m1/sample.jsonl --work sample-run \
-            --tool fission --fission-cli "$PWD/fission-bin/fission_cli" --resource-root "$PWD/fission-bin/utils" \
-            --jobs 2 "${others[@]}"
+          B="$RUNNER_TEMP/bins"; FB="$B/target/release/freshbench"
+          chmod +x "$FB" "$B/fission-bin/fission_cli" 2>/dev/null || true
+          # evaluate.yml's concurrency per tool; revng at its armv7 setting, the sample mixes architectures
+          case "$MATRIX_TOOL" in revng) J=1;; ghidra|angr) J=3;; fission|unlace) J=2;; *) J=4;; esac
+          if [ "$MATRIX_TOOL" = fission ]; then
+            ci/capped.sh "$FB" sample run data/m1 --sample corpus/m1/sample.jsonl --work sample-run --tool fission \
+              --fission-cli "$B/fission-bin/fission_cli" --resource-root "$B/fission-bin/utils" --jobs "$J"
+          else
+            ci/capped.sh "$FB" sample run data/m1 --sample corpus/m1/sample.jsonl --work sample-run --tool "$MATRIX_TOOL" \
+              --jobs "$J" --adapter $FB_ADAPTER
+          fi
+          mkdir -p sample-run/env
+          { cat "$RUNNER_TEMP/tool-env.txt" 2>/dev/null || true; cat "$RUNNER_TEMP/oom-kills" 2>/dev/null | sed 's/^/oom kills: /' || true; } > "sample-run/env/$MATRIX_TOOL.txt"
+          # where R5 looks for the job's memory-cap kills: oom-kills.txt above its timing lines
+          if [ -f "$RUNNER_TEMP/oom-kills" ]; then cp "$RUNNER_TEMP/oom-kills" "sample-run/root/results/$MATRIX_TOOL/oom-kills.txt"; fi
+      # each output compiled exactly as printed by the build image's compiler for
+      # its build (crates/freshbench/src/recompile.rs), in the image, offline and
+      # without capabilities, as ci/re_truth_rebuild.sh runs freshbench there
+      - name: recompile the tool's outputs
+        # inside the job's 350 minutes, after the 290-minute decompile deadline
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          source ci/pins.env
+          FB="$RUNNER_TEMP/bins/target/release/freshbench"
+          docker pull -q "$BUILD_IMAGE_CROSS"
+          mkdir -p "$RUNNER_TEMP/rc" && chmod 0777 "$RUNNER_TEMP/rc"
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --pids-limit 4096 --memory 12g --memory-swap 12g \
+            -v "$PWD/sample-run/root:/root-in:ro" -v "$RUNNER_TEMP/rc:/out" -v "$FB:/usr/local/bin/freshbench:ro" \
+            "$BUILD_IMAGE_CROSS" freshbench recompile /root-in --tool "$MATRIX_TOOL" --out "/out/$MATRIX_TOOL.recompile.jsonl"
+          cp "$RUNNER_TEMP/rc/$MATRIX_TOOL.recompile.jsonl" "sample-run/rows/$MATRIX_TOOL.recompile.jsonl"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: "sample-out-${{ matrix.tool }}"
+          retention-days: 7
+          if-no-files-found: error
+          # outputs are kept per binary, and some binaries' names start with a dot
+          include-hidden-files: true
+          path: |
+            sample-run/rows/${{ matrix.tool }}.jsonl
+            sample-run/rows/${{ matrix.tool }}.recompile.jsonl
+            sample-run/root/results/${{ matrix.tool }}
+            sample-run/env/${{ matrix.tool }}.txt
+  # The function-boundaries track: every lister a sweep runs it with (ci/sample_tools.py
+  # --track boundaries), asked for every function of the sample's 48 stripped
+  # binaries, as built and without unwind tables, as evaluate.yml's boundaries step.
+  bound:
+    needs: build
+    # a run that names no lister (only rev.ng) has no boundary job: skipped, not failed
+    if: needs.build.outputs.bound != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        tool: ${{ fromJSON(needs.build.outputs.bound) }}
+    env:
+      MATRIX_TOOL: ${{ matrix.tool }}
+    steps:
+      # evaluate.yml's deadline: every call ends by 290 minutes and what is left is
+      # recorded as a timeout (charged to the tool), so the job still uploads
+      - name: job deadline
+        run: echo "FB_DEADLINE=$(( $(date +%s) + 290 * 60 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - id: pins
+        run: |
+          source ci/pins.env
+          echo "python=$PYTHON_VERSION" >> "$GITHUB_OUTPUT"
+          echo "java=$JAVA_VERSION" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with: { python-version: "${{ steps.pins.outputs.python }}" }
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        if: matrix.tool == 'ghidra'
+        with: { distribution: temurin, java-version: "${{ steps.pins.outputs.java }}" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: bins, path: "${{ runner.temp }}/bins" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: sample-data, path: data/m1 }
+      - run: ci/setup_tool.sh "$MATRIX_TOOL"
+      - name: memory cap
+        run: |
+          ci/setup_systemd_user.sh
+          # a 16 GB runner, less 2 GB for the system and the runner agent
+          echo "FB_MEMORY_MAX=14G" >> "$GITHUB_ENV"
+          FB_MEMORY_MAX=14G ci/capped.sh true
+          if [ -f "$RUNNER_TEMP/tool-env.txt" ]; then echo "memory cap 14G" >> "$RUNNER_TEMP/tool-env.txt"; fi
+      - name: function boundaries
+        # --jobs already runs binaries in parallel; one borer call at a time each
+        env: { BORER_LIST_JOBS: "1" }
+        run: |
+          set -euo pipefail
+          B="$RUNNER_TEMP/bins"; FB="$B/target/release/freshbench"
+          chmod +x "$FB" "$B/fission-bin/fission_cli" 2>/dev/null || true
+          "$FB" sample prepare data/m1 --sample corpus/m1/sample.jsonl --out "$RUNNER_TEMP/root"
+          O="sample-run/bound/$MATRIX_TOOL"; mkdir -p "$O/boundaries" sample-run/env
+          # evaluate.yml's concurrency per tool in this track
+          case "$MATRIX_TOOL" in ghidra|angr) J=3;; fission|unlace) J=2;; *) J=4;; esac
+          for v in as-built no-unwind; do
+            o="$O/boundaries/$MATRIX_TOOL-$v.jsonl"
+            if [ "$MATRIX_TOOL" = fission ]; then
+              ci/capped.sh "$FB" boundaries "$RUNNER_TEMP/root" --jobs $J --deadline "$FB_DEADLINE" --variant $v --out "$o" --tool fission --fission-cli "$B/fission-bin/fission_cli" --resource-root "$B/fission-bin/utils"
+            else
+              ci/capped.sh "$FB" boundaries "$RUNNER_TEMP/root" --jobs $J --deadline "$FB_DEADLINE" --variant $v --out "$o" --tool "$MATRIX_TOOL" --adapter $FB_ADAPTER
+            fi
+          done
+          # where R5 looks for the job's memory-cap kills: oom-kills.txt above its boundary rows
+          if [ -f "$RUNNER_TEMP/oom-kills" ]; then cp "$RUNNER_TEMP/oom-kills" "$O/oom-kills.txt"; fi
+          { cat "$RUNNER_TEMP/tool-env.txt" 2>/dev/null || true; cat "$RUNNER_TEMP/oom-kills" 2>/dev/null | sed 's/^/oom kills: /' || true; } > "sample-run/env/$MATRIX_TOOL-bound.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: "sample-bound-${{ matrix.tool }}"
+          retention-days: 7
+          if-no-files-found: error
+          # two paths, so the artifact keeps sample-run/ as its root
+          path: |
+            sample-run/bound/${{ matrix.tool }}
+            sample-run/env/${{ matrix.tool }}-bound.txt
+  site:
+    needs: [build, run, bound]
+    # fail closed: any failed or cancelled job stops the page; a skipped boundary
+    # track (no lister named) does not
+    if: ${{ !cancelled() && needs.run.result == 'success' && (needs.bound.result == 'success' || needs.bound.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions: { contents: read }
+    env:
+      GH_TOKEN: "${{ github.token }}"
+      TOOLS: "${{ needs.build.outputs.tools }}"
+      BOUND: "${{ needs.build.outputs.bound }}"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: bins, path: "${{ runner.temp }}/bins" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { pattern: "sample-out-*", path: sample-run, merge-multiple: true }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { pattern: "sample-bound-*", path: sample-run, merge-multiple: true }
+      - name: every tool's rows and outputs, and the site info
+        run: |
+          set -euo pipefail
+          python3 ci/sample_tools.py info --registry ci/tools.json --pins ci/pins.env --tools "$TOOLS" --bound-tools "$BOUND" --work sample-run \
+            --run-id "$GITHUB_RUN_ID" --run-date "$(date -u +%F)" --commit "$GITHUB_SHA" --out sample-run/info.json
+          cat sample-run/info.json
       - name: last upstream commit of every registered tool
         run: |
           echo '{}' > last.json
@@ -116,44 +415,45 @@ jobs:
             [ -n "$d" ] && jq --arg t "$t" --arg d "$d" '.[$t]=$d' last.json > last.tmp && mv last.tmp last.json
           done
           cat last.json
-      - name: the sample section
-        env:
-          FISSION_SHA_USED: "${{ steps.pin.outputs.sha }}"
+      # one scorer for every tool: load_table refuses rows of two scorers
+      - name: the sample page
         run: |
           set -euo pipefail
-          R="$GITHUB_REPOSITORY"
-          dates='{}'
-          for r in $(jq -r '.[] | .evaluate_runs[]' sample-run/others.json | sort -u); do
-            [[ "$r" =~ ^[0-9]+$ ]] || { echo "bad evaluate run id $r" >&2; exit 1; }
-            d=$(gh api "repos/$R/actions/runs/$r" --jq '.created_at[0:10]')
-            dates=$(jq -c --arg r "$r" --arg d "$d" '.[$r]=$d' <<< "$dates")
-          done
-          jq -n --arg run "$GITHUB_RUN_ID" --arg date "$(date -u +%F)" --arg commit "$GITHUB_SHA" --slurpfile others others-status.json \
-            --arg fission "fission $FISSION_SHA_USED" --argjson dates "$dates" \
-            '{run_id: $run, run_date: $date, freshbench_commit: $commit, sweep: $others[0].sweep, rerun: {fission: {version: $fission}}, evaluate_run_dates: $dates, others: ($others[0] | {status, reason, missing, skipped})}' \
-            > sample-run/info.json
-          target/release/freshbench sample site sample-run --sample corpus/m1/sample.jsonl --info sample-run/info.json --out sample-site \
+          FB="$RUNNER_TEMP/bins/target/release/freshbench"; chmod +x "$FB"
+          "$FB" sample report sample-run --sample corpus/m1/sample.jsonl
+          "$FB" sample site sample-run --sample corpus/m1/sample.jsonl --info sample-run/info.json --out sample-site \
             --tools ci/tools.json --last-commits last.json --now "$(date -u +%F)"
           ls -l sample-site
+      - name: sample publication gate (complete default tool set only)
+        id: pub
+        env:
+          REGISTRY: ci/tools.json
+        run: |
+          set -euo pipefail
+          if python3 ci/sample_publish.py check sample-site/results.json --registry "$REGISTRY"; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sample-preview
           path: |
             sample-site
             sample-run/rows
+            sample-run/bound
             sample-run/report
-            sample-run/others.json
-            others-status.json
+            sample-run/env
             sample-run/info.json
           retention-days: 90
           if-no-files-found: error
-      # the artifact pages.yml takes the section from; only a publishing run uploads it
-      - if: inputs.publish
+      # the artifact pages.yml takes the section from; only a publishing run with
+      # a complete evaluation uploads it
+      - if: inputs.publish && steps.pub.outputs.ok == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: sample-site, path: sample-site, retention-days: 90, if-no-files-found: error }
-  # Only while no official leaderboard has ever been deployed (guarded, see the file).
-  deploy:
-    needs: run
-    if: inputs.publish && github.ref == 'refs/heads/main'
-    permissions: { contents: read, actions: read, pages: write, id-token: write }
-    uses: ./.github/workflows/sample-deploy.yml
+      - name: refuse to publish a partial sample
+        if: inputs.publish && steps.pub.outputs.ok != 'true'
+        run: |
+          echo "publish refused: the sample is preview-only (uploaded as sample-preview)" >&2
+          exit 1

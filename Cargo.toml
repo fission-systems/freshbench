@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/freshbench", "crates/rust-joern"]
+members = ["crates/freshbench", "crates/rust-joern", "xtask"]
+default-members = ["crates/freshbench", "crates/rust-joern"]
 
 [workspace.package]
 edition = "2021"

@@ -1,0 +1,75 @@
+# Rust diagnostic corpus smoke (issue #162): build the fixture project with the pinned language
+# image for both M2 Rust targets (x86-64, AArch64) at O0/O2/Os, rebuild each to check the bytes
+# reproduce, then `pilot rust-prepare` and `pilot rust-verify` (ci/rust_pilot_prepare_smoke.py).
+# No built binary is run. It is a test of the preparation path, never a benchmark result, and it
+# publishes nothing. It runs on pull requests that touch what it exercises (`paths`), and by hand.
+name: rust-smoke
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "crates/freshbench/src/lang/rust*.rs"
+      - "crates/freshbench/src/lib.rs"
+      - "crates/freshbench/src/main.rs"
+      - "crates/freshbench/src/pilot.rs"
+      - "crates/freshbench/src/dwarf.rs"
+      - "crates/freshbench/src/evidence.rs"
+      - "crates/freshbench/src/manifest.rs"
+      - "crates/freshbench/src/rows.rs"
+      - "crates/freshbench/src/truth.rs"
+      - "crates/freshbench/src/types.rs"
+      - "Cargo.lock"
+      - "crates/freshbench/tests/fixtures/rust/corpus_smoke/**"
+      - "build/build_rust.py"
+      - "build/rust_mir_capture.py"
+      - "ci/rust_pilot_prepare_smoke.py"
+      - "ci/pins.env"
+      - ".github/workflows/rust-smoke.yml"
+permissions: { contents: read }
+concurrency:
+  group: rust-smoke-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    # image pull ~5 min, freshbench release build ~10 min, 6 fixture builds twice ~5 min
+    timeout-minutes: 60
+    permissions: { contents: read, packages: read }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - name: pinned language image
+        id: pin
+        run: |
+          # shellcheck disable=SC1091
+          source ci/pins.env
+          if ! [[ "${BUILD_IMAGE_LANG:-}" =~ ^ghcr\.io/fission-systems/freshbench-build-lang@sha256:[0-9a-f]{64}$ ]]; then
+            echo "BUILD_IMAGE_LANG in ci/pins.env is not pinned by digest" >&2; exit 1
+          fi
+          echo "image=$BUILD_IMAGE_LANG" >> "$GITHUB_OUTPUT"
+      - name: pull
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+          FB_IMAGE: ${{ steps.pin.outputs.image }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+          docker pull -q "$FB_IMAGE"
+          docker logout ghcr.io
+      - name: build freshbench and run the smoke in the image
+        env:
+          FB_IMAGE: ${{ steps.pin.outputs.image }}
+        run: |
+          # freshbench is built inside the image (its glibc), with the image's GCC for the C
+          # parsers; the fixture builds are --offline --locked (build_rust.py). The image's own
+          # linkers are passed, so no build is diagnostic, and its pinned llvm-strip (as
+          # build/fb_postbuild.py), which reads both targets.
+          docker run --rm -v "$PWD:/w" -w /w \
+            -e CC=/usr/local/bin/gcc -e CXX=/usr/local/bin/g++ -e CARGO_TARGET_DIR=/w/target \
+            "$FB_IMAGE" bash -euo pipefail -c '
+              rustc -Vv
+              cargo build --release --locked -p freshbench
+              # outside /w: cargo would take the fixture for a member of FreshBench'"'"'s workspace
+              python3 ci/rust_pilot_prepare_smoke.py --freshbench target/release/freshbench \
+                --linker /usr/local/bin/gcc --strip /opt/llvm/bin/llvm-strip --directory /tmp/smoke-out --require-pinned-linkers
+            '
