@@ -123,6 +123,17 @@ class Table:
         text = "".join(json.dumps(r) + "\n" for r in rows)
         (job / "rows" / f"{tool}.jsonl").write_text(text)
         (self.rows / f"{run}_{project}_{tool}.jsonl").write_text(text)
+        timing = []
+        for rel in sorted((c.data / "truth").rglob("targets.json")):
+            unit = json.loads(rel.read_text())
+            if unit["project"] != project:
+                continue
+            for binary, record in unit["binaries"].items():
+                timing.append(dict(tool=tool, track="decompile", project=project,
+                                   arch=unit["arch"], compiler=unit["compiler"], config=unit["config"],
+                                   binary=binary, functions=truth_facts(unit, record)["functions"],
+                                   calls=1, failed_calls=0, jobs=1, wall_s=1.0, cpu_s=0.5, max_rss_mb=1.0))
+        (job / "timing.jsonl").write_text("".join(json.dumps(t) + "\n" for t in timing))
         prov = {"tool": tool, "tool_version": f"{tool} 1", "qualify_run": c.meta["qualify_run"],
                 "evaluate_run": run, "project": project, "track": "decompile", "sweep": "abcdef012-1"}
         if prov_corpus == "same":
@@ -156,6 +167,29 @@ class Table:
              "--rows", str(self.rows), "--meta", str(self.meta), "--registry", str(self.registry),
              "--boundaries", str(self.dl), "--provenance", str(self.dl), "--sweep-manifests", str(self.sweeps)],
             capture_output=True, text=True)
+
+
+class TimingCoverageTest(unittest.TestCase):
+    def test_missing_mismatched_and_duplicate_timing(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = Corpus(d, "m1")
+            t = Table(Path(d) / "table", c)
+            self.assertEqual(t.gate().returncode, 0)
+            f = next(t.dl.rglob("timing.jsonl"))
+            original = f.read_text()
+            lines = original.splitlines()
+            f.write_text(lines[0] + "\n")
+            self.assertIn("incomplete timing", t.gate().stderr)
+            v = json.loads(lines[0])
+            v["functions"] += 1
+            f.write_text(json.dumps(v) + "\n" + lines[1] + "\n")
+            self.assertIn("timing function count", t.gate().stderr)
+            v = json.loads(lines[0])
+            v["cpu_s"] += 1
+            f.write_text(original + json.dumps(v) + "\n")
+            self.assertIn("conflicting timing", t.gate().stderr)
+            f.write_text(original + lines[0] + "\n")
+            self.assertEqual(t.gate().returncode, 0)
 
 
 class M1MetadataTest(unittest.TestCase):
