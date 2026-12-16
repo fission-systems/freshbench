@@ -468,7 +468,7 @@ pub fn symtab_differences(m1: &[u8], copy: &[u8]) -> Result<Vec<String>> {
                     continue;
                 }
                 let (typ, bind) = match s.flags() {
-                    object::SymbolFlags::Elf { st_info, .. } => (st_info & 0xf, st_info >> 4),
+                    object::SymbolFlags::Elf { st_info, .. } => (st_info.0 & 0xf, st_info.0 >> 4),
                     _ => (0, 0),
                 };
                 let sec = s
