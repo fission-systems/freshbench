@@ -49,6 +49,32 @@ class PilotPipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"different rows"):
             run_pipeline(self.args,self.fake)
 
+    def test_fission_runs_through_its_built_in_path(self):
+        self.args.tool = "fission"
+        self.args.adapter = None
+        self.args.fission_cli = Path("fission-bin/fission_cli")
+        self.args.resource_root = Path("fission-bin/utils")
+        run_pipeline(self.args, self.fake)
+        decompile = next(c for c in self.calls if c[1] == "decompile")
+        self.assertEqual(decompile[decompile.index("--tool") + 1], "fission")
+        self.assertEqual(decompile[-4:], ["--fission-cli", "fission-bin/fission_cli",
+                                          "--resource-root", "fission-bin/utils"])
+        self.assertNotIn("--adapter", decompile)
+
+    def test_the_way_to_run_the_tool_must_fit_the_tool(self):
+        # fission with an adapter, or missing its resource root; another tool with
+        # Fission's options or without an adapter: refused before anything runs
+        for tool, adapter, cli, root in [("fission", ["adapter"], None, None),
+                                         ("fission", None, Path("cli"), None),
+                                         ("kuna", ["adapter"], Path("cli"), Path("utils")),
+                                         ("kuna", None, None, None)]:
+            self.args.tool, self.args.adapter = tool, adapter
+            self.args.fission_cli, self.args.resource_root = cli, root
+            with self.assertRaises(ValueError):
+                run_pipeline(self.args, self.fake)
+        self.assertEqual(self.calls, [])
+        self.assertFalse(self.args.out.exists())
+
     def test_partial_truth_refused(self):
         self.header["complete"] = False
         with self.assertRaisesRegex(ValueError,"complete nonempty"):

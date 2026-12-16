@@ -75,6 +75,22 @@ python3 ci/go_pilot_e2e.py --freshbench target/release/freshbench \
   --tool kuna --build gc-Nl --adapter python3 adapters/kuna/run
 ```
 
+Fission has no adapter: `freshbench decompile` runs it through its built-in
+path, as `evaluate.yml` does. Build `fission_cli` at `FISSION_SHA` from
+`ci/pins.env` (`cargo build -p fission-cli --release --locked`) and pass it and
+its `utils` directory instead of `--adapter`:
+
+```sh
+python3 ci/go_pilot_e2e.py --freshbench target/release/freshbench \
+  --pilot data/new-pilot-go --pin "$RAW_MANIFEST_SHA256" --out run/e2e-fission \
+  --tool fission --build gc-Nl --fission-cli fission-bin/fission_cli \
+  --resource-root fission-bin/utils
+```
+
+The runner refuses Fission with an adapter, and any other tool without one or
+with Fission's options, before it creates the output directory. The C++ runner
+applies the same rule (`ci/pilot_tool.py`).
+
 It verifies the prepared manifest and deep truth, compares artifact and live
 rows byte-for-byte, insists on the selected denominator (including missing
 and error rows), and produces a local diagnostic report with no recompile
