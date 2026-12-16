@@ -806,7 +806,7 @@ fn verify_strip(data: &[u8], stripped: &[u8], arch: &str) -> Result<()> {
     );
     for s in a.sections() {
         let name = s.name()?;
-        if matches!(s.flags(), object::SectionFlags::Elf { sh_flags } if sh_flags & u64::from(object::elf::SHF_ALLOC) != 0)
+        if matches!(s.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.0 & object::elf::SHF_ALLOC.0 != 0)
             && name != ".note.gnu.build-id"
         {
             let other = b
