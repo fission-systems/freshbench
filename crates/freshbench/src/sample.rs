@@ -1177,7 +1177,16 @@ pub struct SiteInfo {
     /// how the other tools' outputs were (not) obtained
     #[serde(default)]
     pub others: OthersStatus,
+    /// registered, non-LLM decompilers the run did not start, each with why:
+    /// [`NOT_RUN_SAMPLE_FALSE`] or [`NOT_RUN_NOT_NAMED`] (`ci/sample_tools.py info`)
+    #[serde(default)]
+    pub not_run: BTreeMap<String, String>,
 }
+
+/// The registry leaves the tool out of the sample's default list (`"sample": false`).
+pub const NOT_RUN_SAMPLE_FALSE: &str = "sample_false";
+/// The run named a list of tools without it.
+pub const NOT_RUN_NOT_NAMED: &str = "not_named";
 
 /// What `ci/sample_sweep.py` found for the other tools' outputs.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1296,6 +1305,16 @@ pub fn site(
             ),
         };
         origins.insert(t.as_str(), origin);
+    }
+    for (t, why) in &info.not_run {
+        anyhow::ensure!(
+            !tools.contains(t),
+            "{t} is said not to have run on the sample, but it has rows"
+        );
+        anyhow::ensure!(
+            why == NOT_RUN_SAMPLE_FALSE || why == NOT_RUN_NOT_NAMED,
+            "unknown reason why {t} did not run on the sample: {why}"
+        );
     }
     match info.others.status.as_str() {
         "" | "complete" | "partial" | "none" => {}
@@ -1420,6 +1439,25 @@ pub fn site(
         }
         for n in policy_notes {
             let _ = writeln!(b, "<p class=mute>{}</p>", esc(n));
+        }
+        if !info.not_run.is_empty() {
+            let named: Vec<String> = info
+                .not_run
+                .iter()
+                .map(|(t, why)| {
+                    let why = if why == NOT_RUN_SAMPLE_FALSE {
+                        tx::NOT_RUN_SAMPLE_FALSE
+                    } else {
+                        tx::NOT_RUN_NOT_NAMED
+                    };
+                    format!("{} ({})", esc(t), why.get(l))
+                })
+                .collect();
+            let _ = writeln!(
+                b,
+                "<p class=mute>{}</p>",
+                tx::NOT_RUN.fill(l, &[&named.join("; ")])
+            );
         }
         let _ = writeln!(
             b,
@@ -2675,7 +2713,50 @@ mod tests {
             .into(),
             evaluate_run_dates: [("111".to_string(), "2026-11-20".to_string())].into(),
             others: OthersStatus::default(),
+            not_run: BTreeMap::new(),
         }
+    }
+
+    /// A registered tool the run did not start is named on the page with why,
+    /// never silently absent; a tool said not to have run cannot have rows,
+    /// and an unknown reason is refused.
+    #[test]
+    fn tools_not_run_are_named_with_their_reason() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha"], 8);
+        let mut i = info();
+        i.sweep = None;
+        i.evaluate_run_dates.clear();
+        // an info.json written before `not_run` existed still reads
+        let mut old = serde_json::to_value(&i).unwrap();
+        old.as_object_mut().unwrap().remove("not_run");
+        let old: SiteInfo = serde_json::from_value(old).unwrap();
+        let html = html_of(&site(&table, 0, &[], &s, &BTreeMap::new(), &old).unwrap());
+        assert!(!html.contains("not on this page"));
+        i.not_run = [
+            ("slow".to_string(), NOT_RUN_SAMPLE_FALSE.to_string()),
+            ("other".to_string(), NOT_RUN_NOT_NAMED.to_string()),
+        ]
+        .into();
+        let files = site(&table, 0, &[], &s, &BTreeMap::new(), &i).unwrap();
+        let html = html_of(&files);
+        assert!(html.contains(
+            "Registered decompilers not on this page: other (not named in this run's tool list); \
+             slow (left out of the sample's default tool list by the registry"
+        ));
+        assert!(html.contains("not a result of the tool"));
+        let ko = String::from_utf8(files["ko/index.html"].clone()).unwrap();
+        assert!(
+            ko.contains("이 페이지에 없는 등록된 디컴파일러") && ko.contains("도구의 결과가 아님")
+        );
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        assert_eq!(json["info"]["not_run"]["slow"], NOT_RUN_SAMPLE_FALSE);
+        let mut bad = i.clone();
+        bad.not_run.insert("alpha".into(), NOT_RUN_NOT_NAMED.into());
+        assert!(site(&table, 0, &[], &s, &BTreeMap::new(), &bad).is_err());
+        let mut bad = i.clone();
+        bad.not_run.insert("x".into(), "too slow".into());
+        assert!(site(&table, 0, &[], &s, &BTreeMap::new(), &bad).is_err());
     }
 
     #[test]

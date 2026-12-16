@@ -63,7 +63,7 @@ class InfoTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.work = Path(self.tmp.name) / "sample-run"
         self.pins = Path(self.tmp.name) / "pins.env"
-        self.pins.write_text("FISSION_SHA=abc123\nALPHA_SHA=a1\nBETA_TAG=v2\nBETA_SHA256=ff\n# comment\n")
+        self.pins.write_text("FISSION_SHA=abc123\nALPHA_SHA=a1\nBETA_TAG=v2\nBETA_SHA256=ff\nX=x1\n# comment\n")
 
     def ran(self, *tools, rows=True, results=True):
         for t in tools:
@@ -84,6 +84,20 @@ class InfoTest(unittest.TestCase):
         self.assertEqual(doc["others"]["status"], "")
         self.assertIsNone(doc["sweep"])
         self.assertEqual((doc["run_id"], doc["run_date"], doc["freshbench_commit"]), ("77", "2026-12-15", "deadbeef"))
+
+    def test_every_candidate_the_run_did_not_start_is_named_with_why(self):
+        self.ran("alpha", "beta")
+        doc = self.make(["alpha", "beta"])
+        # fission was not named; slow is off the default list by the registry;
+        # the LLM and boundaries-only tools are not candidates at all
+        self.assertEqual(doc["not_run"], {"fission": "not_named", "slow": "sample_false"})
+        self.ran("fission", "slow")
+        self.assertEqual(self.make(["alpha", "fission", "beta", "slow"])["not_run"], {})
+
+    def test_the_reasons_are_the_ones_the_page_knows(self):
+        src = (ROOT / "crates/freshbench/src/sample.rs").read_text()
+        for reason in ("sample_false", "not_named"):
+            self.assertIn(f'&str = "{reason}";', src)
 
     def test_a_tool_without_rows_or_outputs_is_an_error_not_a_smaller_page(self):
         self.ran("alpha")
