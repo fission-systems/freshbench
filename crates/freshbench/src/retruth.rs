@@ -428,7 +428,7 @@ pub enum Class {
 
 /// The class of `r_type` on `arch` (RFC 5.3: a PC32 to a function is a call
 /// on i386 and an address on x86-64).
-pub fn class(arch: Arch, r_type: u32) -> Class {
+pub fn class(arch: Arch, r_type: object::elf::RelocationType) -> Class {
     use object::elf::*;
     match arch {
         Arch::X86_64 => match r_type {
@@ -526,7 +526,7 @@ struct Sect {
 #[derive(Clone, Debug)]
 struct Rel {
     place: u64,
-    r_type: u32,
+    r_type: object::elf::RelocationType,
     sym: usize,
     /// RELA's addend; None for REL, whose addend is in the place
     addend: Option<i64>,
@@ -582,7 +582,7 @@ struct Model {
 
 fn st_info(s: &object::Symbol<'_, '_>) -> (u8, u8) {
     match s.flags() {
-        object::SymbolFlags::Elf { st_info, .. } => (st_info & 0xf, st_info >> 4),
+        object::SymbolFlags::Elf { st_info, .. } => (st_info.0 & 0xf, st_info.0 >> 4),
         _ => (0, 0),
     }
 }
@@ -629,16 +629,16 @@ fn read_model(data: &[u8]) -> Result<Model> {
     let mut relocs = Vec::new();
     for s in f.sections() {
         let flags = match s.flags() {
-            object::SectionFlags::Elf { sh_flags } => sh_flags,
+            object::SectionFlags::Elf { sh_flags, .. } => sh_flags.0,
             _ => 0,
         };
         let name = s.name().unwrap_or("").to_string();
         let sect = Sect {
             addr: s.address(),
             size: s.size(),
-            exec: flags & u64::from(object::elf::SHF_EXECINSTR) != 0,
-            write: flags & u64::from(object::elf::SHF_WRITE) != 0,
-            alloc: flags & u64::from(object::elf::SHF_ALLOC) != 0,
+            exec: flags & object::elf::SHF_EXECINSTR.0 != 0,
+            write: flags & object::elf::SHF_WRITE.0 != 0,
+            alloc: flags & object::elf::SHF_ALLOC.0 != 0,
         };
         if sect.alloc && !UNWIND.contains(&name.as_str()) {
             let bytes = s.data().unwrap_or(&[]);
@@ -956,7 +956,11 @@ fn rel_word(r: &Rel) -> Option<i64> {
 
 /// The destination of an ARM-family branch read from its instruction
 /// (the REL addend of R_ARM_THM_CALL & co. is the instruction's offset).
-pub fn arm_branch_dest(r_type: u32, place: u64, bytes: [u8; 4]) -> Option<u64> {
+pub fn arm_branch_dest(
+    r_type: object::elf::RelocationType,
+    place: u64,
+    bytes: [u8; 4],
+) -> Option<u64> {
     use object::elf::*;
     let p = place as i64;
     let sext = |v: u32, bits: u32| -> i64 { ((v << (32 - bits)) as i32 >> (32 - bits)) as i64 };
@@ -1003,7 +1007,7 @@ pub fn arm_branch_dest(r_type: u32, place: u64, bytes: [u8; 4]) -> Option<u64> {
 }
 
 /// The 16-bit immediate of an ARM or Thumb-2 MOVW/MOVT.
-pub fn arm_mov_imm(r_type: u32, bytes: [u8; 4]) -> Option<u64> {
+pub fn arm_mov_imm(r_type: object::elf::RelocationType, bytes: [u8; 4]) -> Option<u64> {
     use object::elf::*;
     match r_type {
         R_ARM_THM_MOVW_ABS_NC | R_ARM_THM_MOVT_ABS => {
@@ -1322,7 +1326,7 @@ fn apply_rules(m: &Model, dw: &Dwarf, mut d: Derived) -> Derived {
             }
             Class::Other => {
                 *d.unhandled
-                    .entry(format!("{}:{}", arch.as_str(), r.r_type))
+                    .entry(format!("{}:{}", arch.as_str(), r.r_type.0))
                     .or_default() += 1;
             }
             Class::MovLo | Class::MovHi => {
@@ -1628,7 +1632,7 @@ pub fn x86_site_role(b: [u8; 2]) -> X86Role {
 }
 
 /// The register a MOVW/MOVT writes (Thumb-2 T3, ARM A2).
-pub fn arm_mov_rd(r_type: u32, bytes: [u8; 4]) -> Option<u8> {
+pub fn arm_mov_rd(r_type: object::elf::RelocationType, bytes: [u8; 4]) -> Option<u8> {
     use object::elf::*;
     match r_type {
         R_ARM_THM_MOVW_ABS_NC | R_ARM_THM_MOVT_ABS => {
@@ -3180,7 +3184,7 @@ mod tests {
 
     fn rel(
         place: u64,
-        r_type: u32,
+        r_type: object::elf::RelocationType,
         sym: usize,
         addend: Option<i64>,
         word: Option<[u8; 4]>,
@@ -3419,7 +3423,7 @@ mod tests {
             ),
             rel(0x1006, R_ARM_THM_MOVT_ABS, 2, None, mov(1, true), true),
         ];
-        let far = vec![sym("far", 0x1_0004, 8, STT_OBJECT, STB_LOCAL)];
+        let far = vec![sym("far", 0x1_0004, 8, STT_OBJECT.0, STB_LOCAL.0)];
         let t = finish(&derived_for(Arch::Armv7, pair, true, far), "sha", None);
         assert_eq!(
             refs(&t),
@@ -3487,7 +3491,7 @@ mod tests {
             Arch::X86_64,
             vec![rel(0x1005, R_X86_64_PLT32, 4, Some(-4), None, true)],
             false,
-            vec![sym("foo", 0x1010, 0x10, STT_FUNC, 1)],
+            vec![sym("foo", 0x1010, 0x10, STT_FUNC.0, 1)],
         );
         d.names.insert(0x1010, vec!["foo".into()]);
         let decoded = |label: &str| Decoded {
@@ -3592,7 +3596,7 @@ mod tests {
             name: "puts".into(),
             value: 0,
             size: 0,
-            typ: STT_FUNC,
+            typ: STT_FUNC.0,
             bind: 1,
             defined: false,
         }];
@@ -3633,7 +3637,7 @@ mod tests {
     #[test]
     fn a_call_to_an_ifunc_is_flagged_not_an_edge_to_the_resolver() {
         use object::elf::*;
-        let ifunc = vec![sym("memcpy", 0x1010, 0x10, STT_GNU_IFUNC, 1)];
+        let ifunc = vec![sym("memcpy", 0x1010, 0x10, STT_GNU_IFUNC.0, 1)];
         let r = vec![rel(0x1004, R_AARCH64_CALL26, 4, Some(0), None, true)];
         let t = finish(&derived_for(Arch::Aarch64, r, false, ifunc), "sha", None);
         assert!(t.callgraph.edges.is_empty());
@@ -3707,7 +3711,7 @@ mod tests {
     #[test]
     fn an_indirect_call_through_memory_is_a_reference_to_the_pointer() {
         use object::elf::*;
-        let fp = vec![sym("fp", 0x2010, 8, STT_OBJECT, STB_LOCAL)];
+        let fp = vec![sym("fp", 0x2010, 8, STT_OBJECT.0, STB_LOCAL.0)];
         for before in [[0xff, 0x15], [0xff, 0x25]] {
             let r = vec![rel_after(
                 rel(0x1006, R_X86_64_PC32, 4, Some(-4), None, true),
@@ -3730,8 +3734,8 @@ mod tests {
         use object::elf::*;
         // char x[3] at 0x2010, a gap byte, y at 0x2014
         let xy = vec![
-            sym("x", 0x2010, 3, STT_OBJECT, STB_LOCAL),
-            sym("y", 0x2014, 4, STT_OBJECT, STB_LOCAL),
+            sym("x", 0x2010, 3, STT_OBJECT.0, STB_LOCAL.0),
+            sym("y", 0x2014, 4, STT_OBJECT.0, STB_LOCAL.0),
         ];
         let lea = vec![rel_after(
             rel(
@@ -3832,7 +3836,7 @@ mod tests {
             rel(0x1008, R_ARM_THM_MOVT_ABS, 2, None, mov(1, true, 0), true),
             rel(0x100c, R_ARM_THM_MOVT_ABS, 2, None, mov(0, true, 1), true),
         ];
-        let far = vec![sym("far", 0x1_0004, 8, STT_OBJECT, STB_LOCAL)];
+        let far = vec![sym("far", 0x1_0004, 8, STT_OBJECT.0, STB_LOCAL.0)];
         let t = finish(&derived_for(Arch::Armv7, rs, true, far), "sha", None);
         let mut got = refs(&t);
         got.sort();
