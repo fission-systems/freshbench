@@ -20,6 +20,8 @@
 //!
 //! A value of 0 is always exact (an isomorphism was found).
 
+use std::collections::{BTreeMap, VecDeque};
+
 use serde::Serialize;
 
 use crate::cfg::{Graph, Label};
@@ -113,10 +115,10 @@ fn assignment(g1: &Adj, g2: &Adj) -> Vec<u32> {
     if n1 + n2 <= HUNGARIAN_MAX {
         let size = n1 + n2;
         const INF: i64 = i64::MAX / 4;
-        let mut c = vec![vec![0i64; size]; size];
+        let mut c = vec![0i64; size * size];
         for i in 0..size {
             for j in 0..size {
-                c[i][j] = match (i < n1, j < n2) {
+                c[i * size + j] = match (i < n1, j < n2) {
                     (true, true) => sub(i, j),
                     (true, false) => {
                         if j - n2 == i {
@@ -136,29 +138,35 @@ fn assignment(g1: &Adj, g2: &Adj) -> Vec<u32> {
                 };
             }
         }
-        let a = hungarian(&c);
+        let a = hungarian(&c, size);
         (0..n1)
             .map(|i| if a[i] < n2 { a[i] as u32 } else { DEL })
             .collect()
     } else {
-        // greedy: in node order, the unused g2 node of least substitution cost (ties: lowest id)
-        let mut used = vec![false; n2];
+        // Every unused node with the same label and degrees has the same
+        // substitution cost. Only its lowest id can win the old tie-break.
+        let mut buckets: BTreeMap<_, VecDeque<usize>> = BTreeMap::new();
+        for v in 0..n2 {
+            buckets
+                .entry((g2.labels[v], g2.out[v].len(), g2.inn[v].len()))
+                .or_default()
+                .push_back(v);
+        }
         let mut map = vec![DEL; n1];
-        for u in 0..n1 {
-            let mut best: Option<(i64, usize)> = None;
-            for v in 0..n2 {
-                if used[v] {
-                    continue;
-                }
-                let s = sub(u, v);
-                if best.is_none_or(|(b, _)| s < b) {
-                    best = Some((s, v));
-                }
-            }
+        for (u, mapped) in map.iter_mut().enumerate() {
+            let best = buckets
+                .iter()
+                .filter_map(|(key, ids)| ids.front().map(|&v| (sub(u, v), v, *key)))
+                .min();
             match best {
-                Some((s, v)) if s < del(u) + ins(v) => {
-                    used[v] = true;
-                    map[u] = v as u32;
+                Some((s, v, key)) if s < del(u) + ins(v) => {
+                    *mapped = v as u32;
+                    if let Some(ids) = buckets.get_mut(&key) {
+                        ids.pop_front();
+                        if ids.is_empty() {
+                            buckets.remove(&key);
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -168,16 +176,18 @@ fn assignment(g1: &Adj, g2: &Adj) -> Vec<u32> {
 }
 
 /// Minimum-cost perfect assignment of a square matrix (Kuhn-Munkres, O(n^3), deterministic).
-fn hungarian(c: &[Vec<i64>]) -> Vec<usize> {
-    let n = c.len();
+fn hungarian(c: &[i64], n: usize) -> Vec<usize> {
+    debug_assert_eq!(c.len(), n * n);
     let inf = i64::MAX / 4;
     let (mut u, mut v) = (vec![0i64; n + 1], vec![0i64; n + 1]);
     let (mut p, mut way) = (vec![0usize; n + 1], vec![0usize; n + 1]);
+    let mut minv = vec![inf; n + 1];
+    let mut used = vec![false; n + 1];
     for i in 1..=n {
         p[0] = i;
         let mut j0 = 0usize;
-        let mut minv = vec![inf; n + 1];
-        let mut used = vec![false; n + 1];
+        minv.fill(inf);
+        used.fill(false);
         loop {
             used[j0] = true;
             let i0 = p[j0];
@@ -185,7 +195,9 @@ fn hungarian(c: &[Vec<i64>]) -> Vec<usize> {
             let mut j1 = 0usize;
             for j in 1..=n {
                 if !used[j] {
-                    let cur = c[i0 - 1][j - 1].saturating_sub(u[i0]).saturating_sub(v[j]);
+                    let cur = c[(i0 - 1) * n + j - 1]
+                        .saturating_sub(u[i0])
+                        .saturating_sub(v[j]);
                     if cur < minv[j] {
                         minv[j] = cur;
                         way[j] = j0;
@@ -864,12 +876,72 @@ mod tests {
         assert!(got >= distance(&a, &b).value);
     }
 
+    /// The signature buckets must give the exact same assignment as the
+    /// former quadratic scan, including ties across different signatures.
+    #[test]
+    fn greedy_signature_assignment_matches_node_scan() {
+        fn old(a: &Adj, b: &Adj) -> Vec<u32> {
+            let mut used = vec![false; b.n];
+            (0..a.n)
+                .map(|u| {
+                    let best = (0..b.n)
+                        .filter(|&v| !used[v])
+                        .map(|v| {
+                            let cost = 2 * usize::from(a.labels[u] != b.labels[v])
+                                + a.out[u].len().abs_diff(b.out[v].len())
+                                + a.inn[u].len().abs_diff(b.inn[v].len());
+                            (cost, v)
+                        })
+                        .min();
+                    if let Some((cost, v)) = best {
+                        if cost
+                            < 4 + a.out[u].len() + a.inn[u].len() + b.out[v].len() + b.inn[v].len()
+                        {
+                            used[v] = true;
+                            return v as u32;
+                        }
+                    }
+                    DEL
+                })
+                .collect()
+        }
+        let make = |n: usize, seed: usize| {
+            let mut edges = Vec::new();
+            for u in 0..n {
+                for j in 0..((u * 17 + seed) % 7) {
+                    edges.push((u as u32, ((u * 31 + j * 13 + seed) % n) as u32));
+                }
+            }
+            edges.sort_unstable();
+            edges.dedup();
+            graph(n, &edges)
+        };
+        for seed in 0..12 {
+            for (n, m) in [(401, 2), (205, 205), (100, 450), (450, 100), (600, 600)] {
+                let a = Adj::new(&make(n, seed));
+                let b = Adj::new(&make(m, seed + 3));
+                assert_eq!(assignment(&a, &b), old(&a, &b), "{n} {m} {seed}");
+            }
+        }
+    }
+
     #[test]
     fn hungarian_small() {
-        let c = vec![vec![4, 1, 3], vec![2, 0, 5], vec![3, 2, 2]];
-        let a = hungarian(&c);
-        let total: i64 = a.iter().enumerate().map(|(i, &j)| c[i][j]).sum();
+        let c = [4, 1, 3, 2, 0, 5, 3, 2, 2];
+        let a = hungarian(&c, 3);
+        let total: i64 = a.iter().enumerate().map(|(i, &j)| c[i * 3 + j]).sum();
         assert_eq!(total, 5);
+    }
+
+    #[test]
+    fn hungarian_preserves_tie_order_and_handles_empty_matrix() {
+        assert!(hungarian(&[], 0).is_empty());
+        for n in [1, 2, 3, 8, 32] {
+            assert_eq!(hungarian(&vec![0; n * n], n), (0..n).collect::<Vec<_>>());
+        }
+        // Ties after an augmenting path: column 0 is claimed by row 1.
+        let c = [0, 0, 0, 1];
+        assert_eq!(hungarian(&c, 2), vec![1, 0]);
     }
 
     /// DecBench #57: two large isomorphic CFGs must score 0 whatever the

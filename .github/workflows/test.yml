@@ -36,7 +36,7 @@ jobs:
           echo "$RADARE2_DEB_SHA256  $RUNNER_TEMP/radare2.deb" | sha256sum -c -
           sudo apt-get install -y -q "$RUNNER_TEMP/radare2.deb"
           r2 -v | head -1
-      - run: python -m unittest ci.test_leaderboard_gate ci.test_sweep_plan ci.test_free_model_draft ci.test_profile_summary ci.test_sample_others ci.test_fetch_sample_section ci.test_sample_sweep ci.test_sample_only_guard ci.test_assemble_landing ci.test_site_i18n ci.test_publication_nav ci.test_workflow_entrypoints ci.test_radare2_adapter ci.test_lang_pilot ci.test_oom_marking ci.test_exitnote ci.test_internal_carry ci.test_r2sleigh_env ci.test_sweep_weights ci.test_fetch_artifacts ci.test_shard_costs ci.test_timeout_marker ci.test_readme_i18n ci.test_tool_ci_action ci.test_m2_qualify ci.test_m2_license ci.test_corpora ci.test_qualify_sandbox ci.test_re_truth ci.test_site_urls ci.test_search_files ci.test_ghidra_jdk ci.test_sample_docker
+      - run: python -m unittest ci.test_leaderboard_gate ci.test_research_coverage ci.test_sweep_plan ci.test_free_model_draft ci.test_profile_summary ci.test_performance_qualify ci.test_production_qualify ci.test_production_sweep ci.test_archive_sweep ci.test_sweep_truth ci.test_production_languages ci.test_sample_tools ci.test_sample_publish ci.test_fetch_sample_section ci.test_assemble_landing ci.test_site_i18n ci.test_publication_nav ci.test_workflow_entrypoints ci.test_radare2_adapter ci.test_lang_pilot ci.test_oom_marking ci.test_exitnote ci.test_internal_carry ci.test_r2sleigh_env ci.test_sweep_weights ci.test_fetch_artifacts ci.test_shard_costs ci.test_timeout_marker ci.test_readme_i18n ci.test_tool_ci_action ci.test_m2_qualify ci.test_m2_license ci.test_corpora ci.test_truth_pack ci.test_qualify_sandbox ci.test_re_truth ci.test_site_urls ci.test_search_files ci.test_ghidra_jdk ci.test_xtask_remote ci.test_language_qualification ci.test_cpp_pilot_e2e ci.test_truth_corpus ci.test_go_pilot_e2e ci.test_rust_milestone ci.test_rust_mir_capture ci.test_sample_docker
       # clang++ and ld.lld for the probe tests (compiled and linked, never run), llvm-strip
       - name: clang and lld
         run: |
@@ -46,13 +46,62 @@ jobs:
           # the RE-truth tests strip with llvm-strip (llvm-strip or llvm-strip-<N>), as freshbench
           # prepare does; with FRESHBENCH_REQUIRE_TOOLCHAIN they fail without it
           ls /usr/bin/llvm-strip* | head -3
+      # ABI layout fixtures use the pinned compiler for x86-64 and AArch64 (LP64) and i686
+      # (ILP32). They emit objects and link with the toolchain's rust-lld; nothing is run.
+      - name: pinned Rust ABI fixture toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup target add --toolchain 1.100.1 i686-unknown-linux-gnu aarch64-unknown-linux-gnu
+          abi_rustc=$(rustup which --toolchain 1.100.1 rustc)
+          # Cargo adds its own toolchain lib directory to LD_LIBRARY_PATH.
+          # If it has the same rustc build, its driver may resolve that sysroot.
+          if [ "$(rustc -Vv)" = "$("$abi_rustc" -Vv)" ]; then
+            rustup target add i686-unknown-linux-gnu aarch64-unknown-linux-gnu
+          fi
+          rustup target list --installed --toolchain 1.100.1
+          "$abi_rustc" --target i686-unknown-linux-gnu --crate-type lib --edition 2024 --emit obj \
+            -o "$RUNNER_TEMP/rust-abi-probe.o" crates/freshbench/tests/fixtures/rust/abi_inputs.rs
+          "$abi_rustc" --target aarch64-unknown-linux-gnu --crate-type lib --edition 2024 --emit obj \
+            -o "$RUNNER_TEMP/rust-abi-probe-a64.o" crates/freshbench/tests/fixtures/rust/abi_inputs.rs
+          ls "$("$abi_rustc" --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld"
+          printf 'FRESHBENCH_RUSTC_ABI=%s\n' "$abi_rustc" >> "$GITHUB_ENV"
       - run: cargo fmt -p freshbench --check
       - run: cargo clippy --locked -p freshbench --all-targets -- -D warnings
       - run: cargo test --locked -p freshbench
+      # Go source CFG (#156): structural differential test against go/parser, go/types and
+      # go/cfg at the pins of crates/freshbench/tests/go-cfg-oracle/go.sum, built with an exact
+      # Go toolchain. A test oracle only: nothing it computes enters a score or the truth.
+      - name: Go CFG oracle differential test
+        env:
+          GOTOOLCHAIN: go1.25.5
+          GOFLAGS: -mod=readonly
+        run: |
+          set -o pipefail
+          go version | grep -q 'go1.25.5 '
+          (cd crates/freshbench/tests/go-cfg-oracle && go build -trimpath -o "$RUNNER_TEMP/go-cfg-oracle" .)
+          FRESHBENCH_GO_CFG_ORACLE="$RUNNER_TEMP/go-cfg-oracle" \
+            cargo test --locked -p freshbench --test go_cfg_oracle -- --nocapture 2>&1 | tee go-oracle.log
+          if grep -q SKIPPED go-oracle.log; then echo "the Go CFG oracle test was skipped" >&2; exit 1; fi
+      - name: developer xtask checks
+        run: |
+          cargo fmt -p xtask --check
+          cargo clippy --locked -p xtask --all-targets -- -D warnings
+          cargo test --locked -p xtask
+          cargo xtask --dry-run --json check
       - name: optional Sentry feature builds, lints and tests
         run: |
           cargo clippy --locked -p freshbench --features sentry --all-targets -- -D warnings
           cargo test --locked -p freshbench --features sentry
+      # Go DWARF signatures (#157): compile-only fixtures (never executed) built by the exact
+      # Go 1.25.5 toolchain for linux/amd64 and linux/arm64, in gc-Nl and gc-default.
+      - name: Go DWARF fixture tests
+        run: |
+          set -o pipefail
+          goroot=$(GOTOOLCHAIN=go1.25.5 go env GOROOT)
+          export GOTOOLCHAIN=local FRESHBENCH_GO="$goroot/bin/go"
+          "$FRESHBENCH_GO" version | grep -q 'go1.25.5 '
+          cargo test --locked -p freshbench --test go_dwarf -- --nocapture 2>&1 | tee go-dwarf.log
+          if grep -q SKIPPED go-dwarf.log; then echo "a Go DWARF fixture test was skipped" >&2; exit 1; fi
       - name: vendored rust-joern's own tests
         run: cargo test --locked --release -p rust-joern
       # its own Cargo project, outside the workspace: the line it writes,
@@ -63,6 +112,31 @@ jobs:
         run: cargo test --locked -p freshbench elf_end_to_end -- --nocapture 2>&1 | tee e2e.log; grep -q "cc is gcc = true" e2e.log
   # The pinned-download checks (liveness, and the hash of a changed pin) are in pins.yml: a
   # third-party outage must not turn unrelated pull requests red.
+  # Dependency policy (deny.toml): licences, bans and sources depend only on the committed
+  # lockfile. Security advisories are not checked here: a new advisory would turn unrelated
+  # pull requests red, and fixing one in a scoring crate's closure moves the scorer id.
+  deps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-0.20.2-${{ runner.os }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cargo/bin/cargo-machete
+          key: cargo-machete-0.9.2-${{ runner.os }}
+      - name: install the pinned checkers
+        run: |
+          command -v cargo-deny || cargo install --locked cargo-deny --version =0.20.2
+          command -v cargo-machete || cargo install --locked cargo-machete --version =0.9.2
+      - name: licences, bans and sources
+        run: cargo deny --locked check licenses bans sources
+      - name: unused dependencies
+        run: cargo machete
   msrv:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -72,4 +146,5 @@ jobs:
         run: |
           rustup toolchain install 1.90 --profile minimal
           cargo +1.90 check --locked -p freshbench
+          cargo +1.90 check --locked -p xtask
           cargo +1.90 check --locked -p freshbench --features sentry

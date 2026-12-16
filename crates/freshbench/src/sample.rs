@@ -1,5 +1,5 @@
-//! The M1 sample set: a small, pinned, tool-blind subset of M1 that one tool
-//! can be run on in minutes, before a full sweep.
+//! The sample sets: a small, pinned, tool-blind subset of a corpus that one
+//! tool can be run on in minutes, before a full sweep.
 //!
 //! It is never a ranking. The selection never reads a tool's output or score;
 //! it reads the corpus truth (`truth/*/targets.json`), the source of the
@@ -23,6 +23,16 @@
 //!    renamed-clone group are set aside, the rest are put in the source CFG
 //!    size bands of `bands.rs`, and each band keeps its [`QUOTA`] functions
 //!    with the smallest sha256(`m1-sample-v1/function/<build>/<project>/<source>/<name>`).
+//!
+//! Rule `m2-cpp-sample-v1` (RFC M2, CPP-8) is the same rule with the prefix
+//! `m2-cpp-sample-v1` in both hashes, for the C++ corpus `m2-cpp`. Its size
+//! bands are read from the C++ source CFG (`lang::cpp`), the graph the C++
+//! scorer builds for the same function; a function `lang::cpp` cannot build
+//! a graph for is unbanded, as an unreadable C definition is in M1.
+//!
+//! The rule is chosen by the language of the corpus truth
+//! ([`Rule::for_language`]), never by a flag: a language without a rule here
+//! has no sample set, and a corpus that mixes languages is refused.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -34,11 +44,71 @@ use crate::bands::BANDS;
 use crate::clones::{Level, Report};
 use crate::corpus::{units, Unit};
 use crate::i18n::{sample as tx, Lang, Place};
+use crate::language::Language;
 use crate::manifest::sha256_bytes;
 use crate::prepare::PreparedBuild;
 use crate::rows::{Outcome, Row, RowKey, Table};
 
-pub const RULE: &str = "m1-sample-v1";
+/// A sample rule: its name, which is also the prefix of both of its hashes,
+/// and the one corpus and language it is defined for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub name: &'static str,
+    /// the `corpus` a sample file of this rule names in its header
+    pub corpus: &'static str,
+    pub language: Language,
+}
+
+pub const M1: Rule = Rule {
+    name: "m1-sample-v1",
+    corpus: "M1",
+    language: Language::C,
+};
+pub const M2_CPP: Rule = Rule {
+    name: "m2-cpp-sample-v1",
+    corpus: "m2-cpp",
+    language: Language::Cpp,
+};
+pub const RULES: [Rule; 2] = [M1, M2_CPP];
+/// The M1 rule's name.
+pub const RULE: &str = M1.name;
+
+impl Rule {
+    pub fn named(name: &str) -> Result<Rule> {
+        RULES
+            .into_iter()
+            .find(|r| r.name == name)
+            .with_context(|| format!("unknown sample rule {name}"))
+    }
+
+    /// The rule of a corpus of language `l`. C is M1's: M1 is the only C
+    /// corpus with a sample set.
+    pub fn for_language(l: Language) -> Result<Rule> {
+        RULES
+            .into_iter()
+            .find(|r| r.language == l)
+            .with_context(|| format!("no sample rule is defined for language {l}"))
+    }
+
+    /// The one language of `langs`; none or several is an error.
+    fn of_languages(langs: impl IntoIterator<Item = Language>, what: &str) -> Result<Rule> {
+        let set: BTreeSet<Language> = langs.into_iter().collect();
+        anyhow::ensure!(
+            set.len() == 1,
+            "{what} must all be of one language, found {}",
+            if set.is_empty() {
+                "none".to_string()
+            } else {
+                set.iter()
+                    .map(|l| l.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        );
+        let one = set.into_iter().next().context("one language")?;
+        Rule::for_language(one)
+    }
+}
 pub const MIN_BINARY_FUNCTIONS: usize = 60;
 pub const PROJECT_CAP: usize = 3;
 /// Functions kept per size band, in `bands::BANDS` order.
@@ -147,7 +217,14 @@ impl Sample {
     /// Internal consistency: sorted, no duplicates, counts match the header.
     pub fn validate(&self) -> Result<()> {
         let h = &self.header;
-        anyhow::ensure!(h.rule == RULE, "unknown sample rule {}", h.rule);
+        let rule = Rule::named(&h.rule)?;
+        anyhow::ensure!(
+            h.corpus == rule.corpus,
+            "sample rule {} is defined for corpus {}, not {}",
+            rule.name,
+            rule.corpus,
+            h.corpus
+        );
         anyhow::ensure!(
             self.rows.windows(2).all(|w| w[0].key() < w[1].key()),
             "sample rows are not sorted by key or repeat a row"
@@ -239,7 +316,7 @@ pub fn clone_copies(reports: &[Report]) -> Result<BTreeMap<String, HashSet<Ident
 }
 
 /// Pick one (project, binary) per build. Pure function of the pool.
-fn choose_binaries(us: &[Unit]) -> Result<BTreeMap<String, (String, String)>> {
+fn choose_binaries(us: &[Unit], rule: Rule) -> Result<BTreeMap<String, (String, String)>> {
     let mut pairs: Vec<(String, String, String, String)> = Vec::new();
     let mut builds = BTreeSet::new();
     for u in us {
@@ -253,7 +330,10 @@ fn choose_binaries(us: &[Unit]) -> Result<BTreeMap<String, (String, String)>> {
             .min_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
         if let Some((_, bin)) = best {
             pairs.push((
-                h(format!("{RULE}/unit/{}/{}", u.build, u.targets.project)),
+                h(format!(
+                    "{}/unit/{}/{}",
+                    rule.name, u.build, u.targets.project
+                )),
                 u.build.clone(),
                 u.targets.project.clone(),
                 bin.clone(),
@@ -279,21 +359,22 @@ fn choose_binaries(us: &[Unit]) -> Result<BTreeMap<String, (String, String)>> {
     Ok(chosen)
 }
 
-/// Source CFG node count of every function of `binary`, by name; None when the
-/// TU or the definition cannot be read.
 /// Source CFG node count of every function of `binary`, by (translation unit
 /// file, name): two statics of one name in two TUs have their own counts.
+/// None when the definition cannot be read or has no graph in the language's
+/// source CFG; a TU file that cannot be read at all is an error.
 fn source_nodes(
     root: &Path,
     pb: &PreparedBuild,
     binary: &str,
+    language: Language,
 ) -> Result<BTreeMap<(String, String), Option<u32>>> {
     let mut out = BTreeMap::new();
-    let mut by_tu: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut by_tu: BTreeMap<&str, Vec<&crate::prepare::SelectedFunction>> = BTreeMap::new();
     for f in &pb.binaries[binary].functions {
-        by_tu.entry(&f.source_path).or_default().push(&f.name);
+        by_tu.entry(&f.source_path).or_default().push(f);
     }
-    for (sp, names) in by_tu {
+    for (sp, fs) in by_tu {
         let p = root.join(sp);
         let text = std::fs::read(&p)
             .map(|b| String::from_utf8_lossy(&b).into_owned())
@@ -303,18 +384,37 @@ fn source_nodes(
                     p.display()
                 )
             })?;
-        let tree = crate::csyntax::parse(&text).ok();
-        let defs = tree
-            .as_ref()
-            .map(|t| crate::csyntax::definitions(t, &text))
-            .unwrap_or_default();
-        for n in names {
-            let nodes = defs
-                .get(n)
-                .copied()
-                .flatten()
-                .map(|d| crate::cfg::build(d, &text).nodes() as u32);
-            out.insert((sp.to_string(), n.to_string()), nodes);
+        match language {
+            Language::C => {
+                let tree = crate::csyntax::parse(&text).ok();
+                let defs = tree
+                    .as_ref()
+                    .map(|t| crate::csyntax::definitions(t, &text))
+                    .unwrap_or_default();
+                for f in fs {
+                    let nodes = defs
+                        .get(f.name.as_str())
+                        .copied()
+                        .flatten()
+                        .map(|d| crate::cfg::build(d, &text).nodes() as u32);
+                    out.insert((sp.to_string(), f.name.clone()), nodes);
+                }
+            }
+            Language::Cpp => {
+                // the C++ scorer's own lookup (`lang::cpp::tu_truth`): the
+                // declaration site and the qualified name, never the name alone
+                let tu = crate::lang::cpp::Tu::from_text(text);
+                for f in fs {
+                    let nodes = tu.as_ref().and_then(|tu| {
+                        let name = f.qualified_name.as_deref().unwrap_or(&f.name);
+                        crate::lang::cpp::function(tu, &f.source, f.line?, name)
+                            .ok()
+                            .map(|found| found.graph.nodes() as u32)
+                    });
+                    out.insert((sp.to_string(), f.name.clone()), nodes);
+                }
+            }
+            other => bail!("no sample size bands for language {other}"),
         }
     }
     Ok(out)
@@ -359,7 +459,8 @@ pub fn generate(inp: &Inputs) -> Result<Sample> {
     let copies = clone_copies(inp.clone_audits)?;
     let us = units(inp.root)?;
     anyhow::ensure!(!us.is_empty(), "no truth under {}", inp.root.display());
-    let chosen = choose_binaries(&us)?;
+    let rule = Rule::of_languages(us.iter().map(|u| u.targets.language), "the corpus builds")?;
+    let chosen = choose_binaries(&us, rule)?;
     let by_unit: BTreeMap<(&str, &str), &Unit> = us
         .iter()
         .map(|u| ((u.build.as_str(), u.targets.project.as_str()), u))
@@ -372,7 +473,7 @@ pub fn generate(inp: &Inputs) -> Result<Sample> {
             .map(|(build, (project, bin))| {
                 let u = by_unit[&(build.as_str(), project.as_str())];
                 let pb = &u.targets;
-                let nodes = source_nodes(inp.root, pb, bin)?;
+                let nodes = source_nodes(inp.root, pb, bin, rule.language)?;
                 let mut unbanded = 0;
                 let mut bands: Vec<Vec<(String, SampleRow)>> = vec![Vec::new(); BANDS.len()];
                 for f in &pb.binaries[bin.as_str()].functions {
@@ -389,8 +490,8 @@ pub fn generate(inp: &Inputs) -> Result<Sample> {
                     let bi = BANDS.iter().position(|b| b.0 == label).unwrap_or(0);
                     bands[bi].push((
                         h(format!(
-                            "{RULE}/function/{build}/{}/{}/{}",
-                            pb.project, f.source, f.name
+                            "{}/function/{build}/{}/{}/{}",
+                            rule.name, pb.project, f.source, f.name
                         )),
                         SampleRow {
                             project: pb.project.clone(),
@@ -432,8 +533,8 @@ pub fn generate(inp: &Inputs) -> Result<Sample> {
         })
         .collect();
     let header = Header {
-        rule: RULE.into(),
-        corpus: "M1".into(),
+        rule: rule.name.into(),
+        corpus: rule.corpus.into(),
         corpus_revision: inp.revision.into(),
         manifest_sha256: manifest_sha,
         min_binary_functions: MIN_BINARY_FUNCTIONS,
@@ -832,6 +933,7 @@ pub fn baseline_of(rows: &[Row], tool: &str) -> Result<Baseline> {
     anyhow::ensure!(!rows.is_empty(), "no rows");
     let scorers: BTreeSet<_> = rows.iter().map(|r| r.scorer.clone()).collect();
     anyhow::ensure!(scorers.len() == 1, "rows from several scorers");
+    let rule = Rule::of_languages(rows.iter().map(|r| r.language), "the rows")?;
     let mut ged = BTreeMap::new();
     for r in rows {
         if let (Outcome::Scored, Some(g)) = (r.outcome, &r.ged) {
@@ -839,7 +941,7 @@ pub fn baseline_of(rows: &[Row], tool: &str) -> Result<Baseline> {
         }
     }
     Ok(Baseline {
-        sample_rule: RULE.into(),
+        sample_rule: rule.name.into(),
         tool: tool.into(),
         scorer: scorers.into_iter().next().unwrap_or_default(),
         rows: rows.len(),
@@ -855,6 +957,12 @@ pub fn baseline_of(rows: &[Row], tool: &str) -> Result<Baseline> {
 /// over the rows both scored is always shown next to the perfect count.
 pub fn check(base: &Baseline, now: &Baseline) -> std::result::Result<String, String> {
     let mut out = String::new();
+    if base.sample_rule != now.sample_rule {
+        return Err(format!(
+            "sample rule changed ({} -> {}): a baseline is only compared with rows of its own sample\n",
+            base.sample_rule, now.sample_rule
+        ));
+    }
     if base.scorer != now.scorer {
         return Err(format!(
             "scorer changed ({} -> {}): rebuild the baseline with `sample baseline`\n",
@@ -895,7 +1003,9 @@ pub fn check(base: &Baseline, now: &Baseline) -> std::result::Result<String, Str
 }
 
 /// What the report says of itself.
-pub fn meta(s: &Sample, tool_note: &str, extra: Vec<String>) -> crate::report::Meta {
+/// The corpus and language are the sample rule's, never assumed to be M1's.
+pub fn meta(s: &Sample, tool_note: &str, extra: Vec<String>) -> Result<crate::report::Meta> {
+    let rule = Rule::named(&s.header.rule)?;
     let mut notes = vec![
         format!("{}. Rows are a pinned subset chosen without any tool's score ({}); results here are a check, never a ranking.", s.label(), s.header.rule),
         format!(
@@ -905,13 +1015,16 @@ pub fn meta(s: &Sample, tool_note: &str, extra: Vec<String>) -> crate::report::M
         tool_note.to_string(),
     ];
     notes.extend(extra);
-    crate::report::Meta {
-        title: format!("FreshBench M1 {}", s.label()),
-        corpus: format!("M1 sample set (dataset {})", s.header.corpus_revision),
+    Ok(crate::report::Meta {
+        title: format!("FreshBench {} {}", rule.corpus, s.label()),
+        corpus: format!(
+            "{} sample set (dataset {})",
+            rule.corpus, s.header.corpus_revision
+        ),
         pins: BTreeMap::new(),
         notes,
-        language: Default::default(),
-    }
+        language: rule.language,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1030,6 +1143,108 @@ pub fn load_common(
     Ok((table, left_out, notes))
 }
 
+/// Everything `freshbench sample site` shows, read from a sample run's work
+/// directory: the decompile rows of the units every tool has an output for
+/// ([`load_common`]), and the other tracks ([`SiteExtras`]).
+pub struct SiteInputs {
+    pub table: Table,
+    /// rows left out because some tool had no output for their unit
+    pub left_out: usize,
+    /// why tools were left out by the publication rule
+    pub notes: Vec<String>,
+    pub extras: SiteExtras,
+}
+
+/// [`SiteInputs`] of `work`: boundary rows under `bound/<tool>/boundaries/`,
+/// timing lines under `root/results/` and `bound/`, the memory-cap kills
+/// (`oom-kills.txt`) and, from them, R5; each extra is `None` when the run
+/// has none of its inputs. `publish` (the leaderboard's publication rule)
+/// decides once, over the tools of every track, which tools the page shows:
+/// a tool it leaves out is in none of the tables, boundaries, cost and R5
+/// included. R5 reads every decompile row of the run, not only the common
+/// units, so a run's outcome never depends on another tool's output.
+pub fn site_inputs(
+    work: &Path,
+    s: &Sample,
+    publish: Option<PolicyFn>,
+    registry: &BTreeMap<String, crate::policy::ToolInfo>,
+) -> Result<SiteInputs> {
+    let bound = work.join("bound");
+    let mut brows = if bound.is_dir() {
+        crate::boundaries::load(&[&bound])?
+    } else {
+        Vec::new()
+    };
+    let dirs: Vec<PathBuf> = [work.join("root").join("results"), bound]
+        .into_iter()
+        .filter(|d| d.is_dir())
+        .collect();
+    let mut trows = crate::speed::load(&dirs)?;
+    let mut full = crate::rows::load_table(&work.join("rows"))?;
+    let present: BTreeSet<String> = full
+        .values()
+        .flat_map(|m| m.keys().cloned())
+        .chain(brows.iter().map(|r| r.tool.clone()))
+        .chain(trows.iter().map(|r| r.tool.clone()))
+        .collect();
+    let (keep, notes) = match publish {
+        Some(p) => p(&present)?,
+        None => (present, Vec::new()),
+    };
+    for m in full.values_mut() {
+        m.retain(|t, _| keep.contains(t));
+    }
+    full.retain(|_, m| !m.is_empty());
+    brows.retain(|r| keep.contains(&r.tool));
+    trows.retain(|r| keep.contains(&r.tool));
+    let shown = |p: &BTreeSet<String>| -> Result<(BTreeSet<String>, Vec<String>)> {
+        Ok((p.intersection(&keep).cloned().collect(), Vec::new()))
+    };
+    let (table, left_out, _) = load_common(work, s, Some(&shown))?;
+
+    let r5 = if trows.is_empty() && brows.is_empty() {
+        None
+    } else {
+        let outcomes = crate::r5::outcomes(&full);
+        let killed = crate::r5::killed_runs(&dirs)?;
+        let tools: BTreeSet<String> = full
+            .values()
+            .flat_map(|m| m.keys().cloned())
+            .chain(brows.iter().map(|r| r.tool.clone()))
+            .chain(trows.iter().map(|r| r.tool.clone()))
+            .collect();
+        let (r5, entries) = crate::r5::summarize(&crate::r5::Inputs {
+            timings: &trows,
+            outcomes: &outcomes,
+            boundaries: &brows,
+            killed: &killed,
+            registry,
+            tools: &tools,
+            language: crate::language::Language::C,
+        });
+        Some(match crate::r5::refusal(&entries) {
+            Some(why) => Err(why),
+            None => Ok(r5),
+        })
+    };
+    // the boundary table's tools, as the leaderboard's (an engine another
+    // entry already counts is left out of the table; its runs stay in R5)
+    let (in_table, _) =
+        crate::policy::boundary_tools(&brows.iter().map(|r| r.tool.clone()).collect(), registry);
+    brows.retain(|r| in_table.contains(&r.tool));
+    let extras = SiteExtras {
+        boundaries: (!brows.is_empty()).then(|| crate::boundaries::summarize(&brows)),
+        speed: (!trows.is_empty()).then(|| crate::speed::summarize(&trows)),
+        r5,
+    };
+    Ok(SiteInputs {
+        table,
+        left_out,
+        notes,
+        extras,
+    })
+}
+
 /// See [`load_common`]: (tools present) -> (tools to show, notes on the others).
 pub type PolicyFn<'a> = &'a dyn Fn(&BTreeSet<String>) -> Result<(BTreeSet<String>, Vec<String>)>;
 
@@ -1064,7 +1279,28 @@ pub struct SiteInfo {
     /// how the other tools' outputs were (not) obtained
     #[serde(default)]
     pub others: OthersStatus,
+    /// registered, non-LLM decompilers the run did not start, each with why:
+    /// [`NOT_RUN_SAMPLE_FALSE`] or [`NOT_RUN_NOT_NAMED`] (`ci/sample_tools.py info`)
+    #[serde(default)]
+    pub not_run: BTreeMap<String, String>,
 }
+
+/// What the sample run measured besides the decompile rows: the function
+/// boundaries of every tool that lists functions, what each run cost
+/// (`timing.jsonl` and the boundary rows' usage), and R5 (robustness and
+/// cost per run) with the capability matrix. `None` when not measured.
+#[derive(Clone, Debug, Default)]
+pub struct SiteExtras {
+    pub boundaries: Option<crate::boundaries::Summary>,
+    pub speed: Option<crate::speed::Summary>,
+    /// R5, or why its table is not shown (`r5::refusal`)
+    pub r5: Option<std::result::Result<crate::r5::Summary, String>>,
+}
+
+/// The registry leaves the tool out of the sample's default list (`"sample": false`).
+pub const NOT_RUN_SAMPLE_FALSE: &str = "sample_false";
+/// The run named a list of tools without it.
+pub const NOT_RUN_NOT_NAMED: &str = "not_named";
 
 /// What `ci/sample_sweep.py` found for the other tools' outputs.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1083,6 +1319,59 @@ pub struct OthersStatus {
     /// newer sweeps passed over because not every run succeeded
     #[serde(default)]
     pub skipped: Vec<String>,
+}
+
+/// The default sample tool set a published section must cover, and why
+/// registered tools are outside it. Derived from the tool registry exactly as
+/// `ci/sample_publish.py::tool_policy` does; the publication gate checks the
+/// record against the registry before the section reaches the site.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolSet {
+    pub complete: bool,
+    pub required: Vec<String>,
+    pub evaluated: Vec<String>,
+    pub missing: Vec<String>,
+    pub excluded: BTreeMap<String, String>,
+}
+
+/// The tool set record: actual tools, required tools and exclusion reasons.
+pub fn tool_set(
+    evaluated: &BTreeSet<String>,
+    registry: &BTreeMap<String, crate::policy::ToolInfo>,
+) -> ToolSet {
+    let (mut required, mut excluded) = (Vec::new(), BTreeMap::new());
+    for (tool, info) in registry {
+        let mut why = Vec::new();
+        if info.llm {
+            why.push("LLM-based, not in the sample");
+        }
+        if !info.decompile {
+            why.push("has no decompilation rows (decompile: false)");
+        }
+        if !info.sample {
+            why.push("excluded from the sample (sample: false)");
+        }
+        if why.is_empty() {
+            required.push(tool.clone());
+        } else {
+            excluded.insert(tool.clone(), why.join("; "));
+        }
+    }
+    required.sort();
+    let required_set: BTreeSet<&String> = required.iter().collect();
+    let missing: Vec<String> = required
+        .iter()
+        .filter(|t| !evaluated.contains(*t))
+        .cloned()
+        .collect();
+    let extra = evaluated.iter().any(|t| !required_set.contains(t));
+    ToolSet {
+        complete: missing.is_empty() && !extra,
+        required,
+        evaluated: evaluated.iter().cloned().collect(),
+        missing,
+        excluded,
+    }
 }
 
 /// "Sample set (m1-sample-v1: 910 rows, 786 distinct functions, 48 builds) — not a ranking"
@@ -1137,8 +1426,174 @@ enum Origin<'a> {
     Rescored(&'a Imported),
 }
 
+/// The boundaries, cost and R5 sections, alphabetical and never ranked; a
+/// section the run did not measure says so.
+fn tracks_sections(x: &SiteExtras, l: Lang) -> String {
+    use crate::report::{esc, num};
+    use std::fmt::Write as _;
+    let mut b = String::new();
+    let not_measured = |b: &mut String, id: &str, h: &str| {
+        let _ = write!(
+            b,
+            "<h2 id={id}>{h}</h2><p class=mute>{}</p>",
+            tx::NOT_MEASURED.get(l)
+        );
+    };
+    // boundaries: the leaderboard's section without its rank column
+    if x.boundaries.is_some() {
+        let ex = crate::report::Extras {
+            boundaries: x.boundaries.clone(),
+            ..Default::default()
+        };
+        b += &crate::report::boundaries_section(&ex, l, false);
+    } else {
+        not_measured(
+            &mut b,
+            "boundaries",
+            crate::i18n::report::BOUNDARIES_H.get(l),
+        );
+    }
+    let _ = write!(b, "<p class=mute>{}</p>", tx::BOUND_SCOPE.get(l));
+    // cost, per track, from the runs' own measurements
+    match &x.speed {
+        Some(sp) => {
+            let _ = write!(
+                b,
+                "<h2 id=cost>{}</h2><p class=mute>{}</p>",
+                tx::COST_H.get(l),
+                tx::COST_P.get(l)
+            );
+            for (track, tools) in &sp.overall {
+                let _ = write!(b, "<h3>{}</h3><table><tr>", esc(track));
+                for h in [
+                    tx::TH_TOOL,
+                    tx::TH_BINARIES,
+                    tx::TH_FUNCTIONS,
+                    tx::TH_CPU_MS_FN,
+                    tx::TH_MEDIAN_CPU_BIN,
+                    tx::TH_MAX_CPU_BIN,
+                    tx::TH_MEDIAN_RSS,
+                    tx::TH_MAX_RSS,
+                    tx::TH_FAILED_CALLS,
+                ] {
+                    let _ = write!(b, "<th>{}</th>", h.get(l));
+                }
+                b += "</tr>";
+                // BTreeMap: alphabetical
+                for (t, v) in tools {
+                    let _ = write!(
+                        b,
+                        "<tr><td>{}</td><td>{}</td><td>{}</td><td>{:.1}</td><td>{:.1}</td><td>{:.1}</td><td>{:.0}</td><td>{:.0}</td><td>{}</td></tr>",
+                        esc(t),
+                        num(v.binaries),
+                        num(v.functions),
+                        v.cpu_ms_per_function,
+                        v.median_cpu_s_per_binary,
+                        v.max_cpu_s_per_binary,
+                        v.median_rss_mb,
+                        v.max_rss_mb,
+                        num(v.failed_calls)
+                    );
+                }
+                b += "</table>";
+            }
+        }
+        None => not_measured(&mut b, "cost", tx::COST_H.get(l)),
+    }
+    // R5: failures and cost per run, and what each tool declares
+    match &x.r5 {
+        Some(Ok(r5)) => {
+            let _ = write!(
+                b,
+                "<h2 id=r5>{}</h2><p class=mute>{}</p>",
+                tx::R5_H.get(l),
+                tx::R5_P.fill(l, &[&esc(&r5.track_scorer_id)])
+            );
+            for mode in crate::r5::Mode::ALL {
+                let rows: Vec<(&String, &crate::r5::ModeSummary)> = r5
+                    .tools
+                    .iter()
+                    .filter_map(|(t, s)| s.modes.get(&mode).map(|m| (t, m)))
+                    .collect();
+                if rows.is_empty() {
+                    continue;
+                }
+                let _ = write!(b, "<h3>{}</h3><table><tr>", esc(mode.as_str()));
+                for h in [
+                    tx::TH_TOOL,
+                    tx::TH_RUNS,
+                    tx::TH_FAILED_RUNS,
+                    tx::TH_MEDIAN_CPU_BIN,
+                    tx::TH_MAX_RSS,
+                ] {
+                    let _ = write!(b, "<th>{}</th>", h.get(l));
+                }
+                b += "</tr>";
+                for (t, m) in rows {
+                    let rate = match m.failure.rate {
+                        Some(r) => format!(
+                            "{:.1}% ({} of {})",
+                            100.0 * r,
+                            num(m.failure.failed),
+                            num(m.failure.measured)
+                        ),
+                        None => "-".into(),
+                    };
+                    let opt = |v: Option<f64>, d: usize| {
+                        v.map_or_else(|| "-".into(), |v| format!("{v:.d$}"))
+                    };
+                    let _ = write!(
+                        b,
+                        "<tr><td>{}</td><td>{}</td><td>{rate}</td><td>{}</td><td>{}</td></tr>",
+                        esc(t),
+                        num(m.runs),
+                        opt(m.cost.median_cpu_s, 1),
+                        opt(m.cost.max_rss_mb, 0),
+                    );
+                }
+                b += "</table>";
+            }
+            // the capability matrix: what each tool's registry entry declares
+            let _ = write!(
+                b,
+                "<h3>{}</h3><p class=mute>{}</p><table><tr><th>{}</th>",
+                tx::CAPABILITY_H.get(l),
+                tx::CAPABILITY_P.get(l),
+                tx::TH_TOOL.get(l)
+            );
+            for t in crate::export::Track::ALL {
+                let _ = write!(b, "<th>{}</th>", esc(t.as_str()));
+            }
+            b += "</tr>";
+            for (t, row) in &r5.capability {
+                let _ = write!(b, "<tr><td>{}</td>", esc(t));
+                for tr in crate::export::Track::ALL {
+                    let cell = match row.tracks.get(&tr) {
+                        Some(crate::r5::Cell::Declared) => "declared",
+                        _ => "-",
+                    };
+                    let _ = write!(b, "<td>{cell}</td>");
+                }
+                b += "</tr>";
+            }
+            b += "</table>";
+        }
+        Some(Err(why)) => {
+            let _ = write!(
+                b,
+                "<h2 id=r5>{}</h2><p class=mute>{}</p>",
+                tx::R5_H.get(l),
+                tx::R5_REFUSED.fill(l, &[&esc(why)])
+            );
+        }
+        None => not_measured(&mut b, "r5", tx::R5_H.get(l)),
+    }
+    b
+}
+
 /// The files of the sample section: `index.html`, `results.json` and the
-/// `SAMPLE.json` marker. `table` is what [`load_common`] returns.
+/// `SAMPLE.json` marker. `table` is what [`load_common`] returns. The tool set
+/// record is checked against the registry embedded in this build.
 pub fn site(
     table: &Table,
     left_out: usize,
@@ -1146,10 +1601,43 @@ pub fn site(
     s: &Sample,
     others: &BTreeMap<String, Imported>,
     info: &SiteInfo,
+    extras: &SiteExtras,
+) -> Result<BTreeMap<String, Vec<u8>>> {
+    site_with_registry(
+        table,
+        left_out,
+        policy_notes,
+        s,
+        others,
+        info,
+        extras,
+        &crate::policy::embedded_registry(),
+    )
+}
+
+/// [`site`] with an explicit tool registry (the workflow's `--tools` file).
+#[allow(clippy::too_many_arguments)]
+pub fn site_with_registry(
+    table: &Table,
+    left_out: usize,
+    policy_notes: &[String],
+    s: &Sample,
+    others: &BTreeMap<String, Imported>,
+    info: &SiteInfo,
+    extras: &SiteExtras,
+    registry: &BTreeMap<String, crate::policy::ToolInfo>,
 ) -> Result<BTreeMap<String, Vec<u8>>> {
     use crate::report::{esc, num};
     use std::fmt::Write as _;
 
+    // the section's text (i18n `SAMPLE_*`) describes M1's sample and compares it with M1;
+    // another corpus's sample would be published under M1's words
+    let rule = Rule::named(&s.header.rule)?;
+    anyhow::ensure!(
+        rule == M1,
+        "the sample section is written for M1's sample only; {} has no section text yet",
+        rule.name
+    );
     let scorers: BTreeSet<&str> = table
         .values()
         .flat_map(|m| m.values())
@@ -1176,6 +1664,16 @@ pub fn site(
         };
         origins.insert(t.as_str(), origin);
     }
+    for (t, why) in &info.not_run {
+        anyhow::ensure!(
+            !tools.contains(t),
+            "{t} is said not to have run on the sample, but it has rows"
+        );
+        anyhow::ensure!(
+            why == NOT_RUN_SAMPLE_FALSE || why == NOT_RUN_NOT_NAMED,
+            "unknown reason why {t} did not run on the sample: {why}"
+        );
+    }
     match info.others.status.as_str() {
         "" | "complete" | "partial" | "none" => {}
         x => bail!("unknown status of the other tools' outputs: {x}"),
@@ -1191,6 +1689,7 @@ pub fn site(
     let label = banner(s);
     // the page in one language: the same cells in every language, only the
     // words around them differ (`crate::i18n`)
+    let recompile_measured = sum.overall.values().any(|o| o.recompile_rows > 0);
     let page = |l: Lang| -> String {
         let mut b = String::new();
         // the leaderboard's layout: heading, the stat cards, a status line,
@@ -1300,12 +1799,37 @@ pub fn site(
         for n in policy_notes {
             let _ = writeln!(b, "<p class=mute>{}</p>", esc(n));
         }
+        if !info.not_run.is_empty() {
+            let named: Vec<String> = info
+                .not_run
+                .iter()
+                .map(|(t, why)| {
+                    let why = if why == NOT_RUN_SAMPLE_FALSE {
+                        tx::NOT_RUN_SAMPLE_FALSE
+                    } else {
+                        tx::NOT_RUN_NOT_NAMED
+                    };
+                    format!("{} ({})", esc(t), why.get(l))
+                })
+                .collect();
+            let _ = writeln!(
+                b,
+                "<p class=mute>{}</p>",
+                tx::NOT_RUN.fill(l, &[&named.join("; ")])
+            );
+        }
         let _ = writeln!(
             b,
-            "<nav class=section-nav aria-label=\"{}\"><a href=#rerun>{}</a><a href=#rescored>{}</a><a href=#biases>{}</a><a href=#provenance>{}</a><a href=#notation>{}</a></nav>",
+            "<nav class=section-nav aria-label=\"{}\"><a href=#rerun>{}</a><a href=#rescored>{}</a><a href=#metrics>{}</a><a href=#recovery>{}</a><a href=#breakdowns>{}</a><a href=#boundaries>{}</a><a href=#cost>{}</a><a href=#r5>{}</a><a href=#biases>{}</a><a href=#provenance>{}</a><a href=#notation>{}</a></nav>",
             tx::PAGE_SECTIONS.get(l),
             tx::RERUN_H.get(l),
             tx::RESCORED_H.get(l),
+            tx::METRICS_H.get(l),
+            crate::i18n::report::RECOVERY_H.get(l),
+            tx::BREAKDOWNS_H.get(l),
+            crate::i18n::report::BOUNDARIES_H.get(l),
+            tx::COST_H.get(l),
+            tx::R5_H.get(l),
             tx::BIASES_H.get(l),
             crate::i18n::common::PROVENANCE.get(l),
             tx::NOTATION_H.get(l),
@@ -1461,6 +1985,60 @@ pub fn site(
             )
         );
 
+        // every other metric the rows carry, by the leaderboard's own
+        // renderers (one definition, one denominator), alphabetically and
+        // never ranked; the sample has no gap pages to link
+        {
+            use crate::i18n::report as tr;
+            let _ = write!(
+                b,
+                "<h2 id=metrics>{}</h2><p class=mute>{}</p>",
+                tx::METRICS_H.get(l),
+                if recompile_measured {
+                    tx::METRICS_P_RECOMPILE
+                } else {
+                    tx::METRICS_P
+                }
+                .fill(l, &[&num(sum.rows)])
+            );
+            b += &crate::report::aux_table(
+                &sum,
+                &crate::report::Extras::default(),
+                Language::C,
+                l,
+                crate::report::AuxOptions {
+                    alphabetical: true,
+                    gap_links: false,
+                },
+            );
+            b += &crate::report::render_partial(&sum, l);
+            b += &crate::report::render_recovery(&sum, l, "results.json");
+            let _ = write!(b, "<h2 id=breakdowns>{}</h2>", tx::BREAKDOWNS_H.get(l));
+            let band_order: Vec<&str> = crate::bands::labels()
+                .chain([crate::bands::UNKNOWN])
+                .collect();
+            for (h, dim, order) in [
+                (tr::SIZE_H, "band", band_order.as_slice()),
+                (
+                    tr::BY_ARCHITECTURE,
+                    "arch",
+                    &["x86_64", "i686", "aarch64", "armv7"][..],
+                ),
+                (tr::BY_COMPILER, "compiler", &["gcc", "clang"][..]),
+                (
+                    tr::BY_OPTIMIZATION,
+                    "config",
+                    &["O0", "O1", "O2", "O3", "Os"][..],
+                ),
+            ] {
+                let _ = write!(b, "<h3>{}</h3>", h.get(l));
+                b += &crate::report::dim_table(&sum, dim, order, l);
+            }
+        }
+
+        // the other tracks the run measured: boundaries, cost, R5
+        b += &tracks_sections(extras, l);
+
         // what the sample over-weights, from its own rows
         let _ = write!(
             b,
@@ -1500,7 +2078,8 @@ pub fn site(
              <tr><td data-i18n>{}</td><td class=ex>workflow run {}, {}</td></tr>\
              <tr><td data-i18n>{}</td><td class=ex><code>{}</code></td></tr>\
              <tr><td data-i18n>{}</td><td class=ex><code>{}</code></td></tr>\
-             <tr><td data-i18n>{}</td><td class=ex>{}</td></tr></table>\n\
+             <tr><td data-i18n>{}</td><td class=ex>{}</td></tr>\
+             <tr><td data-i18n>{}</td><td class=ex>{versions}</td></tr></table>\n\
              <p><a href=\"../index.html\">{back}</a> \u{00b7} <a href=\"{results}\">results.json</a></p>",
             tx::P_RULE.get(l),
             esc(&h.rule),
@@ -1522,6 +2101,14 @@ pub fn site(
                 .as_deref()
                 .map(|x| format!("<code>{}</code>", esc(x)))
                 .unwrap_or_else(|| "none".into()),
+            tx::P_VERSIONS.get(l),
+            // every tool the run started, the boundary-only ones included (BTreeMap: alphabetical)
+            versions = info
+                .rerun
+                .iter()
+                .map(|(t, r)| format!("<code>{}</code> {}", esc(t), esc(&r.version)))
+                .collect::<Vec<_>>()
+                .join(", "),
             prov = crate::i18n::common::PROVENANCE.get(l),
             back = tx::BACK.get(l),
             results = Place::new(l, SECTION_DIR).data("results.json"),
@@ -1574,9 +2161,40 @@ pub fn site(
                 "mean_ged": iv.and_then(|i| i.micro_mean),
                 "median_ged": d.median,
                 "mean_ged_common_rows": d.common_mean,
+                // the other metric families, as counts over `rows` (the page's
+                // "Every metric" and "Recovery" tables)
+                "metrics": {
+                    "joern_perfect": o.joern_perfect,
+                    "types_perfect": o.types_perfect,
+                    "types_rows": o.types_rows,
+                    "locals_coverage": o.locals_coverage,
+                    "union_perfect": o.union_perfect,
+                    "intersection_perfect": o.intersection_perfect,
+                    "strict_perfect": o.strict_perfect,
+                    "recompile_rows": o.recompile_rows,
+                    "recompile_compiles": o.recompile_compiles,
+                    "recompile_exact": o.recompile_exact,
+                    "no_output": o.no_output,
+                    "missing": o.missing,
+                    "unscored": o.unscored,
+                    "recovery": o.recovery,
+                    "arity_right": o.arity_right,
+                    "params_right_all": o.params_right_all,
+                    "return_rows": o.return_rows,
+                    "return_right": o.return_right,
+                    "abstain": o.abstain,
+                    "upper_bound_only": o.upper_bound_only,
+                    "parse_recovered": o.parse_recovered,
+                    "cfg_agreement": o.cfg_agreement,
+                    "branching_rows": o.branching_rows,
+                    "branching_perfect": o.branching_perfect,
+                    "branching_union_perfect": o.branching_union_perfect,
+                    "failures": o.failures,
+                },
             })
         })
         .collect();
+    let ts = tool_set(&tools.iter().cloned().collect(), registry);
     let json = serde_json::json!({
         "sample": true,
         "label": label,
@@ -1588,7 +2206,16 @@ pub fn site(
         "clusters": sum.clustered.function.clusters,
         "left_out_rows": left_out,
         "info": info,
+        "boundaries": extras.boundaries,
+        "speed": extras.speed,
+        // a refused R5 keeps its reason; null only when the run measured no track
+        "r5": match &extras.r5 {
+            Some(Ok(r5)) => serde_json::to_value(r5)?,
+            Some(Err(why)) => serde_json::json!({"refused": why}),
+            None => serde_json::Value::Null,
+        },
         "tools": per_tool,
+        "tool_set": ts,
     });
     let marker = serde_json::json!({"sample": true, "label": label});
     let mut out = BTreeMap::new();
@@ -1638,24 +2265,59 @@ mod tests {
     /// Every (arch, build) x project gets the binaries `bins` (name, number of
     /// selected functions); function `i` of a TU has 1, 2 or 4+ CFG nodes.
     fn corpus_of(dir: &Path, builds: &[(&str, &str)], projects: &[&str], bins: &[(&str, usize)]) {
+        corpus_in(dir, builds, projects, bins, Language::C)
+    }
+
+    /// `corpus_of` in a language: C, or C++ (a preprocessed TU of `src/a.cpp`
+    /// whose functions sit in a namespace and are found by line and qualified
+    /// name, with a range-for and a try the C grammar cannot read).
+    fn corpus_in(
+        dir: &Path,
+        builds: &[(&str, &str)],
+        projects: &[&str],
+        bins: &[(&str, usize)],
+        language: Language,
+    ) {
+        let cpp = language == Language::Cpp;
         for (arch, b) in builds {
             let (compiler, config) = b.split_once('-').unwrap();
             let bn = crate::rows::build_name(arch, compiler, config);
             for p in projects {
-                let tu = format!("sources/{arch}/{p}/0123.main.c");
+                let tu = if cpp {
+                    format!("sources/{arch}/{p}/0123.a.ii")
+                } else {
+                    format!("sources/{arch}/{p}/0123.main.c")
+                };
                 let mut text = String::new();
+                if cpp {
+                    text.push_str("# 0 \"/w/src/a.cpp\"\n# 1 \"/w/src/a.cpp\"\nnamespace n {\n");
+                }
                 for i in 0..100 {
-                    let body = match i % 3 {
-                        0 => "return 1;".to_string(),
-                        1 => format!("if (x > {i}) {{ return 2; }} return 3;"),
-                        _ => "while (x) { if (x & 1) { x--; } else { x -= 2; } } return x;"
+                    let body = match (i % 3, cpp) {
+                        (0, _) => "return 1;".to_string(),
+                        (1, _) => format!("if (x > {i}) {{ return 2; }} return 3;"),
+                        (_, false) => {
+                            "while (x) { if (x & 1) { x--; } else { x -= 2; } } return x;"
+                                .to_string()
+                        }
+                        (_, true) => "for (int v : {1, 2}) { if (v == x) { return v; } } \
+                                      try { return x; } catch (...) { return 0; }"
                             .to_string(),
                     };
                     text.push_str(&format!("int f{i}(int x) {{ {body} }}\n"));
                 }
+                if cpp {
+                    text.push_str("}\n");
+                }
+                // a C++ target's `name` is its linkage key, as `cpp_prepare` writes it
+                // (`Instance::key`), never its qualified name: the lookup must use the latter
+                let mangled = |i: usize| {
+                    let f = format!("f{i}");
+                    format!("_ZN1n{}{f}Ei", f.len())
+                };
                 let mk = |i: usize| SelectedFunction {
-                    name: format!("f{i}"),
-                    source: "main.c".into(),
+                    name: if cpp { mangled(i) } else { format!("f{i}") },
+                    source: if cpp { "src/a.cpp" } else { "main.c" }.into(),
                     address: 0x1000 + i as u64 * 16,
                     high_pc: None,
                     selection_key: String::new(),
@@ -1665,9 +2327,10 @@ mod tests {
                     die_offset: None,
                     cu_offset: None,
                     ranges: Vec::new(),
-                    line: None,
-                    qualified_name: None,
-                    linkage_name: None,
+                    // the definition of f<i> is on line i + 2 of src/a.cpp
+                    line: cpp.then_some(i as u32 + 2),
+                    qualified_name: cpp.then(|| format!("n::f{i}")),
+                    linkage_name: cpp.then(|| mangled(i)),
                 };
                 std::fs::create_dir_all(dir.join(format!("sources/{arch}/{p}"))).unwrap();
                 std::fs::write(dir.join(&tu), text).unwrap();
@@ -1686,7 +2349,7 @@ mod tests {
                     })
                     .collect();
                 let pb = PreparedBuild {
-                    language: Default::default(),
+                    language,
                     project: p.to_string(),
                     arch: arch.to_string(),
                     compiler: compiler.into(),
@@ -1874,6 +2537,195 @@ mod tests {
             .iter()
             .map(|r| (r.build(), (r.project.clone(), r.binary.clone())))
             .collect()
+    }
+
+    /// `corpus` in C++.
+    fn cpp_corpus(dir: &Path) {
+        corpus_in(
+            dir,
+            &[
+                ("x86_64", "gcc-O0"),
+                ("x86_64", "clang-O2"),
+                ("aarch64", "gcc-O0"),
+                ("aarch64", "clang-O2"),
+            ],
+            &["a__a", "b__b", "c__c"],
+            &[("big", 70), ("tiny", 0)],
+            Language::Cpp,
+        );
+    }
+
+    /// Pinned on `cpp_corpus` like `GOLDEN_PICKS` on `corpus`: a change is a
+    /// change of `m2-cpp-sample-v1`. The picks differ from M1's on the same
+    /// layout because the prefix of the hash is the rule's name.
+    const GOLDEN_CPP_PICKS: [&str; 4] = [
+        "aarch64-clang-O2=b__b/big",
+        "aarch64-gcc-O0=a__a/big",
+        "clang-O2=b__b/big",
+        "gcc-O0=c__c/big",
+    ];
+    const GOLDEN_CPP_SHA: &str = "fcd0a3c2e282df7cf119e83c7ad903a77b73ea4c4fc9a9b2ca5dcd3f7241c6f3";
+
+    /// i of the fixture's `_ZN1n<len>f<i>Ei`
+    fn mangled_index(key: &str) -> u32 {
+        let rest = key.strip_prefix("_ZN1n").unwrap();
+        let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        rest.strip_prefix('f')
+            .and_then(|r| r.strip_suffix("Ei"))
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_cpp_corpus_gets_the_m2_cpp_rule_and_cpp_size_bands() {
+        let d = tempfile::tempdir().unwrap();
+        cpp_corpus(d.path());
+        let s = gen(d.path());
+        assert_eq!(s.header.rule, "m2-cpp-sample-v1");
+        assert_eq!(s.header.corpus, "m2-cpp");
+        assert_eq!(Sample::parse(&s.render().unwrap()).unwrap(), s);
+        assert_eq!(gen(d.path()).render().unwrap(), s.render().unwrap());
+        // every function was found by the C++ lookup and banded, including
+        // the range-for and try bodies the C grammar has no rule for
+        assert_eq!(s.header.unbanded_functions, 0);
+        for band in ["straight-line", "3-5", "6-20"] {
+            assert!(s.rows.iter().any(|r| r.band == band), "no row in {band}");
+        }
+        // rows are keyed by the linkage key, as the scorer's rows are
+        assert!(s.rows.iter().all(|r| r.function.starts_with("_ZN1n")));
+        // the same counts the C++ scorer's graph gives
+        let tu =
+            crate::lang::cpp::Tu::read(&d.path().join("sources/x86_64/a__a/0123.a.ii")).unwrap();
+        for r in &s.rows {
+            let i = mangled_index(&r.function);
+            let g =
+                crate::lang::cpp::function(&tu, "src/a.cpp", i + 2, &format!("n::f{i}")).unwrap();
+            assert_eq!(r.source_nodes, g.graph.nodes() as u32);
+        }
+        let picks: Vec<String> = chosen(&s)
+            .into_iter()
+            .map(|(b, (p, bin))| format!("{b}={p}/{bin}"))
+            .collect();
+        assert_eq!(picks, GOLDEN_CPP_PICKS);
+        assert_eq!(sha256_bytes(s.render().unwrap().as_bytes()), GOLDEN_CPP_SHA);
+        // a report says which corpus and language it is of, never M1's by default
+        let m = meta(&s, "", vec![]).unwrap();
+        assert!(m.title.starts_with("FreshBench m2-cpp "), "{}", m.title);
+        assert!(m.corpus.starts_with("m2-cpp sample set"), "{}", m.corpus);
+        assert_eq!(m.language, Language::Cpp);
+        // the site section's words are M1's: another rule's sample is refused
+        let err = site(
+            &Table::default(),
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &info(),
+            &SiteExtras::default(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("M1's sample only"), "{err}");
+    }
+
+    #[test]
+    fn a_cpp_function_without_a_declaration_line_is_unbanded_not_guessed() {
+        let d = tempfile::tempdir().unwrap();
+        cpp_corpus(d.path());
+        // drop the line of every odd target: the C++ lookup never falls back
+        // to the name, so those are unbanded and never sampled
+        for u in units(d.path()).unwrap() {
+            let p = d
+                .path()
+                .join("truth")
+                .join(&u.build)
+                .join(&u.targets.project)
+                .join("targets.json");
+            let mut pb = u.targets;
+            for b in pb.binaries.values_mut() {
+                for f in &mut b.functions {
+                    if f.address / 16 % 2 == 1 {
+                        f.line = None;
+                    }
+                }
+            }
+            std::fs::write(p, serde_json::to_vec(&pb).unwrap()).unwrap();
+        }
+        let s = gen(d.path());
+        assert!(!s.rows.is_empty());
+        assert!(s
+            .rows
+            .iter()
+            .all(|r| mangled_index(&r.function).is_multiple_of(2)));
+        // 35 of the 70 functions of each of the four chosen binaries
+        assert_eq!(s.header.unbanded_functions, 4 * 35);
+    }
+
+    #[test]
+    fn a_corpus_of_mixed_or_unruled_languages_has_no_sample() {
+        let d = tempfile::tempdir().unwrap();
+        corpus_in(
+            d.path(),
+            &[("x86_64", "gcc-O0")],
+            &["a__a"],
+            &[("big", 70)],
+            Language::C,
+        );
+        corpus_in(
+            d.path(),
+            &[("x86_64", "clang-O2")],
+            &["a__a"],
+            &[("big", 70)],
+            Language::Cpp,
+        );
+        let e = generate(&Inputs {
+            root: d.path(),
+            manifest: None,
+            revision: "rev",
+            clone_audits: &[],
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("one language") && e.contains("c, cpp"), "{e}");
+
+        let g = tempfile::tempdir().unwrap();
+        corpus_in(
+            g.path(),
+            &[("x86_64", "gcc-O0")],
+            &["a__a"],
+            &[("big", 70)],
+            Language::Go,
+        );
+        let e = generate(&Inputs {
+            root: g.path(),
+            manifest: None,
+            revision: "rev",
+            clone_audits: &[],
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("no sample rule is defined for language go"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_sample_file_must_name_its_rules_corpus() {
+        let d = tempfile::tempdir().unwrap();
+        corpus(d.path());
+        let mut s = gen(d.path());
+        s.header.corpus = "m2-cpp".into();
+        assert!(Sample::parse(&s.render().unwrap())
+            .unwrap_err()
+            .to_string()
+            .contains("defined for corpus M1"));
+        s.header.corpus = "M1".into();
+        s.header.rule = "m2-c-sample-v1".into();
+        assert!(Sample::parse(&s.render().unwrap())
+            .unwrap_err()
+            .to_string()
+            .contains("unknown sample rule"));
     }
 
     #[test]
@@ -2134,6 +2986,14 @@ mod tests {
         assert_eq!(civil_date(1_785_000_000), "2026-07-25");
     }
 
+    #[test]
+    fn a_baseline_is_never_compared_across_sample_rules() {
+        let a = base("t", &[("k", 0.0)], "s");
+        let mut b = base("t", &[("k", 0.0)], "s");
+        b.sample_rule = M2_CPP.name.into();
+        assert!(check(&a, &b).unwrap_err().contains("sample rule changed"));
+    }
+
     fn base(tool: &str, v: &[(&str, f64)], scorer: &str) -> Baseline {
         let ged: BTreeMap<String, f64> = v.iter().map(|(k, x)| (k.to_string(), *x)).collect();
         Baseline {
@@ -2259,7 +3119,377 @@ mod tests {
             .into(),
             evaluate_run_dates: [("111".to_string(), "2026-11-20".to_string())].into(),
             others: OthersStatus::default(),
+            not_run: BTreeMap::new(),
         }
+    }
+
+    /// A sample run's work directory: `tools`' rows on `rows` (sample row
+    /// indices), with `covers[t]` the indices whose unit has `t`'s outputs
+    /// (records and a decompile timing line for the binary).
+    fn work_dir(d: &Path, s: &Sample, rows: &[usize], covers: &[(&str, &[usize])]) {
+        let picked: Vec<&SampleRow> = rows.iter().map(|&i| &s.rows[i]).collect();
+        let tools: Vec<&str> = covers.iter().map(|(t, _)| *t).collect();
+        let table = section_table(
+            &Sample {
+                header: s.header.clone(),
+                rows: picked.iter().map(|r| (*r).clone()).collect(),
+            },
+            &tools,
+            picked.len(),
+        );
+        std::fs::create_dir_all(d.join("rows")).unwrap();
+        for t in &tools {
+            let lines: String = table
+                .values()
+                .filter_map(|m| m.get(*t))
+                .map(|r| serde_json::to_string(r).unwrap() + "\n")
+                .collect();
+            std::fs::write(d.join("rows").join(format!("{t}.jsonl")), lines).unwrap();
+        }
+        for (t, idx) in covers {
+            for &i in *idx {
+                let sr = &s.rows[i];
+                let unit = d
+                    .join("root/results")
+                    .join(t)
+                    .join(sr.build())
+                    .join(&sr.project);
+                std::fs::create_dir_all(&unit).unwrap();
+                std::fs::write(unit.join("records.jsonl.gz"), b"").unwrap();
+                let timing = serde_json::json!({
+                    "tool": t, "track": "decompile", "project": sr.project, "arch": sr.arch,
+                    "compiler": sr.compiler, "config": sr.config, "binary": sr.binary,
+                    "functions": 1, "calls": 1, "failed_calls": 0, "jobs": 1,
+                    "wall_s": 1.0, "cpu_s": 1.0, "max_rss_mb": 10.0
+                });
+                std::fs::write(unit.join("timing.jsonl"), format!("{timing}\n")).unwrap();
+            }
+        }
+    }
+
+    /// Boundary rows of `tools` (tool, starts found of 10) on `sr`'s binary,
+    /// both variants, where `sample site` reads them.
+    fn bound_rows(d: &Path, sr: &SampleRow, tools: &[(&str, u64)]) {
+        for &(t, found) in tools {
+            let dir = d.join("bound").join(t).join("boundaries");
+            std::fs::create_dir_all(&dir).unwrap();
+            for v in ["as-built", "no-unwind"] {
+                let row = crate::boundaries::Row {
+                    tool: t.into(),
+                    variant: v.into(),
+                    project: sr.project.clone(),
+                    arch: sr.arch.clone(),
+                    compiler: sr.compiler.clone(),
+                    config: sr.config.clone(),
+                    binary: sr.binary.clone(),
+                    stripped_sha256: "aa".into(),
+                    counts: crate::boundaries::Counts {
+                        truth: 10,
+                        truth_project: 10,
+                        found,
+                        start_match: found,
+                        start_match_project: found,
+                        ..Default::default()
+                    },
+                    error: None,
+                    usage: None,
+                    jobs: 1,
+                };
+                std::fs::write(
+                    dir.join(format!("{t}-{v}.jsonl")),
+                    serde_json::to_string(&row).unwrap() + "\n",
+                )
+                .unwrap();
+            }
+        }
+    }
+
+    /// Two sample rows of different units.
+    fn two_units(s: &Sample) -> [usize; 2] {
+        let first = &s.rows[0];
+        let other = s
+            .rows
+            .iter()
+            .position(|r| (r.build(), &r.project) != (first.build(), &first.project))
+            .unwrap();
+        [0, other]
+    }
+
+    /// A tool the publication rule leaves out is in none of the page's tables:
+    /// not the decompile rows, and not the cost or R5 tables of the other
+    /// tracks either (the leaderboard filters every track the same way).
+    #[test]
+    fn the_publication_rule_covers_every_track() {
+        let s = checked_in();
+        let d = tempfile::tempdir().unwrap();
+        let rows = two_units(&s);
+        work_dir(d.path(), &s, &rows, &[("angr", &rows), ("ghidra", &rows)]);
+        bound_rows(d.path(), &s.rows[rows[0]], &[("angr", 2), ("ghidra", 9)]);
+        let only_angr = |p: &BTreeSet<String>| -> Result<(BTreeSet<String>, Vec<String>)> {
+            assert!(p.contains("ghidra"));
+            Ok((
+                ["angr".to_string()].into(),
+                vec!["ghidra: not maintained".into()],
+            ))
+        };
+        let reg = crate::policy::embedded_registry();
+        let i = site_inputs(d.path(), &s, Some(&only_angr), &reg).unwrap();
+        assert!(i.table.values().all(|m| !m.contains_key("ghidra")));
+        assert_eq!(i.notes, ["ghidra: not maintained"]);
+        let speed = serde_json::to_value(i.extras.speed.unwrap()).unwrap();
+        assert!(speed["overall"]["decompile"]["angr"].is_object());
+        assert!(speed["overall"]["decompile"].get("ghidra").is_none());
+        // the summary's entries are "<tool> <variant>"
+        let bound = serde_json::to_value(i.extras.boundaries.unwrap())
+            .unwrap()
+            .to_string();
+        assert!(bound.contains("\"angr as-built\""));
+        assert!(!bound.contains("ghidra"));
+        let r5 = i.extras.r5.unwrap().unwrap();
+        assert!(r5.tools.contains_key("angr") && !r5.tools.contains_key("ghidra"));
+        // ghidra's boundary runs are not R5's either
+        assert!(r5.capability.keys().all(|t| t != "ghidra"));
+    }
+
+    /// R5 reads the run's own outcome on every binary, also where another tool
+    /// had no output and the decompile tables keep only the common units: a
+    /// run never becomes "not measured" because of someone else's output.
+    #[test]
+    fn r5_reads_every_decompile_row_not_only_the_common_units() {
+        let s = checked_in();
+        let d = tempfile::tempdir().unwrap();
+        let rows = two_units(&s);
+        // ghidra has outputs for the first unit only
+        work_dir(
+            d.path(),
+            &s,
+            &rows,
+            &[("angr", &rows), ("ghidra", &rows[..1])],
+        );
+        let reg = crate::policy::embedded_registry();
+        let i = site_inputs(d.path(), &s, None, &reg).unwrap();
+        // the decompile tables keep the common unit
+        assert_eq!(i.left_out, 1);
+        let r5 = serde_json::to_value(i.extras.r5.unwrap().unwrap()).unwrap();
+        // angr's run on the unit ghidra has no output for is still its own
+        assert_eq!(
+            r5["tools"]["angr"]["modes"]["decompile"]["statuses"],
+            serde_json::json!({"ok": 2})
+        );
+    }
+
+    /// Measured tracks as the page shows them: the boundary table and R5 in
+    /// alphabetical order, never by score (ghidra finds more starts than angr
+    /// here, yet angr comes first), the capability matrix, the boundary track's
+    /// scope, and the version of every tool the run started, a boundary-only
+    /// one included.
+    #[test]
+    fn measured_tracks_are_alphabetical_and_every_started_tool_has_its_version() {
+        let s = checked_in();
+        let d = tempfile::tempdir().unwrap();
+        let rows = two_units(&s);
+        work_dir(d.path(), &s, &rows, &[("angr", &rows), ("ghidra", &rows)]);
+        bound_rows(
+            d.path(),
+            &s.rows[rows[0]],
+            &[("angr", 2), ("ghidra", 9), ("radare2", 5)],
+        );
+        let reg = crate::policy::embedded_registry();
+        let i = site_inputs(d.path(), &s, None, &reg).unwrap();
+        let mut inf = info();
+        inf.rerun = ["angr", "ghidra", "radare2"]
+            .iter()
+            .map(|t| {
+                (
+                    t.to_string(),
+                    Rerun {
+                        version: format!("{t} v1"),
+                    },
+                )
+            })
+            .collect();
+        let files = site(
+            &i.table,
+            i.left_out,
+            &i.notes,
+            &s,
+            &BTreeMap::new(),
+            &inf,
+            &i.extras,
+        )
+        .unwrap();
+        let html = html_of(&files);
+        let b = &html[html.find("<h2 id=boundaries>").unwrap()..html.find("<h2 id=cost>").unwrap()];
+        assert!(b.find("<td>angr</td>").unwrap() < b.find("<td>ghidra</td>").unwrap());
+        assert!(b.contains("not run here, whatever this run named"));
+        let r5 = &html[html.find("<h2 id=r5>").unwrap()..html.find("<h2 id=biases>").unwrap()];
+        assert!(r5.find("<td>angr</td>").unwrap() < r5.find("<td>ghidra</td>").unwrap());
+        assert!(r5.contains("Analysis tracks each tool declares"));
+        assert!(html.contains("<code>radare2</code> radare2 v1"));
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        assert!(json["r5"]["tools"]["angr"].is_object());
+        assert!(json["boundaries"].is_object());
+    }
+
+    /// The other tracks: boundaries without a rank column, cost per track and
+    /// R5 alphabetically, a refused R5 says why, and a track the run did not
+    /// measure says so instead of disappearing.
+    #[test]
+    fn the_other_tracks_are_shown_alphabetically_or_said_to_be_unmeasured() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha"], 8);
+        let none = html_of(
+            &site(
+                &table,
+                0,
+                &[],
+                &s,
+                &BTreeMap::new(),
+                &info(),
+                &SiteExtras::default(),
+            )
+            .unwrap(),
+        );
+        for id in ["boundaries", "cost", "r5"] {
+            let at = none.find(&format!("<h2 id={id}>")).unwrap();
+            assert!(none[at..].contains("Not measured in this run."), "{id}");
+        }
+        let timing = |tool: &str, cpu: f64| -> crate::speed::Timing {
+            serde_json::from_value(serde_json::json!({
+                "tool": tool, "track": "decompile", "project": "p", "arch": "x86_64",
+                "compiler": "gcc", "config": "O0", "binary": "b", "functions": 20,
+                "calls": 1, "failed_calls": 0, "jobs": 1,
+                "wall_s": cpu, "cpu_s": cpu, "max_rss_mb": 100.0
+            }))
+            .unwrap()
+        };
+        let x = SiteExtras {
+            boundaries: Some(crate::boundaries::Summary::default()),
+            speed: Some(crate::speed::summarize(&[
+                timing("zulu", 1.0),
+                timing("alpha", 9.0),
+            ])),
+            r5: Some(Err("a run was an infrastructure_error".into())),
+        };
+        let files = site(&table, 0, &[], &s, &BTreeMap::new(), &info(), &x).unwrap();
+        let html = html_of(&files);
+        let b = &html[html.find("<h2 id=boundaries>").unwrap()..html.find("<h2 id=cost>").unwrap()];
+        assert!(!b.contains("<th>rank</th>") && b.contains("not a ranking"));
+        let cost = &html[html.find("<h2 id=cost>").unwrap()..html.find("<h2 id=r5>").unwrap()];
+        // alphabetical, not by cost: alpha (9 s) before zulu (1 s)
+        assert!(cost.find("<td>alpha</td>").unwrap() < cost.find("<td>zulu</td>").unwrap());
+        assert!(cost.contains("not comparable with the leaderboard"));
+        assert!(html.contains("Not shown: a run was an infrastructure_error"));
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        assert!(json["speed"]["overall"]["decompile"]["alpha"].is_object());
+        // the refusal's reason is kept in the data file too
+        assert_eq!(
+            json["r5"],
+            serde_json::json!({"refused": "a run was an infrastructure_error"})
+        );
+        let none: serde_json::Value = serde_json::from_slice(
+            &site(
+                &table,
+                0,
+                &[],
+                &s,
+                &BTreeMap::new(),
+                &info(),
+                &SiteExtras::default(),
+            )
+            .unwrap()["results.json"],
+        )
+        .unwrap();
+        assert!(none["r5"].is_null());
+        for n in ["ko/index.html", "zh/index.html"] {
+            let p = String::from_utf8(files[n].clone()).unwrap();
+            assert_eq!(
+                crate::report::cells::data(&p),
+                crate::report::cells::data(&html),
+                "{n}"
+            );
+        }
+    }
+
+    /// A registered tool the run did not start is named on the page with why,
+    /// never silently absent; a tool said not to have run cannot have rows,
+    /// and an unknown reason is refused.
+    #[test]
+    fn tools_not_run_are_named_with_their_reason() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha"], 8);
+        let mut i = info();
+        i.sweep = None;
+        i.evaluate_run_dates.clear();
+        // an info.json written before `not_run` existed still reads
+        let mut old = serde_json::to_value(&i).unwrap();
+        old.as_object_mut().unwrap().remove("not_run");
+        let old: SiteInfo = serde_json::from_value(old).unwrap();
+        let html = html_of(
+            &site(
+                &table,
+                0,
+                &[],
+                &s,
+                &BTreeMap::new(),
+                &old,
+                &SiteExtras::default(),
+            )
+            .unwrap(),
+        );
+        assert!(!html.contains("not on this page"));
+        i.not_run = [
+            ("slow".to_string(), NOT_RUN_SAMPLE_FALSE.to_string()),
+            ("other".to_string(), NOT_RUN_NOT_NAMED.to_string()),
+        ]
+        .into();
+        let files = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &i,
+            &SiteExtras::default(),
+        )
+        .unwrap();
+        let html = html_of(&files);
+        assert!(html.contains(
+            "Registered tools this run did not start: other (not named in this run's tool list); \
+             slow (left out of the sample's default tool list by the registry"
+        ));
+        assert!(html.contains("not a result of the tool"));
+        let ko = String::from_utf8(files["ko/index.html"].clone()).unwrap();
+        assert!(
+            ko.contains("이번 실행에서 실행하지 않은 등록된 도구")
+                && ko.contains("도구의 결과가 아님")
+        );
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        assert_eq!(json["info"]["not_run"]["slow"], NOT_RUN_SAMPLE_FALSE);
+        let mut bad = i.clone();
+        bad.not_run.insert("alpha".into(), NOT_RUN_NOT_NAMED.into());
+        assert!(site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &bad,
+            &SiteExtras::default()
+        )
+        .is_err());
+        let mut bad = i.clone();
+        bad.not_run.insert("x".into(), "too slow".into());
+        assert!(site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &bad,
+            &SiteExtras::default()
+        )
+        .is_err());
     }
 
     #[test]
@@ -2271,7 +3501,7 @@ mod tests {
             ("beta".to_string(), imported("9.9")),
         ]
         .into();
-        let files = site(&table, 0, &[], &s, &others, &info()).unwrap();
+        let files = site(&table, 0, &[], &s, &others, &info(), &SiteExtras::default()).unwrap();
         let html = String::from_utf8(files["index.html"].clone()).unwrap();
         // the label, built from the sample's header
         assert!(html.contains(
@@ -2327,7 +3557,108 @@ mod tests {
         let marker: serde_json::Value = serde_json::from_slice(&files[MARKER]).unwrap();
         assert_eq!(marker["sample"], true);
         // deterministic
-        assert_eq!(files, site(&table, 0, &[], &s, &others, &info()).unwrap());
+        assert_eq!(
+            files,
+            site(&table, 0, &[], &s, &others, &info(), &SiteExtras::default()).unwrap()
+        );
+    }
+
+    /// Every metric family the rows carry is on the page, from the
+    /// leaderboard's renderers: alphabetical, without rank, links to gap pages
+    /// or Δ columns, recompilation shown as not measured, and the same counts
+    /// in results.json.
+    #[test]
+    fn the_section_shows_every_metric_alphabetically_and_never_ranks() {
+        let s = checked_in();
+        let mut table = section_table(&s, &["zulu", "alpha"], 8);
+        // alpha has type evidence on its first row and gets its types right
+        let first = table.keys().next().unwrap().clone();
+        let r = table.get_mut(&first).unwrap().get_mut("alpha").unwrap();
+        let mut v = serde_json::to_value(&*r).unwrap();
+        v["types"] = serde_json::json!({
+            "params_truth": 1, "params_output": 1, "params_right": 1,
+            "return_right": true, "return_reported": true, "return_truth": true,
+            "locals_truth": 0, "locals_output": 0, "locals_matched": 0,
+            "slots_truth": 0, "perfect": true
+        });
+        *r = serde_json::from_value(v).unwrap();
+        let mut i = info();
+        i.rerun.insert(
+            "zulu".into(),
+            Rerun {
+                version: "z1".into(),
+            },
+        );
+        let files = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &i,
+            &SiteExtras::default(),
+        )
+        .unwrap();
+        let html = String::from_utf8(files["index.html"].clone()).unwrap();
+        let metrics =
+            &html[html.find("<h2 id=metrics>").unwrap()..html.find("<h2 id=biases>").unwrap()];
+        for needle in [
+            "types perfect",
+            "locals coverage",
+            "strict",
+            "Union",
+            "<h2 id=recovery>",
+            "constants recall",
+            "return type",
+            "<h2 id=breakdowns>",
+            "By architecture",
+            "By optimization",
+            "not measured on the sample yet",
+        ] {
+            assert!(metrics.contains(needle), "metrics section lacks {needle}");
+        }
+        // alphabetical, never ranked, nothing links to a gap page
+        assert!(metrics.find("<td>alpha</td>").unwrap() < metrics.find("<td>zulu</td>").unwrap());
+        for banned in ["<th>rank</th>", "gaps-", "Δ", "summary.json"] {
+            assert!(!metrics.contains(banned), "metrics section has {banned}");
+        }
+        // recompilation was not measured: its cells are "-", never a rate
+        assert!(metrics.contains("<td>-</td><td>-</td>"));
+        // results.json carries the same counts
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        let alpha = &json["tools"][0];
+        assert_eq!(alpha["tool"], "alpha");
+        assert_eq!(alpha["metrics"]["types_perfect"], 1);
+        assert_eq!(json["tools"][1]["metrics"]["types_perfect"], 0);
+        assert_eq!(alpha["metrics"]["recompile_rows"], 0);
+        assert!(alpha["metrics"]["recovery"].is_object());
+        // the same in every language, cell for cell
+        let page = |n: &str| String::from_utf8(files[n].clone()).unwrap();
+        for n in ["ko/index.html", "zh/index.html"] {
+            let p = page(n);
+            assert!(
+                p.contains("<h2 id=metrics>") && p.contains("<h2 id=breakdowns>"),
+                "{n}"
+            );
+            assert_eq!(
+                crate::report::cells::data(&p),
+                crate::report::cells::data(&html),
+                "{n}"
+            );
+        }
+        assert_eq!(
+            files,
+            site(
+                &table,
+                0,
+                &[],
+                &s,
+                &BTreeMap::new(),
+                &i,
+                &SiteExtras::default()
+            )
+            .unwrap()
+        );
     }
 
     /// The section in Korean and Chinese: the same cells as the English page,
@@ -2342,7 +3673,16 @@ mod tests {
             ("beta".to_string(), imported("9.9")),
         ]
         .into();
-        let files = site(&table, 2, &["policy note".into()], &s, &others, &info()).unwrap();
+        let files = site(
+            &table,
+            2,
+            &["policy note".into()],
+            &s,
+            &others,
+            &info(),
+            &SiteExtras::default(),
+        )
+        .unwrap();
         let mut names: Vec<&str> = files.keys().map(|k| k.as_str()).collect();
         names.sort();
         assert_eq!(
@@ -2404,7 +3744,7 @@ mod tests {
         let s = checked_in();
         let table = section_table(&s, &["alpha", "zulu"], 8);
         let others: BTreeMap<_, _> = [("zulu".to_string(), imported("1.2.3"))].into();
-        let files = site(&table, 0, &[], &s, &others, &info()).unwrap();
+        let files = site(&table, 0, &[], &s, &others, &info(), &SiteExtras::default()).unwrap();
         let html = String::from_utf8(files["index.html"].clone()).unwrap();
         // the landing page's primary nav, this section current
         for link in [
@@ -2469,12 +3809,161 @@ mod tests {
     fn a_tool_without_provenance_is_refused_not_guessed() {
         let s = checked_in();
         let table = section_table(&s, &["alpha", "mystery"], 4);
-        let err = site(&table, 0, &[], &s, &BTreeMap::new(), &info()).unwrap_err();
+        let err = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &info(),
+            &SiteExtras::default(),
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("mystery"), "{err}");
         // a tool that is both run and imported is ambiguous
         let both: BTreeMap<_, _> = [("alpha".to_string(), imported("1"))].into();
         let table = section_table(&s, &["alpha"], 4);
-        assert!(site(&table, 0, &[], &s, &both, &info()).is_err());
+        assert!(site(&table, 0, &[], &s, &both, &info(), &SiteExtras::default()).is_err());
+    }
+
+    #[test]
+    fn the_tool_set_records_required_evaluated_missing_and_exclusion_reasons() {
+        let reg: BTreeMap<String, crate::policy::ToolInfo> = serde_json::from_str(
+            r#"{
+                "alpha": {"repo": "o/a"},
+                "beta": {"repo": "o/b"},
+                "zulu": {"repo": "o/z"},
+                "old": {"repo": "o/o", "sample": false},
+                "analysis": {"repo": "o/x", "decompile": false},
+                "both": {"repo": "o/m", "sample": false, "decompile": false},
+                "llm": {"repo": "o/l", "llm": true}
+            }"#,
+        )
+        .unwrap();
+        let all: BTreeSet<String> = ["alpha", "beta", "zulu"].map(String::from).into();
+        let ts = tool_set(&all, &reg);
+        assert!(ts.complete);
+        assert_eq!(ts.required, ["alpha", "beta", "zulu"]);
+        assert_eq!(ts.evaluated, ["alpha", "beta", "zulu"]);
+        assert!(ts.missing.is_empty());
+        assert_eq!(
+            ts.excluded["old"],
+            "excluded from the sample (sample: false)"
+        );
+        assert_eq!(
+            ts.excluded["analysis"],
+            "has no decompilation rows (decompile: false)"
+        );
+        assert_eq!(
+            ts.excluded["both"],
+            "has no decompilation rows (decompile: false); excluded from the sample (sample: false)"
+        );
+        assert_eq!(ts.excluded["llm"], "LLM-based, not in the sample");
+
+        let partial: BTreeSet<String> = ["alpha"].map(String::from).into();
+        let ts = tool_set(&partial, &reg);
+        assert!(!ts.complete);
+        assert_eq!(ts.evaluated, ["alpha"]);
+        assert_eq!(ts.missing, ["beta", "zulu"]);
+
+        // the embedded registry is the default evaluation the Python gate checks
+        let reg = crate::policy::embedded_registry();
+        let ts = tool_set(&BTreeSet::new(), &reg);
+        assert_eq!(
+            ts.required,
+            [
+                "angr",
+                "borer",
+                "fission",
+                "ghidra",
+                "ghidra-rs",
+                "kuna",
+                "r2dec",
+                "r2sleigh",
+                "unlace"
+            ]
+        );
+        let expected: BTreeMap<String, String> = [
+            ("b2r2", "has no decompilation rows (decompile: false)"),
+            ("manifold", "has no decompilation rows (decompile: false)"),
+            ("radare2", "has no decompilation rows (decompile: false)"),
+            ("reko", "has no decompilation rows (decompile: false)"),
+            ("revng", "excluded from the sample (sample: false)"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        assert_eq!(ts.excluded, expected);
+    }
+
+    #[test]
+    fn the_section_json_records_the_tool_set_checked_before_publication() {
+        let s = checked_in();
+        let reg: BTreeMap<String, crate::policy::ToolInfo> = serde_json::from_str(
+            r#"{
+                "alpha": {"repo": "o/a"},
+                "beta": {"repo": "o/b"},
+                "zulu": {"repo": "o/z"},
+                "old": {"repo": "o/o", "sample": false}
+            }"#,
+        )
+        .unwrap();
+        let table = section_table(&s, &["alpha", "beta", "zulu"], 6);
+        let others: BTreeMap<_, _> = [
+            ("zulu".to_string(), imported("1.2.3")),
+            ("beta".to_string(), imported("9.9")),
+        ]
+        .into();
+        let mut info = info();
+        info.others.status = "complete".into();
+        let files = site_with_registry(
+            &table,
+            0,
+            &[],
+            &s,
+            &others,
+            &info,
+            &SiteExtras::default(),
+            &reg,
+        )
+        .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        assert_eq!(json["tool_set"]["complete"], true);
+        assert_eq!(
+            json["tool_set"]["required"],
+            serde_json::json!(["alpha", "beta", "zulu"])
+        );
+        assert_eq!(
+            json["tool_set"]["evaluated"],
+            serde_json::json!(["alpha", "beta", "zulu"])
+        );
+        assert_eq!(json["tool_set"]["missing"], serde_json::json!([]));
+        assert_eq!(
+            json["tool_set"]["excluded"]["old"],
+            "excluded from the sample (sample: false)"
+        );
+
+        let partial = section_table(&s, &["alpha"], 6);
+        let mut partial_info = info;
+        partial_info.others.status = "none".into();
+        let files = site_with_registry(
+            &partial,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &partial_info,
+            &SiteExtras::default(),
+            &reg,
+        )
+        .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        assert_eq!(json["tool_set"]["complete"], false);
+        assert_eq!(json["tool_set"]["evaluated"], serde_json::json!(["alpha"]));
+        assert_eq!(
+            json["tool_set"]["missing"],
+            serde_json::json!(["beta", "zulu"])
+        );
     }
 
     #[test]
@@ -2531,7 +4020,16 @@ mod tests {
                     .into(),
             ..Default::default()
         };
-        let files = site(&table, 0, &[], &s, &BTreeMap::new(), &i).unwrap();
+        let files = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &i,
+            &SiteExtras::default(),
+        )
+        .unwrap();
         let body = html_of(&files);
         assert!(
             body.contains("No other tools&#39;")
@@ -2560,7 +4058,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let body = html_of(&site(&table, 0, &[], &s, &others, &i).unwrap());
+        let body = html_of(&site(&table, 0, &[], &s, &others, &i, &SiteExtras::default()).unwrap());
         assert!(body.contains("PARTIAL sweep"));
         assert!(body.contains("armv7 decompile (run 7, failure)"));
         assert!(body.contains("armv7 boundaries (run 8, cancelled)"));
@@ -2568,7 +4066,10 @@ mod tests {
         // a complete sweep carries no such label
         i.others.status = "complete".into();
         i.others.missing.clear();
-        assert!(!html_of(&site(&table, 0, &[], &s, &others, &i).unwrap()).contains("PARTIAL sweep"));
+        assert!(
+            !html_of(&site(&table, 0, &[], &s, &others, &i, &SiteExtras::default()).unwrap())
+                .contains("PARTIAL sweep")
+        );
     }
 
     #[test]
@@ -2578,11 +4079,29 @@ mod tests {
         let others: BTreeMap<_, _> = [("zulu".to_string(), imported("1"))].into();
         let mut i = info();
         i.others.status = "none".into();
-        assert!(site(&table, 0, &[], &s, &others, &i).is_err());
+        assert!(site(&table, 0, &[], &s, &others, &i, &SiteExtras::default()).is_err());
         let table = section_table(&s, &["alpha"], 4);
         i.others.status = "complete".into();
-        assert!(site(&table, 0, &[], &s, &BTreeMap::new(), &i).is_err());
+        assert!(site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &i,
+            &SiteExtras::default()
+        )
+        .is_err());
         i.others.status = "bogus".into();
-        assert!(site(&table, 0, &[], &s, &BTreeMap::new(), &i).is_err());
+        assert!(site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &i,
+            &SiteExtras::default()
+        )
+        .is_err());
     }
 }

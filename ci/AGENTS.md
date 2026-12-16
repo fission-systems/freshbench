@@ -72,7 +72,10 @@ change is a benchmark change.
   it: rustc needs ~14 GB for its crate, and on a 16 GB runner the build is killed (with 16 GB of
   swap, the runner was lost after 50 minutes). rev.ng has it too (owner, 2026-12-08): it took 82% of the
   finished job-hours of sweep `a66f087e1` (972 of 1,182) and kept that sweep running for days; it stays
-  registered, with its shards, for a run dispatched by hand.
+  registered, with its shards, for a run dispatched by hand. One with `"sample": false` is left out of
+  `sample.yml`'s default list (`ci/sample_tools.py`) and runs there only when named; rev.ng has it
+  (owner, 2026-12-16): its sample job did not finish within the 350-minute job limit, and an unfinished
+  job leaves no sample page (`docs/sample-set.md`).
 - **r2sleigh's environment** is the inputs of its build (`ci/r2sleigh_build_info.sh`: pinned commit, Cargo.lock,
   rustc, cargo, C++ compiler), not the bytes of `r2s`: that build is not bit-reproducible and its output does not
   depend on the bits (identical on 3 builds). A toolchain or lock change is a new environment.
@@ -92,6 +95,10 @@ change is a benchmark change.
   run) is refused, fail-closed, so a partial recompile column is never published; a `truth_gap` line (the target
   has no `high_pc`, a property of the target and the same for every tool) is published as not measured, and no
   tool may have a score for that target. Do not relax the coverage refusal, and do not classify by reason text.
+  An entirely absent recompile track is unmeasured (evaluate does not currently run it); once any side
+  file is present, every non-clone row with a nonempty output hash must have a matching side line.
+  The gate refuses missing lines, orphan lines and mismatched hashes. Reuse entries for one tool must
+  agree on their recorded execution environment hash as well as version, adapter and harness.
 - **Memory-cap kills and reuse**: decided per binary in `reuse.rs` (`reusable`, `listing_reusable`), not per job.
   A failed call's text ends with how the process ended (`[signal: 9 (SIGKILL)]`, `[exit status: 137]`); a kill
   is the tool's result only for a binary that ran alone (J=1, rev.ng on armv7); beside other binaries it is never
@@ -144,6 +151,12 @@ change is a benchmark change.
   binary that moves to another shard is not found by the next job's reuse (its artifact name is per shard),
   so the change costs one cold run of the moved binaries. The boundary track is balanced by the same
   (decompile) costs.
+- **Sample publication**: `ci/sample_publish.py` checks the `tool_set` record in a sample section's
+  `results.json` against `ci/tools.json` (the default sample tool set from `ci/sample_tools.py`, the
+  evaluated tools and exclusion reasons), `left_out_rows == 0` and the listed tools. A `tools` subset of
+  `sample.yml` is preview-only; `sample-site` is uploaded and fetched only after this gate passes, and
+  the Rust record (`sample::tool_set`, same registry rules and reason strings) must agree with it.
+  Never weaken the gate to publish a partial or subset sample.
 - **Collection volume**: `ci/collect_runs.sh` (gate and pages) fetches artifacts with `ci/fetch_artifacts.py`,
   which leaves out `records.jsonl.gz` (83% of an evaluate artifact; only the sample section reads it).
   Do not go back to `gh run download` there: a sweep's whole collection then runs into the account's
@@ -198,3 +211,23 @@ There is no shell unit-test suite. For a script change, run `bash -n` on every c
 file, then exercise the relevant workflow on one project with the pinned image. If that cannot be
 done, report the check as **Blocked**. Do not claim a qualification or evaluation passed from a
 local syntax check alone.
+
+## New-language qualification (#163)
+
+The owner approved 50% valid line-mapping coverage of a fixed, manifest-ranked
+sample (100 targets per build stratum, or all if smaller).
+`qualify-language.yml` and `ci/language_qualification.py` generate evidence only;
+a passing certificate and maintenance record are pinned by digest in
+`tools.json` per immutable corpus before a language declaration. Missing rows,
+infrastructure errors, and unqualified tools cannot enter a non-C sweep.
+`ci/language_inputs.py` verifies the exact pinned input subset before any
+non-C evaluation; the gate replays the certificate and checks current version,
+scorer, budget, context and full row/timing coverage. C/M1 behavior is not
+changed. See `docs/language-qualification.md`. Never commit raw results or
+declare support from a pilot. `python -m unittest ci.test_language_qualification`
+exercises synthetic evidence and rejection, not actual qualification.
+
+## Research coverage
+`research_coverage.py` is local, unranked coverage for D1/D2/D5 reports.
+The independently prepared population, not reports, determines denominators.
+Never feed it to pages, sweep, or leaderboard publication.

@@ -24,6 +24,46 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Unranked D1/D2/D5 comparison for independently selected non-C targets.
+    ResearchCompare {
+        binary: PathBuf,
+        #[arg(long)]
+        entry: u64,
+        #[arg(long)]
+        language: String,
+        #[arg(long)]
+        source: PathBuf,
+        #[arg(long)]
+        compiler_record: PathBuf,
+        #[arg(long)]
+        function: Option<String>,
+        #[arg(long)]
+        output: Option<PathBuf>,
+        #[arg(long)]
+        evidence: Option<PathBuf>,
+        /// Explicit independent confirmation of normal x86-64 SysV ABI.
+        #[arg(long)]
+        sysv: bool,
+        #[arg(long, default_value = "/usr/bin/gcc")]
+        gcc: PathBuf,
+    },
+    /// Experimental D1: compare two isolated unsigned-int C functions (JSON).
+    DataFlow {
+        #[arg(long)]
+        source: PathBuf,
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    /// Experimental D5: static comparison under the x86-64 SysV integer ABI.
+    SemanticEquivalence {
+        binary: PathBuf,
+        #[arg(long)]
+        function: String,
+        #[arg(long)]
+        output: Option<PathBuf>,
+        #[arg(long, default_value = "/usr/bin/gcc")]
+        gcc: PathBuf,
+    },
     /// Score one decompiled function against its source function (JSON).
     Score {
         /// Preprocessed translation unit holding the source definition.
@@ -34,6 +74,16 @@ enum Cmd {
         output: PathBuf,
         #[arg(long)]
         function: String,
+    },
+    /// Experimental D2: compare declared layout of the first pointer argument.
+    TypeLayout {
+        binary: PathBuf,
+        #[arg(long)]
+        entry: u64,
+        #[arg(long)]
+        output: Option<PathBuf>,
+        #[arg(long)]
+        evidence: Option<PathBuf>,
     },
     /// Print the CFG FreshBench builds for a function in a C file (JSON).
     Cfg {
@@ -266,6 +316,17 @@ enum Cmd {
         paths: Vec<PathBuf>,
         #[arg(long)]
         json: bool,
+    },
+    /// Local instruction provenance and cross-build robustness diagnostics (C).
+    QualityDiagnostics {
+        /// Directory containing scored rows
+        rows: PathBuf,
+        /// Complete, unmodified corpus with unstripped binaries
+        #[arg(long)]
+        corpus: PathBuf,
+        /// Pinned corpus manifest
+        #[arg(long)]
+        manifest: PathBuf,
     },
     /// The Fission quality sweep: decompile a corpus with one fission_cli, score
     /// it, and keep a run directory that can be resumed, reported and compared.
@@ -550,11 +611,14 @@ enum ProvCmd {
 
 #[derive(Subcommand)]
 enum SampleCmd {
-    /// Write the sample file from an M1 download (truth and the sources of the
-    /// chosen binaries) and the checked-in clone audits.
+    /// Write the sample file from a corpus download (truth and the sources of
+    /// the chosen binaries) and the checked-in clone audits. The rule follows
+    /// the truth's language: `m1-sample-v1` for M1 (C), `m2-cpp-sample-v1`
+    /// for `m2-cpp`.
     Generate {
         corpus: PathBuf,
-        /// corpus/m1/manifest.jsonl.gz: the truth files are checked against it
+        /// the corpus manifest (corpus/m1/manifest.jsonl.gz): the truth files
+        /// are checked against it
         #[arg(long)]
         manifest: PathBuf,
         #[arg(long)]
@@ -742,6 +806,58 @@ enum SweepCmd {
 
 #[derive(Subcommand)]
 enum PilotCmd {
+    /// Prepare a pinned compiler-input-recorded Go diagnostic pilot.
+    PrepareGo {
+        pilot: PathBuf,
+        #[arg(long, value_parser = parse_sha256)]
+        pin: String,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, value_delimiter = ',')]
+        builds: Vec<String>,
+        #[arg(long, default_value = "zstd")]
+        zstd: String,
+    },
+    /// Prepare an unpublished Rust diagnostic corpus from a rebuilt, pinned raw pilot.
+    RustPrepare {
+        pilot: PathBuf,
+        #[arg(long, value_parser = parse_sha256)]
+        pin: String,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "zstd")]
+        zstd: String,
+    },
+    /// Verify all prepared Rust files and independently rebuild from the pinned raw pilot.
+    RustVerify {
+        pilot: PathBuf,
+        #[arg(long, value_parser = parse_sha256)]
+        pin: String,
+        #[arg(long)]
+        corpus: PathBuf,
+        #[arg(long, default_value = "zstd")]
+        zstd: String,
+    },
+    /// Unpublished Rust diagnostic decompile/rescore/report; never ranked.
+    RustEvaluate {
+        pilot: PathBuf,
+        #[arg(long, value_parser = parse_sha256)]
+        pin: String,
+        #[arg(long)]
+        corpus: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        adapter: PathBuf,
+        #[arg(long)]
+        tool: String,
+        #[arg(long)]
+        tool_version: String,
+        #[arg(long)]
+        executable: PathBuf,
+        #[arg(long, default_value = "zstd")]
+        zstd: String,
+    },
     /// Select the rows of a C++ pilot, read the source truth of each and write
     /// the corpus at `<out>` (which must not hold another corpus). The pilot is
     /// refused unless its manifest has the pinned sha256 and every file
@@ -946,6 +1062,58 @@ fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
 
 fn run() -> Result<ExitCode> {
     match Cli::parse().cmd {
+        Cmd::ResearchCompare {
+            binary,
+            entry,
+            language,
+            source,
+            compiler_record,
+            function,
+            output,
+            evidence,
+            sysv,
+            gcc,
+        } => {
+            let language = freshbench::language::Language::parse(&language)
+                .context("unknown research language")?;
+            let binary = std::fs::read(binary)?;
+            let source = std::fs::read_to_string(source)?;
+            let compiler_record = std::fs::read_to_string(compiler_record)?;
+            let output = output.map(std::fs::read_to_string).transpose()?;
+            let evidence = evidence.map(std::fs::read).transpose()?;
+            print_json(&freshbench::multilang_research::compare(
+                language,
+                &binary,
+                entry,
+                &source,
+                &compiler_record,
+                function.as_deref(),
+                output.as_deref(),
+                evidence.as_deref(),
+                sysv,
+                &gcc,
+            )?)?;
+        }
+        Cmd::DataFlow { source, output } => {
+            let source = std::fs::read_to_string(source)?;
+            let output = output.map(std::fs::read_to_string).transpose()?;
+            print_json(&freshbench::data_flow::compare(&source, output.as_deref()))?;
+        }
+        Cmd::SemanticEquivalence {
+            binary,
+            function,
+            output,
+            gcc,
+        } => {
+            let binary = std::fs::read(binary)?;
+            let output = output.map(std::fs::read_to_string).transpose()?;
+            print_json(&freshbench::semantic_equivalence::verify(
+                &binary,
+                &function,
+                output.as_deref(),
+                &gcc,
+            )?)?;
+        }
         Cmd::Score {
             source,
             output,
@@ -959,6 +1127,22 @@ fn run() -> Result<ExitCode> {
                     return Ok(ExitCode::from(1));
                 }
             }
+        }
+        Cmd::TypeLayout {
+            binary,
+            entry,
+            output,
+            evidence,
+        } => {
+            let binary = std::fs::read(binary)?;
+            let output = output.map(std::fs::read_to_string).transpose()?;
+            let evidence = evidence.map(std::fs::read).transpose()?;
+            print_json(&freshbench::type_layout::compare(
+                &binary,
+                entry,
+                output.as_deref(),
+                evidence.as_deref(),
+            )?)?;
         }
         Cmd::Rescore {
             root,
@@ -982,10 +1166,11 @@ fn run() -> Result<ExitCode> {
             };
             let t0 = std::time::Instant::now();
             let store = match &truth {
-                Some(dir) => Some(freshbench::truth::Store::open(
+                Some(dir) => Some(freshbench::truth::Store::open_for_targets(
                     dir,
                     &builds,
                     truth_digest.as_deref(),
+                    &freshbench::dataset::targets(&root)?,
                 )?),
                 None => None,
             };
@@ -1756,6 +1941,13 @@ fn run() -> Result<ExitCode> {
                 print!("{}", freshbench::speed::render(&s))
             }
         }
+        Cmd::QualityDiagnostics {
+            rows,
+            corpus,
+            manifest,
+        } => {
+            print_json(&freshbench::quality::run(&corpus, &rows, &manifest)?)?;
+        }
         Cmd::Sweep { action } => match action {
             SweepCmd::Run {
                 root,
@@ -2294,6 +2486,65 @@ fn run() -> Result<ExitCode> {
             }
         },
         Cmd::Pilot { action } => match action {
+            PilotCmd::PrepareGo {
+                pilot,
+                pin,
+                out,
+                builds,
+                zstd,
+            } => {
+                let opened = freshbench::pilot::open(&pilot, &pin)?;
+                print_json(&freshbench::lang::go_prepare::prepare(
+                    &opened, &out, &builds, &zstd,
+                )?)?;
+            }
+            PilotCmd::RustPrepare {
+                pilot,
+                pin,
+                out,
+                zstd,
+            } => {
+                let opened = freshbench::lang::rust_prepare::open(&pilot, &pin)?;
+                print_json(&freshbench::lang::rust_prepare::prepare(
+                    &opened, &out, &zstd,
+                )?)?;
+            }
+            PilotCmd::RustVerify {
+                pilot,
+                pin,
+                corpus,
+                zstd,
+            } => {
+                let opened = freshbench::lang::rust_prepare::open(&pilot, &pin)?;
+                freshbench::lang::rust_prepare::verify(&opened, &corpus, &zstd)?;
+                println!("Rust diagnostic corpus verified");
+            }
+            PilotCmd::RustEvaluate {
+                pilot,
+                pin,
+                corpus,
+                out,
+                adapter,
+                tool,
+                tool_version,
+                executable,
+                zstd,
+            } => {
+                let opened = freshbench::lang::rust_prepare::open(&pilot, &pin)?;
+                freshbench::lang::rust_prepare::evaluate(
+                    &opened,
+                    &corpus,
+                    &out,
+                    &freshbench::lang::rust_prepare::DiagnosticOptions {
+                        adapter: &adapter,
+                        tool: &tool,
+                        version: &tool_version,
+                        executable: &executable,
+                        zstd: &zstd,
+                    },
+                )?;
+                println!("unpublished Rust diagnostic report: {}", out.display());
+            }
             PilotCmd::Prepare {
                 pilot,
                 pin,
@@ -2564,7 +2815,7 @@ fn sample_report(
             );
         }
     }
-    let meta = freshbench::sample::meta(s, tool_note, extra);
+    let meta = freshbench::sample::meta(s, tool_note, extra)?;
     let files = freshbench::report::site_with(&table, &meta, 2000, 5, &Default::default());
     let out = work.join("report");
     std::fs::create_dir_all(&out)?;
@@ -2744,8 +2995,25 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
                 Some(r) => freshbench::policy::publishable(present, r, &last, &now, max_idle_days),
                 None => Ok((present.clone(), Vec::new())),
             };
-            let (table, left_out, notes) = sample::load_common(&work, &s, Some(&policy))?;
-            let files = sample::site(&table, left_out, &notes, &s, &others, &info)?;
+            let effective_registry = registry
+                .clone()
+                .unwrap_or_else(freshbench::policy::embedded_registry);
+            let sample::SiteInputs {
+                table,
+                left_out,
+                notes,
+                extras,
+            } = sample::site_inputs(&work, &s, Some(&policy), &effective_registry)?;
+            let files = sample::site_with_registry(
+                &table,
+                left_out,
+                &notes,
+                &s,
+                &others,
+                &info,
+                &extras,
+                &effective_registry,
+            )?;
             for (n, b) in &files {
                 let path = out.join(n);
                 if let Some(parent) = path.parent() {

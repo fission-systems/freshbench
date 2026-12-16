@@ -21,6 +21,12 @@ these once per binary (and once per function after a failed call):
    "return_type": "int" | null, "timed_out": true}
   ```
 
+The harness rejects duplicate or unrequested addresses and retries the call
+by bisection; neither can overwrite another function's answer. Captured
+result files and stderr have a uniform 256 MiB per-file limit. Script adapter
+stdout is discarded (results belong in `--out`); oversized or unreadable
+results are infrastructure failures, not tool scores.
+
 **`timed_out`** (optional; only with `"code": null`): the function stopped at
 a per-function time limit **this adapter sets for FreshBench** (Ghidra's
 `GHIDRA_FUNCTION_TIMEOUT`, read from `DecompileResults.isTimedOut()`;
