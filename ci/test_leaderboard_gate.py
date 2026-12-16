@@ -835,10 +835,16 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         uploads = {job: [s["with"]["name"] for s in wf["jobs"][job]["steps"] if "upload-artifact" in s.get("uses", "")]
                    for job in wf["jobs"]}
         self.assertEqual(uploads["site"], ["sample-preview", "sample-site"])
-        # the section pages.yml takes is uploaded only by a publishing run, after every tool's job
-        site = next(s for s in wf["jobs"]["site"]["steps"] if s.get("with", {}).get("name") == "sample-site")
-        self.assertEqual(site["if"], "inputs.publish")
-        self.assertEqual(site["with"]["path"], "sample-site")
+        # the section pages.yml takes is uploaded only by a publishing run whose
+        # publication gate passed, after every tool's job
+        steps = wf["jobs"]["site"]["steps"]
+        gate = next(i for i, s in enumerate(steps) if "sample_publish.py check" in s.get("run", ""))
+        site = next(i for i, s in enumerate(steps) if s.get("with", {}).get("name") == "sample-site")
+        self.assertLess(gate, site)
+        self.assertEqual(steps[site]["if"], "inputs.publish && steps.pub.outputs.ok == 'true'")
+        self.assertEqual(steps[site]["with"]["path"], "sample-site")
+        refuse = next(s for s in steps if s.get("name") == "refuse to publish a partial sample")
+        self.assertEqual(refuse["if"], "inputs.publish && steps.pub.outputs.ok != 'true'")
         self.assertEqual(uploads["run"], ["sample-out-${{ matrix.tool }}"])
         self.assertEqual(sorted(uploads["build"]), ["bins", "revng-dist", "sample-data"])
         # corpus files and outputs named after a `.O__...` binary must survive the hand-over between jobs

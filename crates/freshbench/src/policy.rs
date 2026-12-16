@@ -49,6 +49,10 @@ pub struct ToolInfo {
     /// and never appears in the decompilation ranking (RFC D11).
     #[serde(default = "yes")]
     pub decompile: bool,
+    /// Whether the tool is in `sample.yml`'s default sample list. `false`
+    /// leaves it out of the required set of a published sample (rev.ng).
+    #[serde(default = "yes")]
+    pub sample: bool,
     /// The registered tool whose engine this tool's list mode runs (r2dec:
     /// radare2, whose `aaa; aflj` r2dec's adapter lists). R5 counts that
     /// analysis once, under the engine's own entry (RFC D12, owner decision
@@ -241,6 +245,7 @@ mod tests {
                     languages: crate::export::default_languages(),
                     boundaries: true,
                     decompile: true,
+                    sample: true,
                     engine: None,
                 },
             )

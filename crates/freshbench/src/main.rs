@@ -2990,7 +2990,18 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
                 None => Ok((present.clone(), Vec::new())),
             };
             let (table, left_out, notes) = sample::load_common(&work, &s, Some(&policy))?;
-            let files = sample::site(&table, left_out, &notes, &s, &others, &info)?;
+            let effective_registry = registry
+                .clone()
+                .unwrap_or_else(freshbench::policy::embedded_registry);
+            let files = sample::site_with_registry(
+                &table,
+                left_out,
+                &notes,
+                &s,
+                &others,
+                &info,
+                &effective_registry,
+            )?;
             for (n, b) in &files {
                 let path = out.join(n);
                 if let Some(parent) = path.parent() {
