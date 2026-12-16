@@ -824,7 +824,7 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
 
     def test_sample_yml_only_uploads_a_preview(self):
         wf = self.load("sample.yml")
-        self.assertEqual(set(wf["jobs"]), {"build", "run", "site"})
+        self.assertEqual(set(wf["jobs"]), {"build", "run", "bound", "site"})
         trigger = wf[True] if True in wf else wf["on"]  # PyYAML reads `on` as True
         self.assertEqual(set(trigger["workflow_dispatch"]["inputs"]), {"tools", "publish"})
         self.assertIs(trigger["workflow_dispatch"]["inputs"]["publish"]["default"], False)
@@ -846,6 +846,7 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         refuse = next(s for s in steps if s.get("name") == "refuse to publish a partial sample")
         self.assertEqual(refuse["if"], "inputs.publish && steps.pub.outputs.ok != 'true'")
         self.assertEqual(uploads["run"], ["sample-out-${{ matrix.tool }}"])
+        self.assertEqual(uploads["bound"], ["sample-bound-${{ matrix.tool }}"])
         self.assertEqual(sorted(uploads["build"]), ["bins", "revng-dist", "sample-data"])
         # corpus files and outputs named after a `.O__...` binary must survive the hand-over between jobs
         for job, name in (("build", "sample-data"), ("run", "sample-out-${{ matrix.tool }}")):
@@ -857,21 +858,67 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         run, site = wf["jobs"]["run"], wf["jobs"]["site"]
         self.assertEqual(run["strategy"]["matrix"], {"tool": "${{ fromJSON(needs.build.outputs.tools) }}"})
         self.assertFalse(run["strategy"]["fail-fast"])
-        # the page is written only after every tool's job succeeded (no `if:` that lets a failure through)
-        self.assertEqual(site["needs"], ["build", "run"])
-        self.assertNotIn("if", site)
+        # the page is written only after every tool's job succeeded: its `if:` lets no
+        # failure through, only a boundary track with no lister to run
+        # (test_a_run_without_listers_still_makes_a_page_and_any_failure_stops_it)
+        self.assertEqual(site["needs"], ["build", "run", "bound"])
+        self.assertNotIn("failure()", site["if"])
+        self.assertNotIn("always()", site["if"])
         step = next(s for s in run["steps"] if s.get("name") == "the tool on the sample")["run"]
         # one command for every tool, the sample's addresses only; Fission differs only in how it is started
         self.assertEqual(step.count("sample run data/m1 --sample corpus/m1/sample.jsonl --work sample-run --tool"), 2)
         self.assertNotIn("--others", step)
         info = next(s for s in site["steps"] if "sample_tools.py info" in s.get("run", ""))
-        self.assertIn('--tools "$TOOLS"', info["run"])
+        self.assertIn('--tools "$TOOLS" --bound-tools "$BOUND"', info["run"])
         self.assertEqual(site["env"]["TOOLS"], "${{ needs.build.outputs.tools }}")
+        self.assertEqual(site["env"]["BOUND"], "${{ needs.build.outputs.bound }}")
+
+    def test_the_boundary_track_runs_as_evaluate_runs_it(self):
+        wf, ev = self.load("sample.yml"), self.load("evaluate.yml")
+        bound, ev_run = wf["jobs"]["bound"], ev["jobs"]["run"]
+        self.assertEqual(bound["strategy"]["matrix"], {"tool": "${{ fromJSON(needs.build.outputs.bound) }}"})
+        self.assertFalse(bound["strategy"]["fail-fast"])
+        self.assertEqual(bound["timeout-minutes"], ev_run["timeout-minutes"])
+        # the same deadline and memory cap as an evaluate job of the track
+        for name in ("job deadline", "memory cap"):
+            self.assertEqual(next(s for s in ev_run["steps"] if s.get("name") == name),
+                             next(s for s in bound["steps"] if s.get("name") == name), name)
+        step = next(s for s in bound["steps"] if s.get("name") == "function boundaries")
+        ev_step = next(s for s in ev_run["steps"] if s.get("name") == "function boundaries")
+        self.assertEqual(step["env"], ev_step["env"])
+        # one command per variant for every tool; Fission differs only in how it is started
+        self.assertIn("for v in as-built no-unwind; do", step["run"])
+        self.assertEqual(step["run"].count('boundaries "$RUNNER_TEMP/root" --jobs $J --deadline "$FB_DEADLINE" --variant $v --out "$o" --tool'), 2)
+        self.assertIn('sample prepare data/m1 --sample corpus/m1/sample.jsonl', step["run"])
+        # kills where R5 reads them, above the boundary rows
+        self.assertIn('"$O/oom-kills.txt"', step["run"])
+
+    def test_a_run_without_listers_still_makes_a_page_and_any_failure_stops_it(self):
+        # naming only rev.ng (no lister) leaves the boundary matrix empty: the job is
+        # skipped, not failed, and the page is still made; a failed or cancelled job
+        # of either track stops it (fail closed)
+        jobs = self.load("sample.yml")["jobs"]
+        self.assertEqual(jobs["bound"]["if"], "needs.build.outputs.bound != '[]'")
+        self.assertEqual(jobs["site"]["if"], "${{ !cancelled() && needs.run.result == 'success' && "
+                                             "(needs.bound.result == 'success' || needs.bound.result == 'skipped') }}")
+
+    def test_recompilation_runs_in_the_pinned_image_offline_and_without_capabilities(self):
+        run = self.load("sample.yml")["jobs"]["run"]
+        step = next(s for s in run["steps"] if s.get("name") == "recompile the tool's outputs")["run"]
+        self.assertIn("source ci/pins.env", step)
+        for flag in ("--network none", "--cap-drop ALL", "--security-opt no-new-privileges", "--memory 12g"):
+            self.assertIn(flag, step)
+        self.assertIn('"$BUILD_IMAGE_CROSS" freshbench recompile /root-in --tool "$MATRIX_TOOL"', step)
+        # the corpus and outputs are mounted read-only
+        self.assertIn('sample-run/root:/root-in:ro', step)
+        self.assertIn('sample-run/rows/$MATRIX_TOOL.recompile.jsonl', step)
+        # inside the run job's 350 minutes, after the 290-minute decompile deadline
+        self.assertEqual(next(s for s in run["steps"] if s.get("name") == "recompile the tool's outputs")["timeout-minutes"], 45)
 
     def test_the_tools_are_built_exactly_as_evaluate_builds_them(self):
         # same pinned inputs, same cache keys: a tool on the sample is the tool of the sweep
         ev, sa = self.load("evaluate.yml")["jobs"]["build"]["steps"], self.load("sample.yml")["jobs"]["build"]["steps"]
-        ids = ("fc", "uc", "grc", "rc", "r2c", "rvc")
+        ids = ("fc", "uc", "grc", "rc", "r2c", "b2c", "rvc")
 
         def after(steps, cache_id, n):
             i = next(i for i, s in enumerate(steps) if s.get("id") == cache_id)
@@ -883,7 +930,7 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
                 for e, s in zip(after(ev, cache_id, n), after(sa, cache_id, n)):
                     self.assertEqual({k: v for k, v in e.items() if k != "if"}, {k: v for k, v in s.items() if k != "if"})
                     if "if" in e:
-                        self.assertEqual(e["if"].replace("contains(inputs.tools,", "contains(fromJSON(steps.tools.outputs.list),"),
+                        self.assertEqual(e["if"].replace("contains(inputs.tools,", "contains(fromJSON(steps.tools.outputs.all),"),
                                          s["if"])
         ev_run = self.load("evaluate.yml")["jobs"]["run"]["steps"]
         sa_run = self.load("sample.yml")["jobs"]["run"]["steps"]

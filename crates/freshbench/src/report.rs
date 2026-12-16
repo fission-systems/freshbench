@@ -961,6 +961,13 @@ fn rank_text(r: Option<&(usize, bool)>) -> String {
 /// included, ranked by start F1 without unwind tables (with them, the
 /// tables hand every boundary out on x86-64 and AArch64).
 fn render_boundaries(x: &Extras, l: Lang) -> String {
+    boundaries_section(x, l, true)
+}
+
+/// The function-boundaries section. `ranked`: the leaderboard's rank column
+/// and F1 order; without it (the sample page, never a ranking) the tools are
+/// alphabetical and there is no rank column.
+pub fn boundaries_section(x: &Extras, l: Lang, ranked: bool) -> String {
     let Some(bs) = &x.boundaries else {
         return String::new();
     };
@@ -981,14 +988,21 @@ fn render_boundaries(x: &Extras, l: Lang) -> String {
         .collect();
     let ranks = value_ranks(&f1s);
     let mut order = tools.clone();
-    order.sort_by(|a, b| {
-        let k = |t: &String| ranks.get(t).map_or(usize::MAX, |r| r.0);
-        k(a).cmp(&k(b)).then(a.cmp(b))
-    });
+    if ranked {
+        order.sort_by(|a, b| {
+            let k = |t: &String| ranks.get(t).map_or(usize::MAX, |r| r.0);
+            k(a).cmp(&k(b)).then(a.cmp(b))
+        });
+    }
     let mut b = format!(
         "<h2 id=boundaries>{}</h2><p class=mute>{}</p><table><tr>",
         tr::BOUNDARIES_H.get(l),
-        tr::BOUNDARIES_P.get(l)
+        if ranked {
+            tr::BOUNDARIES_P
+        } else {
+            tr::BOUNDARIES_P_UNRANKED
+        }
+        .get(l)
     );
     for h in [
         tr::RANK,
@@ -1001,6 +1015,9 @@ fn render_boundaries(x: &Extras, l: Lang) -> String {
         tr::ENDS_AS_BUILT,
         tr::BINARIES_FAILED,
     ] {
+        if !ranked && h.key == tr::RANK.key {
+            continue;
+        }
         let _ = write!(b, "<th>{}</th>", h.get(l));
     }
     b += "</tr>";
@@ -1018,8 +1035,12 @@ fn render_boundaries(x: &Extras, l: Lang) -> String {
             .join(" · ");
         let _ = write!(
             b,
-            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-            rank_text(ranks.get(t)),
+            "<tr>{}<td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            if ranked {
+                format!("<td>{}</td>", rank_text(ranks.get(t)))
+            } else {
+                String::new()
+            },
             esc(t),
             f1(nu),
             p(nu, |r| r.start_precision),

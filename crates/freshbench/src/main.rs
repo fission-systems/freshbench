@@ -2989,10 +2989,15 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
                 Some(r) => freshbench::policy::publishable(present, r, &last, &now, max_idle_days),
                 None => Ok((present.clone(), Vec::new())),
             };
-            let (table, left_out, notes) = sample::load_common(&work, &s, Some(&policy))?;
             let effective_registry = registry
                 .clone()
                 .unwrap_or_else(freshbench::policy::embedded_registry);
+            let sample::SiteInputs {
+                table,
+                left_out,
+                notes,
+                extras,
+            } = sample::site_inputs(&work, &s, Some(&policy), &effective_registry)?;
             let files = sample::site_with_registry(
                 &table,
                 left_out,
@@ -3000,6 +3005,7 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
                 &s,
                 &others,
                 &info,
+                &extras,
                 &effective_registry,
             )?;
             for (n, b) in &files {

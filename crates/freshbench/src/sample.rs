@@ -1143,6 +1143,108 @@ pub fn load_common(
     Ok((table, left_out, notes))
 }
 
+/// Everything `freshbench sample site` shows, read from a sample run's work
+/// directory: the decompile rows of the units every tool has an output for
+/// ([`load_common`]), and the other tracks ([`SiteExtras`]).
+pub struct SiteInputs {
+    pub table: Table,
+    /// rows left out because some tool had no output for their unit
+    pub left_out: usize,
+    /// why tools were left out by the publication rule
+    pub notes: Vec<String>,
+    pub extras: SiteExtras,
+}
+
+/// [`SiteInputs`] of `work`: boundary rows under `bound/<tool>/boundaries/`,
+/// timing lines under `root/results/` and `bound/`, the memory-cap kills
+/// (`oom-kills.txt`) and, from them, R5; each extra is `None` when the run
+/// has none of its inputs. `publish` (the leaderboard's publication rule)
+/// decides once, over the tools of every track, which tools the page shows:
+/// a tool it leaves out is in none of the tables, boundaries, cost and R5
+/// included. R5 reads every decompile row of the run, not only the common
+/// units, so a run's outcome never depends on another tool's output.
+pub fn site_inputs(
+    work: &Path,
+    s: &Sample,
+    publish: Option<PolicyFn>,
+    registry: &BTreeMap<String, crate::policy::ToolInfo>,
+) -> Result<SiteInputs> {
+    let bound = work.join("bound");
+    let mut brows = if bound.is_dir() {
+        crate::boundaries::load(&[&bound])?
+    } else {
+        Vec::new()
+    };
+    let dirs: Vec<PathBuf> = [work.join("root").join("results"), bound]
+        .into_iter()
+        .filter(|d| d.is_dir())
+        .collect();
+    let mut trows = crate::speed::load(&dirs)?;
+    let mut full = crate::rows::load_table(&work.join("rows"))?;
+    let present: BTreeSet<String> = full
+        .values()
+        .flat_map(|m| m.keys().cloned())
+        .chain(brows.iter().map(|r| r.tool.clone()))
+        .chain(trows.iter().map(|r| r.tool.clone()))
+        .collect();
+    let (keep, notes) = match publish {
+        Some(p) => p(&present)?,
+        None => (present, Vec::new()),
+    };
+    for m in full.values_mut() {
+        m.retain(|t, _| keep.contains(t));
+    }
+    full.retain(|_, m| !m.is_empty());
+    brows.retain(|r| keep.contains(&r.tool));
+    trows.retain(|r| keep.contains(&r.tool));
+    let shown = |p: &BTreeSet<String>| -> Result<(BTreeSet<String>, Vec<String>)> {
+        Ok((p.intersection(&keep).cloned().collect(), Vec::new()))
+    };
+    let (table, left_out, _) = load_common(work, s, Some(&shown))?;
+
+    let r5 = if trows.is_empty() && brows.is_empty() {
+        None
+    } else {
+        let outcomes = crate::r5::outcomes(&full);
+        let killed = crate::r5::killed_runs(&dirs)?;
+        let tools: BTreeSet<String> = full
+            .values()
+            .flat_map(|m| m.keys().cloned())
+            .chain(brows.iter().map(|r| r.tool.clone()))
+            .chain(trows.iter().map(|r| r.tool.clone()))
+            .collect();
+        let (r5, entries) = crate::r5::summarize(&crate::r5::Inputs {
+            timings: &trows,
+            outcomes: &outcomes,
+            boundaries: &brows,
+            killed: &killed,
+            registry,
+            tools: &tools,
+            language: crate::language::Language::C,
+        });
+        Some(match crate::r5::refusal(&entries) {
+            Some(why) => Err(why),
+            None => Ok(r5),
+        })
+    };
+    // the boundary table's tools, as the leaderboard's (an engine another
+    // entry already counts is left out of the table; its runs stay in R5)
+    let (in_table, _) =
+        crate::policy::boundary_tools(&brows.iter().map(|r| r.tool.clone()).collect(), registry);
+    brows.retain(|r| in_table.contains(&r.tool));
+    let extras = SiteExtras {
+        boundaries: (!brows.is_empty()).then(|| crate::boundaries::summarize(&brows)),
+        speed: (!trows.is_empty()).then(|| crate::speed::summarize(&trows)),
+        r5,
+    };
+    Ok(SiteInputs {
+        table,
+        left_out,
+        notes,
+        extras,
+    })
+}
+
 /// See [`load_common`]: (tools present) -> (tools to show, notes on the others).
 pub type PolicyFn<'a> = &'a dyn Fn(&BTreeSet<String>) -> Result<(BTreeSet<String>, Vec<String>)>;
 
@@ -1181,6 +1283,18 @@ pub struct SiteInfo {
     /// [`NOT_RUN_SAMPLE_FALSE`] or [`NOT_RUN_NOT_NAMED`] (`ci/sample_tools.py info`)
     #[serde(default)]
     pub not_run: BTreeMap<String, String>,
+}
+
+/// What the sample run measured besides the decompile rows: the function
+/// boundaries of every tool that lists functions, what each run cost
+/// (`timing.jsonl` and the boundary rows' usage), and R5 (robustness and
+/// cost per run) with the capability matrix. `None` when not measured.
+#[derive(Clone, Debug, Default)]
+pub struct SiteExtras {
+    pub boundaries: Option<crate::boundaries::Summary>,
+    pub speed: Option<crate::speed::Summary>,
+    /// R5, or why its table is not shown (`r5::refusal`)
+    pub r5: Option<std::result::Result<crate::r5::Summary, String>>,
 }
 
 /// The registry leaves the tool out of the sample's default list (`"sample": false`).
@@ -1312,6 +1426,171 @@ enum Origin<'a> {
     Rescored(&'a Imported),
 }
 
+/// The boundaries, cost and R5 sections, alphabetical and never ranked; a
+/// section the run did not measure says so.
+fn tracks_sections(x: &SiteExtras, l: Lang) -> String {
+    use crate::report::{esc, num};
+    use std::fmt::Write as _;
+    let mut b = String::new();
+    let not_measured = |b: &mut String, id: &str, h: &str| {
+        let _ = write!(
+            b,
+            "<h2 id={id}>{h}</h2><p class=mute>{}</p>",
+            tx::NOT_MEASURED.get(l)
+        );
+    };
+    // boundaries: the leaderboard's section without its rank column
+    if x.boundaries.is_some() {
+        let ex = crate::report::Extras {
+            boundaries: x.boundaries.clone(),
+            ..Default::default()
+        };
+        b += &crate::report::boundaries_section(&ex, l, false);
+    } else {
+        not_measured(
+            &mut b,
+            "boundaries",
+            crate::i18n::report::BOUNDARIES_H.get(l),
+        );
+    }
+    let _ = write!(b, "<p class=mute>{}</p>", tx::BOUND_SCOPE.get(l));
+    // cost, per track, from the runs' own measurements
+    match &x.speed {
+        Some(sp) => {
+            let _ = write!(
+                b,
+                "<h2 id=cost>{}</h2><p class=mute>{}</p>",
+                tx::COST_H.get(l),
+                tx::COST_P.get(l)
+            );
+            for (track, tools) in &sp.overall {
+                let _ = write!(b, "<h3>{}</h3><table><tr>", esc(track));
+                for h in [
+                    tx::TH_TOOL,
+                    tx::TH_BINARIES,
+                    tx::TH_FUNCTIONS,
+                    tx::TH_CPU_MS_FN,
+                    tx::TH_MEDIAN_CPU_BIN,
+                    tx::TH_MAX_CPU_BIN,
+                    tx::TH_MEDIAN_RSS,
+                    tx::TH_MAX_RSS,
+                    tx::TH_FAILED_CALLS,
+                ] {
+                    let _ = write!(b, "<th>{}</th>", h.get(l));
+                }
+                b += "</tr>";
+                // BTreeMap: alphabetical
+                for (t, v) in tools {
+                    let _ = write!(
+                        b,
+                        "<tr><td>{}</td><td>{}</td><td>{}</td><td>{:.1}</td><td>{:.1}</td><td>{:.1}</td><td>{:.0}</td><td>{:.0}</td><td>{}</td></tr>",
+                        esc(t),
+                        num(v.binaries),
+                        num(v.functions),
+                        v.cpu_ms_per_function,
+                        v.median_cpu_s_per_binary,
+                        v.max_cpu_s_per_binary,
+                        v.median_rss_mb,
+                        v.max_rss_mb,
+                        num(v.failed_calls)
+                    );
+                }
+                b += "</table>";
+            }
+        }
+        None => not_measured(&mut b, "cost", tx::COST_H.get(l)),
+    }
+    // R5: failures and cost per run, and what each tool declares
+    match &x.r5 {
+        Some(Ok(r5)) => {
+            let _ = write!(
+                b,
+                "<h2 id=r5>{}</h2><p class=mute>{}</p>",
+                tx::R5_H.get(l),
+                tx::R5_P.fill(l, &[&esc(&r5.track_scorer_id)])
+            );
+            for mode in crate::r5::Mode::ALL {
+                let rows: Vec<(&String, &crate::r5::ModeSummary)> = r5
+                    .tools
+                    .iter()
+                    .filter_map(|(t, s)| s.modes.get(&mode).map(|m| (t, m)))
+                    .collect();
+                if rows.is_empty() {
+                    continue;
+                }
+                let _ = write!(b, "<h3>{}</h3><table><tr>", esc(mode.as_str()));
+                for h in [
+                    tx::TH_TOOL,
+                    tx::TH_RUNS,
+                    tx::TH_FAILED_RUNS,
+                    tx::TH_MEDIAN_CPU_BIN,
+                    tx::TH_MAX_RSS,
+                ] {
+                    let _ = write!(b, "<th>{}</th>", h.get(l));
+                }
+                b += "</tr>";
+                for (t, m) in rows {
+                    let rate = match m.failure.rate {
+                        Some(r) => format!(
+                            "{:.1}% ({} of {})",
+                            100.0 * r,
+                            num(m.failure.failed),
+                            num(m.failure.measured)
+                        ),
+                        None => "-".into(),
+                    };
+                    let opt = |v: Option<f64>, d: usize| {
+                        v.map_or_else(|| "-".into(), |v| format!("{v:.d$}"))
+                    };
+                    let _ = write!(
+                        b,
+                        "<tr><td>{}</td><td>{}</td><td>{rate}</td><td>{}</td><td>{}</td></tr>",
+                        esc(t),
+                        num(m.runs),
+                        opt(m.cost.median_cpu_s, 1),
+                        opt(m.cost.max_rss_mb, 0),
+                    );
+                }
+                b += "</table>";
+            }
+            // the capability matrix: what each tool's registry entry declares
+            let _ = write!(
+                b,
+                "<h3>{}</h3><p class=mute>{}</p><table><tr><th>{}</th>",
+                tx::CAPABILITY_H.get(l),
+                tx::CAPABILITY_P.get(l),
+                tx::TH_TOOL.get(l)
+            );
+            for t in crate::export::Track::ALL {
+                let _ = write!(b, "<th>{}</th>", esc(t.as_str()));
+            }
+            b += "</tr>";
+            for (t, row) in &r5.capability {
+                let _ = write!(b, "<tr><td>{}</td>", esc(t));
+                for tr in crate::export::Track::ALL {
+                    let cell = match row.tracks.get(&tr) {
+                        Some(crate::r5::Cell::Declared) => "declared",
+                        _ => "-",
+                    };
+                    let _ = write!(b, "<td>{cell}</td>");
+                }
+                b += "</tr>";
+            }
+            b += "</table>";
+        }
+        Some(Err(why)) => {
+            let _ = write!(
+                b,
+                "<h2 id=r5>{}</h2><p class=mute>{}</p>",
+                tx::R5_H.get(l),
+                tx::R5_REFUSED.fill(l, &[&esc(why)])
+            );
+        }
+        None => not_measured(&mut b, "r5", tx::R5_H.get(l)),
+    }
+    b
+}
+
 /// The files of the sample section: `index.html`, `results.json` and the
 /// `SAMPLE.json` marker. `table` is what [`load_common`] returns. The tool set
 /// record is checked against the registry embedded in this build.
@@ -1322,6 +1601,7 @@ pub fn site(
     s: &Sample,
     others: &BTreeMap<String, Imported>,
     info: &SiteInfo,
+    extras: &SiteExtras,
 ) -> Result<BTreeMap<String, Vec<u8>>> {
     site_with_registry(
         table,
@@ -1330,11 +1610,13 @@ pub fn site(
         s,
         others,
         info,
+        extras,
         &crate::policy::embedded_registry(),
     )
 }
 
 /// [`site`] with an explicit tool registry (the workflow's `--tools` file).
+#[allow(clippy::too_many_arguments)]
 pub fn site_with_registry(
     table: &Table,
     left_out: usize,
@@ -1342,6 +1624,7 @@ pub fn site_with_registry(
     s: &Sample,
     others: &BTreeMap<String, Imported>,
     info: &SiteInfo,
+    extras: &SiteExtras,
     registry: &BTreeMap<String, crate::policy::ToolInfo>,
 ) -> Result<BTreeMap<String, Vec<u8>>> {
     use crate::report::{esc, num};
@@ -1406,6 +1689,7 @@ pub fn site_with_registry(
     let label = banner(s);
     // the page in one language: the same cells in every language, only the
     // words around them differ (`crate::i18n`)
+    let recompile_measured = sum.overall.values().any(|o| o.recompile_rows > 0);
     let page = |l: Lang| -> String {
         let mut b = String::new();
         // the leaderboard's layout: heading, the stat cards, a status line,
@@ -1536,13 +1820,16 @@ pub fn site_with_registry(
         }
         let _ = writeln!(
             b,
-            "<nav class=section-nav aria-label=\"{}\"><a href=#rerun>{}</a><a href=#rescored>{}</a><a href=#metrics>{}</a><a href=#recovery>{}</a><a href=#breakdowns>{}</a><a href=#biases>{}</a><a href=#provenance>{}</a><a href=#notation>{}</a></nav>",
+            "<nav class=section-nav aria-label=\"{}\"><a href=#rerun>{}</a><a href=#rescored>{}</a><a href=#metrics>{}</a><a href=#recovery>{}</a><a href=#breakdowns>{}</a><a href=#boundaries>{}</a><a href=#cost>{}</a><a href=#r5>{}</a><a href=#biases>{}</a><a href=#provenance>{}</a><a href=#notation>{}</a></nav>",
             tx::PAGE_SECTIONS.get(l),
             tx::RERUN_H.get(l),
             tx::RESCORED_H.get(l),
             tx::METRICS_H.get(l),
             crate::i18n::report::RECOVERY_H.get(l),
             tx::BREAKDOWNS_H.get(l),
+            crate::i18n::report::BOUNDARIES_H.get(l),
+            tx::COST_H.get(l),
+            tx::R5_H.get(l),
             tx::BIASES_H.get(l),
             crate::i18n::common::PROVENANCE.get(l),
             tx::NOTATION_H.get(l),
@@ -1707,7 +1994,12 @@ pub fn site_with_registry(
                 b,
                 "<h2 id=metrics>{}</h2><p class=mute>{}</p>",
                 tx::METRICS_H.get(l),
-                tx::METRICS_P.fill(l, &[&num(sum.rows)])
+                if recompile_measured {
+                    tx::METRICS_P_RECOMPILE
+                } else {
+                    tx::METRICS_P
+                }
+                .fill(l, &[&num(sum.rows)])
             );
             b += &crate::report::aux_table(
                 &sum,
@@ -1743,6 +2035,9 @@ pub fn site_with_registry(
                 b += &crate::report::dim_table(&sum, dim, order, l);
             }
         }
+
+        // the other tracks the run measured: boundaries, cost, R5
+        b += &tracks_sections(extras, l);
 
         // what the sample over-weights, from its own rows
         let _ = write!(
@@ -1783,7 +2078,8 @@ pub fn site_with_registry(
              <tr><td data-i18n>{}</td><td class=ex>workflow run {}, {}</td></tr>\
              <tr><td data-i18n>{}</td><td class=ex><code>{}</code></td></tr>\
              <tr><td data-i18n>{}</td><td class=ex><code>{}</code></td></tr>\
-             <tr><td data-i18n>{}</td><td class=ex>{}</td></tr></table>\n\
+             <tr><td data-i18n>{}</td><td class=ex>{}</td></tr>\
+             <tr><td data-i18n>{}</td><td class=ex>{versions}</td></tr></table>\n\
              <p><a href=\"../index.html\">{back}</a> \u{00b7} <a href=\"{results}\">results.json</a></p>",
             tx::P_RULE.get(l),
             esc(&h.rule),
@@ -1805,6 +2101,14 @@ pub fn site_with_registry(
                 .as_deref()
                 .map(|x| format!("<code>{}</code>", esc(x)))
                 .unwrap_or_else(|| "none".into()),
+            tx::P_VERSIONS.get(l),
+            // every tool the run started, the boundary-only ones included (BTreeMap: alphabetical)
+            versions = info
+                .rerun
+                .iter()
+                .map(|(t, r)| format!("<code>{}</code> {}", esc(t), esc(&r.version)))
+                .collect::<Vec<_>>()
+                .join(", "),
             prov = crate::i18n::common::PROVENANCE.get(l),
             back = tx::BACK.get(l),
             results = Place::new(l, SECTION_DIR).data("results.json"),
@@ -1878,6 +2182,14 @@ pub fn site_with_registry(
                     "params_right_all": o.params_right_all,
                     "return_rows": o.return_rows,
                     "return_right": o.return_right,
+                    "abstain": o.abstain,
+                    "upper_bound_only": o.upper_bound_only,
+                    "parse_recovered": o.parse_recovered,
+                    "cfg_agreement": o.cfg_agreement,
+                    "branching_rows": o.branching_rows,
+                    "branching_perfect": o.branching_perfect,
+                    "branching_union_perfect": o.branching_union_perfect,
+                    "failures": o.failures,
                 },
             })
         })
@@ -1894,6 +2206,14 @@ pub fn site_with_registry(
         "clusters": sum.clustered.function.clusters,
         "left_out_rows": left_out,
         "info": info,
+        "boundaries": extras.boundaries,
+        "speed": extras.speed,
+        // a refused R5 keeps its reason; null only when the run measured no track
+        "r5": match &extras.r5 {
+            Some(Ok(r5)) => serde_json::to_value(r5)?,
+            Some(Err(why)) => serde_json::json!({"refused": why}),
+            None => serde_json::Value::Null,
+        },
         "tools": per_tool,
         "tool_set": ts,
     });
@@ -2295,7 +2615,16 @@ mod tests {
         assert!(m.corpus.starts_with("m2-cpp sample set"), "{}", m.corpus);
         assert_eq!(m.language, Language::Cpp);
         // the site section's words are M1's: another rule's sample is refused
-        let err = site(&Table::default(), 0, &[], &s, &BTreeMap::new(), &info()).unwrap_err();
+        let err = site(
+            &Table::default(),
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &info(),
+            &SiteExtras::default(),
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("M1's sample only"), "{err}");
     }
 
@@ -2794,6 +3123,294 @@ mod tests {
         }
     }
 
+    /// A sample run's work directory: `tools`' rows on `rows` (sample row
+    /// indices), with `covers[t]` the indices whose unit has `t`'s outputs
+    /// (records and a decompile timing line for the binary).
+    fn work_dir(d: &Path, s: &Sample, rows: &[usize], covers: &[(&str, &[usize])]) {
+        let picked: Vec<&SampleRow> = rows.iter().map(|&i| &s.rows[i]).collect();
+        let tools: Vec<&str> = covers.iter().map(|(t, _)| *t).collect();
+        let table = section_table(
+            &Sample {
+                header: s.header.clone(),
+                rows: picked.iter().map(|r| (*r).clone()).collect(),
+            },
+            &tools,
+            picked.len(),
+        );
+        std::fs::create_dir_all(d.join("rows")).unwrap();
+        for t in &tools {
+            let lines: String = table
+                .values()
+                .filter_map(|m| m.get(*t))
+                .map(|r| serde_json::to_string(r).unwrap() + "\n")
+                .collect();
+            std::fs::write(d.join("rows").join(format!("{t}.jsonl")), lines).unwrap();
+        }
+        for (t, idx) in covers {
+            for &i in *idx {
+                let sr = &s.rows[i];
+                let unit = d
+                    .join("root/results")
+                    .join(t)
+                    .join(sr.build())
+                    .join(&sr.project);
+                std::fs::create_dir_all(&unit).unwrap();
+                std::fs::write(unit.join("records.jsonl.gz"), b"").unwrap();
+                let timing = serde_json::json!({
+                    "tool": t, "track": "decompile", "project": sr.project, "arch": sr.arch,
+                    "compiler": sr.compiler, "config": sr.config, "binary": sr.binary,
+                    "functions": 1, "calls": 1, "failed_calls": 0, "jobs": 1,
+                    "wall_s": 1.0, "cpu_s": 1.0, "max_rss_mb": 10.0
+                });
+                std::fs::write(unit.join("timing.jsonl"), format!("{timing}\n")).unwrap();
+            }
+        }
+    }
+
+    /// Boundary rows of `tools` (tool, starts found of 10) on `sr`'s binary,
+    /// both variants, where `sample site` reads them.
+    fn bound_rows(d: &Path, sr: &SampleRow, tools: &[(&str, u64)]) {
+        for &(t, found) in tools {
+            let dir = d.join("bound").join(t).join("boundaries");
+            std::fs::create_dir_all(&dir).unwrap();
+            for v in ["as-built", "no-unwind"] {
+                let row = crate::boundaries::Row {
+                    tool: t.into(),
+                    variant: v.into(),
+                    project: sr.project.clone(),
+                    arch: sr.arch.clone(),
+                    compiler: sr.compiler.clone(),
+                    config: sr.config.clone(),
+                    binary: sr.binary.clone(),
+                    stripped_sha256: "aa".into(),
+                    counts: crate::boundaries::Counts {
+                        truth: 10,
+                        truth_project: 10,
+                        found,
+                        start_match: found,
+                        start_match_project: found,
+                        ..Default::default()
+                    },
+                    error: None,
+                    usage: None,
+                    jobs: 1,
+                };
+                std::fs::write(
+                    dir.join(format!("{t}-{v}.jsonl")),
+                    serde_json::to_string(&row).unwrap() + "\n",
+                )
+                .unwrap();
+            }
+        }
+    }
+
+    /// Two sample rows of different units.
+    fn two_units(s: &Sample) -> [usize; 2] {
+        let first = &s.rows[0];
+        let other = s
+            .rows
+            .iter()
+            .position(|r| (r.build(), &r.project) != (first.build(), &first.project))
+            .unwrap();
+        [0, other]
+    }
+
+    /// A tool the publication rule leaves out is in none of the page's tables:
+    /// not the decompile rows, and not the cost or R5 tables of the other
+    /// tracks either (the leaderboard filters every track the same way).
+    #[test]
+    fn the_publication_rule_covers_every_track() {
+        let s = checked_in();
+        let d = tempfile::tempdir().unwrap();
+        let rows = two_units(&s);
+        work_dir(d.path(), &s, &rows, &[("angr", &rows), ("ghidra", &rows)]);
+        bound_rows(d.path(), &s.rows[rows[0]], &[("angr", 2), ("ghidra", 9)]);
+        let only_angr = |p: &BTreeSet<String>| -> Result<(BTreeSet<String>, Vec<String>)> {
+            assert!(p.contains("ghidra"));
+            Ok((
+                ["angr".to_string()].into(),
+                vec!["ghidra: not maintained".into()],
+            ))
+        };
+        let reg = crate::policy::embedded_registry();
+        let i = site_inputs(d.path(), &s, Some(&only_angr), &reg).unwrap();
+        assert!(i.table.values().all(|m| !m.contains_key("ghidra")));
+        assert_eq!(i.notes, ["ghidra: not maintained"]);
+        let speed = serde_json::to_value(i.extras.speed.unwrap()).unwrap();
+        assert!(speed["overall"]["decompile"]["angr"].is_object());
+        assert!(speed["overall"]["decompile"].get("ghidra").is_none());
+        // the summary's entries are "<tool> <variant>"
+        let bound = serde_json::to_value(i.extras.boundaries.unwrap())
+            .unwrap()
+            .to_string();
+        assert!(bound.contains("\"angr as-built\""));
+        assert!(!bound.contains("ghidra"));
+        let r5 = i.extras.r5.unwrap().unwrap();
+        assert!(r5.tools.contains_key("angr") && !r5.tools.contains_key("ghidra"));
+        // ghidra's boundary runs are not R5's either
+        assert!(r5.capability.keys().all(|t| t != "ghidra"));
+    }
+
+    /// R5 reads the run's own outcome on every binary, also where another tool
+    /// had no output and the decompile tables keep only the common units: a
+    /// run never becomes "not measured" because of someone else's output.
+    #[test]
+    fn r5_reads_every_decompile_row_not_only_the_common_units() {
+        let s = checked_in();
+        let d = tempfile::tempdir().unwrap();
+        let rows = two_units(&s);
+        // ghidra has outputs for the first unit only
+        work_dir(
+            d.path(),
+            &s,
+            &rows,
+            &[("angr", &rows), ("ghidra", &rows[..1])],
+        );
+        let reg = crate::policy::embedded_registry();
+        let i = site_inputs(d.path(), &s, None, &reg).unwrap();
+        // the decompile tables keep the common unit
+        assert_eq!(i.left_out, 1);
+        let r5 = serde_json::to_value(i.extras.r5.unwrap().unwrap()).unwrap();
+        // angr's run on the unit ghidra has no output for is still its own
+        assert_eq!(
+            r5["tools"]["angr"]["modes"]["decompile"]["statuses"],
+            serde_json::json!({"ok": 2})
+        );
+    }
+
+    /// Measured tracks as the page shows them: the boundary table and R5 in
+    /// alphabetical order, never by score (ghidra finds more starts than angr
+    /// here, yet angr comes first), the capability matrix, the boundary track's
+    /// scope, and the version of every tool the run started, a boundary-only
+    /// one included.
+    #[test]
+    fn measured_tracks_are_alphabetical_and_every_started_tool_has_its_version() {
+        let s = checked_in();
+        let d = tempfile::tempdir().unwrap();
+        let rows = two_units(&s);
+        work_dir(d.path(), &s, &rows, &[("angr", &rows), ("ghidra", &rows)]);
+        bound_rows(
+            d.path(),
+            &s.rows[rows[0]],
+            &[("angr", 2), ("ghidra", 9), ("radare2", 5)],
+        );
+        let reg = crate::policy::embedded_registry();
+        let i = site_inputs(d.path(), &s, None, &reg).unwrap();
+        let mut inf = info();
+        inf.rerun = ["angr", "ghidra", "radare2"]
+            .iter()
+            .map(|t| {
+                (
+                    t.to_string(),
+                    Rerun {
+                        version: format!("{t} v1"),
+                    },
+                )
+            })
+            .collect();
+        let files = site(
+            &i.table,
+            i.left_out,
+            &i.notes,
+            &s,
+            &BTreeMap::new(),
+            &inf,
+            &i.extras,
+        )
+        .unwrap();
+        let html = html_of(&files);
+        let b = &html[html.find("<h2 id=boundaries>").unwrap()..html.find("<h2 id=cost>").unwrap()];
+        assert!(b.find("<td>angr</td>").unwrap() < b.find("<td>ghidra</td>").unwrap());
+        assert!(b.contains("not run here, whatever this run named"));
+        let r5 = &html[html.find("<h2 id=r5>").unwrap()..html.find("<h2 id=biases>").unwrap()];
+        assert!(r5.find("<td>angr</td>").unwrap() < r5.find("<td>ghidra</td>").unwrap());
+        assert!(r5.contains("Analysis tracks each tool declares"));
+        assert!(html.contains("<code>radare2</code> radare2 v1"));
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        assert!(json["r5"]["tools"]["angr"].is_object());
+        assert!(json["boundaries"].is_object());
+    }
+
+    /// The other tracks: boundaries without a rank column, cost per track and
+    /// R5 alphabetically, a refused R5 says why, and a track the run did not
+    /// measure says so instead of disappearing.
+    #[test]
+    fn the_other_tracks_are_shown_alphabetically_or_said_to_be_unmeasured() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha"], 8);
+        let none = html_of(
+            &site(
+                &table,
+                0,
+                &[],
+                &s,
+                &BTreeMap::new(),
+                &info(),
+                &SiteExtras::default(),
+            )
+            .unwrap(),
+        );
+        for id in ["boundaries", "cost", "r5"] {
+            let at = none.find(&format!("<h2 id={id}>")).unwrap();
+            assert!(none[at..].contains("Not measured in this run."), "{id}");
+        }
+        let timing = |tool: &str, cpu: f64| -> crate::speed::Timing {
+            serde_json::from_value(serde_json::json!({
+                "tool": tool, "track": "decompile", "project": "p", "arch": "x86_64",
+                "compiler": "gcc", "config": "O0", "binary": "b", "functions": 20,
+                "calls": 1, "failed_calls": 0, "jobs": 1,
+                "wall_s": cpu, "cpu_s": cpu, "max_rss_mb": 100.0
+            }))
+            .unwrap()
+        };
+        let x = SiteExtras {
+            boundaries: Some(crate::boundaries::Summary::default()),
+            speed: Some(crate::speed::summarize(&[
+                timing("zulu", 1.0),
+                timing("alpha", 9.0),
+            ])),
+            r5: Some(Err("a run was an infrastructure_error".into())),
+        };
+        let files = site(&table, 0, &[], &s, &BTreeMap::new(), &info(), &x).unwrap();
+        let html = html_of(&files);
+        let b = &html[html.find("<h2 id=boundaries>").unwrap()..html.find("<h2 id=cost>").unwrap()];
+        assert!(!b.contains("<th>rank</th>") && b.contains("not a ranking"));
+        let cost = &html[html.find("<h2 id=cost>").unwrap()..html.find("<h2 id=r5>").unwrap()];
+        // alphabetical, not by cost: alpha (9 s) before zulu (1 s)
+        assert!(cost.find("<td>alpha</td>").unwrap() < cost.find("<td>zulu</td>").unwrap());
+        assert!(cost.contains("not comparable with the leaderboard"));
+        assert!(html.contains("Not shown: a run was an infrastructure_error"));
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        assert!(json["speed"]["overall"]["decompile"]["alpha"].is_object());
+        // the refusal's reason is kept in the data file too
+        assert_eq!(
+            json["r5"],
+            serde_json::json!({"refused": "a run was an infrastructure_error"})
+        );
+        let none: serde_json::Value = serde_json::from_slice(
+            &site(
+                &table,
+                0,
+                &[],
+                &s,
+                &BTreeMap::new(),
+                &info(),
+                &SiteExtras::default(),
+            )
+            .unwrap()["results.json"],
+        )
+        .unwrap();
+        assert!(none["r5"].is_null());
+        for n in ["ko/index.html", "zh/index.html"] {
+            let p = String::from_utf8(files[n].clone()).unwrap();
+            assert_eq!(
+                crate::report::cells::data(&p),
+                crate::report::cells::data(&html),
+                "{n}"
+            );
+        }
+    }
+
     /// A registered tool the run did not start is named on the page with why,
     /// never silently absent; a tool said not to have run cannot have rows,
     /// and an unknown reason is refused.
@@ -2808,32 +3425,71 @@ mod tests {
         let mut old = serde_json::to_value(&i).unwrap();
         old.as_object_mut().unwrap().remove("not_run");
         let old: SiteInfo = serde_json::from_value(old).unwrap();
-        let html = html_of(&site(&table, 0, &[], &s, &BTreeMap::new(), &old).unwrap());
+        let html = html_of(
+            &site(
+                &table,
+                0,
+                &[],
+                &s,
+                &BTreeMap::new(),
+                &old,
+                &SiteExtras::default(),
+            )
+            .unwrap(),
+        );
         assert!(!html.contains("not on this page"));
         i.not_run = [
             ("slow".to_string(), NOT_RUN_SAMPLE_FALSE.to_string()),
             ("other".to_string(), NOT_RUN_NOT_NAMED.to_string()),
         ]
         .into();
-        let files = site(&table, 0, &[], &s, &BTreeMap::new(), &i).unwrap();
+        let files = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &i,
+            &SiteExtras::default(),
+        )
+        .unwrap();
         let html = html_of(&files);
         assert!(html.contains(
-            "Registered decompilers not on this page: other (not named in this run's tool list); \
+            "Registered tools this run did not start: other (not named in this run's tool list); \
              slow (left out of the sample's default tool list by the registry"
         ));
         assert!(html.contains("not a result of the tool"));
         let ko = String::from_utf8(files["ko/index.html"].clone()).unwrap();
         assert!(
-            ko.contains("이 페이지에 없는 등록된 디컴파일러") && ko.contains("도구의 결과가 아님")
+            ko.contains("이번 실행에서 실행하지 않은 등록된 도구")
+                && ko.contains("도구의 결과가 아님")
         );
         let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
         assert_eq!(json["info"]["not_run"]["slow"], NOT_RUN_SAMPLE_FALSE);
         let mut bad = i.clone();
         bad.not_run.insert("alpha".into(), NOT_RUN_NOT_NAMED.into());
-        assert!(site(&table, 0, &[], &s, &BTreeMap::new(), &bad).is_err());
+        assert!(site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &bad,
+            &SiteExtras::default()
+        )
+        .is_err());
         let mut bad = i.clone();
         bad.not_run.insert("x".into(), "too slow".into());
-        assert!(site(&table, 0, &[], &s, &BTreeMap::new(), &bad).is_err());
+        assert!(site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &bad,
+            &SiteExtras::default()
+        )
+        .is_err());
     }
 
     #[test]
@@ -2845,7 +3501,7 @@ mod tests {
             ("beta".to_string(), imported("9.9")),
         ]
         .into();
-        let files = site(&table, 0, &[], &s, &others, &info()).unwrap();
+        let files = site(&table, 0, &[], &s, &others, &info(), &SiteExtras::default()).unwrap();
         let html = String::from_utf8(files["index.html"].clone()).unwrap();
         // the label, built from the sample's header
         assert!(html.contains(
@@ -2901,7 +3557,10 @@ mod tests {
         let marker: serde_json::Value = serde_json::from_slice(&files[MARKER]).unwrap();
         assert_eq!(marker["sample"], true);
         // deterministic
-        assert_eq!(files, site(&table, 0, &[], &s, &others, &info()).unwrap());
+        assert_eq!(
+            files,
+            site(&table, 0, &[], &s, &others, &info(), &SiteExtras::default()).unwrap()
+        );
     }
 
     /// Every metric family the rows carry is on the page, from the
@@ -2930,7 +3589,16 @@ mod tests {
                 version: "z1".into(),
             },
         );
-        let files = site(&table, 0, &[], &s, &BTreeMap::new(), &i).unwrap();
+        let files = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &i,
+            &SiteExtras::default(),
+        )
+        .unwrap();
         let html = String::from_utf8(files["index.html"].clone()).unwrap();
         let metrics =
             &html[html.find("<h2 id=metrics>").unwrap()..html.find("<h2 id=biases>").unwrap()];
@@ -2980,7 +3648,16 @@ mod tests {
         }
         assert_eq!(
             files,
-            site(&table, 0, &[], &s, &BTreeMap::new(), &i).unwrap()
+            site(
+                &table,
+                0,
+                &[],
+                &s,
+                &BTreeMap::new(),
+                &i,
+                &SiteExtras::default()
+            )
+            .unwrap()
         );
     }
 
@@ -2996,7 +3673,16 @@ mod tests {
             ("beta".to_string(), imported("9.9")),
         ]
         .into();
-        let files = site(&table, 2, &["policy note".into()], &s, &others, &info()).unwrap();
+        let files = site(
+            &table,
+            2,
+            &["policy note".into()],
+            &s,
+            &others,
+            &info(),
+            &SiteExtras::default(),
+        )
+        .unwrap();
         let mut names: Vec<&str> = files.keys().map(|k| k.as_str()).collect();
         names.sort();
         assert_eq!(
@@ -3058,7 +3744,7 @@ mod tests {
         let s = checked_in();
         let table = section_table(&s, &["alpha", "zulu"], 8);
         let others: BTreeMap<_, _> = [("zulu".to_string(), imported("1.2.3"))].into();
-        let files = site(&table, 0, &[], &s, &others, &info()).unwrap();
+        let files = site(&table, 0, &[], &s, &others, &info(), &SiteExtras::default()).unwrap();
         let html = String::from_utf8(files["index.html"].clone()).unwrap();
         // the landing page's primary nav, this section current
         for link in [
@@ -3123,12 +3809,21 @@ mod tests {
     fn a_tool_without_provenance_is_refused_not_guessed() {
         let s = checked_in();
         let table = section_table(&s, &["alpha", "mystery"], 4);
-        let err = site(&table, 0, &[], &s, &BTreeMap::new(), &info()).unwrap_err();
+        let err = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &info(),
+            &SiteExtras::default(),
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("mystery"), "{err}");
         // a tool that is both run and imported is ambiguous
         let both: BTreeMap<_, _> = [("alpha".to_string(), imported("1"))].into();
         let table = section_table(&s, &["alpha"], 4);
-        assert!(site(&table, 0, &[], &s, &both, &info()).is_err());
+        assert!(site(&table, 0, &[], &s, &both, &info(), &SiteExtras::default()).is_err());
     }
 
     #[test]
@@ -3221,7 +3916,17 @@ mod tests {
         .into();
         let mut info = info();
         info.others.status = "complete".into();
-        let files = site_with_registry(&table, 0, &[], &s, &others, &info, &reg).unwrap();
+        let files = site_with_registry(
+            &table,
+            0,
+            &[],
+            &s,
+            &others,
+            &info,
+            &SiteExtras::default(),
+            &reg,
+        )
+        .unwrap();
         let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
         assert_eq!(json["tool_set"]["complete"], true);
         assert_eq!(
@@ -3241,8 +3946,17 @@ mod tests {
         let partial = section_table(&s, &["alpha"], 6);
         let mut partial_info = info;
         partial_info.others.status = "none".into();
-        let files = site_with_registry(&partial, 0, &[], &s, &BTreeMap::new(), &partial_info, &reg)
-            .unwrap();
+        let files = site_with_registry(
+            &partial,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &partial_info,
+            &SiteExtras::default(),
+            &reg,
+        )
+        .unwrap();
         let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
         assert_eq!(json["tool_set"]["complete"], false);
         assert_eq!(json["tool_set"]["evaluated"], serde_json::json!(["alpha"]));
@@ -3306,7 +4020,16 @@ mod tests {
                     .into(),
             ..Default::default()
         };
-        let files = site(&table, 0, &[], &s, &BTreeMap::new(), &i).unwrap();
+        let files = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &i,
+            &SiteExtras::default(),
+        )
+        .unwrap();
         let body = html_of(&files);
         assert!(
             body.contains("No other tools&#39;")
@@ -3335,7 +4058,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let body = html_of(&site(&table, 0, &[], &s, &others, &i).unwrap());
+        let body = html_of(&site(&table, 0, &[], &s, &others, &i, &SiteExtras::default()).unwrap());
         assert!(body.contains("PARTIAL sweep"));
         assert!(body.contains("armv7 decompile (run 7, failure)"));
         assert!(body.contains("armv7 boundaries (run 8, cancelled)"));
@@ -3343,7 +4066,10 @@ mod tests {
         // a complete sweep carries no such label
         i.others.status = "complete".into();
         i.others.missing.clear();
-        assert!(!html_of(&site(&table, 0, &[], &s, &others, &i).unwrap()).contains("PARTIAL sweep"));
+        assert!(
+            !html_of(&site(&table, 0, &[], &s, &others, &i, &SiteExtras::default()).unwrap())
+                .contains("PARTIAL sweep")
+        );
     }
 
     #[test]
@@ -3353,11 +4079,29 @@ mod tests {
         let others: BTreeMap<_, _> = [("zulu".to_string(), imported("1"))].into();
         let mut i = info();
         i.others.status = "none".into();
-        assert!(site(&table, 0, &[], &s, &others, &i).is_err());
+        assert!(site(&table, 0, &[], &s, &others, &i, &SiteExtras::default()).is_err());
         let table = section_table(&s, &["alpha"], 4);
         i.others.status = "complete".into();
-        assert!(site(&table, 0, &[], &s, &BTreeMap::new(), &i).is_err());
+        assert!(site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &i,
+            &SiteExtras::default()
+        )
+        .is_err());
         i.others.status = "bogus".into();
-        assert!(site(&table, 0, &[], &s, &BTreeMap::new(), &i).is_err());
+        assert!(site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &i,
+            &SiteExtras::default()
+        )
+        .is_err());
     }
 }

@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ci.sample_tools import default, info, main, matrix, runnable
+from ci.sample_tools import bound_matrix, default, info, listers, main, matrix, runnable
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY = {
@@ -13,6 +13,7 @@ REGISTRY = {
     "boundaries-only": {"repo": "b/b", "decompile": False, "version": "b {X}"},
     "beta": {"repo": "b/b", "version": "beta {BETA_TAG} sha256:{BETA_SHA256}"},
     "slow": {"repo": "s/s", "version": "slow {X}", "sample": False},
+    "heavy": {"repo": "h/h", "version": "h {X}", "decompile": False, "sweep": False},
 }
 REGISTRY["alpha"]["version"] = "alpha {ALPHA_SHA}"
 
@@ -30,11 +31,30 @@ class MatrixTest(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(default({"t": {"repo": "t/t", "sample": value}}), ["t"])
 
+    def test_the_boundary_track_runs_every_lister_that_fits_a_standard_runner(self):
+        # analysis-only tools included; sweep: false (cannot run on a runner) never
+        self.assertEqual(listers(REGISTRY), ["alpha", "fission", "boundaries-only", "beta", "slow"])
+        self.assertEqual(bound_matrix(REGISTRY, []), ["alpha", "fission", "boundaries-only", "beta"])
+        self.assertEqual(bound_matrix(REGISTRY, ["slow", "boundaries-only"]), ["boundaries-only", "slow"])
+        # a named analysis-only tool runs boundaries only; the page still needs a decompiler
+        self.assertEqual(matrix(REGISTRY, ["boundaries-only", "alpha"]), ["alpha"])
+        with self.assertRaises(ValueError):
+            matrix(REGISTRY, ["boundaries-only"])
+        for bad in (["heavy"], ["llm-tool"]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                bound_matrix(REGISTRY, bad)
+
+    def test_the_real_registry_lists_with_every_tool_a_sweep_lists_with(self):
+        registry = json.loads((ROOT / "ci" / "tools.json").read_text())
+        from ci.sweep_plan import tools_for
+        self.assertEqual(sorted(bound_matrix(registry, [])), sorted(
+            t for t in tools_for(registry, "boundaries") if registry[t].get("sample", True) is not False))
+
     def test_a_subset_keeps_registry_order(self):
         self.assertEqual(matrix(REGISTRY, ["beta", "alpha"]), ["alpha", "beta"])
 
     def test_tools_that_cannot_run_on_the_sample_are_refused(self):
-        for bad in (["llm-tool"], ["boundaries-only"], ["nope"], ["alpha", "alpha"], "alpha", [1]):
+        for bad in (["llm-tool"], ["heavy"], ["nope"], ["alpha", "alpha"], "alpha", [1]):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 matrix(REGISTRY, bad)
 
@@ -70,8 +90,37 @@ class InfoTest(unittest.TestCase):
             if rows:
                 (self.work / "rows").mkdir(parents=True, exist_ok=True)
                 (self.work / "rows" / f"{t}.jsonl").write_text('{"x":1}\n')
+                # the run job writes the tool's recompilation rows beside its rows
+                (self.work / "rows" / f"{t}.recompile.jsonl").write_text('{"x":1}\n')
             if results:
                 (self.work / "root" / "results" / t).mkdir(parents=True, exist_ok=True)
+
+    def bound(self, *tools, variants=("as-built", "no-unwind")):
+        for t in tools:
+            d = self.work / "bound" / t / "boundaries"
+            d.mkdir(parents=True, exist_ok=True)
+            for v in variants:
+                (d / f"{t}-{v}.jsonl").write_text('{"x":1}\n')
+
+    def test_every_boundary_tool_needs_both_variants_and_nothing_else_may_appear(self):
+        self.ran("alpha")
+        self.bound("alpha", variants=("as-built",))
+        with self.assertRaisesRegex(ValueError, "alpha: no no-unwind boundary rows"):
+            info(REGISTRY, self.pins, ["alpha"], self.work, "1", "d", "c", bound=["alpha"])
+        self.bound("alpha", "beta")
+        with self.assertRaisesRegex(ValueError, "did not start: \\['beta'\\]"):
+            info(REGISTRY, self.pins, ["alpha"], self.work, "1", "d", "c", bound=["alpha"])
+
+    def test_recompile_rows_belong_to_their_tool_and_no_other_file_may_sit_in_rows(self):
+        self.ran("alpha")
+        self.assertEqual(sorted(self.make(["alpha"])["rerun"]), ["alpha"])
+        (self.work / "rows" / "beta.recompile.jsonl").write_text('{"x":1}\n')
+        with self.assertRaisesRegex(ValueError, "did not start: \\['beta'\\]"):
+            self.make(["alpha"])
+        (self.work / "rows" / "beta.recompile.jsonl").unlink()
+        (self.work / "rows" / "alpha.old.jsonl").write_text('{"x":1}\n')
+        with self.assertRaisesRegex(ValueError, "not a tool's rows: \\['alpha.old.jsonl'\\]"):
+            self.make(["alpha"])
 
     def make(self, tools):
         return info(REGISTRY, self.pins, tools, self.work, "77", "2026-12-15", "deadbeef")
@@ -90,9 +139,15 @@ class InfoTest(unittest.TestCase):
         doc = self.make(["alpha", "beta"])
         # fission was not named; slow is off the default list by the registry;
         # the LLM and boundaries-only tools are not candidates at all
-        self.assertEqual(doc["not_run"], {"fission": "not_named", "slow": "sample_false"})
+        # boundaries-only takes part in the boundary track only: not started, so named
+        self.assertEqual(doc["not_run"], {"fission": "not_named", "slow": "sample_false",
+                                          "boundaries-only": "not_named"})
         self.ran("fission", "slow")
-        self.assertEqual(self.make(["alpha", "fission", "beta", "slow"])["not_run"], {})
+        self.bound("boundaries-only")
+        doc = info(REGISTRY, self.pins, ["alpha", "fission", "beta", "slow"], self.work, "77",
+                   "2026-12-15", "deadbeef", bound=["boundaries-only"])
+        self.assertEqual(doc["not_run"], {})
+        self.assertEqual(doc["rerun"]["boundaries-only"], {"version": "b x1"})
 
     def test_the_reasons_are_the_ones_the_page_knows(self):
         src = (ROOT / "crates/freshbench/src/sample.rs").read_text()
