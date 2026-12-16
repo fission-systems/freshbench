@@ -76,8 +76,8 @@ only in being started through its built-in path instead of an adapter.
   run that names it in `tools` still runs it, and the page then needs its job like any other.
 * **Fail closed.** A tool's failures inside its run (crash, timeout, unsupported target) are rows
   and count against it. A job that does not finish leaves no page at all, not a page without that
-  tool: the page job needs every tool job, and `ci/sample_tools.py info` refuses a tool without rows
-  or outputs.
+  tool: the page job needs every decompile and boundary job, and `ci/sample_tools.py info` refuses a
+  tool without rows or outputs, or a lister without both boundary variants.
 * **Same rows for every tool.** As before, rows of a binary some tool has no output for are left
   out for every tool, and the page says how many (PARTIAL).
 * **What it shows.** Tools in alphabetical order, each with its pinned version, the run and date,
@@ -92,8 +92,29 @@ only in being started through its built-in path instead of an adapter.
   recovery (constants, strings, imported calls, call arguments, member accesses, arity, parameter
   types, return type); and the perfect rate by function size, architecture, compiler and
   optimization. Tools are alphabetical, with no rank, no "Δ to next" column and no gap pages.
-  Recompilation is not measured on the sample yet (its cells read `-`); boundaries, cost and the
-  RE tracks are not run on it yet. `results.json` has the same counts per tool under `metrics`.
+  `results.json` has the same counts per tool under `metrics`.
+* **Recompilation.** Each decompile job recompiles its tool's outputs with `freshbench recompile`
+  in the pinned build image (`BUILD_IMAGE_CROSS`, `--network none`, `--cap-drop ALL`, the corpus
+  mounted read-only): every output compiled exactly as printed by its build's own compiler and
+  flags, compared instruction by instruction with the original (`recompile.rs`). The side file
+  `rows/<tool>.recompile.jsonl` is attached to the rows by `load_table`, which refuses a stale or
+  mixed one. No official sweep measures recompilation yet; the sample is the first place it runs
+  in CI.
+* **Function boundaries.** Job `bound` runs the boundary track of every tool a sweep runs it with
+  (`ci/sample_tools.py matrix --track boundaries`, the rule of `ci/sweep_plan.py`: analysis-only
+  tools such as reko, radare2 and b2r2 included, tools with `"sweep": false` or `"sample": false`
+  not), with evaluate.yml's step, deadline (290 minutes, the rest recorded as timeouts and charged
+  to the tool) and memory cap. Each tool lists every function of the 48 stripped binaries, as
+  built and without unwind tables. The page shows the leaderboard's boundaries table without its
+  rank column, alphabetically; an engine another entry already counts is left out of the table as
+  on the leaderboard.
+* **Cost and R5.** Each run's own measurements (`timing.jsonl`, the boundary rows' usage) give the
+  cost per track, alphabetically. The sample asks for about 20 functions per binary, a sweep up to
+  300, so cost per function is not comparable with the leaderboard's. R5 (status and cost per run,
+  `r5.rs`) and the capability matrix come from the same inputs; memory-cap kills are read from
+  `oom-kills.txt` above each job's results. While a run is an `infrastructure_error`, the R5 table
+  is replaced by the reason. The analysis tracks R1 to R3 (call graph, jump tables, xrefs) have
+  no truth packs or scorers yet, so the matrix shows only what each tool declares.
 * **Tools not on the page.** `ci/sample_tools.py info` writes `not_run`: every registered, non-LLM
   decompiler the run did not start, with why (`sample_false`: the registry keeps it off the
   default list; `not_named`: the run named a list without it). The page names each with that
