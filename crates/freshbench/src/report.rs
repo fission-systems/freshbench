@@ -830,7 +830,7 @@ pub fn section_page_named(
     )
 }
 
-fn dim_table(s: &Summary, dim: &str, order: &[&str], l: Lang) -> String {
+pub fn dim_table(s: &Summary, dim: &str, order: &[&str], l: Lang) -> String {
     let Some(m) = s.by.get(dim) else {
         return String::new();
     };
@@ -1236,7 +1236,7 @@ fn rate_of(v: Option<f64>, of: u64) -> String {
 
 /// What the source prints that the output kept, and the signature split
 /// into its parts.
-fn render_recovery(s: &Summary, l: Lang) -> String {
+pub fn render_recovery(s: &Summary, l: Lang) -> String {
     let mut b = format!(
         "<h2 id=recovery>{}</h2><p class=mute>{}</p><table><tr>",
         tr::RECOVERY_H.get(l),
@@ -1477,7 +1477,7 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
     b += &render_main(s, x, l);
     let _ = write!(
         b,
-        "<h2 id=auxiliary>{}</h2><p class=mute>{}</p><table><tr>",
+        "<h2 id=auxiliary>{}</h2><p class=mute>{}</p>",
         tr::AUX_H.get(l),
         if x.no_recompile {
             tr::AUX_P_NO_RECOMPILE
@@ -1486,6 +1486,66 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
         }
         .fill(l, &[&num(s.rows), &num(s.common_rows)])
     );
+    b += &aux_table(
+        s,
+        x,
+        meta.language,
+        l,
+        AuxOptions {
+            alphabetical: false,
+            gap_links: true,
+        },
+    );
+    b += &render_partial(s, l);
+    b += &render_recovery(s, l);
+    let band_order: Vec<&str> = bands::labels().chain([bands::UNKNOWN]).collect();
+    let _ = write!(
+        b,
+        "<h2>{}</h2><p class=mute>{}</p>",
+        tr::SIZE_H.get(l),
+        tr::SIZE_P.get(l)
+    );
+    b += &dim_table(s, "band", &band_order, l);
+    let _ = write!(b, "<h2 id=architecture>{}</h2>", tr::BY_ARCHITECTURE.get(l));
+    b += &dim_table(s, "arch", &["x86_64", "i686", "aarch64", "armv7"], l);
+    let _ = write!(b, "<h2 id=compiler>{}</h2>", tr::BY_COMPILER.get(l));
+    b += &dim_table(s, "compiler", &["gcc", "clang", "msvc", "mingw"], l);
+    let _ = write!(b, "<h2 id=optimization>{}</h2>", tr::BY_OPTIMIZATION.get(l));
+    b += &dim_table(
+        s,
+        "config",
+        &["O0", "O1", "O2", "O3", "Os", "O2-noinline"],
+        l,
+    );
+    let _ = write!(b, "<p>{}</p>", tr::PER_TOOL_P.get(l));
+    let title = if meta.title.is_empty() {
+        tr::DEFAULT_TITLE.get(l)
+    } else {
+        &meta.title
+    };
+    page(title, meta, &b, at, "index.html")
+}
+
+/// How [`aux_table`] lists the tools: the leaderboard orders them by perfect
+/// rate and links each to its gap page; the sample page, which is never a
+/// ranking and has no gap pages, lists them alphabetically without links.
+#[derive(Clone, Copy, Debug)]
+pub struct AuxOptions {
+    pub alphabetical: bool,
+    pub gap_links: bool,
+}
+
+/// The auxiliary-metrics table (perfect rates of every metric family, types,
+/// recompilation, failure counts), one row per tool: the leaderboard's and the
+/// sample page's, from one definition.
+pub fn aux_table(
+    s: &Summary,
+    x: &Extras,
+    language: crate::language::Language,
+    l: Lang,
+    opts: AuxOptions,
+) -> String {
+    let mut b = String::from("<table><tr>");
     for h in [
         tr::TOOL.get(l),
         tr::PERFECT_FB.get(l),
@@ -1519,18 +1579,28 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
     }
     b += "</tr>";
     let mut order: Vec<&String> = s.tools.iter().collect();
-    order.sort_by(|a, b| {
-        s.overall[*b]
-            .perfect_rate
-            .total_cmp(&s.overall[*a].perfect_rate)
-            .then(a.cmp(b))
-    });
+    if opts.alphabetical {
+        order.sort();
+    } else {
+        order.sort_by(|a, b| {
+            s.overall[*b]
+                .perfect_rate
+                .total_cmp(&s.overall[*a].perfect_rate)
+                .then(a.cmp(b))
+        });
+    }
     for t in order {
+        let tool = esc(t);
+        let name = if opts.gap_links {
+            format!("<a href=\"gaps-{}.html\">{tool}</a>", esc(&file_safe(t)))
+        } else {
+            tool
+        };
         let o = &s.overall[t];
         // The Go and Rust reference builders do not define Joern truth.
         // Their unmeasured metrics are not zero-percent recovery.
         let joern_applicable = matches!(
-            meta.language,
+            language,
             crate::language::Language::C | crate::language::Language::Cpp
         );
         let joern_cell = |n| {
@@ -1540,14 +1610,14 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
                 "N/A".into()
             }
         };
-        let types_cell = if !meta.language.is_c() && o.types_rows == 0 {
+        let types_cell = if !language.is_c() && o.types_rows == 0 {
             "-".into()
         } else {
             pct(o.types_perfect as f64 / o.rows.max(1) as f64)
         };
         let _ = write!(
             b,
-            "<tr><td><a href=\"gaps-{f}.html\">{n}</a></td><td>{} <span class=mute>({}/{})</span></td><td>{} <span class=mute>({}/{})</span></td><td>{}-{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{} <span class=mute>({}/{})</span></td><td>{}</td><td>{}</td><td>{}</td>{}<td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            "<tr><td>{name}</td><td>{} <span class=mute>({}/{})</span></td><td>{} <span class=mute>({}/{})</span></td><td>{}-{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{} <span class=mute>({}/{})</span></td><td>{}</td><td>{}</td><td>{}</td>{}<td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
             pct(o.perfect_rate),
             num(o.perfect),
             num(o.rows),
@@ -1587,39 +1657,10 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
             num(o.upper_bound_only),
             num(o.parse_recovered),
             num(o.joern_parse_recovered),
-            f = esc(&file_safe(t)),
-            n = esc(t),
         );
     }
     b += "</table>";
-    b += &render_partial(s, l);
-    b += &render_recovery(s, l);
-    let band_order: Vec<&str> = bands::labels().chain([bands::UNKNOWN]).collect();
-    let _ = write!(
-        b,
-        "<h2>{}</h2><p class=mute>{}</p>",
-        tr::SIZE_H.get(l),
-        tr::SIZE_P.get(l)
-    );
-    b += &dim_table(s, "band", &band_order, l);
-    let _ = write!(b, "<h2 id=architecture>{}</h2>", tr::BY_ARCHITECTURE.get(l));
-    b += &dim_table(s, "arch", &["x86_64", "i686", "aarch64", "armv7"], l);
-    let _ = write!(b, "<h2 id=compiler>{}</h2>", tr::BY_COMPILER.get(l));
-    b += &dim_table(s, "compiler", &["gcc", "clang", "msvc", "mingw"], l);
-    let _ = write!(b, "<h2 id=optimization>{}</h2>", tr::BY_OPTIMIZATION.get(l));
-    b += &dim_table(
-        s,
-        "config",
-        &["O0", "O1", "O2", "O3", "Os", "O2-noinline"],
-        l,
-    );
-    let _ = write!(b, "<p>{}</p>", tr::PER_TOOL_P.get(l));
-    let title = if meta.title.is_empty() {
-        tr::DEFAULT_TITLE.get(l)
-    } else {
-        &meta.title
-    };
-    page(title, meta, &b, at, "index.html")
+    b
 }
 
 /// The header of the index's Union column over rows with control flow (owner
@@ -2700,6 +2741,52 @@ mod tests {
         let html = render_index(&s, &Meta::default());
         assert!(html.contains(&format!("<th>{UNION_WITH_CONTROL_FLOW}</th>")));
         assert!(html.contains("<span class=mute>(1/2)</span>"), "{html}");
+    }
+
+    /// The sample page lists the auxiliary metrics alphabetically and without
+    /// gap links; the leaderboard keeps its perfect-rate order and its links.
+    #[test]
+    fn aux_table_can_be_alphabetical_without_gap_links() {
+        let mut t = Table::new();
+        for r in [
+            row("p1", "x86_64", "f", "a", Some(4.0), 3),
+            row("p1", "x86_64", "f", "z", Some(0.0), 3),
+        ] {
+            t.entry(r.key.clone())
+                .or_default()
+                .insert(r.tool.clone(), r);
+        }
+        let s = summarize(&t, 20);
+        let x = Extras::default();
+        let c = crate::language::Language::C;
+        let board = aux_table(
+            &s,
+            &x,
+            c,
+            Lang::En,
+            AuxOptions {
+                alphabetical: false,
+                gap_links: true,
+            },
+        );
+        assert!(board.find("gaps-z.html").unwrap() < board.find("gaps-a.html").unwrap());
+        let sample = aux_table(
+            &s,
+            &x,
+            c,
+            Lang::En,
+            AuxOptions {
+                alphabetical: true,
+                gap_links: false,
+            },
+        );
+        assert!(!sample.contains("gaps-"));
+        assert!(sample.find("<td>a</td>").unwrap() < sample.find("<td>z</td>").unwrap());
+        // the same cells otherwise
+        assert_eq!(
+            sample.matches("<td>").count(),
+            board.matches("<td>").count()
+        );
     }
 
     /// Owner decision M2-D20: a corpus without a recompile column
