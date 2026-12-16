@@ -852,9 +852,12 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         run, site = wf["jobs"]["run"], wf["jobs"]["site"]
         self.assertEqual(run["strategy"]["matrix"], {"tool": "${{ fromJSON(needs.build.outputs.tools) }}"})
         self.assertFalse(run["strategy"]["fail-fast"])
-        # the page is written only after every tool's job succeeded (no `if:` that lets a failure through)
+        # the page is written only after every tool's job succeeded: its `if:` lets no
+        # failure through, only a boundary track with no lister to run
+        # (test_a_run_without_listers_still_makes_a_page_and_any_failure_stops_it)
         self.assertEqual(site["needs"], ["build", "run", "bound"])
-        self.assertNotIn("if", site)
+        self.assertNotIn("failure()", site["if"])
+        self.assertNotIn("always()", site["if"])
         step = next(s for s in run["steps"] if s.get("name") == "the tool on the sample")["run"]
         # one command for every tool, the sample's addresses only; Fission differs only in how it is started
         self.assertEqual(step.count("sample run data/m1 --sample corpus/m1/sample.jsonl --work sample-run --tool"), 2)
@@ -884,6 +887,15 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         # kills where R5 reads them, above the boundary rows
         self.assertIn('"$O/oom-kills.txt"', step["run"])
 
+    def test_a_run_without_listers_still_makes_a_page_and_any_failure_stops_it(self):
+        # naming only rev.ng (no lister) leaves the boundary matrix empty: the job is
+        # skipped, not failed, and the page is still made; a failed or cancelled job
+        # of either track stops it (fail closed)
+        jobs = self.load("sample.yml")["jobs"]
+        self.assertEqual(jobs["bound"]["if"], "needs.build.outputs.bound != '[]'")
+        self.assertEqual(jobs["site"]["if"], "${{ !cancelled() && needs.run.result == 'success' && "
+                                             "(needs.bound.result == 'success' || needs.bound.result == 'skipped') }}")
+
     def test_recompilation_runs_in_the_pinned_image_offline_and_without_capabilities(self):
         run = self.load("sample.yml")["jobs"]["run"]
         step = next(s for s in run["steps"] if s.get("name") == "recompile the tool's outputs")["run"]
@@ -894,6 +906,8 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         # the corpus and outputs are mounted read-only
         self.assertIn('sample-run/root:/root-in:ro', step)
         self.assertIn('sample-run/rows/$MATRIX_TOOL.recompile.jsonl', step)
+        # inside the run job's 350 minutes, after the 290-minute decompile deadline
+        self.assertEqual(next(s for s in run["steps"] if s.get("name") == "recompile the tool's outputs")["timeout-minutes"], 45)
 
     def test_the_tools_are_built_exactly_as_evaluate_builds_them(self):
         # same pinned inputs, same cache keys: a tool on the sample is the tool of the sweep

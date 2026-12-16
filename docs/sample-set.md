@@ -77,14 +77,18 @@ only in being started through its built-in path instead of an adapter.
 * **Fail closed.** A tool's failures inside its run (crash, timeout, unsupported target) are rows
   and count against it. A job that does not finish leaves no page at all, not a page without that
   tool: the page job needs every decompile and boundary job, and `ci/sample_tools.py info` refuses a
-  tool without rows or outputs, or a lister without both boundary variants.
+  tool without rows or outputs, a lister without both boundary variants, and any file in `rows/`
+  other than `<tool>.jsonl` and `<tool>.recompile.jsonl`. A run that names no lister (only rev.ng)
+  has no boundary job; that job is skipped, not failed, and the page is still made.
 * **Same rows for every tool.** As before, rows of a binary some tool has no output for are left
   out for every tool, and the page says how many (PARTIAL).
 * **What it shows.** Tools in alphabetical order, each with its pinned version, the run and date,
   the scorer id, scored/rows and the perfect rate and mean GED with their 95% intervals over unique
   functions (#84). Every tool is listed under "run on the sample"; nothing is imported from a sweep.
   The leaderboard's publication policy decides which tools are shown (registered, maintained, not
-  LLM-based) and the page notes the ones it leaves out.
+  LLM-based), once over the tools of every track, and the page notes the ones it leaves out: a tool
+  it leaves out is in none of the tables, boundaries, cost and R5 included. The provenance table
+  gives the pinned version of every tool the run started, the boundary-only ones included.
 * **Every metric.** Below that table, every other metric the rows carry, rendered by the
   leaderboard's own code (`report::aux_table`, `render_recovery`, `dim_table`), so definitions and
   denominators are the leaderboard's: perfect rates on the FreshBench and Joern CFGs, types
@@ -92,7 +96,7 @@ only in being started through its built-in path instead of an adapter.
   recovery (constants, strings, imported calls, call arguments, member accesses, arity, parameter
   types, return type); and the perfect rate by function size, architecture, compiler and
   optimization. Tools are alphabetical, with no rank, no "Δ to next" column and no gap pages.
-  `results.json` has the same counts per tool under `metrics`.
+  `results.json` has the same counts per tool under `metrics`, with the failure counts by kind.
 * **Recompilation.** Each decompile job recompiles its tool's outputs with `freshbench recompile`
   in the pinned build image (`BUILD_IMAGE_CROSS`, `--network none`, `--cap-drop ALL`, the corpus
   mounted read-only): every output compiled exactly as printed by its build's own compiler and
@@ -107,16 +111,19 @@ only in being started through its built-in path instead of an adapter.
   to the tool) and memory cap. Each tool lists every function of the 48 stripped binaries, as
   built and without unwind tables. The page shows the leaderboard's boundaries table without its
   rank column, alphabetically; an engine another entry already counts is left out of the table as
-  on the leaderboard.
+  on the leaderboard. The page says that a tool with `"sweep": false` is not run in this track even
+  when a run names it (rev.ng runs only the decompile track).
 * **Cost and R5.** Each run's own measurements (`timing.jsonl`, the boundary rows' usage) give the
   cost per track, alphabetically. The sample asks for about 20 functions per binary, a sweep up to
   300, so cost per function is not comparable with the leaderboard's. R5 (status and cost per run,
   `r5.rs`) and the capability matrix come from the same inputs; memory-cap kills are read from
-  `oom-kills.txt` above each job's results. While a run is an `infrastructure_error`, the R5 table
-  is replaced by the reason. The analysis tracks R1 to R3 (call graph, jump tables, xrefs) have
+  `oom-kills.txt` above each job's results. R5 reads every decompile row of the run, not only the
+  units every tool has an output for, so a run's status never depends on another tool's output.
+  While a run is an `infrastructure_error`, the R5 table is replaced by the reason, and
+  `results.json` has `"r5": {"refused": <reason>}` (`null` only when the run measured no track). The analysis tracks R1 to R3 (call graph, jump tables, xrefs) have
   no truth packs or scorers yet, so the matrix shows only what each tool declares.
 * **Tools not on the page.** `ci/sample_tools.py info` writes `not_run`: every registered, non-LLM
-  decompiler the run did not start, with why (`sample_false`: the registry keeps it off the
+  tool the run did not start in any track, with why (`sample_false`: the registry keeps it off the
   default list; `not_named`: the run named a list without it). The page names each with that
   reason, so no tool is silently absent.
 

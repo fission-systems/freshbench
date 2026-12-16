@@ -901,6 +901,13 @@ pub mod sample {
             "Not shown: {0}",
             "표시하지 않음: {0}",
             "未显示：{0}";
+        BOUND_SCOPE:
+            "This track runs the tools a sweep runs it with: a tool the registry keeps off sweeps \
+    (<code>\"sweep\": false</code>) is not run here, whatever this run named.",
+            "이 트랙은 스윕이 이 트랙에 쓰는 도구만 실행합니다. 레지스트리가 스윕에서 뺀 도구\
+    (<code>\"sweep\": false</code>)는 이번 실행이 무엇을 지정했든 여기서 실행하지 않습니다.",
+            "本赛道只运行全量运行在本赛道使用的工具：注册表排除在全量运行之外的工具\
+    （<code>\"sweep\": false</code>）不论本次运行指定了什么，都不在此运行。";
         CAPABILITY_H: "Analysis tracks each tool declares", "도구별로 선언한 분석 트랙", "各工具声明的分析赛道";
         CAPABILITY_P:
             "From the tool registry (<code>ci/tools.json</code>). FreshBench does not score these tracks yet: \
@@ -911,9 +918,9 @@ pub mod sample {
     它们的真值包和评分器尚不存在，因此没有任何工具在其中有结果。";
         BREAKDOWNS_H: "Perfect rate by group", "그룹별 완전 일치율", "按分组的完全一致率";
         NOT_RUN:
-            "Registered decompilers not on this page: {0}.",
-            "이 페이지에 없는 등록된 디컴파일러: {0}.",
-            "未出现在本页的已注册反编译器：{0}。";
+            "Registered tools this run did not start: {0}.",
+            "이번 실행에서 실행하지 않은 등록된 도구: {0}.",
+            "本次运行未启动的已注册工具：{0}。";
         NOT_RUN_SAMPLE_FALSE:
             "left out of the sample's default tool list by the registry (<code>\"sample\": false</code>), \
     not a result of the tool",
@@ -961,6 +968,7 @@ pub mod sample {
         P_COMMIT: "freshbench commit", "freshbench 커밋", "freshbench 提交";
         P_SCORER: "scorer", "채점기", "评分器";
         P_SWEEP: "sweep of the imported outputs", "가져온 출력의 스윕", "导入输出所属的全量运行";
+        P_VERSIONS: "tools this run started, at their pinned versions", "이번 실행이 실행한 도구와 고정 버전", "本次运行启动的工具及其固定版本";
         BACK: "\u{2190} Official leaderboard", "\u{2190} 공식 리더보드", "\u{2190} 官方排行榜";
         PAGE_SECTIONS: "Sections of this page", "이 페이지의 섹션", "本页各节";
         NOTATION_H: "How to read the table cells", "표 셀을 읽는 법", "如何阅读表格单元格";

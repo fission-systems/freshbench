@@ -96,7 +96,13 @@ def info(registry, pins, tools, work, run_id, run_date, commit, bound=()):
                 raise ValueError(f"{t}: no {v} boundary rows (its boundary job did not finish)")
     if present - set(bound):
         raise ValueError(f"boundary rows of a tool this run did not start: {sorted(present - set(bound))}")
-    rows = {p.stem for p in (work / "rows").glob("*.jsonl")}
+    # rows/<tool>.jsonl and the run job's rows/<tool>.recompile.jsonl
+    owner = {p.name: p.name.removesuffix(".jsonl").removesuffix(".recompile")
+             for p in (work / "rows").glob("*.jsonl")}
+    rows = set(owner.values())
+    odd = sorted(n for n, t in owner.items() if "." in t)
+    if odd:
+        raise ValueError(f"not a tool's rows: {odd}")
     results = {p.name for p in (work / "root" / "results").iterdir() if p.is_dir()} \
         if (work / "root" / "results").is_dir() else set()
     for t in tools:

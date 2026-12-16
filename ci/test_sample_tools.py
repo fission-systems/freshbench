@@ -90,6 +90,8 @@ class InfoTest(unittest.TestCase):
             if rows:
                 (self.work / "rows").mkdir(parents=True, exist_ok=True)
                 (self.work / "rows" / f"{t}.jsonl").write_text('{"x":1}\n')
+                # the run job writes the tool's recompilation rows beside its rows
+                (self.work / "rows" / f"{t}.recompile.jsonl").write_text('{"x":1}\n')
             if results:
                 (self.work / "root" / "results" / t).mkdir(parents=True, exist_ok=True)
 
@@ -108,6 +110,17 @@ class InfoTest(unittest.TestCase):
         self.bound("alpha", "beta")
         with self.assertRaisesRegex(ValueError, "did not start: \\['beta'\\]"):
             info(REGISTRY, self.pins, ["alpha"], self.work, "1", "d", "c", bound=["alpha"])
+
+    def test_recompile_rows_belong_to_their_tool_and_no_other_file_may_sit_in_rows(self):
+        self.ran("alpha")
+        self.assertEqual(sorted(self.make(["alpha"])["rerun"]), ["alpha"])
+        (self.work / "rows" / "beta.recompile.jsonl").write_text('{"x":1}\n')
+        with self.assertRaisesRegex(ValueError, "did not start: \\['beta'\\]"):
+            self.make(["alpha"])
+        (self.work / "rows" / "beta.recompile.jsonl").unlink()
+        (self.work / "rows" / "alpha.old.jsonl").write_text('{"x":1}\n')
+        with self.assertRaisesRegex(ValueError, "not a tool's rows: \\['alpha.old.jsonl'\\]"):
+            self.make(["alpha"])
 
     def make(self, tools):
         return info(REGISTRY, self.pins, tools, self.work, "77", "2026-12-15", "deadbeef")

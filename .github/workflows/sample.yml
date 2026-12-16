@@ -274,6 +274,8 @@ jobs:
       # its build (crates/freshbench/src/recompile.rs), in the image, offline and
       # without capabilities, as ci/re_truth_rebuild.sh runs freshbench there
       - name: recompile the tool's outputs
+        # inside the job's 350 minutes, after the 290-minute decompile deadline
+        timeout-minutes: 45
         run: |
           set -euo pipefail
           source ci/pins.env
@@ -302,6 +304,8 @@ jobs:
   # binaries, as built and without unwind tables, as evaluate.yml's boundaries step.
   bound:
     needs: build
+    # a run that names no lister (only rev.ng) has no boundary job: skipped, not failed
+    if: needs.build.outputs.bound != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     permissions: { contents: read }
@@ -374,6 +378,9 @@ jobs:
             sample-run/env/${{ matrix.tool }}-bound.txt
   site:
     needs: [build, run, bound]
+    # fail closed: any failed or cancelled job stops the page; a skipped boundary
+    # track (no lister named) does not
+    if: ${{ !cancelled() && needs.run.result == 'success' && (needs.bound.result == 'success' || needs.bound.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions: { contents: read }

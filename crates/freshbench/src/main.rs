@@ -2860,66 +2860,6 @@ fn sample_report(
 /// lines under `root/results/` and those rows' usage, the memory-cap kills
 /// (`oom-kills.txt` at each tool's directory) and, from them, R5. Each is
 /// `None` when the run has none of its inputs.
-fn sample_extras(
-    work: &std::path::Path,
-    table: &freshbench::rows::Table,
-    registry: Option<&BTreeMap<String, freshbench::policy::ToolInfo>>,
-) -> Result<freshbench::sample::SiteExtras> {
-    let bound = work.join("bound");
-    let results = work.join("root").join("results");
-    let mut brows = if bound.is_dir() {
-        freshbench::boundaries::load(&[&bound])?
-    } else {
-        Vec::new()
-    };
-    let dirs: Vec<PathBuf> = [results, bound]
-        .into_iter()
-        .filter(|d| d.is_dir())
-        .collect();
-    let trows = freshbench::speed::load(&dirs)?;
-    let registry = match registry {
-        Some(r) => r.clone(),
-        None => freshbench::policy::embedded_registry(),
-    };
-    let r5 = if trows.is_empty() && brows.is_empty() {
-        None
-    } else {
-        let outcomes = freshbench::r5::outcomes(table);
-        let killed = freshbench::r5::killed_runs(&dirs)?;
-        let shown: std::collections::BTreeSet<String> = table
-            .values()
-            .flat_map(|m| m.keys().cloned())
-            .chain(brows.iter().map(|r| r.tool.clone()))
-            .chain(trows.iter().map(|r| r.tool.clone()))
-            .collect();
-        let (r5, entries) = freshbench::r5::summarize(&freshbench::r5::Inputs {
-            timings: &trows,
-            outcomes: &outcomes,
-            boundaries: &brows,
-            killed: &killed,
-            registry: &registry,
-            tools: &shown,
-            language: freshbench::language::Language::C,
-        });
-        Some(match freshbench::r5::refusal(&entries) {
-            Some(why) => Err(why),
-            None => Ok(r5),
-        })
-    };
-    // the boundary table's tools, as the leaderboard's (an engine another
-    // entry already counts is left out of the table; its runs stay in R5)
-    let (in_table, _) = freshbench::policy::boundary_tools(
-        &brows.iter().map(|r| r.tool.clone()).collect(),
-        &registry,
-    );
-    brows.retain(|r| in_table.contains(&r.tool));
-    Ok(freshbench::sample::SiteExtras {
-        boundaries: (!brows.is_empty()).then(|| freshbench::boundaries::summarize(&brows)),
-        speed: (!trows.is_empty()).then(|| freshbench::speed::summarize(&trows)),
-        r5,
-    })
-}
-
 fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
     use freshbench::sample::{self, Sample};
     match action {
@@ -3054,8 +2994,18 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
                 Some(r) => freshbench::policy::publishable(present, r, &last, &now, max_idle_days),
                 None => Ok((present.clone(), Vec::new())),
             };
-            let (table, left_out, notes) = sample::load_common(&work, &s, Some(&policy))?;
-            let extras = sample_extras(&work, &table, registry.as_ref())?;
+            let embedded = freshbench::policy::embedded_registry();
+            let sample::SiteInputs {
+                table,
+                left_out,
+                notes,
+                extras,
+            } = sample::site_inputs(
+                &work,
+                &s,
+                Some(&policy),
+                registry.as_ref().unwrap_or(&embedded),
+            )?;
             let files = sample::site(&table, left_out, &notes, &s, &others, &info, &extras)?;
             for (n, b) in &files {
                 let path = out.join(n);
