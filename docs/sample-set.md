@@ -71,7 +71,8 @@ only in being started through its built-in path instead of an adapter.
   other tool had finished, the longest (angr) in about 2 h 15 min; in run 49577895159 it was still
   running after 2 hours. A job that does not finish leaves no page, so with rev.ng in the default
   list no page could be written. This is a limit of the runner, not a result: rev.ng has no
-  rows on the page, no score and no failure count, and it stays registered. A
+  rows on the page, no score and no failure count; the page names it as left out by the registry,
+  and it stays registered. A
   run that names it in `tools` still runs it, and the page then needs its job like any other.
 * **Fail closed.** A tool's failures inside its run (crash, timeout, unsupported target) are rows
   and count against it. A job that does not finish leaves no page at all, not a page without that
@@ -84,6 +85,19 @@ only in being started through its built-in path instead of an adapter.
   functions (#84). Every tool is listed under "run on the sample"; nothing is imported from a sweep.
   The leaderboard's publication policy decides which tools are shown (registered, maintained, not
   LLM-based) and the page notes the ones it leaves out.
+* **Every metric.** Below that table, every other metric the rows carry, rendered by the
+  leaderboard's own code (`report::aux_table`, `render_recovery`, `dim_table`), so definitions and
+  denominators are the leaderboard's: perfect rates on the FreshBench and Joern CFGs, types
+  perfect, locals coverage, Union, Intersection, strict, normalized GED and the failure counts;
+  recovery (constants, strings, imported calls, call arguments, member accesses, arity, parameter
+  types, return type); and the perfect rate by function size, architecture, compiler and
+  optimization. Tools are alphabetical, with no rank, no "Δ to next" column and no gap pages.
+  Recompilation is not measured on the sample yet (its cells read `-`); boundaries, cost and the
+  RE tracks are not run on it yet. `results.json` has the same counts per tool under `metrics`.
+* **Tools not on the page.** `ci/sample_tools.py info` writes `not_run`: every registered, non-LLM
+  decompiler the run did not start, with why (`sample_false`: the registry keeps it off the
+  default list; `not_named`: the run named a list without it). The page names each with that
+  reason, so no tool is silently absent.
 
 The result is the `sample-preview` artifact (the page, every tool's rows, the report and each tool's
 environment); with `publish`, also the page as `sample-site` (see below). Locally: `freshbench sample site sample-run --info info.json --out DIR`.

@@ -15,7 +15,7 @@ others, never by failing.
 
 `info` checks that every tool of the run left rows and outputs under DIR, and
 nothing else did, then writes the site info `freshbench sample site --info`
-reads. Every tool is a re-run tool (`rerun`), its version the one provenance
+reads, naming every candidate the run did not start (`not_run`). Every tool is a re-run tool (`rerun`), its version the one provenance
 records for its pins; no output of a sweep is imported, so `others` is left
 unstated and the page imports nothing.
 """
@@ -82,7 +82,18 @@ def info(registry, pins, tools, work, run_id, run_date, commit):
         "rerun": {t: {"version": pinned_version(t, registry, pins)} for t in tools},
         "evaluate_run_dates": {},
         "others": {"status": "", "reason": "", "missing": [], "skipped": []},
+        "not_run": not_run(registry, tools),
     }
+
+
+def not_run(registry, tools):
+    """Every candidate the run did not start, with why, so the page names it.
+
+    `sample_false`: the registry leaves it out of the default list; `not_named`:
+    the run named a list without it. The reasons are `sample.rs`'s constants.
+    """
+    return {t: "sample_false" if registry[t].get("sample", True) is False else "not_named"
+            for t in runnable(registry) if t not in tools}
 
 
 def main(argv=None):
