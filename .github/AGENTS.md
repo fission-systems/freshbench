@@ -47,6 +47,10 @@ say so and fix the cause.
   link does not strip to M1's sha256, or whose relocation copy is not its load image, is refused,
   never substituted.
 - `probe.yml` is a diagnostic. It is not a benchmark result.
+- `audit.yml` checks Cargo.lock against the RustSec advisory database (cargo-deny) weekly and when the
+  lockfile changes. It is not in `test.yml`, so a new advisory cannot turn unrelated pull requests red.
+  An advisory in a scoring crate's closure is fixed by a reviewed update that changes the scorer id,
+  never by an ignore entry added only to make the run green.
 - `free-model-draft.yml` runs when an issue is labelled `agent:free`. An OpenCode Zen free model drafts
   a documentation-only fix as a draft PR (`agent:free-draft`). `ci/free_model_draft.py` refuses any
   edit outside Markdown or under `crates/`, `ci/`, `corpus/`, `adapters/` and the other data

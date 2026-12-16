@@ -1,0 +1,38 @@
+name: audit
+# Security advisories (RustSec) for every crate in Cargo.lock, all features included.
+#
+# Not in test.yml: the advisory database changes independently of this repository, and a new
+# advisory must not turn unrelated pull requests red. A finding is not fixed by editing this
+# file: an advisory in a scoring crate's closure (scoring_files.rs) is fixed by an update that
+# gives every row a new scorer id, which is a separate, reviewed change. A red run here is the
+# reminder that such a change is due.
+#
+# It runs once a week, on a push to main that changes the lockfile, and on a pull request that
+# changes the lockfile or this file. Not a required status check.
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  push:
+    branches: [main]
+    paths: [Cargo.lock, .github/workflows/audit.yml]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: [Cargo.lock, .github/workflows/audit.yml]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  advisories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-0.20.2-${{ runner.os }}
+      - name: install the pinned checker
+        run: command -v cargo-deny || cargo install --locked cargo-deny --version =0.20.2
+      - name: advisories
+        run: cargo deny --all-features --locked check advisories
