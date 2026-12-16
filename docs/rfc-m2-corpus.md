@@ -13,16 +13,29 @@ Status:
 * **M2-D19: decided on 2026-12-04.** The owner said "당분간 무료로 유지" ("stay free for now"):
   Hugging Face stays on the free plan for now, with one dataset repository per corpus. The
   decision is revisited before the Rust and Go uploads.
+* **M1: frozen and no longer swept, decided on 2026-12-09.** The owner said "M2로 진행하자. M1은
+  버리고" ("let's proceed with M2; drop M1") and, asked how far, chose "동결·중단" ("freeze and
+  stop"). M1's data stays exactly as published: `corpus/m1/`, its manifest, truth, sample set and
+  the Hugging Face revision are not edited or deleted. M1 is not swept again and no M1
+  leaderboard is published; the sweeps the gate refused (#124, #133, #138) are not rerun. No M1
+  leaderboard was ever published (`ci/leaderboard_runs.json` lists no M1 run). The C table waits
+  for `m2-c` (M2-D12, [section 2](#2-the-request-and-what-m2-is)).
 * **Everything else is proposed, not decided.** That covers C, Go, Rust, Zig and the remaining
   shared items in [section 12](#12-decisions-shared-and-for-the-other-languages).
-* **Nothing is implemented.** This change touches no scoring code, scorer id, corpus manifest,
-  workflow or published number. Nothing has been dispatched: no build, no sweep, no Azure VM and
-  no Hugging Face upload.
+* **Implemented since revision 2, each in its own PR:** the `m2-cpp` enumeration, rule and
+  qualification pipeline (#121), the corpus dimension of [section 9](#9-publication-path-for-a-corpus-other-than-m1)
+  (#122), the multi-range hot/cold index and the C++ row cap (#123, M2-D18, CPP-4) and the RE-truth
+  builder (#126). [Section 13](#13-implementation-order) marks what is done.
+* **Nothing has been dispatched for M2:** no image, no qualification window, no build, no sweep,
+  no Azure VM and no Hugging Face upload. This change touches no scoring code, scorer id, corpus
+  manifest, workflow or published number.
 
-This is revision 2. It follows the review of revision 1 (`fdd6da0`), and every review point was
-checked against the repository or the data before the text changed. [Section 14](#14-changes-after-review)
-lists the changes. Facts are as of 2026-12-04. At that date `origin/main` is at `11e2e73`, and
-#113, #116 and #117 are merged.
+This is revision 3. Revision 2 followed the review of revision 1 (`fdd6da0`), and every review
+point was checked against the repository or the data before the text changed. Revision 3 records
+the owner's M1 decision of 2026-12-09 and what landed on `main` since revision 2.
+[Section 14](#14-changes-after-review) lists the changes. Facts are as of 2026-12-04 unless a
+paragraph says otherwise; at that date `origin/main` is at `11e2e73`, and #113, #116 and #117 are
+merged. Revision 3's facts are as of 2026-12-09, `origin/main` at `8d8d1aa`.
 
 Marks used in this RFC:
 
@@ -70,7 +83,8 @@ decided) and `M2-Dn` (not decided).
   * Hugging Face dataset repository (`sjkim1127/freshbench-m2-<lang>`) and revision.
 
   "M2" is never frozen as a single artifact and never carries a number of its own. There is no
-  cross-language number (#96-D7). M1 stays frozen, and it is still swept and published.
+  cross-language number (#96-D7). M1 stays frozen as data, but it is no longer swept and no
+  M1 leaderboard is published (owner, 2026-12-09).
 * **C++ goes first and is decided** (section 5):
   * 30 projects;
   * repositories created, and root-committed, on or after 2026-01-01;
@@ -108,12 +122,13 @@ decided) and `M2-Dn` (not decided).
   * `zig build` exposes no global flag for the backend, relocations or optimization. Imposing
     them needs a wrapper or `build.zig` edits, which raises the question of whether that counts
     as a fixup.
-* **Only M1 can be published today** (section 9). The gate hard-codes M1:
-  `EXPECTED_TARGETS = 285875` and exactly 960 truth files. Publishing another corpus needs:
-  * a corpus key in the gate, the run list and the Pages workflow;
-  * a per-corpus sample set;
-  * a recompile policy. That policy is decided (M2-D20): a non-C corpus publishes with no
-    recompile column at its first publication.
+* **Publishing a corpus other than M1** (section 9). At revision 2 the gate hard-coded M1
+  (`EXPECTED_TARGETS = 285875`, exactly 960 truth files). Publishing another corpus needs:
+  * a corpus key in the gate, the run list and the Pages workflow: **done in #122**, read from
+    `corpus/<id>/corpus.json`;
+  * a per-corpus sample set: not done (`sample.rs` hard-codes `m1-sample-v1`);
+  * a recompile policy. That policy is decided (M2-D20) and implemented in #122: a corpus whose
+    `corpus.json` says `"recompile": false` publishes with no recompile column.
 * **Cost** (section 11).
   * Builds: about 160-420 runner-hours (paper estimate; C is measured from M1). They run on
     GitHub Actions.
@@ -136,6 +151,23 @@ The owner's words, quoted literally:
    "proceed as per-language workstreams, starting with C++".
 3. 2026-12-04, on section 5: *"C++ 결정 항목은 권고대로 진행 응 진행"*: "go with the
    recommendations on the C++ decision items; yes, go ahead".
+4. 2026-12-09: *"M2로 진행하자. M1은 버리고"*: "let's proceed with M2; drop M1". Asked how far
+   "drop" goes (freeze and stop; also take M1 off the public pages; or delete it from the
+   repository), the owner chose *"동결·중단"* ("freeze and stop"), and chose to settle this RFC
+   before `m2-cpp`'s next step.
+
+**M1 after message 4.** M1 is frozen and is not swept again:
+
+* Its data is not edited or deleted. `corpus/m1/`, `selection/m1/`, the truth artifact, the
+  sample set `m1-sample-v1` and the Hugging Face revision stay as they are, so every number already
+  computed on M1 keeps its provenance. A published milestone is immutable (`corpus/AGENTS.md`),
+  and that is what this choice keeps.
+* No M1 sweep is dispatched and no M1 leaderboard is published. None was ever published: every M1
+  sweep so far was refused by the gate (#124, #133, #138), and those are not rerun.
+* Code and workflows that read M1 stay. The sweep, evaluate and pages workflows keep `m1` as their
+  default corpus until another corpus has a `corpus.json`; the sample set, tool CI and RE-truth
+  rebuild still use M1's data. Moving those defaults is part of each corpus's own publication work.
+* The C table has no corpus until `m2-c` is published (M2-D12, settled by this message).
 
 **The owner decided the interpretation (message 2): each language is a separate workstream.**
 Each workstream has its own rule, builds, qualification, upload, sweep and table, on its own
@@ -173,7 +205,7 @@ accepts the decision in this RFC that causes it.
 
 | source | earlier decision | in M2 |
 |---|---|---|
-| `corpus/m1/README.md` | a change makes a new milestone | M1 untouched; each `m2-<lang>` is a new corpus |
+| `corpus/m1/README.md` | a change makes a new milestone | M1's data untouched, but M1 is no longer swept or published (owner, 2026-12-09); each `m2-<lang>` is a new corpus |
 | #96-D7 | per-language tables, C the headline, no cross-language number | carried; which C corpus heads the C table is M2-D12 |
 | #96-D2 | Rust CFG from MIR, fixed `opt-level=0` reference compile | carried (6.3) |
 | #96-D3 | Go CFG from a tree-sitter-go builder, `go/cfg` as CI oracle | carried (6.2) |
@@ -207,7 +239,8 @@ accepts the decision in this RFC that causes it.
 
 **Non-goals.**
 
-* No change to M1: not its targets, its sample set or its next sweep.
+* No change to M1's data: not its targets, its truth or its sample set. (Revision 2 also kept
+  M1's next sweep; since 2026-12-09 M1 has none.)
 * No cross-language aggregate and no pooled C table.
 * No PE/PDB/MSVC; that is a separate, later axis (#96-D11).
 * No i686 or ARMv7 for the new languages.
@@ -697,7 +730,14 @@ This is weaker for #111 than revision 1's "met by construction" claimed:
 
 ## 9. Publication path for a corpus other than M1
 
-Today nothing but M1 can be published:
+**Revision 3 (2026-12-09): items 1-4 and the gate half of item 6 landed in #122.** The run list
+is keyed by corpus id (`{"m1": [...]}`), the gate, the sweep plan and Pages read the population,
+truth-file count, arches, page path and recompile column from `corpus/<id>/corpus.json` and the
+manifest it pins (`ci/corpora.py`), and a corpus with `"recompile": false` publishes with no
+recompile column. Item 5, a sample set per corpus, is not done. M1 is no longer published
+(section 2), so the note in item 3 about M1's page no longer applies.
+
+At revision 2, nothing but M1 could be published:
 
 * `ci/leaderboard_gate.py` has `EXPECTED_TARGETS = 285875` and requires exactly 960 truth files.
 * `ci/leaderboard_runs.json` has no corpus key.
@@ -815,7 +855,11 @@ probes, and each VM is deleted afterwards with `fission-vm down linux`.
 
 ### 11.2 Sweeps
 
-* One M1 sweep is now **3,596 jobs** (measured: `ci/sweep_plan.py` at `origin/main`,
+* Since 2026-12-09 M1 is not swept (section 2). Its row below is kept as the measured reference
+  the M2 estimates scale from, and the sweep slot it took (about 18 h per sweep, one sweep at a
+  time) is free for the M2 corpora. The count was measured at revision 2, before rev.ng left the
+  sweeps (#137), and was not measured again.
+* One M1 sweep was **3,596 jobs** (measured: `ci/sweep_plan.py` at `origin/main`,
   `--manifest corpus/m1/manifest.jsonl.gz --registry ci/tools.json`). The count rose because
   rev.ng is sharded four ways on every arch.
 * That is 29 jobs per (project, arch) for an ordinary project. M1 also has one large project,
@@ -826,7 +870,7 @@ probes, and each VM is deleted afterwards with `fission-vm down linux`.
 
 | corpus | jobs (29 x projects x arches, plus large-project splits) | binaries | cold job-hours, low / size-scaled high | cold wall clock at 40 |
 |---|---:|---:|---|---|
-| M1 | 3,596 | 8,594 | 720 | about 18 h |
+| M1 (no longer swept) | 3,596 | 8,594 | 720 | about 18 h |
 | `m2-cpp` | 1,740 | about 720 | 60-83 / 114 | about 1.5-3 h |
 | `m2-c` | about 3,500, plus 1,392 per large project | about 6,500 | about 540 | about 13.5 h |
 | `m2-go` | 1,740 | about 144 | 12-35 / 925 | about 0.3-23 h |
@@ -931,7 +975,10 @@ at different times.
 
 *Recommend (b).*
 * It costs per project what M1 costs, with 1.5x M1's projects.
-* M1 keeps measuring O1, O3 and O2-noinline.
+* Revision 2 added "M1 keeps measuring O1, O3 and O2-noinline". Since M1 is no longer swept
+  (2026-12-09), that is no longer true: under (b), no published table measures O1, O3 or
+  O2-noinline. (c) keeps O3 at 32 builds. The recommendation stays (b) on cost, but this loss is
+  now part of the choice.
 * O0/O2/Os lines up with the C++ and Rust levels. Go (`-N -l`/default) and Zig (four modes) have
   their own levels, and no table is compared with another.
 
@@ -987,7 +1034,9 @@ window.
   Rust; the Zig pilot beside Go.
 * (b) C++, Go, Rust, and C last.
 
-*Recommend (a).* If M2-D4 stays open, Go moves ahead of C.
+*Recommend (a).* If M2-D4 stays open, Go moves ahead of C. Since 2026-12-09 this matters more:
+M1 is no longer published, so until `m2-c` exists FreshBench has no C table, and C is the
+language every registered tool supports.
 
 **M2-D12. The C headline.**
 * (a) M1 stays the headline until `m2-c` is published. The owner then chooses which C corpus
@@ -996,6 +1045,11 @@ window.
 * (c) Pool the two.
 
 *Recommend (a).* It needs section 9, items 1-3. (c) mixes two selection rules in one denominator.
+
+*Settled 2026-12-09 by the owner's M1 decision (section 2, message 4).* M1 is not published, so
+(a) and (c) no longer apply: `m2-c` is the C table when it is published, and until then there is
+none. M1's frozen data stays available; publishing an M1 table later would be a new owner
+decision.
 
 **M2-D13. Zig build control.**
 * (a) A `zig` wrapper that adds `-fllvm`, the relocation and section flags, and the mode, if the
@@ -1071,6 +1125,16 @@ item 6).
 
 Each step is its own PR. Nothing is dispatched before its decisions are taken.
 
+State at revision 3 (2026-12-09), checked on `main` at `8d8d1aa`:
+
+| step | state |
+|---|---|
+| 1. Corpus dimension | **done**: #122 (run list, gate, Pages, sweep plan per `corpus.json`; no recompile column when `"recompile": false`), #123 (multi-range hot/cold index, M2-D18) |
+| 2. `m2-cpp` | **partly done**: #121 (`enumerate_created.py`, `selection/m2-cpp/` candidates and `rule.json`, the root-commit fetch, `qualify-m2-cpp.yml` with x86-64 and AArch64 builds and the `.rela.text` check); `prepare --rule` and the 150-row cap in #123. **Not done:** the image (`BUILD_IMAGE_LANG` in `ci/pins.env` is empty), any qualification window, assembly and `prepare`, truth, the per-corpus sample set; RE truth for `m2-cpp` (`re-truth build` landed in #126 for M1; its use on `m2-cpp` is not checked here). The order is in `corpus/m2-cpp/README.md` |
+| 3-6 | not started |
+
+Since M1 is no longer swept (section 2), no M1 work stands in the way of these steps.
+
 1. **Corpus dimension** (section 9, items 1-4):
    * `corpus` in the run list;
    * the gate's population read from the corpus manifest;
@@ -1137,6 +1201,19 @@ Each point of the review of `fdd6da0` was verified before the text changed.
 * **Owner decisions of 2026-12-04:** the workstream model, C++ first, CPP-1 to CPP-9, then
   M2-D7, M2-D18 and M2-D20 ("권고대로", as recommended), and M2-D19 ("당분간 무료로 유지": free
   plan for now, one repository per corpus).
+
+**Revision 3 (2026-12-09).**
+
+* **Owner decision on M1** (section 2, message 4): frozen as data, no longer swept or published.
+  Changed to match: the status, section 1, section 2, the section 3 row for `corpus/m1/README.md`,
+  the non-goals, the M2-D5 rationale (which relied on M1 measuring O1, O3 and O2-noinline), M2-D11's
+  note, M2-D12 (settled) and section 11.2.
+* **What landed on `main` since revision 2** is recorded in the status, section 1, section 9 and a
+  state table in section 13: #121, #122, #123, #126. The text of those PRs was checked against the
+  files on `main` (`ci/corpora.py`, `ci/leaderboard_gate.py`, `ci/pins.env`,
+  `crates/freshbench/src/sample.rs`, `selection/m2-cpp/`).
+* **README**, in all three languages: the status line and the M1 milestone row say M1 is frozen
+  and no longer swept.
 
 ## 15. What was not verified
 
