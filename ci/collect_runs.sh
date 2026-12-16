@@ -82,4 +82,4 @@ done
 python "$here/ci/leaderboard_gate.py" --corpus-id "$corpus" --corpus "corpus-data/$subtree" \
   --manifest "$here/corpus/$corpus/manifest.jsonl.gz" --rows site-src/rows \
   --meta meta.json --registry "$here/ci/tools.json" --boundaries dl --provenance dl \
-  --sweep-manifests sweep-manifests || exit 3
+  --sweep-manifests sweep-manifests --qualification-out language-qualification.json || exit 3

@@ -6,7 +6,7 @@ an Amdahl comparison against tool execution time from timing.jsonl.
                           [--json]
 
 A log may hold several runs (each starts with a `meta` line). Runs are
-reported separately, then the median over runs with the same (command, jobs).
+reported separately; medians require matching run metadata and stage sets.
 
 Stage kinds (see crates/freshbench/src/profile.rs):
   phase  serial section, wall time (also summed per stage)
@@ -17,11 +17,9 @@ shares of the total busy thread time of the per-function stages, and
 `score_parallel` is the wall time they were spread over, so
 busy / (wall * jobs) is the parallel efficiency of scoring.
 
-Amdahl: tool time T (sum of wall_s in timing.jsonl, i.e. one tool run with its
-own --jobs) against scoring time S (the run's total wall). Speeding scoring by
-a factor f changes the end-to-end time to T + S/f; the ceiling is T + 0.
-Tool and scoring run on different CI jobs, so this is the sequential
-critical-path view, not a statement about one machine.
+Amdahl illustration: tool time T is the sum of per-binary wall_s, not
+elapsed makespan when tool jobs overlap. Scoring time S is run wall time.
+T + S/f is a serial-work illustration, not an end-to-end sweep forecast.
 """
 import argparse
 import json
@@ -39,8 +37,17 @@ PER_FUNCTION = [
 # serial phases, in run order
 PHASES = [
     "corpus_load", "truth_load", "instruction_index", "binary_imports",
-    "cache_io", "score_parallel", "rows_write", "truth_build", "report",
+    "identities", "cache_io", "score_parallel", "rows_write", "truth_build", "report",
 ]
+
+
+# Identical labels alone are not a provenance or workload identity. Preserve
+# these values, including explicit nulls for older logs.
+COMPARABILITY = (
+    "command", "jobs", "commit", "rustc", "cargo_lock_sha256", "build_profile",
+    "corpus_revision", "scorer", "ged_budget", "cpu_model", "cores",
+    "memory_bytes", "os", "arch", "os_version",
+)
 
 
 def read_runs(paths):
@@ -94,6 +101,7 @@ def summarise(run):
     jobs = m.get("jobs") or 1
     out = {
         "command": m.get("command"), "jobs": jobs, "total_wall_s": total,
+        "metadata": {k: m.get(k) for k in COMPARABILITY},
         "peak_rss_mib": (m.get("peak_rss_kib") or 0) / 1024,
         "cpu_s": m.get("cpu_s"), "load_avg_1m": m.get("load_avg_1m_at_end"),
         "phases": [], "per_function": [],
@@ -123,7 +131,10 @@ def summarise(run):
     par = run["phase"].get("score_parallel", 0) / 1e9
     out["busy_s"] = busy / 1e9
     out["wall_busy_s"] = sum(run["agg"][s]["busy_ns"] for s in PER_FUNCTION if s in run["agg"]) / 1e9
-    out["parallel_efficiency"] = (busy / 1e9) / (par * jobs) if par and jobs else None
+    # DWARF range indexing precedes score_parallel; exclude it from
+    # the numerator. Signature spans in rescore are inside score_parallel.
+    scoring_busy = busy - run["agg"].get("dwarf_ranges", {}).get(key, 0)
+    out["parallel_efficiency"] = (scoring_busy / 1e9) / (par * jobs) if par and jobs else None
     return out
 
 
@@ -132,11 +143,11 @@ def amdahl(scoring_s, tool):
         return None
     t = tool["wall_s"]
     rows = []
-    for f in (1, 2, 4, 10, float("inf")):
+    for f in (1, 2, 4, 10, None):
+        serial = t + (scoring_s / f if f is not None else 0)
         rows.append({"scoring_speedup": f,
-                     "end_to_end_s": t + (scoring_s / f if f != float("inf") else 0),
-                     "gain": (t + scoring_s) / (t + (scoring_s / f if f != float("inf") else 0))})
-    return {"tool_s": t, "scoring_s": scoring_s,
+                     "end_to_end_s": serial, "gain": (t + scoring_s) / serial})
+    return {"basis": "summed_binary_wall_serial_illustration", "tool_s": t, "scoring_s": scoring_s,
             "scoring_share": scoring_s / (t + scoring_s), "table": rows}
 
 
@@ -166,13 +177,13 @@ def render(sums, tool):
         a = amdahl(s["total_wall_s"], tool)
         if a:
             o.append("")
-            o.append(f"Amdahl vs tool time {a['tool_s']:.0f} s (timing.jsonl): scoring is "
-                     f"{a['scoring_share']*100:.1f}% of tool+scoring")
+            o.append(f"Amdahl illustration vs summed binary wall time {a['tool_s']:.0f} s (timing.jsonl): scoring is "
+                     f"{a['scoring_share']*100:.1f}% of serial-equivalent tool+scoring")
             o.append("")
-            o.append("| scoring speed-up | tool + scoring s | end-to-end gain |")
+            o.append("| scoring speed-up | serial-equivalent s | illustrative gain |")
             o.append("|---:|---:|---:|")
             for r in a["table"]:
-                f = "inf" if r["scoring_speedup"] == float("inf") else f"{r['scoring_speedup']:g}x"
+                f = "inf" if r["scoring_speedup"] is None else f"{r['scoring_speedup']:g}x"
                 o.append(f"| {f} | {r['end_to_end_s']:.1f} | {r['gain']:.2f}x |")
         o.append("")
     return "\n".join(o)
@@ -183,17 +194,24 @@ def median_of(sums):
     def med(f):
         return statistics.median(f(s) for s in sums)
     base = dict(sums[0])
+    for s in sums[1:]:
+        if s["metadata"] != base["metadata"] or s["time_basis"] != base["time_basis"]:
+            raise ValueError("repetitions have different run metadata or time basis")
+        for key in ("phases", "per_function"):
+            if [r["stage"] for r in s[key]] != [r["stage"] for r in base[key]]:
+                raise ValueError("repetitions have different stage sets")
     base["repetitions"] = len(sums)
     base["total_wall_s"] = med(lambda s: s["total_wall_s"])
     base["peak_rss_mib"] = med(lambda s: s["peak_rss_mib"])
     base["busy_s"] = med(lambda s: s["busy_s"])
+    base["wall_busy_s"] = med(lambda s: s["wall_busy_s"])
     for k in ("cpu_s", "load_avg_1m"):
         vals = [s[k] for s in sums if s.get(k) is not None]
         base[k] = statistics.median(vals) if vals else None
     eff = [s["parallel_efficiency"] for s in sums if s["parallel_efficiency"] is not None]
     base["parallel_efficiency"] = statistics.median(eff) if eff else None
     for key, fields in (("phases", ("wall_s", "share", "rss_hwm_mib")),
-                        ("per_function", ("busy_s", "share", "mean_ms", "max_ms"))):
+                        ("per_function", ("count", "busy_s", "share", "mean_ms", "max_ms"))):
         rows = []
         for i, row in enumerate(sums[0][key]):
             row = dict(row)
@@ -221,17 +239,20 @@ def main(argv=None):
     if a.median:
         groups = {}
         for r, s in zip(runs, sums):
-            groups.setdefault(r["group"], []).append(s)
+            groups.setdefault((r["group"], s["jobs"]), []).append(s)
         sums = []
-        for name, g in groups.items():
-            m = median_of(g)
+        for (name, jobs), g in groups.items():
+            try:
+                m = median_of(g)
+            except ValueError as e:
+                raise SystemExit(f"{name}, jobs={jobs}: {e}") from e
             m["command"] = f"{name} (median of {len(g)})"
             sums.append(m)
     tool = tool_seconds(a.timing) if a.timing else None
     if a.json:
         json.dump({"runs": sums, "tool": tool,
                    "amdahl": [amdahl(s["total_wall_s"], tool) for s in sums]},
-                  sys.stdout, indent=1)
+                  sys.stdout, indent=1, allow_nan=False)
         print()
     else:
         print(render(sums, tool))
