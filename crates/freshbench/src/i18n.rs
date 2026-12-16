@@ -968,7 +968,7 @@ pub mod sample {
         P_COMMIT: "freshbench commit", "freshbench 커밋", "freshbench 提交";
         P_SCORER: "scorer", "채점기", "评分器";
         P_SWEEP: "sweep of the imported outputs", "가져온 출력의 스윕", "导入输出所属的全量运行";
-        P_VERSIONS: "tools this run started, at their pinned versions", "이번 실행이 실행한 도구와 고정 버전", "本次运行启动的工具及其固定版本";
+        P_VERSIONS: "tools this run started, at their pinned versions (a tool the publication policy leaves out is in no table)", "이번 실행이 실행한 도구와 고정 버전(공개 정책이 뺀 도구는 어느 표에도 없음)", "本次运行启动的工具及其固定版本（公开政策排除的工具不出现在任何表中）";
         BACK: "\u{2190} Official leaderboard", "\u{2190} 공식 리더보드", "\u{2190} 官方排行榜";
         PAGE_SECTIONS: "Sections of this page", "이 페이지의 섹션", "本页各节";
         NOTATION_H: "How to read the table cells", "표 셀을 읽는 법", "如何阅读表格单元格";

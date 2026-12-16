@@ -1155,7 +1155,10 @@ pub struct SiteInputs {
     pub extras: SiteExtras,
 }
 
-/// [`SiteInputs`] of `work`. `publish` (the leaderboard's publication rule)
+/// [`SiteInputs`] of `work`: boundary rows under `bound/<tool>/boundaries/`,
+/// timing lines under `root/results/` and `bound/`, the memory-cap kills
+/// (`oom-kills.txt`) and, from them, R5; each extra is `None` when the run
+/// has none of its inputs. `publish` (the leaderboard's publication rule)
 /// decides once, over the tools of every track, which tools the page shows:
 /// a tool it leaves out is in none of the tables, boundaries, cost and R5
 /// included. R5 reads every decompile row of the run, not only the common
@@ -3084,6 +3087,43 @@ mod tests {
         }
     }
 
+    /// Boundary rows of `tools` (tool, starts found of 10) on `sr`'s binary,
+    /// both variants, where `sample site` reads them.
+    fn bound_rows(d: &Path, sr: &SampleRow, tools: &[(&str, u64)]) {
+        for &(t, found) in tools {
+            let dir = d.join("bound").join(t).join("boundaries");
+            std::fs::create_dir_all(&dir).unwrap();
+            for v in ["as-built", "no-unwind"] {
+                let row = crate::boundaries::Row {
+                    tool: t.into(),
+                    variant: v.into(),
+                    project: sr.project.clone(),
+                    arch: sr.arch.clone(),
+                    compiler: sr.compiler.clone(),
+                    config: sr.config.clone(),
+                    binary: sr.binary.clone(),
+                    stripped_sha256: "aa".into(),
+                    counts: crate::boundaries::Counts {
+                        truth: 10,
+                        truth_project: 10,
+                        found,
+                        start_match: found,
+                        start_match_project: found,
+                        ..Default::default()
+                    },
+                    error: None,
+                    usage: None,
+                    jobs: 1,
+                };
+                std::fs::write(
+                    dir.join(format!("{t}-{v}.jsonl")),
+                    serde_json::to_string(&row).unwrap() + "\n",
+                )
+                .unwrap();
+            }
+        }
+    }
+
     /// Two sample rows of different units.
     fn two_units(s: &Sample) -> [usize; 2] {
         let first = &s.rows[0];
@@ -3104,6 +3144,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let rows = two_units(&s);
         work_dir(d.path(), &s, &rows, &[("angr", &rows), ("ghidra", &rows)]);
+        bound_rows(d.path(), &s.rows[rows[0]], &[("angr", 2), ("ghidra", 9)]);
         let only_angr = |p: &BTreeSet<String>| -> Result<(BTreeSet<String>, Vec<String>)> {
             assert!(p.contains("ghidra"));
             Ok((
@@ -3118,8 +3159,16 @@ mod tests {
         let speed = serde_json::to_value(i.extras.speed.unwrap()).unwrap();
         assert!(speed["overall"]["decompile"]["angr"].is_object());
         assert!(speed["overall"]["decompile"].get("ghidra").is_none());
+        // the summary's entries are "<tool> <variant>"
+        let bound = serde_json::to_value(i.extras.boundaries.unwrap())
+            .unwrap()
+            .to_string();
+        assert!(bound.contains("\"angr as-built\""));
+        assert!(!bound.contains("ghidra"));
         let r5 = i.extras.r5.unwrap().unwrap();
         assert!(r5.tools.contains_key("angr") && !r5.tools.contains_key("ghidra"));
+        // ghidra's boundary runs are not R5's either
+        assert!(r5.capability.keys().all(|t| t != "ghidra"));
     }
 
     /// R5 reads the run's own outcome on every binary, also where another tool
@@ -3160,39 +3209,11 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let rows = two_units(&s);
         work_dir(d.path(), &s, &rows, &[("angr", &rows), ("ghidra", &rows)]);
-        let sr = &s.rows[rows[0]];
-        for (t, found) in [("angr", 2u64), ("ghidra", 9), ("radare2", 5)] {
-            let dir = d.path().join("bound").join(t).join("boundaries");
-            std::fs::create_dir_all(&dir).unwrap();
-            for v in ["as-built", "no-unwind"] {
-                let row = crate::boundaries::Row {
-                    tool: t.into(),
-                    variant: v.into(),
-                    project: sr.project.clone(),
-                    arch: sr.arch.clone(),
-                    compiler: sr.compiler.clone(),
-                    config: sr.config.clone(),
-                    binary: sr.binary.clone(),
-                    stripped_sha256: "aa".into(),
-                    counts: crate::boundaries::Counts {
-                        truth: 10,
-                        truth_project: 10,
-                        found,
-                        start_match: found,
-                        start_match_project: found,
-                        ..Default::default()
-                    },
-                    error: None,
-                    usage: None,
-                    jobs: 1,
-                };
-                std::fs::write(
-                    dir.join(format!("{t}-{v}.jsonl")),
-                    serde_json::to_string(&row).unwrap() + "\n",
-                )
-                .unwrap();
-            }
-        }
+        bound_rows(
+            d.path(),
+            &s.rows[rows[0]],
+            &[("angr", 2), ("ghidra", 9), ("radare2", 5)],
+        );
         let reg = crate::policy::embedded_registry();
         let i = site_inputs(d.path(), &s, None, &reg).unwrap();
         let mut inf = info();

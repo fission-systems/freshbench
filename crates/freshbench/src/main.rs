@@ -2855,11 +2855,6 @@ fn sample_report(
     Ok(())
 }
 
-/// What the sample run measured besides the decompile rows, read from its
-/// work directory: boundary rows under `bound/<tool>/boundaries/`, timing
-/// lines under `root/results/` and those rows' usage, the memory-cap kills
-/// (`oom-kills.txt` at each tool's directory) and, from them, R5. Each is
-/// `None` when the run has none of its inputs.
 fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
     use freshbench::sample::{self, Sample};
     match action {
