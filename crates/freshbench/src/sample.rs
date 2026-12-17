@@ -1697,6 +1697,18 @@ pub fn site_with_registry(
             .retain(|t, _| matches!(origins.get(t.as_str()), Some(Origin::Rerun(_))));
         crate::report::distance_ranks(&rerun_only)
     };
+    // the page's order: the tools run on the sample by rank (a tool without
+    // one, which scored nothing, last; ties by name), then the rescored ones
+    let mut reruns: Vec<&String> = tools
+        .iter()
+        .filter(|t| matches!(origins[t.as_str()], Origin::Rerun(_)))
+        .collect();
+    reruns.sort_by_key(|t| (ranks.get(*t).map_or(usize::MAX, |r| r.0), *t));
+    let rescored: Vec<&String> = tools
+        .iter()
+        .filter(|t| matches!(origins[t.as_str()], Origin::Rescored(_)))
+        .collect();
+    let page_order: Vec<&String> = reruns.iter().chain(&rescored).copied().collect();
     let label = banner(s);
     // the page in one language: the same cells in every language, only the
     // words around them differ (`crate::i18n`)
@@ -1750,6 +1762,48 @@ pub fn site_with_registry(
             );
         }
         b += "</div>\n";
+        // the tables below at a glance, in the page's order
+        {
+            use crate::i18n::glance as gx;
+            let chips = [
+                gx::CHIP_RUN.fill(l, &[&esc(&info.run_id), &esc(&info.run_date)]),
+                gx::CHIP_COMMIT.fill(
+                    l,
+                    &[&esc(&info
+                        .freshbench_commit
+                        .chars()
+                        .take(9)
+                        .collect::<String>())],
+                ),
+                gx::CHIP_SCORER.fill(l, &[&esc(scorer)]),
+                gx::CHIP_TOOLS.fill(l, &[&num(tools.len() as u64)]),
+            ];
+            let _ = writeln!(
+                b,
+                "<section class=glance-block aria-labelledby=glance-h><h2 id=glance-h>{}</h2><p class=mute>{}</p><ul class=chips>{}</ul>{}</section>",
+                gx::H.get(l),
+                gx::P_SAMPLE.get(l),
+                chips
+                    .iter()
+                    .map(|c| format!("<li>{c}</li>"))
+                    .collect::<String>(),
+                crate::report::glance_panels(
+                    &sum,
+                    extras.boundaries.as_ref(),
+                    extras.speed.as_ref(),
+                    &page_order,
+                    &crate::report::GlanceLinks {
+                        perfect: "#rerun",
+                        ged: "#rerun",
+                        types: "#metrics",
+                        recompile: "#metrics",
+                        boundaries: "#boundaries",
+                        cost: Some("#cost"),
+                    },
+                    l,
+                ),
+            );
+        }
         let _ = writeln!(
             b,
             "<p class=statusline><span class=dot aria-hidden=true></span>{}</p>\n\
@@ -1844,8 +1898,9 @@ pub fn site_with_registry(
         }
         let _ = writeln!(
             b,
-            "<nav class=section-nav aria-label=\"{}\"><a href=#rerun>{}</a><a href=#rescored>{}</a><a href=#metrics>{}</a><a href=#recovery>{}</a><a href=#breakdowns>{}</a><a href=#boundaries>{}</a><a href=#cost>{}</a><a href=#r5>{}</a><a href=#biases>{}</a><a href=#provenance>{}</a><a href=#notation>{}</a></nav>",
+            "<nav class=section-nav aria-label=\"{}\"><a href=#glance-h>{}</a><a href=#rerun>{}</a><a href=#rescored>{}</a><a href=#metrics>{}</a><a href=#recovery>{}</a><a href=#breakdowns>{}</a><a href=#boundaries>{}</a><a href=#cost>{}</a><a href=#r5>{}</a><a href=#biases>{}</a><a href=#provenance>{}</a><a href=#notation>{}</a></nav>",
             tx::PAGE_SECTIONS.get(l),
+            crate::i18n::glance::H.get(l),
             tx::RERUN_H.get(l),
             tx::RESCORED_H.get(l),
             tx::METRICS_H.get(l),
@@ -1934,12 +1989,6 @@ pub fn site_with_registry(
             tx::RERUN_H.get(l),
             tx::RERUN_P.get(l)
         );
-        // by rank, a tool without one (it scored nothing) last, ties by name
-        let mut reruns: Vec<&String> = tools
-            .iter()
-            .filter(|t| matches!(origins[t.as_str()], Origin::Rerun(_)))
-            .collect();
-        reruns.sort_by_key(|t| (ranks.get(*t).map_or(usize::MAX, |r| r.0), *t));
         if reruns.is_empty() {
             let _ = write!(b, "<p class=mute>{}</p>", tx::NO_RERUN.get(l));
         } else {
@@ -1965,10 +2014,6 @@ pub fn site_with_registry(
 
         // outputs of an earlier sweep, rescored
         let _ = write!(b, "<h2 id=rescored>{}</h2>", tx::RESCORED_H.get(l));
-        let rescored: Vec<&String> = tools
-            .iter()
-            .filter(|t| matches!(origins[t.as_str()], Origin::Rescored(_)))
-            .collect();
         if rescored.is_empty() {
             let _ = write!(
                 b,
@@ -3583,9 +3628,8 @@ mod tests {
         ] {
             assert!(html.contains(needle), "page lacks {needle}");
         }
-        // the rank column is the only leaderboard content: no Pareto chart, no
-        // gap pages (the page from the top bar's end on: the bar's logo is an
-        // <svg> too)
+        // no Pareto chart and no gap pages (the page from the top bar's end
+        // on); the only charts are the at-a-glance block's
         let body = html
             .split("</style>")
             .nth(1)
@@ -3596,9 +3640,13 @@ mod tests {
             .split("<script>")
             .next()
             .unwrap();
-        for banned in ["<svg", "gaps-", "summary.json"] {
+        for banned in ["id=pareto", "gaps-", "summary.json"] {
             assert!(!body.to_lowercase().contains(banned), "page has {banned}");
         }
+        assert_eq!(
+            body.matches("<svg").count(),
+            body.matches("<svg class=glance-svg").count()
+        );
         let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
         assert!(json.get("not_a_ranking").is_none());
         assert_eq!(json["ranking"]["scope"], "sample");
@@ -3680,6 +3728,86 @@ mod tests {
         for n in ["ko/index.html", "zh/index.html"] {
             let p = String::from_utf8(files[n].clone()).unwrap();
             assert!(p.contains("<tr><td>1</td><td>zulu</td>"), "{n}");
+        }
+    }
+
+    /// The page leads with the at-a-glance block, before the tables and right
+    /// after the stat cards, in the page's own order: the tools run on the
+    /// sample by rank, then the rescored ones; the section nav points to it.
+    #[test]
+    fn glance_block_comes_first_and_follows_the_page_order() {
+        let s = checked_in();
+        let mut table = section_table(&s, &["alpha", "mid", "zulu", "beta"], 8);
+        raise_ged(&mut table, "alpha", 6.0);
+        raise_ged(&mut table, "mid", 3.0);
+        let others: BTreeMap<_, _> = [("beta".to_string(), imported("9.9"))].into();
+        let mut i = info();
+        for t in ["mid", "zulu"] {
+            i.rerun.insert(
+                t.into(),
+                Rerun {
+                    version: format!("{t} 1"),
+                },
+            );
+        }
+        let files = site(&table, 0, &[], &s, &others, &i, &SiteExtras::default()).unwrap();
+        let html = html_of(&files);
+        let block = html.find("<section class=glance-block").unwrap();
+        assert!(html.find("<div class=stats>").unwrap() < block);
+        assert!(block < html.find("class=statusline").unwrap());
+        assert!(block < html.find("<h2 id=rerun>").unwrap());
+        let end = block + html[block..].find("</section>").unwrap();
+        let glance = &html[block..end];
+        let figures: Vec<&str> = glance.split("<figure").skip(1).collect();
+        assert_eq!(figures.len(), 3);
+        for f in figures {
+            let at = |t: &str| f.find(&format!(">{t}<")).unwrap();
+            assert!(at("zulu") < at("mid") && at("mid") < at("alpha") && at("alpha") < at("beta"));
+        }
+        // the chips: run, commit, scorer, tool count
+        for chip in [
+            "999",
+            "2026-12-03",
+            "fedcba987",
+            "scorer-under-test",
+            "4 tools",
+        ] {
+            assert!(glance.contains(chip), "{chip}");
+        }
+        assert!(
+            html.contains("aria-label=\"Sections of this page\"><a href=#glance-h>At a glance</a>")
+        );
+    }
+
+    /// The block says in every language whose order it is and what n/a means.
+    #[test]
+    fn glance_says_whose_ranking_it_is() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha"], 8);
+        let files = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &info(),
+            &SiteExtras::default(),
+        )
+        .unwrap();
+        for (n, l) in [
+            ("index.html", Lang::En),
+            ("ko/index.html", Lang::Ko),
+            ("zh/index.html", Lang::Zh),
+        ] {
+            let p = String::from_utf8(files[n].clone()).unwrap();
+            assert!(p.contains(crate::i18n::glance::P_SAMPLE.get(l)), "{n}");
+            assert!(
+                p.contains(&format!(
+                    "<h2 id=glance-h>{}</h2>",
+                    crate::i18n::glance::H.get(l)
+                )),
+                "{n}"
+            );
         }
     }
 

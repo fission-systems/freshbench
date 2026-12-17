@@ -1528,6 +1528,222 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
     page(title, meta, &b, at, "index.html")
 }
 
+/// Where each at-a-glance panel links: the table it summarises (`cost`:
+/// `None` on a page without a cost table).
+#[derive(Clone, Copy, Debug)]
+pub struct GlanceLinks<'a> {
+    pub perfect: &'a str,
+    pub ged: &'a str,
+    pub types: &'a str,
+    pub recompile: &'a str,
+    pub boundaries: &'a str,
+    pub cost: Option<&'a str>,
+}
+
+/// The at-a-glance grid: one panel per metric the run measured, every tool
+/// in `order`.
+pub fn glance_panels(
+    s: &Summary,
+    boundaries: Option<&crate::boundaries::Summary>,
+    speed: Option<&crate::speed::Summary>,
+    order: &[&String],
+    links: &GlanceLinks,
+    l: Lang,
+) -> String {
+    use crate::glance::{self, Bar, Better, Panel};
+    use crate::i18n::glance as gx;
+    if order.is_empty() {
+        return String::new();
+    }
+    let mk = |id: &str,
+              title: crate::i18n::Text,
+              unit: &str,
+              better: Better,
+              href: Option<&str>,
+              max: f64,
+              bars: Vec<Bar>| {
+        glance::panel(&Panel {
+            id: id.into(),
+            title: title.get(l).into(),
+            unit: unit.into(),
+            better,
+            better_text: match better {
+                Better::Higher => gx::HIGHER,
+                Better::Lower => gx::LOWER,
+            }
+            .get(l)
+            .into(),
+            na_text: gx::NA.get(l).into(),
+            link: href.map(|h| (h.to_string(), gx::SEE_TABLE.get(l).to_string())),
+            max,
+            bars,
+        })
+    };
+    // a share of rows, printed as the tables print it
+    let share = |t: &String, v: Option<f64>, iv: Option<(f64, f64)>| Bar {
+        tool: t.to_string(),
+        value: v,
+        interval: iv,
+        label: v.map(|v| format!("{:.1}%", 100.0 * v)).unwrap_or_default(),
+    };
+    let ratio = |n: u64, d: u64| (d > 0).then(|| n as f64 / d as f64);
+    // the largest value drawn (an interval's upper end included)
+    let top = |bars: &[Bar]| {
+        bars.iter()
+            .filter_map(|b| b.interval.map(|i| i.1).or(b.value))
+            .fold(0.0, f64::max)
+    };
+    let cluster = |t: &String| s.clustered.function.tools.get(t);
+    let mut panels = Vec::new();
+
+    // the perfect rate over all rows, with its interval (the tables' cell)
+    let bars = order
+        .iter()
+        .map(|t| {
+            let i = cluster(t).and_then(|i| i.micro_perfect);
+            share(t, i.map(|i| i.est), i.map(|i| (i.lo, i.hi)))
+        })
+        .collect();
+    panels.push(mk(
+        "perfect",
+        gx::PERFECT,
+        gx::UNIT_PCT.get(l),
+        Better::Higher,
+        Some(links.perfect),
+        1.0,
+        bars,
+    ));
+
+    // mean GED over the rows a tool scored; none when it scored nothing
+    let bars: Vec<Bar> = order
+        .iter()
+        .map(|t| {
+            let i = s
+                .distance
+                .get(*t)
+                .filter(|d| d.scored > 0)
+                .and(cluster(t).and_then(|i| i.micro_mean));
+            Bar {
+                tool: t.to_string(),
+                value: i.map(|i| i.est),
+                interval: i.map(|i| (i.lo, i.hi)),
+                label: i.map(|i| format!("{:.1}", i.est)).unwrap_or_default(),
+            }
+        })
+        .collect();
+    let max = top(&bars);
+    panels.push(mk(
+        "mean-ged",
+        gx::MEAN_GED,
+        gx::UNIT_EDITS.get(l),
+        Better::Lower,
+        Some(links.ged),
+        max,
+        bars,
+    ));
+
+    // types perfect over the rows with type evidence (the auxiliary table's)
+    let bars = order
+        .iter()
+        .map(|t| {
+            let o = s.overall.get(*t);
+            share(
+                t,
+                o.and_then(|o| ratio(o.types_perfect, o.types_rows)),
+                None,
+            )
+        })
+        .collect();
+    panels.push(mk(
+        "types",
+        gx::TYPES,
+        gx::UNIT_PCT.get(l),
+        Better::Higher,
+        Some(links.types),
+        1.0,
+        bars,
+    ));
+
+    // recompilation, when the run measured it
+    if s.overall.values().any(|o| o.recompile_rows > 0) {
+        let bars = order
+            .iter()
+            .map(|t| {
+                let o = s.overall.get(*t);
+                share(
+                    t,
+                    o.and_then(|o| ratio(o.recompile_compiles, o.recompile_rows)),
+                    None,
+                )
+            })
+            .collect();
+        panels.push(mk(
+            "recompile",
+            gx::RECOMPILE,
+            gx::UNIT_PCT.get(l),
+            Better::Higher,
+            Some(links.recompile),
+            1.0,
+            bars,
+        ));
+    }
+
+    // function boundaries: the ranked start F1, without unwind tables
+    if let Some(bs) = boundaries {
+        let bars = order
+            .iter()
+            .map(|t| {
+                let v = bs
+                    .overall
+                    .get(&format!("{t} no-unwind"))
+                    .map(|r| r.start_f1);
+                Bar {
+                    tool: t.to_string(),
+                    value: v,
+                    interval: None,
+                    label: v.map(|v| format!("{v:.3}")).unwrap_or_default(),
+                }
+            })
+            .collect();
+        panels.push(mk(
+            "boundaries",
+            gx::BOUNDARY_F1,
+            "F1",
+            Better::Higher,
+            Some(links.boundaries),
+            1.0,
+            bars,
+        ));
+    }
+
+    // CPU time per function of the decompile track, when measured
+    if let Some(dec) = speed.and_then(|sp| sp.overall.get("decompile")) {
+        let bars: Vec<Bar> = order
+            .iter()
+            .map(|t| {
+                let v = dec.get(*t).map(|v| v.cpu_ms_per_function);
+                Bar {
+                    tool: t.to_string(),
+                    value: v,
+                    interval: None,
+                    label: v.map(|v| format!("{v:.1}")).unwrap_or_default(),
+                }
+            })
+            .collect();
+        let max = top(&bars);
+        panels.push(mk(
+            "cpu",
+            gx::CPU_MS,
+            gx::UNIT_MS.get(l),
+            Better::Lower,
+            links.cost,
+            max,
+            bars,
+        ));
+    }
+    glance::grid(&panels)
+}
+
 /// How [`aux_table`] lists the tools, always by perfect rate: the leaderboard
 /// links each to its gap page; the sample page has no gap pages.
 #[derive(Clone, Copy, Debug)]
@@ -2737,6 +2953,137 @@ mod tests {
         let html = render_index(&s, &Meta::default());
         assert!(html.contains(&format!("<th>{UNION_WITH_CONTROL_FLOW}</th>")));
         assert!(html.contains("<span class=mute>(1/2)</span>"), "{html}");
+    }
+
+    /// `t`'s row of `f` with type evidence, perfect or not.
+    fn typed(mut r: Row, perfect: bool) -> Row {
+        let mut v = serde_json::to_value(&r).unwrap();
+        v["types"] = serde_json::json!({
+            "params_truth": 1, "params_output": 1, "params_right": 1,
+            "return_right": perfect, "return_reported": true, "return_truth": true,
+            "locals_truth": 0, "locals_output": 0, "locals_matched": 0,
+            "slots_truth": 0, "perfect": perfect
+        });
+        r = serde_json::from_value(v).unwrap();
+        r
+    }
+
+    fn glance_table(rows: Vec<Row>) -> Summary {
+        let mut t = Table::new();
+        for r in rows {
+            t.entry(r.key.clone())
+                .or_default()
+                .insert(r.tool.clone(), r);
+        }
+        summarize(&t, 20)
+    }
+
+    const LINKS: GlanceLinks<'static> = GlanceLinks {
+        perfect: "#p",
+        ged: "#g",
+        types: "#t",
+        recompile: "#r",
+        boundaries: "#b",
+        cost: None,
+    };
+
+    /// The figure `id` of a glance grid.
+    fn figure<'a>(html: &'a str, id: &str) -> &'a str {
+        let at = html.find(&format!("id=glance-{id}>")).unwrap();
+        &html[at..at + html[at..].find("</figure>").unwrap()]
+    }
+
+    /// A tool without type evidence has no types value: `n/a`, not a bar of 0.
+    #[test]
+    fn glance_marks_a_tool_without_a_value_na() {
+        let s = glance_table(vec![
+            typed(row("p", "x86_64", "f", "a", Some(0.0), 3), true),
+            row("p", "x86_64", "f", "b", Some(0.0), 3),
+        ]);
+        let (a, b) = (s.tools[0].clone(), s.tools[1].clone());
+        let h = glance_panels(&s, None, None, &[&a, &b], &LINKS, Lang::En);
+        let types = figure(&h, "types");
+        assert!(types.contains(">b</text><text class=glance-na"), "{types}");
+        assert_eq!(types.matches("class=glance-bar").count(), 1);
+    }
+
+    /// Without boundaries, speed or recompilation, their panels are left out,
+    /// never drawn empty.
+    #[test]
+    fn glance_leaves_out_panels_without_data() {
+        let s = glance_table(vec![
+            row("p", "x86_64", "f", "a", Some(0.0), 3),
+            row("p", "x86_64", "f", "b", Some(2.0), 3),
+        ]);
+        let (a, b) = (s.tools[0].clone(), s.tools[1].clone());
+        let h = glance_panels(&s, None, None, &[&a, &b], &LINKS, Lang::En);
+        assert_eq!(h.matches("<figure").count(), 3);
+        for id in ["perfect", "mean-ged", "types"] {
+            assert!(h.contains(&format!("id=glance-{id}>")), "{id}");
+        }
+        let empty = Summary::default();
+        assert_eq!(glance_panels(&empty, None, None, &[], &LINKS, Lang::En), "");
+    }
+
+    /// The types bar is the auxiliary table's types perfect rate, over the
+    /// rows with type evidence; mean GED is `n/a` for a tool that scored no
+    /// row, and the panels keep the order they are given.
+    #[test]
+    fn glance_uses_the_tables_denominators() {
+        let s = glance_table(vec![
+            typed(row("p", "x86_64", "f", "a", Some(0.0), 3), true),
+            typed(row("p", "x86_64", "g", "a", Some(4.0), 3), false),
+            row("p", "x86_64", "h", "a", Some(4.0), 3),
+            row("p", "x86_64", "f", "b", None, 3),
+            row("p", "x86_64", "g", "b", None, 3),
+            row("p", "x86_64", "h", "b", None, 3),
+        ]);
+        let o = &s.overall["a"];
+        assert_eq!((o.types_perfect, o.types_rows), (1, 2));
+        let (a, b) = (s.tools[0].clone(), s.tools[1].clone());
+        let h = glance_panels(&s, None, None, &[&b, &a], &LINKS, Lang::En);
+        let types = figure(&h, "types");
+        assert!(types.contains(">50.0%<") && types.contains("width=\"80.0\""));
+        let ged = figure(&h, "mean-ged");
+        assert!(ged.contains(">b</text><text class=glance-na"), "{ged}");
+        assert!(ged.find(">b<").unwrap() < ged.find(">a<").unwrap());
+        assert!(ged.contains("<a href=\"#g\">"));
+    }
+
+    /// Boundaries (start F1 without unwind tables), recompilation and cost
+    /// get a panel each when the run measured them; cost is lower-is-better.
+    #[test]
+    fn glance_draws_measured_tracks() {
+        let mut s = glance_table(vec![row("p", "x86_64", "f", "a", Some(0.0), 3)]);
+        s.overall.get_mut("a").unwrap().recompile_rows = 4;
+        s.overall.get_mut("a").unwrap().recompile_compiles = 3;
+        let a = s.tools[0].clone();
+        let mut bs = crate::boundaries::Summary::default();
+        for (v, f1) in [("as-built", 0.99), ("no-unwind", 0.5)] {
+            let mut r = crate::boundaries::Rates::default();
+            r.start_f1 = f1;
+            bs.overall.insert(format!("a {v}"), r);
+        }
+        let mut sp = crate::speed::Summary::default();
+        sp.overall
+            .entry("decompile".into())
+            .or_default()
+            .insert("a".into(), {
+                let mut v = crate::speed::Speed::default();
+                v.cpu_ms_per_function = 12.5;
+                v
+            });
+        let links = GlanceLinks {
+            cost: Some("#cost"),
+            ..LINKS
+        };
+        let h = glance_panels(&s, Some(&bs), Some(&sp), &[&a], &links, Lang::En);
+        assert_eq!(h.matches("<figure").count(), 6);
+        assert!(figure(&h, "recompile").contains(">75.0%<"));
+        assert!(figure(&h, "boundaries").contains(">0.500<"));
+        let cost = figure(&h, "cpu");
+        assert!(cost.contains(">12.5<") && cost.contains("\u{2193}"));
+        assert!(cost.contains("<a href=\"#cost\">"));
     }
 
     /// The sample page lists the auxiliary metrics in the leaderboard's
