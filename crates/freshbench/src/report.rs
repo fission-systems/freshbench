@@ -1561,7 +1561,7 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
         );
     }
     b += "</div>";
-    // the tables below at a glance, in the index's rank order
+    // the tables below at a glance, each chart best first
     let grid = glance_panels(
         s,
         x.boundaries.as_ref(),
@@ -1706,7 +1706,9 @@ pub fn glance_panels(
                  better: Better,
                  href: Option<&str>,
                  max: f64,
-                 bars: Vec<Bar>| {
+                 mut bars: Vec<Bar>| {
+        // every chart best first on its own metric
+        glance::best_first(&mut bars, better);
         glance::panel(&Panel {
             view,
             id: id.into(),
@@ -3311,7 +3313,8 @@ mod tests {
         assert!(types.contains(">33.3%<"), "{types}");
         let ged = figure(&h, "mean-ged");
         assert!(ged.contains(">b</text><text class=glance-na"), "{ged}");
-        assert!(ged.find(">b<").unwrap() < ged.find(">a<").unwrap());
+        // a tool without a value comes last
+        assert!(ged.find(">a<").unwrap() < ged.find(">b<").unwrap());
         assert!(ged.contains("<a href=\"#g\">"));
     }
 
@@ -3424,10 +3427,10 @@ mod tests {
         assert!(!figure(&h, "perfect").contains(">reko<"));
     }
 
-    /// The index leads with the at-a-glance block, before the main table, in
-    /// the index's rank order (not alphabetical).
+    /// The index leads with the at-a-glance block, before the main table,
+    /// each chart best first (not alphabetical).
     #[test]
-    fn index_glance_follows_rank_order() {
+    fn index_glance_lists_tools_best_first() {
         let s = glance_table(vec![
             row("p", "x86_64", "f", "a", Some(5.0), 3),
             row("p", "x86_64", "f", "m", Some(2.0), 3),
@@ -3440,14 +3443,50 @@ mod tests {
         let block = html.find("<section class=glance-block").unwrap();
         assert!(html.find("<div class=stats>").unwrap() < block);
         assert!(block < html.find("<h2 id=main-metrics>").unwrap());
-        let first = figure(&html, "perfect");
+        // mean GED, lower first: the rank order here
+        let ged = figure(&html, "mean-ged");
         let pos: Vec<usize> = order
             .iter()
-            .map(|t| first.find(&format!(">{t}<")).unwrap())
+            .map(|t| ged.find(&format!(">{t}<")).unwrap())
             .collect();
         assert!(pos.windows(2).all(|w| w[0] < w[1]), "{pos:?}");
+        // perfect rate, higher first: z (100%), then the 0% ones by name
+        let first = figure(&html, "perfect");
+        assert!(first.find(">z<").unwrap() < first.find(">a<").unwrap());
+        assert!(first.find(">a<").unwrap() < first.find(">m<").unwrap());
         assert!(html.contains(crate::i18n::glance::P_REPORT.get(Lang::En)));
         assert!(first.contains("<a href=\"#auxiliary\">"));
+    }
+
+    /// Every chart lists its tools best first on its own metric, whatever
+    /// order the tools are given in: higher first where higher is better,
+    /// lower first where lower is, a tool without a value last, ties by name.
+    #[test]
+    fn every_glance_chart_lists_its_best_tool_first() {
+        let s = glance_table(vec![
+            // a: perfect on f, far on g (mean 3, perfect 50%)
+            row("p", "x86_64", "f", "a", Some(0.0), 3),
+            row("p", "x86_64", "g", "a", Some(6.0), 3),
+            // b: close on both, perfect on neither (mean 1, perfect 0%)
+            row("p", "x86_64", "f", "b", Some(1.0), 3),
+            row("p", "x86_64", "g", "b", Some(1.0), 3),
+            // c: nothing scored
+            row("p", "x86_64", "f", "c", None, 3),
+            row("p", "x86_64", "g", "c", None, 3),
+        ]);
+        let (a, b, c) = (&s.tools[0], &s.tools[1], &s.tools[2]);
+        let h = glance_panels(&s, None, None, &[c, a, b], &SAMPLE, Lang::En);
+        let order = |id: &str| -> Vec<&str> {
+            let f = figure(&h, id);
+            let mut at: Vec<(usize, &str)> = ["a", "b", "c"]
+                .into_iter()
+                .map(|t| (f.find(&format!(">{t}</text>")).unwrap(), t))
+                .collect();
+            at.sort();
+            at.into_iter().map(|(_, t)| t).collect()
+        };
+        assert_eq!(order("perfect"), ["a", "b", "c"]);
+        assert_eq!(order("mean-ged"), ["b", "a", "c"]);
     }
 
     /// `a` scores only the easy row, `b` both: over the rows each scored `a`

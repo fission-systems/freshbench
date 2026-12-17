@@ -68,6 +68,24 @@ fn scale(v: f64, max: f64) -> f64 {
     }
 }
 
+/// `bars` best first: by value, higher first where higher is better and lower
+/// first where lower is; a bar without a value last; ties by tool name, so
+/// the order does not depend on the order given.
+pub fn best_first(bars: &mut [Bar], better: Better) {
+    bars.sort_by(|a, b| {
+        let by_value = match (a.value, b.value) {
+            (Some(x), Some(y)) => match better {
+                Better::Higher => y.total_cmp(&x),
+                Better::Lower => x.total_cmp(&y),
+            },
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        };
+        by_value.then_with(|| a.tool.cmp(&b.tool))
+    });
+}
+
 /// A panel as a `<figure>` with its caption, the chart and its link.
 pub fn panel(p: &Panel) -> String {
     use crate::report::esc;
@@ -223,6 +241,21 @@ mod tests {
         });
         assert!(panel(&p)
             .starts_with("<figure class=glance-panel data-basis=scored id=glance-perfect>"));
+    }
+
+    #[test]
+    fn best_first_follows_the_metric_direction_and_puts_no_value_last() {
+        let mut v = vec![
+            bar("n", None, None),
+            bar("b", Some(1.0), None),
+            bar("c", Some(3.0), None),
+            bar("a", Some(1.0), None),
+        ];
+        best_first(&mut v, Better::Higher);
+        let names = |v: &[Bar]| v.iter().map(|b| b.tool.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&v), ["c", "a", "b", "n"]);
+        best_first(&mut v, Better::Lower);
+        assert_eq!(names(&v), ["a", "b", "c", "n"]);
     }
 
     #[test]

@@ -753,19 +753,19 @@ pub mod glance {
     texts! {
         H: "At a glance", "한눈에 보기", "一览";
         P_SAMPLE:
-            "The tables below as small charts, for the tools run on the sample, in rank order; rescored tools are only in their own table. \
-    Each bar uses its table's denominator; n/a is no value, not zero. These numbers are not M1's.",
-            "샘플에서 실행한 도구에 대해 아래 표를 작은 차트로, 순위순으로 보여 줍니다. 다시 채점한 도구는 그 도구들의 표에만 있습니다. \
-    막대마다 해당 표의 분모를 쓰며, n/a는 0이 아니라 값이 없다는 뜻입니다. 이 수치는 M1의 수치가 아닙니다.",
-            "以小图表按排名展示下方各表中在样本上运行的工具；重新评分的工具只出现在它们自己的表格中。\
-    每个条形使用其表格的分母；n/a 表示没有数值，而不是零。这些数字不是 M1 的。";
+            "The tables below as small charts, for the tools run on the sample, each chart with its best tool first; rescored tools are only in their own table. \
+    Each bar uses its table's denominator; n/a is no value, not zero, and comes last. These numbers are not M1's.",
+            "샘플에서 실행한 도구에 대해 아래 표를 작은 차트로 보여 주며, 차트마다 가장 좋은 도구가 맨 위에 옵니다. 다시 채점한 도구는 그 도구들의 표에만 있습니다. \
+    막대마다 해당 표의 분모를 쓰며, n/a는 0이 아니라 값이 없다는 뜻이고 맨 아래에 둡니다. 이 수치는 M1의 수치가 아닙니다.",
+            "以小图表展示下方各表中在样本上运行的工具，每个图表中最好的工具排在最前；重新评分的工具只出现在它们自己的表格中。\
+    每个条形使用其表格的分母；n/a 表示没有数值，而不是零，排在最后。这些数字不是 M1 的。";
         P_REPORT:
-            "The tables below as small charts, in rank order (mean GED). \
-    Each bar uses its table's denominator; n/a is no value, not zero.",
-            "아래 표를 작은 차트로, 순위순(평균 GED)으로 보여 줍니다. \
-    막대마다 해당 표의 분모를 쓰며, n/a는 0이 아니라 값이 없다는 뜻입니다.",
-            "以小图表按排名（平均 GED）展示下方各表。\
-    每个条形使用其表格的分母；n/a 表示没有数值，而不是零。";
+            "The tables below as small charts, each chart with its best tool first. \
+    Each bar uses its table's denominator; n/a is no value, not zero, and comes last.",
+            "아래 표를 작은 차트로 보여 주며, 차트마다 가장 좋은 도구가 맨 위에 옵니다. \
+    막대마다 해당 표의 분모를 쓰며, n/a는 0이 아니라 값이 없다는 뜻이고 맨 아래에 둡니다.",
+            "以小图表展示下方各表，每个图表中最好的工具排在最前。\
+    每个条形使用其表格的分母；n/a 表示没有数值，而不是零，排在最后。";
         PERFECT: "Perfect rate", "완전 일치율", "完全一致率";
         MEAN_GED: "Mean GED", "평균 GED", "平均 GED";
         MEAN_GED_COMMON: "Mean GED on common rows", "공통 행의 평균 GED", "共同行上的平均 GED";

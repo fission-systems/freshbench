@@ -1768,7 +1768,8 @@ pub fn site_with_registry(
             );
         }
         b += "</div>\n";
-        // the tables below at a glance: the ranked tools only, in rank order
+        // the tables below at a glance: the ranked tools only, each chart best
+        // first
         {
             use crate::i18n::glance as gx;
             let chips = [
@@ -3846,8 +3847,8 @@ mod tests {
     }
 
     /// The page leads with the at-a-glance block, before the tables and right
-    /// after the stat cards, with the tools run on the sample in rank order and
-    /// no rescored tool; the section nav points to it.
+    /// after the stat cards, with the tools run on the sample, each chart best
+    /// first, and no rescored tool; the section nav points to it.
     #[test]
     fn glance_block_comes_first_and_follows_the_page_order() {
         let s = checked_in();
@@ -3872,8 +3873,8 @@ mod tests {
         assert!(block < html.find("<h2 id=rerun>").unwrap());
         let end = block + html[block..].find("</section>").unwrap();
         let glance = &html[block..end];
-        // the default view's panels, in rank order; the common-rows GED panel
-        // behind the toggle has its own order, but the same tools
+        // the default view's panels, each best first; the common-rows GED
+        // panel behind the toggle has the same tools
         let (common, figures): (Vec<&str>, Vec<&str>) = glance
             .split("<figure")
             .skip(1)
@@ -3882,11 +3883,16 @@ mod tests {
         assert!(common[0].contains(">zulu<") && !common[0].contains(">beta<"));
         // only the ranked tools: a rescored one is not like for like and
         // stays in its own table
-        for f in figures {
-            let at = |t: &str| f.find(&format!(">{t}<")).unwrap();
-            assert!(at("zulu") < at("mid") && at("mid") < at("alpha"));
-            assert!(!f.contains(">beta<"));
+        for f in &figures {
+            assert!(f.contains(">zulu<") && !f.contains(">beta<"));
         }
+        // mean GED, lower first: the rank order
+        let ged = figures
+            .iter()
+            .find(|f| f.contains("id=glance-mean-ged>"))
+            .unwrap();
+        let at = |t: &str| ged.find(&format!(">{t}<")).unwrap();
+        assert!(at("zulu") < at("mid") && at("mid") < at("alpha"));
         // the chips: run, commit, scorer, tool count
         for chip in [
             "999",

@@ -102,8 +102,9 @@ only in being started through its built-in path instead of an adapter.
   GED over the rows every tool scored (`RankBasis::Common`, the same overlap rule): the same
   functions for every tool, but only those every tool could score, so they lean towards easier
   functions and change when a tool is added or removed. The leaderboard's view stays the default,
-  and the only one without the page's script. That view reorders the table and the mean-GED
-  chart; the other charts keep the leaderboard's order. `results.json` gives each tool's
+  and the only one without the page's script. That view reorders the table and swaps the
+  mean-GED chart for the one over the common rows. Every chart lists its tools best first on its
+  own metric (higher or lower first, as its arrow says), a tool without a value last. `results.json` gives each tool's
   `rank_common` and `rank_common_overlaps`, and `ranking.common.rows` the number of those rows.
   The official report has the same toggle.
   The leaderboard's publication policy decides which tools are shown (registered, maintained, not
