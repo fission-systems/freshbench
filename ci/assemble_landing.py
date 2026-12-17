@@ -6,7 +6,8 @@ from site-bootstrap/index.template.html and the strings of site-bootstrap/i18n.j
 with theme.css, theme.js and logo.svg (assets/logo.svg) beside them.
 If the sample section was fetched into OUTDIR/sample first, every language's primary
 nav gets one link to it (to its own language's page, or to the English page, marked
-as English, for a section published before it had translations).
+as English, for a section published before it had translations), and so does the
+sample card; without the section, the card says nothing is published.
 
     assemble_landing.py OUTDIR
 """
@@ -21,10 +22,11 @@ except ImportError:  # run as a script: ci/ is the script's directory
     import site_i18n as i18n
 
 SAMPLE_ANCHOR = "<!-- sample-link -->"
+SAMPLE_CARD_ANCHOR = "<!-- sample-card -->"
 TEMPLATE = Path(i18n.LANDING_FILES["index.html"])
 
 
-def render(template, table, lang, sample_link=None):
+def render(template, table, lang, sample_link=None, sample_card_link=None):
     """The landing page in `lang`. Every {{key}} must be in the string table."""
     def fill(m):
         key = m.group(1)
@@ -41,9 +43,11 @@ def render(template, table, lang, sample_link=None):
     # {{! ... }}: a note for the template's readers, never published
     template = re.sub(r"\{\{!.*?\}\}\n?", "", template, flags=re.S)
     html = re.sub(r"\{\{([@a-z_]+)\}\}", fill, template)
-    if "{{" in html or SAMPLE_ANCHOR not in html:
-        raise ValueError("the landing template has an unknown placeholder or no primary nav anchor")
-    return html.replace(SAMPLE_ANCHOR, sample_link or "", 1)
+    if "{{" in html or SAMPLE_ANCHOR not in html or SAMPLE_CARD_ANCHOR not in html:
+        raise ValueError("the landing template has an unknown placeholder, no primary nav anchor or no sample card anchor")
+    card = (f"<p>{sample_card_link}</p>" if sample_card_link
+            else f'<p class="mute">{i18n.t(table, lang, "card_sample_none")}</p>')
+    return html.replace(SAMPLE_ANCHOR, sample_link or "", 1).replace(SAMPLE_CARD_ANCHOR, card, 1)
 
 
 def assemble(root, out):
@@ -53,9 +57,10 @@ def assemble(root, out):
     table = i18n.load(root / "site-bootstrap" / "i18n.json")
     for lang in i18n.CODES:
         link = i18n.link_to_section(table, out, lang, "", i18n.SAMPLE, "sample_link")
+        card = i18n.link_to_section(table, out, lang, "", i18n.SAMPLE, "card_sample_link")
         path = out / i18n.page_path(lang, "", "index.html")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(render(template, table, lang, link))
+        path.write_text(render(template, table, lang, link, card))
     for name, source in i18n.LANDING_FILES.items():
         if name != "index.html":  # rendered above, in every language
             shutil.copy(root / source, out / name)
