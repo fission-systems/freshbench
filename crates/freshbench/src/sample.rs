@@ -1697,8 +1697,8 @@ pub fn site_with_registry(
             .retain(|t, _| matches!(origins.get(t.as_str()), Some(Origin::Rerun(_))));
         crate::report::distance_ranks(&rerun_only)
     };
-    // the page's order: the tools run on the sample by rank (a tool without
-    // one, which scored nothing, last; ties by name), then the rescored ones
+    // the tools run on the sample by rank (a tool without one, which scored
+    // nothing, last; ties by name), then the rescored ones, apart
     let mut reruns: Vec<&String> = tools
         .iter()
         .filter(|t| matches!(origins[t.as_str()], Origin::Rerun(_)))
@@ -1708,7 +1708,6 @@ pub fn site_with_registry(
         .iter()
         .filter(|t| matches!(origins[t.as_str()], Origin::Rescored(_)))
         .collect();
-    let page_order: Vec<&String> = reruns.iter().chain(&rescored).copied().collect();
     let label = banner(s);
     // the page in one language: the same cells in every language, only the
     // words around them differ (`crate::i18n`)
@@ -1762,7 +1761,7 @@ pub fn site_with_registry(
             );
         }
         b += "</div>\n";
-        // the tables below at a glance, in the page's order
+        // the tables below at a glance: the ranked tools only, in rank order
         {
             use crate::i18n::glance as gx;
             let chips = [
@@ -1791,14 +1790,18 @@ pub fn site_with_registry(
                     &sum,
                     extras.boundaries.as_ref(),
                     extras.speed.as_ref(),
-                    &page_order,
-                    &crate::report::GlanceLinks {
-                        perfect: "#rerun",
-                        ged: "#rerun",
-                        types: "#metrics",
-                        recompile: "#metrics",
-                        boundaries: "#boundaries",
-                        cost: Some("#cost"),
+                    &reruns,
+                    &crate::report::GlanceOptions {
+                        links: crate::report::GlanceLinks {
+                            perfect: "#rerun",
+                            ged: "#rerun",
+                            types: "#metrics",
+                            recompile: "#metrics",
+                            boundaries: "#boundaries",
+                            cost: Some("#cost"),
+                        },
+                        language: rule.language,
+                        tables: crate::report::GlanceTables::Sample,
                     },
                     l,
                 ),
@@ -3732,8 +3735,8 @@ mod tests {
     }
 
     /// The page leads with the at-a-glance block, before the tables and right
-    /// after the stat cards, in the page's own order: the tools run on the
-    /// sample by rank, then the rescored ones; the section nav points to it.
+    /// after the stat cards, with the tools run on the sample in rank order and
+    /// no rescored tool; the section nav points to it.
     #[test]
     fn glance_block_comes_first_and_follows_the_page_order() {
         let s = checked_in();
@@ -3760,9 +3763,12 @@ mod tests {
         let glance = &html[block..end];
         let figures: Vec<&str> = glance.split("<figure").skip(1).collect();
         assert_eq!(figures.len(), 3);
+        // only the ranked tools: a rescored one is not like for like and
+        // stays in its own table
         for f in figures {
             let at = |t: &str| f.find(&format!(">{t}<")).unwrap();
-            assert!(at("zulu") < at("mid") && at("mid") < at("alpha") && at("alpha") < at("beta"));
+            assert!(at("zulu") < at("mid") && at("mid") < at("alpha"));
+            assert!(!f.contains(">beta<"));
         }
         // the chips: run, commit, scorer, tool count
         for chip in [

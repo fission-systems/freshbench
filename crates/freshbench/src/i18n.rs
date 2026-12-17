@@ -740,11 +740,11 @@ pub mod glance {
     texts! {
         H: "At a glance", "한눈에 보기", "一览";
         P_SAMPLE:
-            "The tables below as small charts: tools run on the sample in rank order, then rescored tools, unranked. \
+            "The tables below as small charts, for the tools run on the sample, in rank order; rescored tools are only in their own table. \
     Each bar uses its table's denominator; n/a is no value, not zero. These numbers are not M1's.",
-            "아래 표를 작은 차트로 보여 줍니다. 샘플에서 실행한 도구는 순위순이고, 그다음 다시 채점한 도구는 순위 없이 나열합니다. \
+            "샘플에서 실행한 도구에 대해 아래 표를 작은 차트로, 순위순으로 보여 줍니다. 다시 채점한 도구는 그 도구들의 표에만 있습니다. \
     막대마다 해당 표의 분모를 쓰며, n/a는 0이 아니라 값이 없다는 뜻입니다. 이 수치는 M1의 수치가 아닙니다.",
-            "以小图表展示下方各表：在样本上运行的工具按排名排列，其后是重新评分的工具，不参与排名。\
+            "以小图表按排名展示下方各表中在样本上运行的工具；重新评分的工具只出现在它们自己的表格中。\
     每个条形使用其表格的分母；n/a 表示没有数值，而不是零。这些数字不是 M1 的。";
         P_REPORT:
             "The tables below as small charts, in rank order (mean GED). \
