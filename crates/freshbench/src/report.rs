@@ -674,7 +674,7 @@ pub fn esc(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn pct(x: f64) -> String {
+pub(crate) fn pct(x: f64) -> String {
     format!("{:.1}%", 100.0 * x)
 }
 
@@ -696,6 +696,8 @@ const THEME_JS: &str = include_str!("report-theme.js");
 const BASIS_JS: &str = include_str!("report-basis.js");
 /// The rotating 3D view ([`scatter3d_block`]); inert on a page without one.
 const SCATTER3D_JS: &str = include_str!("report-scatter3d.js");
+/// The copy button of a summary page ([`crate::about::summary_body`]).
+const COPY_JS: &str = include_str!("report-copy.js");
 /// The mark in the report pages' top bar: the same file the landing page serves as logo.svg.
 const LOGO: &str = include_str!("../../../assets/logo.svg");
 
@@ -725,7 +727,7 @@ fn page(title: &str, meta: &Meta, body: &str, at: &Place, file: &str) -> String 
 <!-- publication-nav -->\n\
 <details class=note id=methodology><summary>{method_summary}</summary><p>{method_body}</p></details>\n\
 {body}\n<h2 id=provenance>{provenance}</h2><div class=table-scroll tabindex=0 role=region aria-label=\"{provenance_table}\"><table>{pins}</table></div><ul>{notes}</ul>\n\
-<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}{SCATTER3D_JS}</script></body></html>\n",
+<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}{SCATTER3D_JS}{COPY_JS}</script></body></html>\n",
         body = scroll_tables(body, l),
         t = esc(title),
         corpus = esc(&meta.corpus),
@@ -811,21 +813,39 @@ pub fn section_page_named(
     section: &str,
     footer: &str,
 ) -> String {
+    section_page_file(title, body, at, section, footer, "index.html")
+}
+
+/// [`section_page_named`] for the section's page `file` (its about and
+/// summary pages next to `index.html`).
+pub fn section_page_file(
+    title: &str,
+    body: &str,
+    at: &Place,
+    section: &str,
+    footer: &str,
+    file: &str,
+) -> String {
     let l = at.lang;
     format!(
         "<!doctype html>\n<html lang={lang}><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">\
 <title>{t}</title>{alternates}<style>{CSS}</style></head><body>\n\
 <header class=topbar><div class=shell><a class=brand href=\"../index.html\"><span class=brand-mark aria-hidden=true>{LOGO}</span>freshbench</a>\
 <nav aria-label=\"{primary}\"><a href=\"../index.html\">{leaderboard}</a><a href=\"../index.html#corpus\">{corpus}</a>\
-<a href=\"../index.html#methodology\">{methodology}</a><a href=\"index.html\" aria-current=page>{section}</a></nav>\
+<a href=\"../index.html#methodology\">{methodology}</a><a href=\"index.html\"{current}>{section}</a></nav>\
 <div class=end>{switcher}<a href=\"https://github.com/fission-systems/freshbench\">GitHub</a>{theme}</div></div></header>\n\
 <main class=shell>{body}\n\
-<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}{SCATTER3D_JS}</script></body></html>\n",
+<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}{SCATTER3D_JS}{COPY_JS}</script></body></html>\n",
         t = esc(title),
         body = scroll_tables(body, l),
         lang = l.tag(),
-        alternates = at.alternates("index.html"),
-        switcher = at.switcher("index.html"),
+        alternates = at.alternates(file),
+        switcher = at.switcher(file),
+        current = if file == "index.html" {
+            " aria-current=page"
+        } else {
+            ""
+        },
         theme = theme_button(l),
         primary = common::PRIMARY.get(l),
         leaderboard = common::LEADERBOARD.get(l),
@@ -1078,7 +1098,7 @@ pub fn boundaries_section(x: &Extras, l: Lang) -> String {
         k(a).cmp(&k(b)).then(a.cmp(b))
     });
     let mut b = format!(
-        "<h2 id=boundaries>{}</h2><p class=mute>{}</p><table><tr>",
+        "<h2 id=boundaries>{}</h2><!--about--><p class=mute>{}</p><!--/about--><table><tr>",
         tr::BOUNDARIES_H.get(l),
         tr::BOUNDARIES_P.get(l)
     );
@@ -1129,7 +1149,7 @@ pub fn boundaries_section(x: &Extras, l: Lang) -> String {
 /// The main metrics: GED distance, function boundaries, and cost.
 fn render_main(s: &Summary, x: &Extras, l: Lang) -> String {
     let mut b = format!(
-        "<h2 id=main-metrics>{}</h2><p class=mute>{}</p><p class=mute>{}</p>",
+        "<h2 id=main-metrics>{}</h2><!--about--><p class=mute>{}</p><p class=mute>{}</p><!--/about-->",
         tr::MAIN_H.get(l),
         tr::MAIN_P.get(l),
         tr::NOTATION.get(l)
@@ -1279,7 +1299,7 @@ fn render_main(s: &Summary, x: &Extras, l: Lang) -> String {
     if let Some(sp) = &x.speed {
         let _ = write!(
             b,
-            "<h3>{}</h3><p class=mute>{}</p><table><tr>",
+            "<h3 id=cost>{}</h3><!--about--><p class=mute>{}</p><!--/about--><table><tr>",
             tr::COST_H.get(l),
             tr::COST_P.get(l)
         );
@@ -1343,7 +1363,7 @@ fn rate_of(v: Option<f64>, of: u64) -> String {
 /// `data` is the page's data file, which has the counts.
 pub fn render_recovery(s: &Summary, l: Lang, data: &str) -> String {
     let mut b = format!(
-        "<h2 id=recovery>{}</h2><p class=mute>{}</p><table><tr>",
+        "<h2 id=recovery>{}</h2><!--about--><p class=mute>{}</p><!--/about--><table><tr>",
         tr::RECOVERY_H.get(l),
         tr::RECOVERY_P.fill(l, &[data])
     );
@@ -1545,8 +1565,24 @@ pub fn render_index_with(s: &Summary, meta: &Meta, x: &Extras) -> String {
     render_index_at(s, meta, x, &Place::english())
 }
 
-/// The index page in the language of `at`.
+/// The index page in the language of `at`; the text that explains its
+/// tables is on its about page ([`index_pages_at`]).
 pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> String {
+    index_pages_at(s, meta, x, at).0
+}
+
+/// The title of the report's pages.
+fn report_title(meta: &Meta, l: Lang) -> &str {
+    if meta.title.is_empty() {
+        tr::DEFAULT_TITLE.get(l)
+    } else {
+        &meta.title
+    }
+}
+
+/// The index page and its about page (the text marked with
+/// [`crate::about::about`]), in the language of `at`.
+pub fn index_pages_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> (String, String) {
     let l = at.lang;
     let mut b = String::from("<div class=stats>");
     for (label, v) in [
@@ -1609,11 +1645,17 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
     ] {
         let _ = write!(b, "<a href=\"{href}\">{}</a>", label.get(l));
     }
-    let _ = write!(b, "<a href=\"{}\">JSON</a></nav>", at.data("summary.json"));
+    let _ = write!(
+        b,
+        "<a href=\"{}\">JSON</a><a href=\"about.html\">{}</a><a href=\"summary.html\">{}</a></nav>",
+        at.data("summary.json"),
+        common::PAGE_ABOUT.get(l),
+        common::PAGE_SUMMARY.get(l)
+    );
     b += &render_main(s, x, l);
     let _ = write!(
         b,
-        "<h2 id=auxiliary>{}</h2><p class=mute>{}</p>",
+        "<h2 id=auxiliary>{}</h2><!--about--><p class=mute>{}</p><!--/about-->",
         tr::AUX_H.get(l),
         if x.no_recompile {
             tr::AUX_P_NO_RECOMPILE
@@ -1629,7 +1671,7 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
     let band_order: Vec<&str> = bands::labels().chain([bands::UNKNOWN]).collect();
     let _ = write!(
         b,
-        "<h2>{}</h2><p class=mute>{}</p>",
+        "<h2 id=size>{}</h2><p class=mute>{}</p>",
         tr::SIZE_H.get(l),
         tr::SIZE_P.get(l)
     );
@@ -1646,12 +1688,73 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
         l,
     );
     let _ = write!(b, "<p>{}</p>", tr::PER_TOOL_P.get(l));
-    let title = if meta.title.is_empty() {
-        tr::DEFAULT_TITLE.get(l)
-    } else {
-        &meta.title
-    };
-    page(title, meta, &b, at, "index.html")
+    let title = report_title(meta, l);
+    let (b, parts) = crate::about::split_about(&b, l);
+    (
+        page(title, meta, &b, at, "index.html"),
+        page(
+            &format!("{title}: {}", common::PAGE_ABOUT.get(l)),
+            meta,
+            &crate::about::about_body(&parts, l),
+            at,
+            "about.html",
+        ),
+    )
+}
+
+/// The report's ranking as Markdown to copy: what the table covers, both
+/// ranks of every tool with the numbers the tables print, any partial metric,
+/// and the provenance of the run.
+pub fn summary_markdown(s: &Summary, meta: &Meta, l: Lang) -> String {
+    use crate::about::{plain, ranking_markdown, Ranking};
+    let mut b = format!("# {}\n\n", report_title(meta, l));
+    if !meta.corpus.is_empty() {
+        let _ = write!(b, "{}\n\n", meta.corpus);
+    }
+    if !meta.language.is_c() {
+        let _ = write!(b, "{}\n\n", plain(&lang_note(meta.language, l)));
+    }
+    for (label, v) in [
+        (tr::STAT_ROWS, s.rows),
+        (tr::STAT_TOOLS, s.tools.len() as u64),
+        (tr::STAT_COMMON, s.common_rows),
+    ] {
+        let _ = writeln!(b, "- {}: {}", label.get(l), num(v));
+    }
+    b += "\n";
+    b += &ranking_markdown(
+        s,
+        &Ranking {
+            order: &distance_order(s),
+            ranks: &distance_ranks(s),
+            ranks_common: &distance_ranks_on(s, RankBasis::Common),
+        },
+        l,
+    );
+    let partial = render_partial(s, l);
+    if !partial.is_empty() {
+        let _ = writeln!(b, "\n{}", plain(&partial));
+    }
+    let _ = write!(b, "\n## {}\n\n", common::PROVENANCE.get(l));
+    for (k, v) in &meta.pins {
+        let _ = writeln!(b, "- {k}: {v}");
+    }
+    for n in &meta.notes {
+        let _ = writeln!(b, "- {n}");
+    }
+    b
+}
+
+/// The summary page around [`summary_markdown`], in the language of `at`.
+fn summary_page(md: &str, meta: &Meta, at: &Place) -> String {
+    let l = at.lang;
+    page(
+        &format!("{}: {}", report_title(meta, l), common::PAGE_SUMMARY.get(l)),
+        meta,
+        &crate::about::summary_body(md, "summary.md", l),
+        at,
+        "summary.html",
+    )
 }
 
 /// Where each at-a-glance panel links: the table it summarises (`cost`:
@@ -2035,13 +2138,14 @@ pub fn scatter3d_block(s: &Summary, order: &[&String], l: Lang) -> String {
         })
         .collect();
     format!(
-        "<section class=scatter3d-block aria-labelledby=scatter3d-h><h2 id=scatter3d-h>{h}</h2><p class=mute>{p}</p>\
+        "<section class=scatter3d-block aria-labelledby=scatter3d-h><h2 id=scatter3d-h>{h}</h2><!--about--><p class=mute>{p}</p><!--/about--><p class=mute>{caption}</p>\
 <figure class=scatter3d data-scatter3d data-points=\"{points}\" data-labels=\"{labels}\">\
 <div class=scatter3d-bar hidden><button type=button data-scatter3d-reset>{reset}</button></div>\
 <svg class=scatter3d-svg viewBox=\"0 0 640 460\" role=img tabindex=0 aria-label=\"{aria}\" hidden></svg>\
 <ul class=scatter3d-list>{list}</ul></figure></section>",
         h = gx::SCATTER_H.get(l),
         p = gx::SCATTER_P.get(l),
+        caption = gx::SCATTER_CAPTION.get(l),
         points = esc(&serde_json::Value::Array(points).to_string()),
         labels = esc(&labels.to_string()),
         reset = gx::SCATTER_RESET.get(l),
@@ -2494,8 +2598,14 @@ pub fn site_with(
     x: &Extras,
 ) -> Vec<(String, String)> {
     let s = summarize(table, resamples);
+    let at = Place::english();
+    let (index, about) = index_pages_at(&s, meta, x, &at);
+    let md = summary_markdown(&s, meta, Lang::En);
     let mut out = vec![
-        ("index.html".to_string(), render_index_with(&s, meta, x)),
+        ("index.html".to_string(), index),
+        ("about.html".to_string(), about),
+        ("summary.html".to_string(), summary_page(&md, meta, &at)),
+        ("summary.md".to_string(), md),
         (
             "summary.json".to_string(),
             serde_json::to_string_pretty(
@@ -2548,7 +2658,12 @@ pub fn site_localized(
                 .collect::<Vec<_>>()
                 .join("/")
         };
-        out.push((path("index.html"), render_index_at(&s, meta, x, &at)));
+        let (index, about) = index_pages_at(&s, meta, x, &at);
+        let md = summary_markdown(&s, meta, l);
+        out.push((path("index.html"), index));
+        out.push((path("about.html"), about));
+        out.push((path("summary.html"), summary_page(&md, meta, &at)));
+        out.push((path("summary.md"), md));
         if l == Lang::En {
             out.push((
                 path("summary.json"),
@@ -2644,6 +2759,7 @@ pub(crate) mod cells {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::about::{about, split_about, AboutPart};
     use crate::rows::{GedScore, Row, RowKey};
 
     fn row(project: &str, arch: &str, f: &str, tool: &str, ged: Option<f64>, sn: u32) -> Row {
@@ -2800,6 +2916,9 @@ mod tests {
             names,
             [
                 "index.html",
+                "about.html",
+                "summary.html",
+                "summary.md",
                 "summary.json",
                 "gaps-a.html",
                 "gaps-a.json",
@@ -2812,7 +2931,8 @@ mod tests {
         assert!(index.contains("c &amp; d"));
         assert!(index.contains("It does not measure correctness"));
         assert!(index.contains("50.0%"));
-        assert!(a[2].1.contains("reachable"));
+        let gaps = &a.iter().find(|(n, _)| n == "gaps-a.html").unwrap().1;
+        assert!(gaps.contains("reachable"));
     }
 
     #[test]
@@ -3778,6 +3898,127 @@ mod tests {
         assert!(grid < aux.find("<table>").unwrap());
     }
 
+    /// Marked prose leaves the page for the about page, grouped under the
+    /// heading it followed; the page keeps one link per heading in its place.
+    #[test]
+    fn split_about_moves_marked_text_under_its_heading() {
+        let body = format!(
+            "<h2 id=a>A <span>x</span></h2><p>table</p>{}<h3>sub</h3>{}<h2 id=b>B</h2>{}<p>kept</p>",
+            about("<p>long A</p>"),
+            about("<p>more A</p>"),
+            about("<p>long B</p>")
+        );
+        let (page, parts) = split_about(&body, Lang::En);
+        assert!(
+            !page.contains("long A") && !page.contains("long B"),
+            "{page}"
+        );
+        assert!(page.contains("<p>table</p>") && page.contains("<p>kept</p>"));
+        assert_eq!(page.matches("href=\"about.html#a\"").count(), 1);
+        assert_eq!(page.matches("href=\"about.html#b\"").count(), 1);
+        assert_eq!(
+            parts,
+            [
+                AboutPart {
+                    id: "a".into(),
+                    title: "A <span>x</span>".into(),
+                    html: "<p>long A</p><p>more A</p>".into()
+                },
+                AboutPart {
+                    id: "b".into(),
+                    title: "B".into(),
+                    html: "<p>long B</p>".into()
+                },
+            ]
+        );
+        // nothing marked: the page as it was, and no part
+        assert_eq!(
+            split_about("<p>x</p>", Lang::En),
+            ("<p>x</p>".into(), vec![])
+        );
+    }
+
+    /// The report's index keeps its tables, charts and findings; the text
+    /// that explains them is on about.html, in every language, and the
+    /// index links to it and to the summary to copy.
+    #[test]
+    fn index_moves_its_prose_to_the_about_page() {
+        let mut t = Table::new();
+        for r in [
+            row("p", "x86_64", "easy", "a", Some(1.0), 3),
+            row("p", "x86_64", "easy", "b", Some(0.0), 3),
+            row("p", "x86_64", "hard", "a", None, 3),
+            row("p", "x86_64", "hard", "b", Some(9.0), 3),
+        ] {
+            t.entry(r.key.clone())
+                .or_default()
+                .insert(r.tool.clone(), r);
+        }
+        let files: BTreeMap<String, String> =
+            site_localized(&t, &Meta::default(), 20, 5, &Extras::default(), "")
+                .into_iter()
+                .collect();
+        for f in [
+            "about.html",
+            "ko/about.html",
+            "zh/about.html",
+            "summary.html",
+            "summary.md",
+            "ko/summary.md",
+        ] {
+            assert!(files.contains_key(f), "{f}");
+        }
+        let index = &files["index.html"];
+        let about = &files["about.html"];
+        let main_p = tr::MAIN_P.get(Lang::En);
+        assert!(!index.contains(main_p) && about.contains(main_p));
+        assert!(about.contains("<h2 id=main-metrics>"));
+        assert!(index.contains("href=\"about.html#main-metrics\""));
+        assert!(index.contains("href=\"summary.html\""));
+        // the tables and their numbers stay
+        assert!(index.contains("<h2 id=main-metrics>") && index.contains("gaps-a.html"));
+    }
+
+    /// The summary to copy: the ranked tools with both ranks, their mean GED
+    /// as the tables print it, scored rows and perfect rate, the provenance
+    /// and what `≈` means; the HTML page holds the same text to copy.
+    #[test]
+    fn summary_lists_the_ranked_tools_to_copy() {
+        let mut t = Table::new();
+        for r in [
+            row("p", "x86_64", "easy", "a", Some(1.0), 3),
+            row("p", "x86_64", "easy", "b", Some(0.0), 3),
+            row("p", "x86_64", "hard", "a", None, 3),
+            row("p", "x86_64", "hard", "b", Some(9.0), 3),
+        ] {
+            t.entry(r.key.clone())
+                .or_default()
+                .insert(r.tool.clone(), r);
+        }
+        let meta = Meta {
+            pins: [("scorer".to_string(), "s-1".to_string())].into(),
+            ..Meta::default()
+        };
+        let files: BTreeMap<String, String> =
+            site_localized(&t, &meta, 20, 5, &Extras::default(), "")
+                .into_iter()
+                .collect();
+        let md = &files["summary.md"];
+        assert!(
+            md.contains("| 1 | a | 1.0 | 1/2 | 2 | 1.0 | 0.0% |"),
+            "{md}"
+        );
+        assert!(
+            md.contains("| 2 | b | 4.5 | 2/2 | 1 | 0.0 | 50.0% |"),
+            "{md}"
+        );
+        assert!(md.contains("scorer: s-1"));
+        assert!(md.contains(crate::i18n::common::SUMMARY_OVERLAP.get(Lang::En)));
+        let page = &files["summary.html"];
+        assert!(page.contains(&esc(md)) && page.contains("data-copy"));
+        assert!(files["ko/summary.md"].contains(crate::i18n::common::SUMMARY_OVERLAP.get(Lang::Ko)));
+    }
+
     /// The 3D block puts every ranked tool at its mean GED, coverage and
     /// perfect rate, the values the tables print, and lists them for a reader
     /// without the script; it makes no combined score. A tool that scored
@@ -4035,17 +4276,22 @@ mod tests {
             }
             head
         };
-        let with = render_index(&s, &Meta::default());
+        // the sentence that names the columns is on the about page
+        let pages = |x: &Extras, l: Lang| {
+            let (index, about) = index_pages_at(&s, &Meta::default(), x, &Place::new(l, ""));
+            (index, about)
+        };
+        let (with, with_about) = pages(&Extras::default(), Lang::En);
         assert!(with.contains("<th>recompiles</th><th>byte match</th>"));
-        assert!(with.contains("including recompilation (byte match)"));
+        assert!(with_about.contains("including recompilation (byte match)"));
         let x = Extras {
             no_recompile: true,
             ..Default::default()
         };
-        let without = render_index_with(&s, &Meta::default(), &x);
+        let (without, without_about) = pages(&x, Lang::En);
         assert!(!without.contains("<th>recompiles</th>"));
         assert!(!without.contains("<th>byte match</th>"));
-        assert!(!without.contains("including recompilation"));
+        assert!(!without_about.contains("including recompilation"));
         assert_eq!(cols(&with), cols(&without) + 2);
         // in every language: the columns and the sentence that names them go
         // together, and the page with the column is the one it always was
@@ -4053,19 +4299,19 @@ mod tests {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         for l in Lang::ALL {
             let at = Place::new(l, "");
-            let with = render_index_at(&s, &Meta::default(), &Extras::default(), &at);
-            let without = render_index_at(&s, &Meta::default(), &x, &at);
+            let (with, with_about) = index_pages_at(&s, &Meta::default(), &Extras::default(), &at);
+            let (without, without_about) = index_pages_at(&s, &Meta::default(), &x, &at);
             let heads = format!(
                 "<th>{}</th><th>{}</th>",
                 tr::RECOMPILES.get(l),
                 tr::BYTE_MATCH.get(l)
             );
             assert!(with.contains(&heads), "{l:?}");
-            assert!(with.contains(&tr::AUX_P.fill(l, &args)), "{l:?}");
+            assert!(with_about.contains(&tr::AUX_P.fill(l, &args)), "{l:?}");
             assert!(!without.contains(&heads), "{l:?}");
-            assert!(!without.contains(&tr::AUX_P.fill(l, &args)), "{l:?}");
+            assert!(!without_about.contains(&tr::AUX_P.fill(l, &args)), "{l:?}");
             assert!(
-                without.contains(&tr::AUX_P_NO_RECOMPILE.fill(l, &args)),
+                without_about.contains(&tr::AUX_P_NO_RECOMPILE.fill(l, &args)),
                 "{l:?}"
             );
             assert_eq!(cols(&with), cols(&without) + 2, "{l:?}");

@@ -113,6 +113,15 @@ only in being started through its built-in path instead of an adapter.
   without it the same values are a list. Above the every-metric table, its other columns are charts
   too (`report::aux_panels`): the same values and denominators, each best first, n/a where a column
   does not apply to a tool. The official report has both.
+* **About and summary pages.** Text that defines a table or explains its method is on the
+  section's `about.html`, under the heading of the table it explains, and the dashboard links to
+  it there (`about::split_about`). Every caveat that changes how a number is read stays on the
+  dashboard: that the numbers are not M1's, that n/a is not zero, what the sample leaves out, what
+  is not comparable with the leaderboard, and how to read the cells. `summary.md` is the ranking as
+  plain Markdown to copy, and `summary.html` shows it with a copy button: both ranks of every tool
+  run on the sample with the numbers the tables print, what the sample is not, the rescored tools
+  and the rows left out, and the run's provenance. Both pages exist in every language. The official
+  report has both too.
   The leaderboard's publication policy decides which tools are shown (registered, maintained, not
   LLM-based), once over the tools of every track, and the page notes the ones it leaves out: a tool
   it leaves out is in none of the tables, boundaries, cost and R5 included. The provenance table
@@ -175,7 +184,8 @@ ranking, its Pareto chart or the dedup view, and `freshbench report` refuses sam
   after the gate) copies the `sample-site` of the newest successful `sample.yml` run on main into
   `site/sample/` (`ci/fetch_sample_section.py`: workflow file, branch, event and head repository
   are checked, the artifact must be exactly `index.html`, `results.json`, `SAMPLE.json` and their
-  two translations, and its `results.json` must pass the same publication gate), because a Pages
+  two translations, with or without `about.html`, `summary.html` and `summary.md` in every
+  language, and its `results.json` must pass the same publication gate), because a Pages
   deploy replaces the whole site. `sample.yml` itself never deploys and never dispatches
   `pages.yml`: the section appears with the next deploy. While no official leaderboard has been
   deployed, that is a landing-page-only dispatch of `pages.yml` (`evaluate_runs=[]`, `deploy=true`).

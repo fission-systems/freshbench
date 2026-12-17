@@ -624,7 +624,7 @@ pub fn render_in(s: &Summary, order: &[&String], l: Lang) -> String {
         return String::new();
     }
     let mut b = format!(
-        "<h3 id=uncertainty>{}</h3><p class=mute>{}</p>",
+        "<h3 id=uncertainty>{}</h3><!--about--><p class=mute>{}</p><!--/about-->",
         tr::UNCERTAINTY_H.get(l),
         tr::UNCERTAINTY_P.fill(
             l,

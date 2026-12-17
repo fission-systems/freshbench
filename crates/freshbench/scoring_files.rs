@@ -106,6 +106,8 @@ pub const NON_SCORING: &[&str] = &[
     // runs tools and reads what they print; the failure category of a no-output
     // row (`failure_kind`) moved to taxonomy.rs, which is SCORING
     "adapters.rs",
+    // the site's about pages and the ranking summary to copy
+    "about.rs",
     "bands.rs",
     "callsites.rs",
     "clones.rs",

@@ -3,7 +3,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ci.fetch_sample_section import FILES, FIRST_RUN, TRANSLATIONS, accept_run, fetch, valid_files
+from ci.fetch_sample_section import (FILES, FIRST_RUN, PAGE_TRANSLATIONS, PAGES, TRANSLATIONS, accept_run, fetch,
+                                      valid_files)
+
+ALL = FILES | TRANSLATIONS | PAGES | PAGE_TRANSLATIONS
 from ci.sample_publish import tool_policy
 
 REPO = "fission-systems/freshbench"
@@ -92,6 +95,16 @@ class ValidFiles(unittest.TestCase):
             (d / "ko").mkdir()
         self.assertFalse(self.check(empty_dir))
 
+    def test_the_about_and_summary_pages_come_in_every_language_or_not_at_all(self):
+        self.assertTrue(self.check(lambda d: write(d, ALL)))
+        # pages without translations, translations of one page missing, one language's pages missing
+        self.assertFalse(self.check(lambda d: write(d, FILES | PAGES)))
+        self.assertFalse(self.check(lambda d: write(d, FILES | TRANSLATIONS | PAGES)))
+        self.assertFalse(self.check(lambda d: write(d, ALL - {"zh/summary.md"})))
+        self.assertFalse(self.check(lambda d: write(d, ALL - {"about.html"})))
+        self.assertFalse(self.check(lambda d: write(d, ALL | {"ko/extra.html"})))
+        self.assertFalse(self.check(lambda d: write(d, ALL | {"fr/about.html"})))
+
     def test_no_subdirectory_and_no_symlink(self):
         def nested(d):
             (d / "sub").mkdir()
@@ -157,6 +170,21 @@ class Fetch(unittest.TestCase):
         got, _ = self.run_fetch([run(2)], {2: self.ART}, {2: FILES})
         self.assertEqual(got, 2)
         self.assertFalse((site / "ko" / "sample").exists() or (site / "zh" / "sample").exists())
+
+    def test_the_pages_go_beside_their_languages_index(self):
+        site = self.out.parent
+        got, _ = self.run_fetch([run(1)], {1: self.ART}, {1: ALL})
+        self.assertEqual(got, 1)
+        self.assertEqual({p.name for p in self.out.iterdir()}, FILES | PAGES)
+        for lang in ("ko", "zh"):
+            names = {p.name for p in (site / lang / "sample").iterdir()}
+            self.assertEqual(names, {"index.html"} | PAGES)
+            self.assertEqual((site / lang / "sample" / "summary.md").read_text(), f"{lang}/summary.md")
+        # an older section: the pages of the newer one do not stay behind
+        got, _ = self.run_fetch([run(2)], {2: self.ART}, {2: FILES | TRANSLATIONS})
+        self.assertEqual(got, 2)
+        self.assertEqual({p.name for p in self.out.iterdir()}, FILES)
+        self.assertEqual({p.name for p in (site / "ko" / "sample").iterdir()}, {"index.html"})
 
     def test_runs_that_are_not_sample_yml_on_main_are_never_downloaded(self):
         runs = [run(5, "2026-12-05T00:00:00Z", head_repository={"full_name": "evil/fork"}),

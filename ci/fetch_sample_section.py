@@ -15,6 +15,11 @@ English site), so they are moved to OUTDIR/../ko/<name of OUTDIR>/index.html and
 .../zh/...; OUTDIR must therefore be <site>/sample. An older section without them
 is still accepted: the translated pages then link to the English section.
 
+Pages: a section built since the dashboards have an about page and a summary to
+copy also holds about.html, summary.html and summary.md, in every language
+(<lang>/about.html, ...). They go where the section's index.html of their
+language goes. A section has all of them or none (an older one).
+
 Trust: any run of the repository, a fork's pull request included, can upload an
 artifact named `sample-site`, so artifacts are not searched by name. Instead the
 successful runs of sample.yml on main are listed (the workflow file, the branch,
@@ -51,6 +56,11 @@ FILES = {"SAMPLE.json", "index.html", "results.json"}
 REGISTRY = Path(__file__).resolve().parent / "tools.json"
 # the section's translations, in the artifact as <lang>/index.html
 TRANSLATIONS = {"ko/index.html", "zh/index.html"}
+# the section's about page and summary to copy, beside index.html in every language
+PAGES = {"about.html", "summary.html", "summary.md"}
+PAGE_TRANSLATIONS = {f"{t.split('/')[0]}/{p}" for t in TRANSLATIONS for p in PAGES}
+# the layouts a section may have: the oldest first
+LAYOUTS = (FILES, FILES | TRANSLATIONS, FILES | TRANSLATIONS | PAGES | PAGE_TRANSLATIONS)
 # the first run of sample.yml with every registered tool on the sample (#222)
 FIRST_RUN = 49567125672
 
@@ -67,17 +77,17 @@ def accept_run(run, repo, first=FIRST_RUN):
 
 
 def valid_files(root):
-    """Exactly the section's three files, as plain files in one directory, and
-    either no translation or exactly ko/index.html and zh/index.html besides."""
+    """Exactly the files of one of the section's layouts, as plain files: the
+    three files alone, with exactly ko/index.html and zh/index.html besides, or
+    with those and the about and summary pages in every language."""
     root = Path(root)
     entries = list(root.rglob("*"))
     if any(e.is_symlink() or not (e.is_file() or e.is_dir()) for e in entries):
         return False
     files = {e.relative_to(root).as_posix() for e in entries if e.is_file()}
     dirs = {e.relative_to(root).as_posix() for e in entries if e.is_dir()}
-    if files == FILES and not dirs:
-        return True
-    return files == FILES | TRANSLATIONS and dirs == {f.split("/")[0] for f in TRANSLATIONS}
+    return any(files == layout and dirs == {f.split("/")[0] for f in layout if "/" in f}
+               for layout in LAYOUTS)
 
 
 def valid_section(root, registry):
@@ -103,10 +113,12 @@ def place(tmp, out):
         lang = t.split("/")[0]
         dest = out.parent / lang / out.name
         shutil.rmtree(dest, ignore_errors=True)
-        if (Path(tmp) / t).is_file():
+        src = Path(tmp) / lang
+        if src.is_dir():
             dest.mkdir(parents=True)
-            shutil.move(str(Path(tmp) / t), dest / "index.html")
-            (Path(tmp) / lang).rmdir()
+            for f in sorted(src.iterdir()):
+                shutil.move(str(f), dest / f.name)
+            src.rmdir()
     shutil.rmtree(out, ignore_errors=True)
     out.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(tmp, out)
