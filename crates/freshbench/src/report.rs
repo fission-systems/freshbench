@@ -1468,9 +1468,34 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
             num(v)
         );
     }
+    b += "</div>";
+    // the tables below at a glance, in the index's rank order
+    let grid = glance_panels(
+        s,
+        x.boundaries.as_ref(),
+        x.speed.as_ref(),
+        &distance_order(s),
+        &GlanceLinks {
+            perfect: "#auxiliary",
+            ged: "#main-metrics",
+            types: "#auxiliary",
+            recompile: "#auxiliary",
+            boundaries: "#boundaries",
+            cost: Some("#main-metrics"),
+        },
+        l,
+    );
+    if !grid.is_empty() {
+        let _ = write!(
+            b,
+            "<section class=glance-block aria-labelledby=glance-h><h2 id=glance-h>{}</h2><p class=mute>{}</p>{grid}</section>",
+            crate::i18n::glance::H.get(l),
+            crate::i18n::glance::P_REPORT.get(l)
+        );
+    }
     let _ = write!(
         b,
-        "</div><nav class=section-nav aria-label=\"{}\">",
+        "<nav class=section-nav aria-label=\"{}\">",
         tr::SECTIONS.get(l)
     );
     for (href, label) in [
@@ -3084,6 +3109,32 @@ mod tests {
         let cost = figure(&h, "cpu");
         assert!(cost.contains(">12.5<") && cost.contains("\u{2193}"));
         assert!(cost.contains("<a href=\"#cost\">"));
+    }
+
+    /// The index leads with the at-a-glance block, before the main table, in
+    /// the index's rank order (not alphabetical).
+    #[test]
+    fn index_glance_follows_rank_order() {
+        let s = glance_table(vec![
+            row("p", "x86_64", "f", "a", Some(5.0), 3),
+            row("p", "x86_64", "f", "m", Some(2.0), 3),
+            row("p", "x86_64", "f", "z", Some(0.0), 3),
+        ]);
+        let order = distance_order(&s);
+        assert_eq!(order, ["z", "m", "a"]);
+        let at = Place::new(Lang::En, "test");
+        let html = render_index_at(&s, &Meta::default(), &Extras::default(), &at);
+        let block = html.find("<section class=glance-block").unwrap();
+        assert!(html.find("<div class=stats>").unwrap() < block);
+        assert!(block < html.find("<h2 id=main-metrics>").unwrap());
+        let first = figure(&html, "perfect");
+        let pos: Vec<usize> = order
+            .iter()
+            .map(|t| first.find(&format!(">{t}<")).unwrap())
+            .collect();
+        assert!(pos.windows(2).all(|w| w[0] < w[1]), "{pos:?}");
+        assert!(html.contains(crate::i18n::glance::P_REPORT.get(Lang::En)));
+        assert!(first.contains("<a href=\"#auxiliary\">"));
     }
 
     /// The sample page lists the auxiliary metrics in the leaderboard's
