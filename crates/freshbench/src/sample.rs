@@ -1911,7 +1911,7 @@ pub fn site_with_registry(
         }
         let _ = writeln!(
             b,
-            "<nav class=section-nav aria-label=\"{}\"><a href=#glance-h>{}</a><a href=#rerun>{}</a><a href=#rescored>{}</a><a href=#metrics>{}</a><a href=#recovery>{}</a><a href=#breakdowns>{}</a><a href=#boundaries>{}</a><a href=#cost>{}</a><a href=#r5>{}</a><a href=#biases>{}</a><a href=#provenance>{}</a><a href=#notation>{}</a></nav>",
+            "<nav class=section-nav aria-label=\"{}\"><a href=#glance-h>{}</a><a href=#rerun>{}</a><a href=#rescored>{}</a><a href=#metrics>{}</a><a href=#recovery>{}</a><a href=#breakdowns>{}</a><a href=#boundaries>{}</a><a href=#cost>{}</a><a href=#r5>{}</a><a href=#biases>{}</a><a href=#provenance>{}</a><a href=#notation>{}</a><a href=about.html>{}</a><a href=summary.html>{}</a></nav>",
             tx::PAGE_SECTIONS.get(l),
             crate::i18n::glance::H.get(l),
             tx::RERUN_H.get(l),
@@ -1925,6 +1925,8 @@ pub fn site_with_registry(
             tx::BIASES_H.get(l),
             crate::i18n::common::PROVENANCE.get(l),
             tx::NOTATION_H.get(l),
+            crate::i18n::common::PAGE_ABOUT.get(l),
+            crate::i18n::common::PAGE_SUMMARY.get(l),
         );
 
         // text columns (version, origin) read left to right; numbers stay
@@ -1998,7 +2000,7 @@ pub fn site_with_registry(
         // tools run on the sample
         let _ = write!(
             b,
-            "<h2 id=rerun>{}</h2><p class=mute>{}</p>",
+            "<h2 id=rerun>{}</h2><!--about--><p class=mute>{}</p><!--/about-->",
             tx::RERUN_H.get(l),
             tx::RERUN_P.get(l)
         );
@@ -2242,16 +2244,130 @@ pub fn site_with_registry(
         );
         b
     };
+    // the ranking to copy: what the sample is not, both ranks of every tool
+    // run on it, what is left out, and the run's provenance
+    let summary = |l: Lang| -> String {
+        use crate::about::plain;
+        use crate::i18n::common;
+        let mut m = format!("# {}\n\n", banner_in(s, l));
+        let _ = write!(
+            m,
+            "{}\n\n{}\n\n",
+            plain(&tx::LEDE.fill(
+                l,
+                &[
+                    &num(s.header.rows as u64),
+                    &num(s.header.binaries as u64),
+                    &num(s.header.projects as u64),
+                ]
+            )),
+            plain(tx::STATUS.get(l)),
+        );
+        for (label, v) in [
+            (tx::STAT_ROWS, table.len() as u64),
+            (tx::STAT_COMMON, sum.common_rows),
+        ] {
+            let _ = writeln!(m, "- {}: {}", label.get(l), num(v));
+        }
+        m += "\n";
+        m += &crate::about::ranking_markdown(
+            &sum,
+            &crate::about::Ranking {
+                order: &reruns,
+                ranks: &ranks,
+                ranks_common: &ranks_common,
+            },
+            l,
+        );
+        if left_out > 0 {
+            let _ = writeln!(
+                m,
+                "\n{}",
+                plain(&tx::PARTIAL.fill(
+                    l,
+                    &[
+                        &num(left_out as u64),
+                        &num(s.rows.len() as u64),
+                        &num(table.len() as u64)
+                    ]
+                ))
+            );
+        }
+        if !rescored.is_empty() {
+            let names: Vec<&str> = rescored.iter().map(|t| t.as_str()).collect();
+            let _ = writeln!(
+                m,
+                "\n{}",
+                tx::SUMMARY_RESCORED.fill(l, &[&names.join(", ")])
+            );
+        }
+        if !info.not_run.is_empty() {
+            let names: Vec<&str> = info.not_run.keys().map(String::as_str).collect();
+            let _ = writeln!(m, "\n{}", plain(&tx::NOT_RUN.fill(l, &[&names.join(", ")])));
+        }
+        let _ = write!(m, "\n## {}\n\n", common::PROVENANCE.get(l));
+        for (k, v) in [
+            (tx::P_RULE, s.header.rule.clone()),
+            (tx::P_MANIFEST, s.header.manifest_sha256.clone()),
+            (tx::P_RUN, format!("{} ({})", info.run_id, info.run_date)),
+            (tx::P_COMMIT, info.freshbench_commit.clone()),
+            (tx::P_SCORER, scorer.to_string()),
+        ] {
+            let _ = writeln!(m, "- {}: {v}", plain(k.get(l)));
+        }
+        // every tool the run started, one per line (BTreeMap: alphabetical)
+        let _ = writeln!(m, "- {}:", plain(tx::P_VERSIONS.get(l)));
+        for (t, r) in &info.rerun {
+            let _ = writeln!(m, "  - {t}: {}", r.version);
+        }
+        m
+    };
     let mut pages = BTreeMap::new();
     for l in Lang::ALL {
+        use crate::i18n::common;
         let at = Place::new(l, SECTION_DIR);
-        let html = crate::report::section_page_at(&banner_in(s, l), &page(l), &at);
-        let path = if l == Lang::En {
-            "index.html".to_string()
-        } else {
-            format!("{}/index.html", l.dir())
+        let path = |name: &str| {
+            if l == Lang::En {
+                name.to_string()
+            } else {
+                format!("{}/{name}", l.dir())
+            }
         };
-        pages.insert(path, html);
+        let title = banner_in(s, l);
+        let (body, parts) = crate::about::split_about(&page(l), l);
+        let page_named = |name: &str, h: &str, body: &str| {
+            let h = format!("{title}: {h}");
+            crate::report::section_page_file(
+                &h,
+                &format!("<header><h1>{}</h1></header>{body}", esc(&h)),
+                &at,
+                tx::NAV.get(l),
+                tx::FOOTER.get(l),
+                name,
+            )
+        };
+        pages.insert(
+            path("index.html"),
+            crate::report::section_page_at(&title, &body, &at),
+        );
+        pages.insert(
+            path("about.html"),
+            page_named(
+                "about.html",
+                common::PAGE_ABOUT.get(l),
+                &crate::about::about_body(&parts, l),
+            ),
+        );
+        let md = summary(l);
+        pages.insert(
+            path("summary.html"),
+            page_named(
+                "summary.html",
+                common::PAGE_SUMMARY.get(l),
+                &crate::about::summary_body(&md, "summary.md", l),
+            ),
+        );
+        pages.insert(path("summary.md"), md);
     }
 
     // the same facts, machine-readable
@@ -4123,10 +4239,19 @@ mod tests {
             names,
             [
                 MARKER,
+                "about.html",
                 "index.html",
+                "ko/about.html",
                 "ko/index.html",
+                "ko/summary.html",
+                "ko/summary.md",
                 "results.json",
-                "zh/index.html"
+                "summary.html",
+                "summary.md",
+                "zh/about.html",
+                "zh/index.html",
+                "zh/summary.html",
+                "zh/summary.md"
             ]
         );
         let page = |n: &str| String::from_utf8(files[n].clone()).unwrap();
@@ -4166,6 +4291,50 @@ mod tests {
         // the JSON keeps the English label: it is data, not a page
         let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
         assert_eq!(json["label"], banner(&s));
+    }
+
+    /// The text that explains the ranking is on the section's about page, in
+    /// every language; the caveats stay on the dashboard. The summary to copy
+    /// says what the sample is not, ranks only the tools run on it, names the
+    /// rescored ones and the rows left out, and carries the run's provenance.
+    #[test]
+    fn the_section_has_an_about_page_and_a_summary_to_copy() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha", "zulu"], 8);
+        let others: BTreeMap<_, _> = [("zulu".to_string(), imported("1.2.3"))].into();
+        let files = site(&table, 2, &[], &s, &others, &info(), &SiteExtras::default()).unwrap();
+        let page = |n: &str| String::from_utf8(files[n].clone()).unwrap();
+        for (dir, l) in [("", Lang::En), ("ko/", Lang::Ko), ("zh/", Lang::Zh)] {
+            let index = page(&format!("{dir}index.html"));
+            let about = page(&format!("{dir}about.html"));
+            assert!(!index.contains(tx::RERUN_P.get(l)) && about.contains(tx::RERUN_P.get(l)));
+            assert!(
+                index.contains("href=\"about.html#rerun\"") && index.contains("href=summary.html")
+            );
+            assert!(about.contains("<a href=\"index.html#rerun\">"));
+            // the caveats do not move
+            assert!(index.contains(crate::i18n::glance::P_SAMPLE.get(l)));
+            assert!(index.contains(tx::NOTATION.get(l)));
+            let md = page(&format!("{dir}summary.md"));
+            assert!(md.contains(tx::STATUS.get(l)), "{md}");
+            assert!(page(&format!("{dir}summary.html")).contains(&crate::report::esc(&md)));
+        }
+        let md = page("summary.md");
+        assert!(
+            md.contains("| 1 | alpha | 1.5 | 8/8 | 1 | 1.5 | 50.0% |"),
+            "{md}"
+        );
+        assert!(!md.contains("| zulu |"), "{md}");
+        assert!(md.contains("not ranked: zulu."), "{md}");
+        assert!(
+            md.contains("**Partial.**") || md.contains("Partial."),
+            "{md}"
+        );
+        assert!(
+            md.contains("scorer-under-test") && md.contains("999 (2026-12-03)"),
+            "{md}"
+        );
+        assert!(md.contains("\n  - alpha: 24ecf5b2cff1\n"), "{md}");
     }
 
     /// The page wears the leaderboard's layout (the landing page's nav, stat

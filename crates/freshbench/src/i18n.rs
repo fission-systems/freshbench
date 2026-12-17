@@ -244,6 +244,38 @@ pub mod common {
         DARK_MODE: "Dark mode", "다크 모드", "深色模式";
         METRIC_TABLE: "Metric table", "지표 표", "指标表";
         PROVENANCE: "Provenance", "출처 정보", "溯源信息";
+        // the page that explains the tables, and the summary to copy
+        SEE_ABOUT: "About this table", "이 표 설명", "关于此表";
+        PAGE_ABOUT: "About the tables", "표 설명", "表格说明";
+        PAGE_SUMMARY: "Summary to copy", "복사용 요약", "可复制的摘要";
+        ABOUT_INTRO:
+            "What the tables of the page measure and how to read them, section by section. The numbers are on the page itself.",
+            "페이지의 표가 무엇을 측정하고 어떻게 읽는지 섹션별로 설명합니다. 수치는 페이지 자체에 있습니다.",
+            "按章节说明页面上各表衡量什么以及如何阅读。数字在页面本身。";
+        ABOUT_GENERAL: "Overview", "개요", "概述";
+        BACK_TO_TABLE: "Back to the table", "표로 돌아가기", "返回表格";
+        SUMMARY_INTRO:
+            "The ranking as plain Markdown, to paste into an issue, a chat or a document. Every number is the page's.",
+            "순위를 이슈, 채팅, 문서에 바로 붙여 넣을 수 있는 Markdown 텍스트로 제공합니다. 수치는 모두 페이지와 같습니다.",
+            "以纯 Markdown 文本提供排名，可直接粘贴到 issue、聊天或文档中。所有数字均与页面一致。";
+        COPY: "Copy", "복사", "复制";
+        COPIED: "Copied", "복사됨", "已复制";
+        SUMMARY_RAW: "Plain text file", "텍스트 파일", "纯文本文件";
+        SUM_RANK: "rank", "순위", "排名";
+        SUM_TOOL: "tool", "도구", "工具";
+        SUM_GED: "mean GED", "평균 GED", "平均 GED";
+        SUM_SCORED: "scored rows", "채점 행", "已评分行";
+        SUM_RANK_COMMON: "rank on common rows", "공통 행 순위", "共同行排名";
+        SUM_GED_COMMON: "mean GED on common rows", "공통 행 평균 GED", "共同行平均 GED";
+        SUM_PERFECT: "perfect", "완전 일치", "完全一致";
+        SUMMARY_OVERLAP:
+            "Ranked by mean GED over the rows each tool scored (lower is better); a range is an approximate distance's lower and upper bound. ≈: the tool's range overlaps a neighbour's, so the two could be ordered the other way.",
+            "각 도구가 채점한 행의 평균 GED 순입니다(낮을수록 좋음). 범위는 근사 거리의 하한과 상한입니다. ≈: 이웃 도구와 범위가 겹쳐 순서가 바뀔 수 있습니다.",
+            "按各工具已评分行上的平均 GED 排名（越低越好）；区间是近似距离的下界和上界。≈：该工具的区间与相邻工具重叠，二者的顺序可能相反。";
+        SUMMARY_COMMON:
+            "Common rows: the {0} rows every tool scored, the same functions for every tool.",
+            "공통 행: 모든 도구가 채점한 {0}개 행으로, 모든 도구에 같은 함수입니다.",
+            "共同行：所有工具都已评分的 {0} 行，对每个工具都是相同的函数。";
         BASIS_GROUP: "Rank by mean GED over", "평균 GED 순위 기준", "平均 GED 排名依据";
         BASIS_SCORED: "the rows each tool scored", "각 도구가 채점한 행", "各工具已评分的行";
         BASIS_COMMON: "the {0} rows every tool scored", "모든 도구가 채점한 {0}개 행", "所有工具都已评分的 {0} 行";
@@ -814,6 +846,10 @@ pub mod glance {
     不计算综合分数：此图只显示每个工具在三项指标上的位置。拖动或使用方向键旋转。";
         SCATTER_ITEM: "{0}: mean GED {1}, coverage {2}, perfect {3}", "{0}: 평균 GED {1}, 커버리지 {2}, 완전 일치 {3}", "{0}：平均 GED {1}，覆盖率 {2}，完全一致 {3}";
         SCATTER_RESET: "Reset view", "보기 초기화", "重置视图";
+        SCATTER_CAPTION:
+            "No combined score: each tool at its three values. Each axis spans the tools' values, not 0 to 100%. Drag to rotate.",
+            "합산 점수 없음: 각 도구를 세 지표 값에 찍었습니다. 각 축은 0~100%가 아니라 도구들의 값 범위입니다. 드래그해서 돌릴 수 있습니다.",
+            "无综合分数：每个工具位于其三项指标的取值处。各轴覆盖的是各工具的取值范围，而非 0 到 100%。拖动以旋转。";
         SCATTER_AX_GED: "mean GED", "평균 GED", "平均 GED";
         SCATTER_AX_COVERAGE: "coverage", "커버리지", "覆盖率";
         SCATTER_AX_PERFECT: "perfect rate", "완전 일치율", "完全一致率";
@@ -1055,6 +1091,10 @@ pub mod sample {
         P_SWEEP: "sweep of the imported outputs", "가져온 출력의 스윕", "导入输出所属的全量运行";
         P_VERSIONS: "tools this run started, at their pinned versions (a tool the publication policy leaves out is in no table)", "이번 실행이 실행한 도구와 고정 버전(공개 정책이 뺀 도구는 어느 표에도 없음)", "本次运行启动的工具及其固定版本（公开政策排除的工具不出现在任何表中）";
         BACK: "\u{2190} Official leaderboard", "\u{2190} 공식 리더보드", "\u{2190} 官方排行榜";
+        SUMMARY_RESCORED:
+            "Rescored from an earlier sweep's outputs, not ranked: {0}.",
+            "이전 스윕의 출력을 다시 채점했으며 순위에 넣지 않은 도구: {0}.",
+            "根据先前扫描的输出重新评分、不参与排名的工具：{0}。";
         PAGE_SECTIONS: "Sections of this page", "이 페이지의 섹션", "本页各节";
         NOTATION_H: "How to read the table cells", "표 셀을 읽는 법", "如何阅读表格单元格";
         NOTATION:
