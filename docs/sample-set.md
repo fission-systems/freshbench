@@ -107,6 +107,12 @@ only in being started through its built-in path instead of an adapter.
   own metric (higher or lower first, as its arrow says), a tool without a value last. `results.json` gives each tool's
   `rank_common` and `rank_common_overlaps`, and `ranking.common.rows` the number of those rows.
   The official report has the same toggle.
+* **Charts.** Below the glance block, a 3D view puts every ranked tool at its mean GED, coverage
+  and perfect rate (`report::scatter3d_block`). Each axis spans the tools' values, its ticks give the
+  bounds, and the view makes no combined score. It needs the page's script to draw and rotate;
+  without it the same values are a list. Above the every-metric table, its other columns are charts
+  too (`report::aux_panels`): the same values and denominators, each best first, n/a where a column
+  does not apply to a tool. The official report has both.
   The leaderboard's publication policy decides which tools are shown (registered, maintained, not
   LLM-based), once over the tools of every track, and the page notes the ones it leaves out: a tool
   it leaves out is in none of the tables, boundaries, cost and R5 included. The provenance table
