@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""zword adapter (see adapters/README.md). Needs ZWORD_BIN.
+
+zword (`ZWORD_BIN`, the pinned release CLI) keeps its analysis in a store; each
+call of this adapter uses a fresh store in a temporary directory, so nothing
+from an earlier call, binary or user is reused. Every zword command prints one
+JSON document on stdout. Nothing here analyses the binary.
+
+Decompile mode:
+* `zword define-function <bin> --from <file>`: every requested start, as
+  requested (on ARM a Thumb start keeps bit 0, which selects Thumb), becomes a
+  function of the binary, the way zword documents giving it starts another tool
+  trusts. A start zword refuses (outside executable code, misaligned, inside a
+  decoded instruction) gets an `error` with zword's reason and no code. All
+  starts are defined before anything is decompiled. If zword dies here without
+  a reply, every start gets that as its `error`, with how it ended
+  (`common/exitnote.py`); a reply that refuses the binary itself is a non-zero
+  exit.
+* per start, in address order: `zword decompile <bin> 0x<start> --evidence
+  --detail full`, on 32-bit ARM (ELF `e_machine` 40) with the Thumb bit
+  cleared (elsewhere an odd start is an ordinary address), `--no-debug-info` and `--no-pdb`
+  (a stripped corpus binary has no DWARF, and no other file may be read) and
+  `--no-types`; a reply that is still `preparing` is asked again. Annotations
+  stay on: zword saves the defined starts as annotations, and with
+  `--no-annotations` it decompiles the function its own index has around the
+  address instead (the fresh store holds no other annotation). The reply's `function.address` must be the requested start,
+  otherwise the start gets an `error` (zword decompiles the function containing
+  an address, which would be another function). A reply that pages
+  (`next_offset`) is read to its end with `--offset`.
+* `code` is the reply's `lines[].text`, joined by newlines: the text `zword
+  decompile --text` prints, its `// assumes:` line included.
+* `line_mappings`: zword records, for each line it prints, the instructions the
+  line was derived from. Its evidence reply gives per line `source` (the
+  lowest-address instruction the line cites), `call_sites` (the call
+  instructions the line prints) and `control_address` (the branch a condition
+  line tests). Line N carries those addresses; a line without any (braces,
+  declarations) carries nothing. The full per-token origin table is not printed
+  by the CLI, so lines carry no more than these.
+* `variables`: the parameters of zword's function summary (`read-semantic-
+  document ... ssa`, `summary.params`), which lists the integer argument
+  registers (or stack slots) of the function's calling convention in their
+  order, earlier unused ones included, so a parameter's position in the list is
+  its ABI position (`arg_index`). For System V AMD64 and AAPCS64 zword lists
+  floating-point registers as a second class and states no order between the
+  two (`FunctionSummary::mixed_parameter_classes`); a function with both has no
+  `arg_index` for any parameter. Types are the ones zword states in the
+  decompilation's `library_types` (`read-decompilation`, `variables` and
+  `inferred`, kind `parameter`); a value zword leaves untyped prints as
+  `uintN_t`, which zword documents as its width, not a type, so it is reported
+  with an empty type. zword prints no stack locals (its locals are SSA values),
+  so none are reported.
+* `return_type`: `void` when the summary says no return leaves a value
+  (`returns: nothing`); otherwise the type in `library_types.returns` when zword
+  states one, else null.
+
+List mode (--list-functions): `zword sweep-prepare` in a fresh store (no
+`define-function`, no hints), then `zword functions --sweep-id`, paged: zword's
+discovered candidates. Candidates zword marks as PLT stubs (evidence
+`elf_plt_stub`) are left out. zword states no candidate end before decompiling
+it, so `end` is null.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
+from exitnote import ended  # noqa: E402
+
+BIN = os.environ.get("ZWORD_BIN", "zword")
+DEFINE_BATCH = 4096  # zword's define-function limit per call
+PREPARE_BUDGET_MS = "3600000"
+PREPARE_RETRIES = 64
+FLOAT_PREFIXES = ("xmm", "ymm", "zmm", "st", "v", "d", "s", "q", "b", "h")
+ENV = {**os.environ, "NO_COLOR": "1"}
+
+
+class ZwordError(Exception):
+    pass
+
+
+class ZwordDied(ZwordError):
+    """zword ended without its JSON reply (a crash, a kill at the memory cap)."""
+
+
+def zword(args, store, ok_statuses=None):
+    """Run zword, return (returncode, document). Raises ZwordError when stdout
+    is not one JSON document."""
+    p = subprocess.run([BIN, *args, "--store", store], capture_output=True, text=True, env=ENV)
+    if p.stderr:
+        sys.stderr.write(p.stderr[-4000:])
+    try:
+        doc = json.loads(p.stdout)
+    except ValueError:
+        raise ZwordDied(f"zword {args[0]}: no JSON reply {ended(p.returncode)}".rstrip())
+    return p.returncode, doc
+
+
+def failure(args, rc, doc):
+    status = doc.get("status") if isinstance(doc, dict) else None
+    message = doc.get("message") if isinstance(doc, dict) else None
+    text = f"zword {args[0]}: {status or 'failed'}"
+    if message:
+        text += f": {message}"
+    note = ended(rc)
+    return f"{text} {note}".rstrip()
+
+
+def requested(path):
+    out = []
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                out.append(line)
+    return out
+
+
+def define(binary, starts, store):
+    """Returns {requested address: refusal text} for the starts zword refused."""
+    refused = {}
+    for i in range(0, len(starts), DEFINE_BATCH):
+        batch = starts[i:i + DEFINE_BATCH]
+        path = os.path.join(store, f"starts-{i}.json")
+        with open(path, "w") as f:
+            json.dump(batch, f)
+        args = ["define-function", binary, "--from", path]
+        rc, doc = zword(args, store)
+        by_value = {}
+        for r in doc.get("refused") or []:
+            by_value[int(str(r.get("address")), 16)] = r.get("reason") or r.get("message") or "refused"
+        if rc != 0 and not by_value:
+            # nothing was refused one by one: the binary itself was not accepted
+            raise ZwordError(failure(args, rc, doc))
+        for a in batch:
+            if int(a, 16) in by_value:
+                refused[a] = f"zword define-function refused the start: {by_value[int(a, 16)]}"
+    return refused
+
+
+def decompile_reply(binary, address, store):
+    base = ["decompile", binary, address, "--evidence", "--detail", "full", "--no-debug-info",
+            "--no-pdb", "--no-types", "--budget-ms", PREPARE_BUDGET_MS]
+    lines, offset, first = [], 0, None
+    while True:
+        args = base + (["--offset", str(offset)] if offset else [])
+        for _ in range(PREPARE_RETRIES):
+            rc, doc = zword(args, store)
+            if doc.get("status") != "preparing":
+                break
+        else:
+            raise ZwordError(f"zword decompile: still preparing after {PREPARE_RETRIES} calls")
+        if rc != 0 or doc.get("status") in ("preparing", "failed", "unsupported", "error"):
+            raise ZwordError(failure(args, rc, doc))
+        if first is None:
+            first = doc
+        lines.extend(doc.get("lines") or [])
+        nxt = doc.get("next_offset")
+        if nxt is None or nxt <= offset:
+            break
+        offset = nxt
+    return first, lines
+
+
+def to_int(v):
+    return int(v, 16) if isinstance(v, str) else int(v)
+
+
+def line_mappings(lines):
+    out = []
+    for n, line in enumerate(lines, 1):
+        addrs = []
+        src = line.get("source")
+        if isinstance(src, dict) and src.get("address") is not None:
+            addrs.append(to_int(src["address"]))
+        for site in line.get("call_sites") or []:
+            if site.get("address") is not None:
+                addrs.append(to_int(site["address"]))
+        if line.get("control_address") is not None:
+            addrs.append(to_int(line["control_address"]))
+        seen = []
+        for a in addrs:
+            if a not in seen:
+                seen.append(a)
+        if seen:
+            out.append({"line_number": n, "addresses": seen})
+    return out
+
+
+def semantic_document(binary_id, entry, artifact, kind, store):
+    import base64
+    data, offset = b"", 0
+    while True:
+        args = ["read-semantic-document", binary_id, entry, artifact, kind,
+                "--offset", str(offset), "--limit", "65536"]
+        rc, doc = zword(args, store)
+        if rc != 0 or "data_base64" not in doc:
+            raise ZwordError(failure(args, rc, doc))
+        data += base64.b64decode(doc["data_base64"])
+        nxt = doc.get("next_offset")
+        if nxt is None:
+            break
+        offset = nxt
+    return json.loads(data)
+
+
+def library_types(binary_id, entry, artifact, store):
+    args = ["read-decompilation", binary_id, entry, artifact, "--limit", "1"]
+    rc, doc = zword(args, store)
+    if rc != 0:
+        raise ZwordError(failure(args, rc, doc))
+    return doc.get("library_types") or {}
+
+
+def is_float_register(name):
+    n = name.lower()
+    return any(n.startswith(p) and n[len(p):].isdigit() for p in FLOAT_PREFIXES)
+
+
+def evidence(binary_id, entry, artifact, store):
+    """(variables, return_type) from zword's summary and library_types."""
+    summary = semantic_document(binary_id, entry, artifact, "ssa", store).get("summary") or {}
+    types = library_types(binary_id, entry, artifact, store)
+    stated = {}
+    for t in (types.get("variables") or []) + (types.get("inferred") or []):
+        if t.get("kind") == "parameter" and t.get("name") not in stated:
+            stated[t["name"]] = t.get("type") or ""
+    params = summary.get("params") or []
+    names = [p.get("name") or "" for p in params]
+    mixed = any(is_float_register(n) for n in names) and not all(is_float_register(n) for n in names)
+    variables = []
+    for i, p in enumerate(params):
+        place = p.get("place") or {}
+        var = {"name": names[i], "type": stated.get(names[i], ""), "kind": "arg",
+               "arg_index": None if mixed else i}
+        stack = place.get("stack")
+        if isinstance(stack, dict) and isinstance(stack.get("offset"), int):
+            var["stack_offset"] = stack["offset"]
+        variables.append(var)
+    ret = None
+    if summary.get("returns") == "nothing":
+        ret = "void"
+    elif isinstance(types.get("returns"), dict) and types["returns"].get("type"):
+        ret = types["returns"]["type"]
+    return variables, ret
+
+
+def is_arm32(binary):
+    """ELF e_machine EM_ARM (40): only there is bit 0 of a start the Thumb bit."""
+    with open(binary, "rb") as f:
+        head = f.read(20)
+    if len(head) < 20 or head[:4] != b"\x7fELF":
+        return False
+    order = "little" if head[5] == 1 else "big"
+    return int.from_bytes(head[18:20], order) == 40
+
+
+def decompile_one(binary, req, store, arm32):
+    value = int(req, 16)
+    start = f"0x{value & ~1:x}" if arm32 else f"0x{value:x}"
+    reply, lines = decompile_reply(binary, start, store)
+    fn = reply.get("function") or {}
+    if fn.get("address") is None or to_int(fn["address"]) != int(start, 16):
+        raise ZwordError(f"zword decompiled the function at {fn.get('address')}, not the requested start")
+    code = "\n".join(l.get("text", "") for l in lines) + "\n"
+    out = {"address": req, "code": code, "error": None, "line_mappings": line_mappings(lines),
+           "variables": [], "return_type": None}
+    artifact = (reply.get("decompilation") or {}).get("artifact_id")
+    if artifact:
+        out["variables"], out["return_type"] = evidence(reply["binary_id"], start, artifact, store)
+    return out
+
+
+def decompile_mode(a):
+    starts = requested(a.addresses)
+    arm32 = is_arm32(a.binary)
+    with tempfile.TemporaryDirectory(prefix="zword-store-") as store:
+        try:
+            refused = define(a.binary, starts, store)
+        except ZwordDied as e:
+            # the tool's own death is every start's result, said the way the
+            # harness reads it (adapters/AGENTS.md, "A child's death")
+            refused = {req: str(e) for req in starts}
+        except ZwordError as e:
+            sys.stderr.write(f"{e}\n")
+            return 1
+        with open(a.out, "w") as out:
+            for req in sorted(starts, key=lambda s: int(s, 16)):
+                if req in refused:
+                    row = {"address": req, "code": None, "error": refused[req]}
+                else:
+                    try:
+                        row = decompile_one(a.binary, req, store, arm32)
+                    except (ZwordError, ValueError, KeyError, TypeError) as e:
+                        row = {"address": req, "code": None, "error": str(e)}
+                out.write(json.dumps(row) + "\n")
+    return 0
+
+
+def list_mode(a):
+    with tempfile.TemporaryDirectory(prefix="zword-store-") as store:
+        try:
+            args = ["sweep-prepare", a.binary]
+            rc, doc = zword(args, store)
+            if rc != 0 or not doc.get("sweep_id"):
+                raise ZwordError(failure(args, rc, doc))
+            sweep, binary_id, offset, rows = doc["sweep_id"], doc["binary_id"], 0, []
+            while True:
+                args = ["functions", binary_id, "--sweep-id", sweep, "--offset", str(offset), "--limit", "128"]
+                rc, doc = zword(args, store)
+                if rc != 0:
+                    raise ZwordError(failure(args, rc, doc))
+                rows.extend(doc.get("functions") or [])
+                nxt = doc.get("next_offset")
+                if nxt is None or nxt <= offset:
+                    break
+                offset = nxt
+        except ZwordError as e:
+            sys.stderr.write(f"{e}\n")
+            return 1
+    with open(a.out, "w") as out:
+        for r in sorted(rows, key=lambda r: to_int(r["address"])):
+            if any((e or {}).get("kind") == "elf_plt_stub" for e in r.get("evidence") or []):
+                continue
+            out.write(json.dumps({"start": f"0x{to_int(r['address']):x}", "end": None}) + "\n")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--binary", required=True)
+    ap.add_argument("--addresses")
+    ap.add_argument("--elf-base")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--list-functions", action="store_true")
+    a = ap.parse_args()
+    a.binary = os.path.abspath(a.binary)
+    if a.list_functions:
+        return list_mode(a)
+    if not a.addresses:
+        ap.error("--addresses is required in decompile mode")
+    return decompile_mode(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

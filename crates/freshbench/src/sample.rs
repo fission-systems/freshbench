@@ -3902,7 +3902,8 @@ mod tests {
                 "kuna",
                 "r2dec",
                 "r2sleigh",
-                "unlace"
+                "unlace",
+                "zword"
             ]
         );
         let expected: BTreeMap<String, String> = [

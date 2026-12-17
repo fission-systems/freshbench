@@ -61,7 +61,7 @@ class ToolPolicy(unittest.TestCase):
     def test_the_checked_in_registry_requires_the_default_sample_tools(self):
         required, excluded = tool_policy(REGISTRY)
         self.assertEqual(required, ["angr", "borer", "fission", "ghidra", "ghidra-rs", "kuna",
-                                    "r2dec", "r2sleigh", "unlace"])
+                                    "r2dec", "r2sleigh", "unlace", "zword"])
         self.assertEqual(excluded, {
             "b2r2": "has no decompilation rows (decompile: false)",
             "manifold": "has no decompilation rows (decompile: false)",

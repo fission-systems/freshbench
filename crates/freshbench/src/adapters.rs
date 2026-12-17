@@ -1654,7 +1654,7 @@ else echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":nul
     }
 
     /// The adapters that run the tool as a child and catch its death themselves
-    /// (the kuna family: kuna and unlace, and borer) write a per-function error
+    /// (the kuna family: kuna and unlace, borer and zword) write a per-function error
     /// under exit status 0. A child killed with SIGKILL, which at the memory
     /// cap is the kernel's kill, must read as one (`oom`), as a call FreshBench
     /// ran itself does; an ordinary failure must not. Real adapters, a real
@@ -1678,6 +1678,7 @@ else echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":nul
             ("kuna", "KUNA_BIN"),
             ("unlace", "UNLACE_BIN"),
             ("borer", "BORER_BIN"),
+            ("zword", "ZWORD_BIN"),
         ] {
             let d = tempfile::tempdir().unwrap();
             let run_with = |child: &str| -> Vec<Record> {
