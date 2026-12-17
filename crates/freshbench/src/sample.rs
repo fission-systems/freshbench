@@ -1815,6 +1815,7 @@ pub fn site_with_registry(
                     l,
                 ),
             );
+            b += &crate::report::scatter3d_block(&sum, &reruns, l);
         }
         let _ = writeln!(
             b,
@@ -2115,6 +2116,13 @@ pub fn site_with_registry(
                     tx::METRICS_P
                 }
                 .fill(l, &[&num(sum.rows)])
+            );
+            b += &crate::report::aux_panels(
+                &sum,
+                &crate::report::Extras::default(),
+                Language::C,
+                &reruns,
+                l,
             );
             b += &crate::report::aux_table(
                 &sum,
@@ -3677,10 +3685,14 @@ mod tests {
         for banned in ["id=pareto", "gaps-", "summary.json"] {
             assert!(!body.to_lowercase().contains(banned), "page has {banned}");
         }
+        // the only drawings: the glance charts and the 3D view of three
+        // metrics, neither of them the leaderboard's Pareto chart
         assert_eq!(
             body.matches("<svg").count(),
             body.matches("<svg class=glance-svg").count()
+                + body.matches("<svg class=scatter3d-svg").count()
         );
+        assert_eq!(body.matches("<svg class=scatter3d-svg").count(), 1);
         let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
         assert!(json.get("not_a_ranking").is_none());
         assert_eq!(json["ranking"]["scope"], "sample");
@@ -3844,6 +3856,51 @@ mod tests {
             serde_json::Value::Bool(false)
         );
         assert_eq!(json["ranking"]["common"]["rows"], json["common_rows"]);
+    }
+
+    /// The sample page has the 3D block after the glance block, with the
+    /// tools run on the sample only.
+    #[test]
+    fn the_sample_page_has_the_3d_block_after_the_glance_block() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha"], 8);
+        let files = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &info(),
+            &SiteExtras::default(),
+        )
+        .unwrap();
+        let html = html_of(&files);
+        let glance = html.find("<section class=glance-block").unwrap();
+        let block = html.find("<section class=scatter3d-block").unwrap();
+        assert!(glance < block && block < html.find("<h2 id=rerun>").unwrap());
+        assert!(html[block..].contains("<li>alpha: mean GED"));
+    }
+
+    /// The every-metric section draws the table's other columns as charts,
+    /// for the tools run on the sample, above its table.
+    #[test]
+    fn the_metrics_section_has_its_charts_above_the_table() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha"], 8);
+        let files = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &info(),
+            &SiteExtras::default(),
+        )
+        .unwrap();
+        let html = html_of(&files);
+        let m = &html[html.find("<h2 id=metrics>").unwrap()..html.find("<h2 id=biases>").unwrap()];
+        let chart = m.find("id=glance-aux-union>").unwrap();
+        assert!(chart < m.find("<table").unwrap(), "{m}");
     }
 
     /// The page leads with the at-a-glance block, before the tables and right

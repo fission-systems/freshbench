@@ -694,6 +694,8 @@ const CSS: &str = include_str!("report.css");
 const THEME_JS: &str = include_str!("report-theme.js");
 /// The rank basis toggle ([`basis_toggle`]); inert on a page without one.
 const BASIS_JS: &str = include_str!("report-basis.js");
+/// The rotating 3D view ([`scatter3d_block`]); inert on a page without one.
+const SCATTER3D_JS: &str = include_str!("report-scatter3d.js");
 /// The mark in the report pages' top bar: the same file the landing page serves as logo.svg.
 const LOGO: &str = include_str!("../../../assets/logo.svg");
 
@@ -723,7 +725,7 @@ fn page(title: &str, meta: &Meta, body: &str, at: &Place, file: &str) -> String 
 <!-- publication-nav -->\n\
 <details class=note id=methodology><summary>{method_summary}</summary><p>{method_body}</p></details>\n\
 {body}\n<h2 id=provenance>{provenance}</h2><div class=table-scroll tabindex=0 role=region aria-label=\"{provenance_table}\"><table>{pins}</table></div><ul>{notes}</ul>\n\
-<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}</script></body></html>\n",
+<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}{SCATTER3D_JS}</script></body></html>\n",
         body = scroll_tables(body, l),
         t = esc(title),
         corpus = esc(&meta.corpus),
@@ -818,7 +820,7 @@ pub fn section_page_named(
 <a href=\"../index.html#methodology\">{methodology}</a><a href=\"index.html\" aria-current=page>{section}</a></nav>\
 <div class=end>{switcher}<a href=\"https://github.com/fission-systems/freshbench\">GitHub</a>{theme}</div></div></header>\n\
 <main class=shell>{body}\n\
-<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}</script></body></html>\n",
+<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}{SCATTER3D_JS}</script></body></html>\n",
         t = esc(title),
         body = scroll_tables(body, l),
         lang = l.tag(),
@@ -1590,6 +1592,7 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
             basis_toggle(s.common_rows, l)
         );
     }
+    b += &scatter3d_block(s, &distance_order(s), l);
     let _ = write!(
         b,
         "<nav class=section-nav aria-label=\"{}\">",
@@ -1619,6 +1622,7 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
         }
         .fill(l, &[&num(s.rows), &num(s.common_rows)])
     );
+    b += &aux_panels(s, x, meta.language, &s.tools.iter().collect::<Vec<_>>(), l);
     b += &aux_table(s, x, meta.language, l, AuxOptions { gap_links: true });
     b += &render_partial(s, l);
     b += &render_recovery(s, l, "summary.json");
@@ -1979,6 +1983,232 @@ pub fn glance_panels(
             bars,
         ));
     }
+    glance::grid(&panels)
+}
+
+/// The 3D view of three ranked metrics: every tool of `order` that scored
+/// something, at its mean GED over the rows it scored (the leaderboard's,
+/// upper bound), its coverage and its perfect rate, the values the tables
+/// print. It makes no combined score. `report-scatter3d.js` draws and rotates
+/// it; without the script the same values are a list. Empty when no tool of
+/// `order` scored anything.
+pub fn scatter3d_block(s: &Summary, order: &[&String], l: Lang) -> String {
+    use crate::i18n::glance as gx;
+    let tools: Vec<(&String, &Distance, &ToolSummary)> = order
+        .iter()
+        .filter_map(|t| {
+            let d = s.distance.get(*t).filter(|d| d.scored > 0)?;
+            let o = s.overall.get(*t).filter(|o| o.rows > 0)?;
+            Some((*t, d, o))
+        })
+        .collect();
+    if tools.is_empty() {
+        return String::new();
+    }
+    let points: Vec<serde_json::Value> = tools
+        .iter()
+        .map(|(t, d, o)| {
+            serde_json::json!({
+                "tool": t,
+                "ged": d.mean,
+                "ged_lower": d.mean_lower_bound,
+                "coverage": d.coverage,
+                "perfect": o.perfect_rate,
+            })
+        })
+        .collect();
+    let labels = serde_json::json!({
+        "ged": gx::SCATTER_AX_GED.get(l),
+        "coverage": gx::SCATTER_AX_COVERAGE.get(l),
+        "perfect": gx::SCATTER_AX_PERFECT.get(l),
+    });
+    let items: Vec<String> = tools
+        .iter()
+        .map(|(t, d, o)| {
+            // an approximate distance keeps its lower bound, as the tables do
+            let ged = if d.mean_lower_bound < d.mean {
+                format!("{:.1}\u{2013}{:.1}", d.mean_lower_bound, d.mean)
+            } else {
+                format!("{:.1}", d.mean)
+            };
+            gx::SCATTER_ITEM.fill(l, &[&esc(t), &ged, &pct(d.coverage), &pct(o.perfect_rate)])
+        })
+        .collect();
+    format!(
+        "<section class=scatter3d-block aria-labelledby=scatter3d-h><h2 id=scatter3d-h>{h}</h2><p class=mute>{p}</p>\
+<figure class=scatter3d data-scatter3d data-points=\"{points}\" data-labels=\"{labels}\">\
+<div class=scatter3d-bar hidden><button type=button data-scatter3d-reset>{reset}</button></div>\
+<svg class=scatter3d-svg viewBox=\"0 0 640 460\" role=img tabindex=0 aria-label=\"{aria}\" hidden></svg>\
+<ul class=scatter3d-list>{list}</ul></figure></section>",
+        h = gx::SCATTER_H.get(l),
+        p = gx::SCATTER_P.get(l),
+        points = esc(&serde_json::Value::Array(points).to_string()),
+        labels = esc(&labels.to_string()),
+        reset = gx::SCATTER_RESET.get(l),
+        aria = esc(&format!("{}: {}", gx::SCATTER_H.get(l), items.join("; "))),
+        list = items.iter().map(|i| format!("<li>{i}</li>")).collect::<String>(),
+    )
+}
+
+/// The auxiliary table's other columns as charts, each best first, with the
+/// table's values and denominators. What the glance block already draws
+/// (perfect rate, types, recompiles) is left out; so is a column that does
+/// not apply to the whole table (byte match without recompilation, the
+/// common-rows total without a common row). A tool for which a column does
+/// not apply (Joern truth off C and C++) is n/a, never 0.
+pub fn aux_panels(
+    s: &Summary,
+    x: &Extras,
+    language: crate::language::Language,
+    order: &[&String],
+    l: Lang,
+) -> String {
+    use crate::glance::{self, Bar, Better, Panel};
+    use crate::i18n::glance as gx;
+    if order.is_empty() {
+        return String::new();
+    }
+    let joern = matches!(
+        language,
+        crate::language::Language::C | crate::language::Language::Cpp
+    );
+    let byte_match = !x.no_recompile && s.overall.values().any(|o| o.recompile_rows > 0);
+    type Value = fn(&ToolSummary) -> Option<f64>;
+    let mut specs: Vec<(&str, crate::i18n::Text, &str, Better, Value)> = vec![(
+        "aux-perfect-cf",
+        gx::AUX_PERFECT_CF,
+        "%",
+        Better::Higher,
+        |o| (o.branching_rows > 0).then_some(o.branching_perfect_rate),
+    )];
+    if joern {
+        specs.push(("aux-joern", gx::AUX_JOERN, "%", Better::Higher, |o| {
+            Some(o.joern_perfect as f64 / o.rows as f64)
+        }));
+    } else {
+        specs.push(("aux-joern", gx::AUX_JOERN, "%", Better::Higher, |_| None));
+    }
+    specs.push(("aux-locals", gx::AUX_LOCALS, "%", Better::Higher, |o| {
+        o.locals_coverage
+    }));
+    specs.push(("aux-union", gx::AUX_UNION, "%", Better::Higher, |o| {
+        Some(o.union_perfect as f64 / o.rows as f64)
+    }));
+    specs.push(
+        ("aux-union-cf", gx::AUX_UNION_CF, "%", Better::Higher, |o| {
+            (o.branching_rows > 0).then_some(o.branching_union_rate)
+        }),
+    );
+    if joern {
+        specs.push((
+            "aux-intersection",
+            gx::AUX_INTERSECTION,
+            "%",
+            Better::Higher,
+            |o| Some(o.intersection_perfect as f64 / o.rows as f64),
+        ));
+        specs.push((
+            "aux-both-cfgs",
+            gx::AUX_BOTH_CFGS,
+            "%",
+            Better::Higher,
+            |o| Some(o.cfg_agreement as f64 / o.rows as f64),
+        ));
+    } else {
+        specs.push((
+            "aux-intersection",
+            gx::AUX_INTERSECTION,
+            "%",
+            Better::Higher,
+            |_| None,
+        ));
+        specs.push((
+            "aux-both-cfgs",
+            gx::AUX_BOTH_CFGS,
+            "%",
+            Better::Higher,
+            |_| None,
+        ));
+    }
+    specs.push(("aux-strict", gx::AUX_STRICT, "%", Better::Higher, |o| {
+        Some(o.strict_perfect as f64 / o.rows as f64)
+    }));
+    if byte_match {
+        specs.push((
+            "aux-byte-match",
+            gx::AUX_BYTE_MATCH,
+            "%",
+            Better::Higher,
+            |o| (o.recompile_rows > 0).then(|| o.recompile_exact as f64 / o.recompile_rows as f64),
+        ));
+    }
+    specs.push((
+        "aux-median-normalized",
+        gx::AUX_MEDIAN_NORMALIZED,
+        "ratio",
+        Better::Lower,
+        |o| o.median_normalized_ged,
+    ));
+    if s.common_rows > 0 {
+        specs.push((
+            "aux-ged-common",
+            gx::AUX_GED_COMMON,
+            "edits",
+            Better::Lower,
+            |o| Some(o.ged_on_common_rows),
+        ));
+    }
+    let panels: Vec<String> = specs
+        .into_iter()
+        .map(|(id, title, unit, better, value)| {
+            let mut bars: Vec<Bar> = order
+                .iter()
+                .map(|t| {
+                    let v = s.overall.get(*t).filter(|o| o.rows > 0).and_then(value);
+                    Bar {
+                        tool: t.to_string(),
+                        value: v,
+                        interval: None,
+                        label: v
+                            .map(|v| match unit {
+                                "%" => pct(v),
+                                "ratio" => format!("{v:.3}"),
+                                _ => num(v.round() as u64),
+                            })
+                            .unwrap_or_default(),
+                    }
+                })
+                .collect();
+            let max = if unit == "%" {
+                1.0
+            } else {
+                bars.iter().filter_map(|b| b.value).fold(0.0, f64::max)
+            };
+            glance::best_first(&mut bars, better);
+            glance::panel(&Panel {
+                id: id.into(),
+                title: title.get(l).into(),
+                unit: match unit {
+                    "%" => gx::UNIT_PCT.get(l),
+                    "ratio" => gx::UNIT_RATIO.get(l),
+                    _ => gx::UNIT_EDITS.get(l),
+                }
+                .into(),
+                better,
+                better_text: match better {
+                    Better::Higher => gx::HIGHER,
+                    Better::Lower => gx::LOWER,
+                }
+                .get(l)
+                .into(),
+                na_text: gx::NA.get(l).into(),
+                link: None,
+                max,
+                bars,
+                view: None,
+            })
+        })
+        .collect();
     glance::grid(&panels)
 }
 
@@ -3456,6 +3686,152 @@ mod tests {
         assert!(first.find(">a<").unwrap() < first.find(">m<").unwrap());
         assert!(html.contains(crate::i18n::glance::P_REPORT.get(Lang::En)));
         assert!(first.contains("<a href=\"#auxiliary\">"));
+    }
+
+    /// The auxiliary table's other columns as charts, from the table's own
+    /// values and denominators: a column that does not apply (Joern truth off
+    /// C and C++, recompilation not measured, no common row) has no chart or
+    /// only n/a, never a bar of zero.
+    #[test]
+    fn aux_charts_draw_the_tables_other_columns() {
+        let s = glance_table(vec![
+            row("p", "x86_64", "f", "a", Some(0.0), 3),
+            row("p", "x86_64", "g", "a", Some(4.0), 3),
+            row("p", "x86_64", "f", "b", Some(1.0), 3),
+            row("p", "x86_64", "g", "b", Some(1.0), 3),
+        ]);
+        let (a, b) = (&s.tools[0], &s.tools[1]);
+        let c = crate::language::Language::C;
+        let h = aux_panels(&s, &Extras::default(), c, &[a, b], Lang::En);
+        for id in [
+            "aux-perfect-cf",
+            "aux-joern",
+            "aux-locals",
+            "aux-union",
+            "aux-union-cf",
+            "aux-intersection",
+            "aux-both-cfgs",
+            "aux-strict",
+            "aux-median-normalized",
+            "aux-ged-common",
+        ] {
+            assert!(h.contains(&format!("id=glance-{id}>")), "{id}");
+        }
+        // what the top glance block already draws is not drawn twice
+        for id in ["perfect", "types", "recompile", "aux-byte-match"] {
+            assert!(!h.contains(&format!("id=glance-{id}>")), "{id}");
+        }
+        // the table's denominator: every row of the tool
+        let o = &s.overall["a"];
+        let union = figure(&h, "aux-union");
+        assert!(
+            union.contains(&format!(
+                ">{}<",
+                pct(o.union_perfect as f64 / o.rows as f64)
+            )),
+            "{union}"
+        );
+        // the common-rows total, lower first: b (2) before a (4)
+        let common = figure(&h, "aux-ged-common");
+        assert!(common.find(">b<").unwrap() < common.find(">a<").unwrap());
+        // Joern truth is not defined for Go: n/a, not 0%
+        let go = aux_panels(
+            &s,
+            &Extras::default(),
+            crate::language::Language::Go,
+            &[a, b],
+            Lang::En,
+        );
+        let joern = figure(&go, "aux-joern");
+        assert!(!joern.contains("class=glance-bar") && joern.contains("class=glance-na "));
+        // byte match only when recompilation was measured
+        let mut r = s.clone();
+        r.overall.get_mut("a").unwrap().recompile_rows = 2;
+        r.overall.get_mut("a").unwrap().recompile_exact = 1;
+        let h = aux_panels(&r, &Extras::default(), c, &[a, b], Lang::En);
+        assert!(figure(&h, "aux-byte-match").contains(">50.0%<"));
+        let none = Extras {
+            no_recompile: true,
+            ..Extras::default()
+        };
+        assert!(!aux_panels(&r, &none, c, &[a, b], Lang::En).contains("aux-byte-match"));
+        // no common row: no common-rows chart
+        let apart = glance_table(vec![
+            row("p", "x86_64", "f", "a", Some(1.0), 3),
+            row("p", "x86_64", "g", "b", Some(0.0), 3),
+        ]);
+        let (a, b) = (&apart.tools[0], &apart.tools[1]);
+        assert!(
+            !aux_panels(&apart, &Extras::default(), c, &[a, b], Lang::En)
+                .contains("aux-ged-common")
+        );
+    }
+
+    /// The index draws them between the auxiliary section's intro and its table.
+    #[test]
+    fn index_draws_the_aux_charts_above_the_aux_table() {
+        let s = flipped_on_common_rows();
+        let at = Place::new(Lang::En, "test");
+        let html = render_index_at(&s, &Meta::default(), &Extras::default(), &at);
+        let aux = &html[html.find("<h2 id=auxiliary>").unwrap()..];
+        let grid = aux.find("id=glance-aux-union>").unwrap();
+        assert!(grid < aux.find("<table>").unwrap());
+    }
+
+    /// The 3D block puts every ranked tool at its mean GED, coverage and
+    /// perfect rate, the values the tables print, and lists them for a reader
+    /// without the script; it makes no combined score. A tool that scored
+    /// nothing is not drawn, and no ranked tool means no block.
+    #[test]
+    fn scatter3d_places_every_ranked_tool_at_its_three_values() {
+        let s = glance_table(vec![
+            row("p", "x86_64", "f", "a", Some(0.0), 3),
+            row("p", "x86_64", "g", "a", Some(4.0), 3),
+            row("p", "x86_64", "f", "b", Some(1.0), 3),
+            row("p", "x86_64", "g", "b", None, 3),
+            row("p", "x86_64", "f", "c", None, 3),
+            row("p", "x86_64", "g", "c", None, 3),
+        ]);
+        let order = distance_order(&s);
+        let h = scatter3d_block(&s, &order, Lang::En);
+        let points = h.split("data-points=\"").nth(1).unwrap();
+        let points = points[..points.find('"').unwrap()].replace("&quot;", "\"");
+        let v: serde_json::Value = serde_json::from_str(&points).unwrap();
+        let tools: Vec<&str> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["tool"].as_str().unwrap())
+            .collect();
+        assert_eq!(tools, ["b", "a"]);
+        let a = &v[1];
+        assert_eq!(
+            (
+                a["ged"].as_f64(),
+                a["coverage"].as_f64(),
+                a["perfect"].as_f64()
+            ),
+            (Some(2.0), Some(1.0), Some(0.5))
+        );
+        assert!(
+            h.contains("<li>a: mean GED 2.0, coverage 100.0%, perfect 50.0%</li>"),
+            "{h}"
+        );
+        assert!(h.contains(crate::i18n::glance::SCATTER_P.get(Lang::En)));
+        let none = glance_table(vec![row("p", "x86_64", "f", "c", None, 3)]);
+        assert_eq!(scatter3d_block(&none, &distance_order(&none), Lang::En), "");
+    }
+
+    /// The index has the block right after the glance block, and the script.
+    #[test]
+    fn index_has_the_3d_block_after_the_glance_block() {
+        let s = flipped_on_common_rows();
+        let at = Place::new(Lang::En, "test");
+        let html = render_index_at(&s, &Meta::default(), &Extras::default(), &at);
+        let glance = html.find("<section class=glance-block").unwrap();
+        let block = html.find("<section class=scatter3d-block").unwrap();
+        assert!(glance < block && block < html.find("<h2 id=main-metrics>").unwrap());
+        assert!(html.contains(SCATTER3D_JS) && section_page("t", "").contains(SCATTER3D_JS));
     }
 
     /// Every chart lists its tools best first on its own metric, whatever
