@@ -311,7 +311,7 @@ report_rc=${PIPESTATUS[0]}
 {
   echo "# Sample set, decompile tools in Docker"
   echo
-  echo "Not a ranking. $(head -1 corpus/m1/sample.jsonl | jq -r '.sample_set | "\(.rule): \(.rows) rows, \(.binaries) binaries"')."
+  echo "Sample numbers of a local run, not the published sample ranking. $(head -1 corpus/m1/sample.jsonl | jq -r '.sample_set | "\(.rule): \(.rows) rows, \(.binaries) binaries"')."
   echo
   echo "| tool | status | stage | exit | minutes | rows | log |"
   echo "|---|---|---|---|---|---|---|"

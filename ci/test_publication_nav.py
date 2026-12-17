@@ -29,12 +29,12 @@ class PublicationNav(unittest.TestCase):
                 (root / "index.html").read_text(),
                 '<main><nav class="section-nav" aria-label="Population"><b>All M1 rows</b> · <a href="dedup/index.html">'
                 'Renamed-clone-deduplicated</a> · <a href="summary.json">JSON</a> · <a href="speed.md">Speed</a> · '
-                '<a href="sample/index.html">Sample set (not a ranking)</a></nav>\n<p>x</p></main>')
+                '<a href="sample/index.html">Sample set</a></nav>\n<p>x</p></main>')
             self.assertEqual(
                 (root / "dedup" / "index.html").read_text(),
                 '<main><nav class="section-nav" aria-label="Population"><a href="../index.html">All M1 rows</a> · '
                 '<b>Renamed-clone-deduplicated</b> · <a href="summary.json">JSON</a> · '
-                '<a href="../sample/index.html">Sample set (not a ranking)</a></nav>\n<p>x</p></main>')
+                '<a href="../sample/index.html">Sample set</a></nav>\n<p>x</p></main>')
 
     def test_translations_link_to_their_own_pages_and_to_the_one_copy_of_the_data(self):
         with tempfile.TemporaryDirectory() as t:
@@ -44,20 +44,20 @@ class PublicationNav(unittest.TestCase):
             self.assertIn('aria-label="모집단"><b>M1 전체 행</b>', ko)
             self.assertIn('<a href="../summary.json">JSON</a>', ko)
             self.assertIn('<a href="../speed.md">속도</a>', ko)
-            self.assertIn('<a href="sample/index.html">샘플 세트 (순위 아님)</a>', ko)
+            self.assertIn('<a href="sample/index.html">샘플 세트</a>', ko)
             kd = (root / "ko" / "dedup" / "index.html").read_text()
             self.assertIn('<a href="../../dedup/summary.json">JSON</a>', kd)
-            self.assertIn('<a href="../sample/index.html">샘플 세트 (순위 아님)</a>', kd)
+            self.assertIn('<a href="../sample/index.html">샘플 세트</a>', kd)
             # no Chinese section: the English one, marked as English
             zd = (root / "zh" / "dedup" / "index.html").read_text()
-            self.assertIn('<a href="../../sample/index.html">样本集（不是排名）（英文）</a>', zd)
+            self.assertIn('<a href="../../sample/index.html">样本集（英文）</a>', zd)
 
     def test_the_re_tool_tracks_are_a_tab_of_both_populations_in_every_language(self):
         with tempfile.TemporaryDirectory() as t:
             root = site(t, sample=[""], tracks=["", "ko", "zh"])
             inject(root)
             self.assertTrue((root / "index.html").read_text().endswith(
-                '<a href="sample/index.html">Sample set (not a ranking)</a> · '
+                '<a href="sample/index.html">Sample set</a> · '
                 '<a href="tracks/index.html">RE tool tracks</a></nav>\n<p>x</p></main>'))
             self.assertIn('<a href="../tracks/index.html">RE tool tracks</a></nav>',
                           (root / "dedup" / "index.html").read_text())

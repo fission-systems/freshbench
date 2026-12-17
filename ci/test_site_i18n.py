@@ -36,8 +36,6 @@ class StringTable(unittest.TestCase):
             i18n.t(TABLE, "fr", "title")
 
     def test_policy_words_keep_their_force(self):
-        self.assertIn("순위 아님", TABLE["ko"]["sample_link"])
-        self.assertIn("不是排名", TABLE["zh"]["sample_link"])
         self.assertIn("공식 순위 없음", TABLE["ko"]["status_line"])
         self.assertIn("尚无官方排名", TABLE["zh"]["status_line"])
 

@@ -1,7 +1,8 @@
 //! The sample sets: a small, pinned, tool-blind subset of a corpus that one
 //! tool can be run on in minutes, before a full sweep.
 //!
-//! It is never a ranking. The selection never reads a tool's output or score;
+//! Its ranking is the sample's, never M1's. The selection never reads a
+//! tool's output or score;
 //! it reads the corpus truth (`truth/*/targets.json`), the source of the
 //! chosen binaries' translation units (for the source CFG size band) and the
 //! clone audit checked in next to the manifest. Scores of a sample run come
@@ -1007,7 +1008,7 @@ pub fn check(base: &Baseline, now: &Baseline) -> std::result::Result<String, Str
 pub fn meta(s: &Sample, tool_note: &str, extra: Vec<String>) -> Result<crate::report::Meta> {
     let rule = Rule::named(&s.header.rule)?;
     let mut notes = vec![
-        format!("{}. Rows are a pinned subset chosen without any tool's score ({}); results here are a check, never a ranking.", s.label(), s.header.rule),
+        format!("{}. Rows are a pinned subset chosen without any tool's score ({}); a ranking here is the sample's, never M1's.", s.label(), s.header.rule),
         format!(
             "{} binaries in {} builds from {} projects; band quotas {:?}.",
             s.header.binaries, s.header.builds, s.header.projects, s.header.quota
@@ -1374,7 +1375,7 @@ pub fn tool_set(
     }
 }
 
-/// "Sample set (m1-sample-v1: 910 rows, 786 distinct functions, 48 builds) — not a ranking"
+/// "Sample set (m1-sample-v1: 910 rows, 786 distinct functions, 48 builds) — ranked on the sample, not M1's ranking"
 pub fn banner(s: &Sample) -> String {
     banner_in(s, Lang::En)
 }
@@ -1426,8 +1427,9 @@ enum Origin<'a> {
     Rescored(&'a Imported),
 }
 
-/// The boundaries, cost and R5 sections, alphabetical and never ranked; a
-/// section the run did not measure says so.
+/// The boundaries section, ranked as on the leaderboard, then cost and R5,
+/// alphabetical (cost is not ranked, there either); a section the run did not
+/// measure says so.
 fn tracks_sections(x: &SiteExtras, l: Lang) -> String {
     use crate::report::{esc, num};
     use std::fmt::Write as _;
@@ -1439,13 +1441,13 @@ fn tracks_sections(x: &SiteExtras, l: Lang) -> String {
             tx::NOT_MEASURED.get(l)
         );
     };
-    // boundaries: the leaderboard's section without its rank column
+    // boundaries: the leaderboard's section, rank column included
     if x.boundaries.is_some() {
         let ex = crate::report::Extras {
             boundaries: x.boundaries.clone(),
             ..Default::default()
         };
-        b += &crate::report::boundaries_section(&ex, l, false);
+        b += &crate::report::boundaries_section(&ex, l);
     } else {
         not_measured(
             &mut b,
@@ -1686,6 +1688,15 @@ pub fn site_with_registry(
         !matches!(info.others.status.as_str(), "complete" | "partial") || !others.is_empty(),
         "the site info says outputs of a sweep were imported, but none were"
     );
+    // the leaderboard's GED rank, over the tools run on the sample only: a
+    // rescored tool's output answered other requests (not like for like)
+    let ranks = {
+        let mut rerun_only = sum.clone();
+        rerun_only
+            .distance
+            .retain(|t, _| matches!(origins.get(t.as_str()), Some(Origin::Rerun(_))));
+        crate::report::distance_ranks(&rerun_only)
+    };
     let label = banner(s);
     // the page in one language: the same cells in every language, only the
     // words around them differ (`crate::i18n`)
@@ -1849,8 +1860,9 @@ pub fn site_with_registry(
         );
 
         // text columns (version, origin) read left to right; numbers stay
-        // right-aligned in the theme's monospace
-        let mut table_head = String::from("<table><thead><tr>");
+        // right-aligned in the theme's monospace; only the tools run on the
+        // sample have a rank column
+        let mut plain_head = String::new();
         for (i, h) in [
             tx::TH_TOOL,
             tx::TH_VERSION,
@@ -1865,9 +1877,20 @@ pub fn site_with_registry(
         .enumerate()
         {
             let class = if matches!(i, 1 | 2) { " class=ex" } else { "" };
-            let _ = write!(table_head, "<th scope=col{class}>{}</th>", h.get(l));
+            let _ = write!(plain_head, "<th scope=col{class}>{}</th>", h.get(l));
         }
-        table_head += "</tr></thead><tbody>";
+        plain_head += "</tr></thead><tbody>";
+        let table_head = |ranked: bool| -> String {
+            let mut head = String::from("<table><thead><tr>");
+            if ranked {
+                let _ = write!(
+                    head,
+                    "<th scope=col>{}</th>",
+                    crate::i18n::report::RANK.get(l)
+                );
+            }
+            head + &plain_head
+        };
         let tool_cells = |t: &str| -> String {
             let o = sum.overall.get(t).cloned().unwrap_or_default();
             let d = sum.distance.get(t).cloned().unwrap_or_default();
@@ -1911,21 +1934,24 @@ pub fn site_with_registry(
             tx::RERUN_H.get(l),
             tx::RERUN_P.get(l)
         );
-        let reruns: Vec<&String> = tools
+        // by rank, a tool without one (it scored nothing) last, ties by name
+        let mut reruns: Vec<&String> = tools
             .iter()
             .filter(|t| matches!(origins[t.as_str()], Origin::Rerun(_)))
             .collect();
+        reruns.sort_by_key(|t| (ranks.get(*t).map_or(usize::MAX, |r| r.0), *t));
         if reruns.is_empty() {
             let _ = write!(b, "<p class=mute>{}</p>", tx::NO_RERUN.get(l));
         } else {
-            b += &table_head;
+            b += &table_head(true);
             for t in &reruns {
                 let Origin::Rerun(r) = &origins[t.as_str()] else {
                     continue;
                 };
                 let _ = write!(
                 b,
-                "<tr><td>{}</td><td class=ex><code>{}</code></td><td class=ex>workflow run {}, {}<br><span class=mute>freshbench <code>{}</code></span></td>{}</tr>",
+                "<tr><td>{}</td><td>{}</td><td class=ex><code>{}</code></td><td class=ex>workflow run {}, {}<br><span class=mute>freshbench <code>{}</code></span></td>{}</tr>",
+                crate::report::distance_rank_cell(ranks.get(*t), l),
                 esc(t),
                 esc(&r.version),
                 esc(&info.run_id),
@@ -1959,7 +1985,7 @@ pub fn site_with_registry(
                 "<div class=note role=note>{}</div>",
                 tx::RESCORED_P.get(l)
             );
-            b += &table_head;
+            b += &table_head(false);
             for t in &rescored {
                 let Origin::Rescored(i) = &origins[t.as_str()] else {
                     continue;
@@ -2004,8 +2030,8 @@ pub fn site_with_registry(
         );
 
         // every other metric the rows carry, by the leaderboard's own
-        // renderers (one definition, one denominator), alphabetically and
-        // never ranked; the sample has no gap pages to link
+        // renderers (one definition, one denominator) in its order; the
+        // sample has no gap pages to link
         {
             use crate::i18n::report as tr;
             let _ = write!(
@@ -2024,10 +2050,7 @@ pub fn site_with_registry(
                 &crate::report::Extras::default(),
                 Language::C,
                 l,
-                crate::report::AuxOptions {
-                    alphabetical: true,
-                    gap_links: false,
-                },
+                crate::report::AuxOptions { gap_links: false },
             );
             b += &crate::report::render_partial(&sum, l);
             b += &crate::report::render_recovery(&sum, l, "results.json");
@@ -2170,6 +2193,9 @@ pub fn site_with_registry(
             serde_json::json!({
                 "tool": t,
                 "kind": kind,
+                // the rank of a tool run on the sample; null for a rescored one
+                "rank": ranks.get(t).map(|r| r.0),
+                "rank_overlaps": ranks.get(t).map(|r| r.1),
                 "version": version,
                 "runs": runs,
                 "rows": o.rows,
@@ -2216,7 +2242,11 @@ pub fn site_with_registry(
     let json = serde_json::json!({
         "sample": true,
         "label": label,
-        "not_a_ranking": true,
+        "ranking": {
+            "scope": "sample",
+            "metric": "mean GED over the rows each tool scored, as on the leaderboard",
+            "ranked": "tools run on the sample; rescored tools are not ranked",
+        },
         "header": s.header,
         "scorer": scorer,
         "rows": table.len(),
@@ -3296,13 +3326,13 @@ mod tests {
         );
     }
 
-    /// Measured tracks as the page shows them: the boundary table and R5 in
-    /// alphabetical order, never by score (ghidra finds more starts than angr
-    /// here, yet angr comes first), the capability matrix, the boundary track's
-    /// scope, and the version of every tool the run started, a boundary-only
-    /// one included.
+    /// Measured tracks as the page shows them: the boundary table ranked by
+    /// start F1 as on the leaderboard (ghidra finds more starts than angr here,
+    /// so it comes first), R5 alphabetical (cost is not ranked), the capability
+    /// matrix, the boundary track's scope, and the version of every tool the
+    /// run started, a boundary-only one included.
     #[test]
-    fn measured_tracks_are_alphabetical_and_every_started_tool_has_its_version() {
+    fn boundaries_are_ranked_r5_is_alphabetical_and_every_started_tool_has_its_version() {
         let s = checked_in();
         let d = tempfile::tempdir().unwrap();
         let rows = two_units(&s);
@@ -3338,7 +3368,8 @@ mod tests {
         .unwrap();
         let html = html_of(&files);
         let b = &html[html.find("<h2 id=boundaries>").unwrap()..html.find("<h2 id=cost>").unwrap()];
-        assert!(b.find("<td>angr</td>").unwrap() < b.find("<td>ghidra</td>").unwrap());
+        assert!(b.contains("<th>rank</th>"));
+        assert!(b.find("<td>ghidra</td>").unwrap() < b.find("<td>angr</td>").unwrap());
         assert!(b.contains("not run here, whatever this run named"));
         let r5 = &html[html.find("<h2 id=r5>").unwrap()..html.find("<h2 id=biases>").unwrap()];
         assert!(r5.find("<td>angr</td>").unwrap() < r5.find("<td>ghidra</td>").unwrap());
@@ -3349,11 +3380,11 @@ mod tests {
         assert!(json["boundaries"].is_object());
     }
 
-    /// The other tracks: boundaries without a rank column, cost per track and
-    /// R5 alphabetically, a refused R5 says why, and a track the run did not
-    /// measure says so instead of disappearing.
+    /// The other tracks: boundaries with the leaderboard's rank column, cost
+    /// per track and R5 alphabetically (cost is not ranked), a refused R5 says
+    /// why, and a track the run did not measure says so instead of disappearing.
     #[test]
-    fn the_other_tracks_are_shown_alphabetically_or_said_to_be_unmeasured() {
+    fn the_other_tracks_are_shown_or_said_to_be_unmeasured() {
         let s = checked_in();
         let table = section_table(&s, &["alpha"], 8);
         let none = html_of(
@@ -3392,7 +3423,7 @@ mod tests {
         let files = site(&table, 0, &[], &s, &BTreeMap::new(), &info(), &x).unwrap();
         let html = html_of(&files);
         let b = &html[html.find("<h2 id=boundaries>").unwrap()..html.find("<h2 id=cost>").unwrap()];
-        assert!(!b.contains("<th>rank</th>") && b.contains("not a ranking"));
+        assert!(b.contains("<th>rank</th>") && !b.contains("not a ranking"));
         let cost = &html[html.find("<h2 id=cost>").unwrap()..html.find("<h2 id=r5>").unwrap()];
         // alphabetical, not by cost: alpha (9 s) before zulu (1 s)
         assert!(cost.find("<td>alpha</td>").unwrap() < cost.find("<td>zulu</td>").unwrap());
@@ -3511,7 +3542,7 @@ mod tests {
     }
 
     #[test]
-    fn the_section_says_it_is_not_a_ranking_and_separates_rerun_from_rescored_tools() {
+    fn the_section_says_whose_ranking_it_is_and_separates_rerun_from_rescored_tools() {
         let s = checked_in();
         let table = section_table(&s, &["alpha", "zulu", "beta"], 8);
         let others: BTreeMap<_, _> = [
@@ -3523,7 +3554,7 @@ mod tests {
         let html = String::from_utf8(files["index.html"].clone()).unwrap();
         // the label, built from the sample's header
         assert!(html.contains(
-            "Sample set (m1-sample-v1: 910 rows, 786 distinct functions, 48 builds) \u{2014} not a ranking"
+            "Sample set (m1-sample-v1: 910 rows, 786 distinct functions, 48 builds) \u{2014} ranked on the sample, not M1's ranking"
         ));
         assert!(html.contains(BIAS_URL) && html.contains("../index.html"));
         // re-run tools and rescored tools are in different tables, in this order
@@ -3552,8 +3583,9 @@ mod tests {
         ] {
             assert!(html.contains(needle), "page lacks {needle}");
         }
-        // no leaderboard content: no rank column, no Pareto chart, no gap pages
-        // (the page from the top bar's end on: the bar's logo is an <svg> too)
+        // the rank column is the only leaderboard content: no Pareto chart, no
+        // gap pages (the page from the top bar's end on: the bar's logo is an
+        // <svg> too)
         let body = html
             .split("</style>")
             .nth(1)
@@ -3564,11 +3596,12 @@ mod tests {
             .split("<script>")
             .next()
             .unwrap();
-        for banned in ["<th>rank</th>", "<svg", "gaps-", "summary.json"] {
+        for banned in ["<svg", "gaps-", "summary.json"] {
             assert!(!body.to_lowercase().contains(banned), "page has {banned}");
         }
         let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
-        assert_eq!(json["not_a_ranking"], true);
+        assert!(json.get("not_a_ranking").is_none());
+        assert_eq!(json["ranking"]["scope"], "sample");
         assert_eq!(json["tools"][0]["tool"], "alpha");
         assert_eq!(json["tools"][0]["kind"], "rerun");
         assert_eq!(json["tools"][1]["kind"], "rescored");
@@ -3581,12 +3614,81 @@ mod tests {
         );
     }
 
-    /// Every metric family the rows carry is on the page, from the
-    /// leaderboard's renderers: alphabetical, without rank, links to gap pages
-    /// or Δ columns, recompilation shown as not measured, and the same counts
-    /// in results.json.
+    /// `t`'s GED on every row of `table`, raised by `by`.
+    fn raise_ged(table: &mut Table, t: &str, by: f64) {
+        for m in table.values_mut() {
+            let r = m.get_mut(t).unwrap();
+            let mut v = serde_json::to_value(&*r).unwrap();
+            let g = v["ged"]["value"].as_f64().unwrap() + by;
+            v["ged"]["value"] = serde_json::json!(g);
+            *r = serde_json::from_value(v).unwrap();
+        }
+    }
+
+    /// The tools run on the sample are ranked as on the leaderboard (mean GED
+    /// over the rows each scored, lower first), not alphabetically; a tool
+    /// rescored from sweep outputs is not like for like and gets no rank, even
+    /// with the lowest distance on the page.
     #[test]
-    fn the_section_shows_every_metric_alphabetically_and_never_ranks() {
+    fn tools_run_on_the_sample_are_ranked_and_rescored_tools_are_not() {
+        let s = checked_in();
+        let mut table = section_table(&s, &["alpha", "mid", "zulu", "beta"], 8);
+        raise_ged(&mut table, "alpha", 6.0);
+        raise_ged(&mut table, "mid", 3.0);
+        let others: BTreeMap<_, _> = [("beta".to_string(), imported("9.9"))].into();
+        let mut i = info();
+        for t in ["mid", "zulu"] {
+            i.rerun.insert(
+                t.into(),
+                Rerun {
+                    version: format!("{t} 1"),
+                },
+            );
+        }
+        let files = site(&table, 0, &[], &s, &others, &i, &SiteExtras::default()).unwrap();
+        let html = html_of(&files);
+        let rerun =
+            &html[html.find("<h2 id=rerun>").unwrap()..html.find("<h2 id=rescored>").unwrap()];
+        assert!(rerun.contains("<thead><tr><th scope=col>rank</th><th scope=col>tool</th>"));
+        for (k, t) in [(1, "zulu"), (2, "mid"), (3, "alpha")] {
+            assert!(
+                rerun.contains(&format!("<tr><td>{k}</td><td>{t}</td>")),
+                "{t}"
+            );
+        }
+        let rescored =
+            &html[html.find("<h2 id=rescored>").unwrap()..html.find("<h2 id=metrics>").unwrap()];
+        assert!(
+            rescored.contains("<tr><td>beta</td>") && !rescored.contains("<th scope=col>rank</th>")
+        );
+        let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
+        let rank = |t: &str| {
+            json["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["tool"] == t)
+                .unwrap()["rank"]
+                .clone()
+        };
+        assert_eq!(
+            [rank("zulu"), rank("mid"), rank("alpha"), rank("beta")],
+            [1.into(), 2.into(), 3.into(), serde_json::Value::Null]
+        );
+        assert_eq!(json["ranking"]["scope"], "sample");
+        // the same ranks in every language
+        for n in ["ko/index.html", "zh/index.html"] {
+            let p = String::from_utf8(files[n].clone()).unwrap();
+            assert!(p.contains("<tr><td>1</td><td>zulu</td>"), "{n}");
+        }
+    }
+
+    /// Every metric family the rows carry is on the page, from the
+    /// leaderboard's renderers in the leaderboard's order (perfect rate, then
+    /// name), without links to gap pages or Δ columns, recompilation shown as
+    /// not measured, and the same counts in results.json.
+    #[test]
+    fn the_section_shows_every_metric_in_the_leaderboards_order() {
         let s = checked_in();
         let mut table = section_table(&s, &["zulu", "alpha"], 8);
         // alpha has type evidence on its first row and gets its types right
@@ -3635,7 +3737,7 @@ mod tests {
         ] {
             assert!(metrics.contains(needle), "metrics section lacks {needle}");
         }
-        // alphabetical, never ranked, nothing links to a gap page
+        // equal perfect rates: by name; nothing links to a gap page
         assert!(metrics.find("<td>alpha</td>").unwrap() < metrics.find("<td>zulu</td>").unwrap());
         for banned in ["<th>rank</th>", "gaps-", "Δ", "summary.json"] {
             assert!(!metrics.contains(banned), "metrics section has {banned}");
@@ -3681,7 +3783,7 @@ mod tests {
 
     /// The section in Korean and Chinese: the same cells as the English page,
     /// published at ko/sample/ and zh/sample/ (`SECTION_DIR`), linking to the
-    /// one results.json and keeping "not a ranking" in its own words.
+    /// one results.json and saying "not M1's ranking" in its own words.
     #[test]
     fn the_section_is_the_same_in_every_language() {
         let s = checked_in();
@@ -3718,8 +3820,8 @@ mod tests {
         let data = crate::report::cells::data(&en);
         assert!(data.len() > 20, "{}", data.len());
         for (n, tag, words) in [
-            ("ko/index.html", "ko", "순위가 아닙니다"),
-            ("zh/index.html", "zh-Hans", "不是排名"),
+            ("ko/index.html", "ko", "M1의 순위가 아닙니다"),
+            ("zh/index.html", "zh-Hans", "不是 M1 的排名"),
         ] {
             let p = page(n);
             assert_eq!(crate::report::cells::data(&p), data, "{n}");
@@ -3754,9 +3856,9 @@ mod tests {
 
     /// The page wears the leaderboard's layout (the landing page's nav, stat
     /// cards first, a status line, callouts, tables with column headers) and
-    /// still says every caveat: not a ranking, alphabetical order, not M1's
+    /// still says every caveat: a ranking on the sample only, not M1's
     /// numbers, nothing enters the official table, rescored rows are not like
-    /// for like, and how to read the cells.
+    /// for like and not ranked, and how to read the cells.
     #[test]
     fn the_section_has_the_leaderboard_layout_and_keeps_every_caveat() {
         let s = checked_in();
@@ -3769,7 +3871,7 @@ mod tests {
             "<a href=\"../index.html\">Leaderboard</a>",
             "<a href=\"../index.html#corpus\">Corpus</a>",
             "<a href=\"../index.html#methodology\">Methodology</a>",
-            "<a href=\"index.html\" aria-current=page>Sample set (not a ranking)</a>",
+            "<a href=\"index.html\" aria-current=page>Sample set</a>",
         ] {
             assert!(html.contains(link), "nav lacks {link}");
         }
@@ -3777,14 +3879,14 @@ mod tests {
             html.find(needle)
                 .unwrap_or_else(|| panic!("page lacks {needle}"))
         };
-        // a short heading that still says it is not a ranking, the rule beside it
+        // a short heading that says whose ranking it is, the rule beside it
         assert!(html
-            .contains("<h1 id=sample-label>Sample set <span class=tag>not a ranking</span></h1>"));
+            .contains("<h1 id=sample-label>Sample set <span class=tag>sample ranking</span></h1>"));
         assert!(html.contains("<span class=rule>m1-sample-v1</span>"));
         // heading, stat cards, status line, then the callout
         assert!(at("id=sample-label") < at("<div class=stats>"));
         assert!(at("<div class=stats>") < at("class=statusline"));
-        assert!(at("class=statusline") < at("This is not the leaderboard and not a ranking."));
+        assert!(at("class=statusline") < at("A ranking on the sample, not the leaderboard."));
         assert!(at("class=section-nav") < at("id=rerun"));
         // the tables have column headers; text columns read left to right
         assert!(
@@ -3795,12 +3897,12 @@ mod tests {
         assert_eq!(html.matches("<thead>").count(), 3);
         // every caveat, in callouts
         for caveat in [
-            "not a ranking",
-            "Tools are listed alphabetically, not by score.",
+            "ranked on the sample, not M1's ranking",
+            "Tools rescored from sweep outputs are not like for like and are listed unranked.",
             "the sample's numbers are not M1's",
             "Nothing here enters the official table, its ranking or its Pareto chart.",
             "Rows are chosen without any tool's output or score, but not to resemble M1",
-            "<div class=note role=note><p><b>Not like for like with the table above.</b>",
+            "<div class=note role=note><p><b>Not like for like with the table above, and not ranked.</b>",
             "up to 300",
             "never read them as an estimate of M1",
             "Compare tools on the same rows, or one tool against its own earlier run.",
@@ -3812,11 +3914,11 @@ mod tests {
         for (n, words) in [
             (
                 "ko/index.html",
-                ["순위 아님", "알파벳순", "M1의 수치가 아닙니다"],
+                ["샘플 순위", "순위 없이", "M1의 수치가 아닙니다"],
             ),
             (
                 "zh/index.html",
-                ["不是排名", "按字母顺序排列", "不是 M1 的数字"],
+                ["样本排名", "不参与排名", "不是 M1 的数字"],
             ),
         ] {
             let p = String::from_utf8(files[n].clone()).unwrap();

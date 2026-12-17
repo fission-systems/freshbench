@@ -6,7 +6,8 @@ This page holds the rest, moved from the README: the measured cost of one run, t
 of other tools, the `/sample/` section of the site, a run of every tool in Docker and the optional
 regression gate.
 
-**It is never a ranking.** Nothing on this page changes that.
+**Its ranking is the sample's, never M1's.** The page ranks the tools run on the sample as the
+leaderboard does; nothing of it enters the leaderboard.
 
 ## Rules per corpus
 
@@ -89,9 +90,14 @@ only in being started through its built-in path instead of an adapter.
   has no boundary job; that job is skipped, not failed, and the page is still made.
 * **Same rows for every tool.** As before, rows of a binary some tool has no output for are left
   out for every tool, and the page says how many (PARTIAL).
-* **What it shows.** Tools in alphabetical order, each with its pinned version, the run and date,
+* **What it shows.** Tools ranked as on the leaderboard (`report::distance_ranks`: mean GED over the
+  rows each tool scored, lower first, `≈` where a neighbour's bound range overlaps), each with its
+  rank, pinned version, the run and date,
   the scorer id, scored/rows and the perfect rate and mean GED with their 95% intervals over unique
   functions (#84). Every tool is listed under "run on the sample"; nothing is imported from a sweep.
+  A tool rescored from sweep outputs would be listed apart and unranked: its outputs answered
+  other requests, so it is not like for like. `results.json` gives each tool's `rank` (`null` for
+  a rescored one) and says what the ranking covers under `ranking`.
   The leaderboard's publication policy decides which tools are shown (registered, maintained, not
   LLM-based), once over the tools of every track, and the page notes the ones it leaves out: a tool
   it leaves out is in none of the tables, boundaries, cost and R5 included. The provenance table
@@ -102,7 +108,8 @@ only in being started through its built-in path instead of an adapter.
   perfect, locals coverage, Union, Intersection, strict, normalized GED and the failure counts;
   recovery (constants, strings, imported calls, call arguments, member accesses, arity, parameter
   types, return type); and the perfect rate by function size, architecture, compiler and
-  optimization. Tools are alphabetical, with no rank, no "Δ to next" column and no gap pages.
+  optimization. Tools are in the leaderboard's order for these tables, with no "Δ to next" column
+  and no gap pages.
   `results.json` has the same counts per tool under `metrics`, with the failure counts by kind.
 * **Recompilation.** Each decompile job recompiles its tool's outputs with `freshbench recompile`
   in the pinned build image (`BUILD_IMAGE_CROSS`, `--network none`, `--cap-drop ALL`, the corpus
@@ -116,12 +123,12 @@ only in being started through its built-in path instead of an adapter.
   tools such as reko, radare2 and b2r2 included, tools with `"sweep": false` or `"sample": false`
   not), with evaluate.yml's step, deadline (290 minutes, the rest recorded as timeouts and charged
   to the tool) and memory cap. Each tool lists every function of the 48 stripped binaries, as
-  built and without unwind tables. The page shows the leaderboard's boundaries table without its
-  rank column, alphabetically; an engine another entry already counts is left out of the table as
-  on the leaderboard. The page says that a tool with `"sweep": false` is not run in this track even
+  built and without unwind tables. The page shows the leaderboard's boundaries table, ranked by
+  start F1 without unwind tables; an engine another entry already counts is left out of the table
+  as on the leaderboard. The page says that a tool with `"sweep": false` is not run in this track even
   when a run names it (rev.ng runs only the decompile track).
 * **Cost and R5.** Each run's own measurements (`timing.jsonl`, the boundary rows' usage) give the
-  cost per track, alphabetically. The sample asks for about 20 functions per binary, a sweep up to
+  cost per track, alphabetically (cost is not ranked, on the leaderboard either). The sample asks for about 20 functions per binary, a sweep up to
   300, so cost per function is not comparable with the leaderboard's. R5 (status and cost per run,
   `r5.rs`) and the capability matrix come from the same inputs; memory-cap kills are read from
   `oom-kills.txt` above each job's results. R5 reads every decompile row of the run, not only the
@@ -140,8 +147,8 @@ below). Locally: `freshbench sample site sample-run --info info.json --out DIR`.
 
 ## On the site
 
-The page is published at `/sample/` (linked from the site's navigation as "Sample set (not a
-ranking)"). It is never part of the leaderboard: no row of it is in the official table, its
+The page is published at `/sample/` (linked from the site's navigation as "Sample set"). It is
+never part of the leaderboard: no row of it is in the official table, its
 ranking, its Pareto chart or the dedup view, and `freshbench report` refuses sample data (a
 `SAMPLE.json` marker or `"sample": true` provenance), as does the publication gate
 (`refuse_sample`, unchanged).
@@ -220,7 +227,7 @@ downloads nothing again. The corpus files are checked against the pinned manifes
 (`ci/fetch_sample_corpus.sh`). `FB_DOCKER_BUILD_ARGS` and `FB_DOCKER_RUN_ARGS` pass extra arguments
 to `docker build` and `docker run`, e.g. `--memory 14g` for a per-container memory limit.
 
-It is not a CI run, and its numbers are sample numbers, never a ranking: no output is reused from
+It is not a CI run, and its numbers are sample numbers, never the published sample ranking: no output is reused from
 earlier runs, there is no 14 GB cgroup cap per tool (`ci/capped.sh` needs systemd; the container's
 `--memory` limit applies to everything in it), and there is no job deadline unless
 `FB_TOOL_DEADLINE_MIN` sets one per tool (CI's is 290 minutes). rev.ng alone can take many hours. `ci/test_sample_docker.py`

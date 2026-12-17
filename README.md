@@ -375,10 +375,12 @@ that directory changes on `main`; it contains corpus statistics and no rankings.
 
 A full M1 sweep takes about 20 hours. The sample set is a fixed, small part of M1
 for checking one tool (typically a local build of a decompiler) in minutes first.
-**It is never a ranking**: a sample result is labelled "sample set, N rows, M
-distinct functions — not the leaderboard", the publication gate refuses it
-(`ci/leaderboard_gate.py`), and a tool's number on it says little about its
-number on M1. Its cost, the rescoring of other tools, its section of the site and an
+**Its ranking is the sample's, never M1's**: the tools run on the sample are ranked
+as on the leaderboard (mean GED over the rows each scored), the page is labelled
+"sample set, N rows, M distinct functions — ranked on the sample, not M1's ranking",
+tools rescored from sweep outputs are listed unranked (not like for like), the
+leaderboard's publication gate refuses sample results (`ci/leaderboard_gate.py`), and
+a tool's number on the sample says little about its number on M1. Its cost, the rescoring of other tools, its section of the site and an
 optional regression gate are described in [`docs/sample-set.md`](docs/sample-set.md).
 
 * **What it is.** [`corpus/m1/sample.jsonl`](corpus/m1/sample.jsonl): 910 rows

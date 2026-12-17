@@ -1,8 +1,9 @@
 name: sample
 # Every registered decompiler on FreshBench's pinned sample set
 # (corpus/m1/sample.jsonl, rule m1-sample-v1), each asked for the same
-# addresses (about 20 per binary) and scored by one scorer. It is never a
-# ranking and never part of the leaderboard. The result is the `sample-preview`
+# addresses (about 20 per binary) and scored by one scorer. Its page ranks
+# the tools on the sample only, never as M1, and is never part of the
+# leaderboard. The result is the `sample-preview`
 # artifact; with `publish`, also `sample-site`, which every pages.yml deploy
 # carries into /sample/ (ci/fetch_sample_section.py: the newest successful
 # publishing run on main). This workflow never deploys or dispatches pages.yml.

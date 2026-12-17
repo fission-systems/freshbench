@@ -927,6 +927,19 @@ pub fn distance_ranks(s: &Summary) -> BTreeMap<String, (usize, bool)> {
         .collect()
 }
 
+/// A [`distance_ranks`] entry as the rank cell shows it: the rank, `≈` when
+/// a neighbour's bound range overlaps, `-` for a tool without one.
+pub fn distance_rank_cell(r: Option<&(usize, bool)>, l: Lang) -> String {
+    match r {
+        Some((k, true)) => format!(
+            "{k} <span class=mute title=\"{}\">≈</span>",
+            tr::OVERLAP_TITLE.get(l)
+        ),
+        Some((k, false)) => k.to_string(),
+        None => "-".into(),
+    }
+}
+
 /// A tool's rank by coverage, the share of rows it scored (higher is better,
 /// equal to 0.1 percentage point shares a rank).
 pub fn coverage_ranks(s: &Summary) -> BTreeMap<String, (usize, bool)> {
@@ -961,13 +974,12 @@ fn rank_text(r: Option<&(usize, bool)>) -> String {
 /// included, ranked by start F1 without unwind tables (with them, the
 /// tables hand every boundary out on x86-64 and AArch64).
 fn render_boundaries(x: &Extras, l: Lang) -> String {
-    boundaries_section(x, l, true)
+    boundaries_section(x, l)
 }
 
-/// The function-boundaries section. `ranked`: the leaderboard's rank column
-/// and F1 order; without it (the sample page, never a ranking) the tools are
-/// alphabetical and there is no rank column.
-pub fn boundaries_section(x: &Extras, l: Lang, ranked: bool) -> String {
+/// The function-boundaries section, ranked by start F1 without unwind
+/// tables: the leaderboard's and the sample page's.
+pub fn boundaries_section(x: &Extras, l: Lang) -> String {
     let Some(bs) = &x.boundaries else {
         return String::new();
     };
@@ -988,21 +1000,14 @@ pub fn boundaries_section(x: &Extras, l: Lang, ranked: bool) -> String {
         .collect();
     let ranks = value_ranks(&f1s);
     let mut order = tools.clone();
-    if ranked {
-        order.sort_by(|a, b| {
-            let k = |t: &String| ranks.get(t).map_or(usize::MAX, |r| r.0);
-            k(a).cmp(&k(b)).then(a.cmp(b))
-        });
-    }
+    order.sort_by(|a, b| {
+        let k = |t: &String| ranks.get(t).map_or(usize::MAX, |r| r.0);
+        k(a).cmp(&k(b)).then(a.cmp(b))
+    });
     let mut b = format!(
         "<h2 id=boundaries>{}</h2><p class=mute>{}</p><table><tr>",
         tr::BOUNDARIES_H.get(l),
-        if ranked {
-            tr::BOUNDARIES_P
-        } else {
-            tr::BOUNDARIES_P_UNRANKED
-        }
-        .get(l)
+        tr::BOUNDARIES_P.get(l)
     );
     for h in [
         tr::RANK,
@@ -1015,9 +1020,6 @@ pub fn boundaries_section(x: &Extras, l: Lang, ranked: bool) -> String {
         tr::ENDS_AS_BUILT,
         tr::BINARIES_FAILED,
     ] {
-        if !ranked && h.key == tr::RANK.key {
-            continue;
-        }
         let _ = write!(b, "<th>{}</th>", h.get(l));
     }
     b += "</tr>";
@@ -1035,12 +1037,8 @@ pub fn boundaries_section(x: &Extras, l: Lang, ranked: bool) -> String {
             .join(" · ");
         let _ = write!(
             b,
-            "<tr>{}<td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-            if ranked {
-                format!("<td>{}</td>", rank_text(ranks.get(t)))
-            } else {
-                String::new()
-            },
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            rank_text(ranks.get(t)),
             esc(t),
             f1(nu),
             p(nu, |r| r.start_precision),
@@ -1064,16 +1062,7 @@ fn render_main(s: &Summary, x: &Extras, l: Lang) -> String {
         tr::NOTATION.get(l)
     );
     let ranks = distance_ranks(s);
-    let rank = |t: &String| match ranks.get(t) {
-        Some((k, true)) => {
-            format!(
-                "{k} <span class=mute title=\"{}\">≈</span>",
-                tr::OVERLAP_TITLE.get(l)
-            )
-        }
-        Some((k, false)) => k.to_string(),
-        None => "-".into(),
-    };
+    let rank = |t: &String| distance_rank_cell(ranks.get(t), l);
     let cov_ranks = coverage_ranks(s);
     b += "<table><tr>";
     for h in [
@@ -1508,16 +1497,7 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
         }
         .fill(l, &[&num(s.rows), &num(s.common_rows)])
     );
-    b += &aux_table(
-        s,
-        x,
-        meta.language,
-        l,
-        AuxOptions {
-            alphabetical: false,
-            gap_links: true,
-        },
-    );
+    b += &aux_table(s, x, meta.language, l, AuxOptions { gap_links: true });
     b += &render_partial(s, l);
     b += &render_recovery(s, l, "summary.json");
     let band_order: Vec<&str> = bands::labels().chain([bands::UNKNOWN]).collect();
@@ -1548,12 +1528,10 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
     page(title, meta, &b, at, "index.html")
 }
 
-/// How [`aux_table`] lists the tools: the leaderboard orders them by perfect
-/// rate and links each to its gap page; the sample page, which is never a
-/// ranking and has no gap pages, lists them alphabetically without links.
+/// How [`aux_table`] lists the tools, always by perfect rate: the leaderboard
+/// links each to its gap page; the sample page has no gap pages.
 #[derive(Clone, Copy, Debug)]
 pub struct AuxOptions {
-    pub alphabetical: bool,
     pub gap_links: bool,
 }
 
@@ -1601,16 +1579,12 @@ pub fn aux_table(
     }
     b += "</tr>";
     let mut order: Vec<&String> = s.tools.iter().collect();
-    if opts.alphabetical {
-        order.sort();
-    } else {
-        order.sort_by(|a, b| {
-            s.overall[*b]
-                .perfect_rate
-                .total_cmp(&s.overall[*a].perfect_rate)
-                .then(a.cmp(b))
-        });
-    }
+    order.sort_by(|a, b| {
+        s.overall[*b]
+            .perfect_rate
+            .total_cmp(&s.overall[*a].perfect_rate)
+            .then(a.cmp(b))
+    });
     for t in order {
         let tool = esc(t);
         let name = if opts.gap_links {
@@ -2765,10 +2739,10 @@ mod tests {
         assert!(html.contains("<span class=mute>(1/2)</span>"), "{html}");
     }
 
-    /// The sample page lists the auxiliary metrics alphabetically and without
-    /// gap links; the leaderboard keeps its perfect-rate order and its links.
+    /// The sample page lists the auxiliary metrics in the leaderboard's
+    /// perfect-rate order without gap links; the leaderboard keeps its links.
     #[test]
-    fn aux_table_can_be_alphabetical_without_gap_links() {
+    fn aux_table_can_leave_out_gap_links() {
         let mut t = Table::new();
         for r in [
             row("p1", "x86_64", "f", "a", Some(4.0), 3),
@@ -2781,29 +2755,12 @@ mod tests {
         let s = summarize(&t, 20);
         let x = Extras::default();
         let c = crate::language::Language::C;
-        let board = aux_table(
-            &s,
-            &x,
-            c,
-            Lang::En,
-            AuxOptions {
-                alphabetical: false,
-                gap_links: true,
-            },
-        );
+        let board = aux_table(&s, &x, c, Lang::En, AuxOptions { gap_links: true });
         assert!(board.find("gaps-z.html").unwrap() < board.find("gaps-a.html").unwrap());
-        let sample = aux_table(
-            &s,
-            &x,
-            c,
-            Lang::En,
-            AuxOptions {
-                alphabetical: true,
-                gap_links: false,
-            },
-        );
+        let sample = aux_table(&s, &x, c, Lang::En, AuxOptions { gap_links: false });
         assert!(!sample.contains("gaps-"));
-        assert!(sample.find("<td>a</td>").unwrap() < sample.find("<td>z</td>").unwrap());
+        // the leaderboard's order: z (perfect) before a
+        assert!(sample.find("<td>z</td>").unwrap() < sample.find("<td>a</td>").unwrap());
         // the same cells otherwise
         assert_eq!(
             sample.matches("<td>").count(),

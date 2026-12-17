@@ -628,7 +628,7 @@ for lang in ("", "ko", "zh"):
         self.assertIn('<nav class="section-nav" aria-label="Corpus"><b>M1</b> · '
                       '<a href="m2-test/index.html">m2-test</a></nav>'
                       '<nav class="section-nav" aria-label="Population"><b>All M1 rows</b>', root)
-        self.assertIn('<a href="sample/index.html">Sample set (not a ranking)</a>', root)
+        self.assertIn('<a href="sample/index.html">Sample set</a>', root)
         other = (site / "m2-test" / "dedup" / "index.html").read_text()
         self.assertIn('<a href="../../dedup/index.html">M1</a> · <b>m2-test</b>', other)
         self.assertIn('<a href="../index.html">All m2-test rows</a>', other)
@@ -745,7 +745,7 @@ for lang in ("", "ko", "zh"):
                     self.assertNotIn("aria-label=\"Corpus\"", page.read_text())
                 for page, nav, href in self.OLD_NAV:
                     if sample:
-                        nav = nav.replace("</nav>", f' · <a href="{href}">Sample set (not a ranking)</a></nav>')
+                        nav = nav.replace("</nav>", f' · <a href="{href}">Sample set</a></nav>')
                     want = "a" + nav.replace("<nav>", '<nav class="section-nav" aria-label="Population">') + "b"
                     self.assertEqual((sites[0] / page).read_text(), want)
                 # the translations as #118 wrote them

@@ -366,9 +366,11 @@ GitHub Pages 워크플로([pages](../../actions/workflows/pages.yml))는 고정�
 
 M1 전체 스윕은 약 20시간이 걸립니다. 샘플 세트는 M1의 작고 고정된 일부로, 도구 하나
 (보통 디컴파일러의 로컬 빌드)를 먼저 몇 분 안에 점검하는 용도입니다.
-**순위가 결코 아닙니다.** 샘플 결과에는 "sample set, N rows, M distinct functions — not the
-leaderboard"라는 표시가 붙고, 공개 게이트가 이를 거부하며(`ci/leaderboard_gate.py`), 샘플에서의
-수치는 M1에서의 수치를 거의 말해 주지 않습니다. 실행 비용, 다른 도구의 재채점, 사이트의 샘플
+**그 순위는 샘플의 순위이며, M1의 순위가 결코 아닙니다.** 샘플에서 실행한 도구는 리더보드와
+같이(각자 채점된 행의 평균 GED로) 순위를 매기고, 페이지에는 "sample set, N rows, M distinct
+functions — ranked on the sample, not M1's ranking"이라는 표시가 붙습니다. 스윕 출력을 다시 채점한
+도구는 같은 조건이 아니므로 순위 없이 나열하고, 리더보드 공개 게이트는 샘플 결과를 거부하며
+(`ci/leaderboard_gate.py`), 샘플에서의 수치는 M1에서의 수치를 거의 말해 주지 않습니다. 실행 비용, 다른 도구의 재채점, 사이트의 샘플
 섹션, 선택 사항인 회귀 게이트는 [`docs/sample-set.md`](docs/sample-set.md)에 설명되어 있습니다.
 
 * **구성.** [`corpus/m1/sample.jsonl`](corpus/m1/sample.jsonl): 바이너리 48개에 들어 있는
