@@ -3085,8 +3085,10 @@ mod tests {
         let a = s.tools[0].clone();
         let mut bs = crate::boundaries::Summary::default();
         for (v, f1) in [("as-built", 0.99), ("no-unwind", 0.5)] {
-            let mut r = crate::boundaries::Rates::default();
-            r.start_f1 = f1;
+            let r = crate::boundaries::Rates {
+                start_f1: f1,
+                ..Default::default()
+            };
             bs.overall.insert(format!("a {v}"), r);
         }
         let mut sp = crate::speed::Summary::default();
