@@ -113,6 +113,8 @@ pub const NON_SCORING: &[&str] = &[
     "data_flow.rs",
     // the typed analysis export (tracks) a tool prints beside its function list
     "export.rs",
+    // the site's at-a-glance charts
+    "glance.rs",
     "headroom.rs",
     // the site's strings in every language (report and sample pages)
     "i18n.rs",
