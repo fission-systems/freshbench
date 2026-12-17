@@ -321,9 +321,10 @@ qualify-arch 运行、架构、编译器与优化级别、总体规模、页面�
 ## 样本集
 
 M1 的一次全量评测大约需要 20 小时。样本集是 M1 中一个固定的小子集，用于先在几分钟内检查一个工具
-（通常是某个反编译器的本地构建）。**它绝不是排名**：样本结果会被标注为“sample set, N rows, M
-distinct functions — not the leaderboard”，发布检查会拒绝它（`ci/leaderboard_gate.py`），而且一个
-工具在样本上的数字很难说明它在 M1 上的数字。它的运行开销、其他工具的重新评分、它在网站上的版块，
+（通常是某个反编译器的本地构建）。**它的排名是样本上的排名，绝不是 M1 的排名**：在样本上运行的工具与排行榜一样（按各自已评分行上的平均 GED）
+排名，页面标注为“sample set, N rows, M distinct functions — ranked on the sample, not M1's
+ranking”；基于全量运行输出重新评分的工具条件不同，不参与排名，仅列出；排行榜的发布检查会拒绝样本结果
+（`ci/leaderboard_gate.py`），而且一个工具在样本上的数字很难说明它在 M1 上的数字。它的运行开销、其他工具的重新评分、它在网站上的版块，
 以及可选的回归检查，见 [`docs/sample-set.md`](docs/sample-set.md)。
 
 * **构成**。[`corpus/m1/sample.jsonl`](corpus/m1/sample.jsonl)：48 个二进制文件中的 910 条记录

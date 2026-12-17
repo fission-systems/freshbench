@@ -342,7 +342,7 @@ enum Cmd {
         action: InternalCmd,
     },
     /// The pinned M1 sample set: a small tool-blind subset to check one tool
-    /// in minutes. Never a ranking.
+    /// in minutes. Its ranking is the sample's, never M1's.
     Sample {
         #[command(subcommand)]
         action: SampleCmd,

@@ -52,12 +52,12 @@ class AssembleLanding(unittest.TestCase):
             (out / "ko" / "sample" / "index.html").write_text("x")
             assemble(ROOT, t)
             en = (out / "index.html").read_text()
-            self.assertEqual(en.count('<a href="sample/index.html">Sample set (not a ranking)</a>'), 1)
+            self.assertEqual(en.count('<a href="sample/index.html">Sample set</a>'), 1)
             ko = (out / "ko" / "index.html").read_text()
-            self.assertEqual(ko.count('<a href="sample/index.html">샘플 세트 (순위 아님)</a>'), 1)
+            self.assertEqual(ko.count('<a href="sample/index.html">샘플 세트</a>'), 1)
             # no Chinese section page (published before translations): the English one, marked
             zh = (out / "zh" / "index.html").read_text()
-            self.assertEqual(zh.count('<a href="../sample/index.html">样本集（不是排名）（英文）</a>'), 1)
+            self.assertEqual(zh.count('<a href="../sample/index.html">样本集（英文）</a>'), 1)
 
     def test_an_unknown_placeholder_is_refused(self):
         from ci.assemble_landing import render

@@ -22,7 +22,7 @@ say so and fix the cause.
 - `qualify-arch.yml`, `evaluate.yml`, `image-cross.yml` and `pages.yml` are the v2 path.
 - `sample.yml` runs every registered, non-LLM decompiler on the pinned sample (by default all but those with
   `"sample": false` in `ci/tools.json`, only rev.ng; see `docs/sample-set.md`): manual dispatch on `main` only,
-  never a ranking. One job per tool and track (decompile with recompilation in the pinned build image;
+  ranked on the sample only, never as M1. One job per tool and track (decompile with recompilation in the pinned build image;
   boundaries in job `bound` with evaluate.yml's deadline and memory cap), each built as `evaluate.yml` builds it (same steps and cache keys, held
   equal by `ci/test_leaderboard_gate.py`) and started with the same `sample run` command; the page job needs
   every tool job. Never give one tool a path the others do not have. It uploads `sample-preview`, and with
