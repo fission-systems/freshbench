@@ -784,6 +784,19 @@ pub mod glance {
         CHIP_COMMIT: "commit {0}", "커밋 {0}", "提交 {0}";
         CHIP_SCORER: "scorer {0}", "채점기 {0}", "评分器 {0}";
         CHIP_TOOLS: "{0} tools", "도구 {0}개", "{0} 个工具";
+        // the auxiliary table's other columns as charts (`report::aux_panels`)
+        AUX_PERFECT_CF: "Perfect, with control flow", "완전 일치, 제어 흐름 있음", "完全一致，含控制流";
+        AUX_JOERN: "Perfect (Joern CFG)", "완전 일치 (Joern CFG)", "完全一致（Joern CFG）";
+        AUX_LOCALS: "Locals coverage", "지역 변수 커버리지", "局部变量覆盖率";
+        AUX_UNION: "Union", "Union", "Union";
+        AUX_UNION_CF: "Union with control flow", "Union (제어 흐름 있음)", "Union（含控制流）";
+        AUX_INTERSECTION: "Intersection", "Intersection", "Intersection";
+        AUX_BOTH_CFGS: "Both CFGs agree", "두 CFG 모두 일치", "两种 CFG 均一致";
+        AUX_STRICT: "strict", "strict", "strict";
+        AUX_BYTE_MATCH: "Byte match after recompiling", "재컴파일 후 바이트 일치", "重新编译后字节一致";
+        AUX_MEDIAN_NORMALIZED: "Median normalized GED", "정규화 GED 중앙값", "归一化 GED 中位数";
+        AUX_GED_COMMON: "Total GED on common rows", "공통 행의 GED 합계", "共同行上的 GED 总和";
+        UNIT_RATIO: "ratio", "비율", "比值";
     }
 }
 

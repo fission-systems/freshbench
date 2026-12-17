@@ -2116,6 +2116,13 @@ pub fn site_with_registry(
                 }
                 .fill(l, &[&num(sum.rows)])
             );
+            b += &crate::report::aux_panels(
+                &sum,
+                &crate::report::Extras::default(),
+                Language::C,
+                &reruns,
+                l,
+            );
             b += &crate::report::aux_table(
                 &sum,
                 &crate::report::Extras::default(),
@@ -3844,6 +3851,28 @@ mod tests {
             serde_json::Value::Bool(false)
         );
         assert_eq!(json["ranking"]["common"]["rows"], json["common_rows"]);
+    }
+
+    /// The every-metric section draws the table's other columns as charts,
+    /// for the tools run on the sample, above its table.
+    #[test]
+    fn the_metrics_section_has_its_charts_above_the_table() {
+        let s = checked_in();
+        let table = section_table(&s, &["alpha"], 8);
+        let files = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &info(),
+            &SiteExtras::default(),
+        )
+        .unwrap();
+        let html = html_of(&files);
+        let m = &html[html.find("<h2 id=metrics>").unwrap()..html.find("<h2 id=biases>").unwrap()];
+        let chart = m.find("id=glance-aux-union>").unwrap();
+        assert!(chart < m.find("<table").unwrap(), "{m}");
     }
 
     /// The page leads with the at-a-glance block, before the tables and right
