@@ -692,6 +692,8 @@ pub fn num(x: u64) -> String {
 
 const CSS: &str = include_str!("report.css");
 const THEME_JS: &str = include_str!("report-theme.js");
+/// The rank basis toggle ([`basis_toggle`]); inert on a page without one.
+const BASIS_JS: &str = include_str!("report-basis.js");
 /// The mark in the report pages' top bar: the same file the landing page serves as logo.svg.
 const LOGO: &str = include_str!("../../../assets/logo.svg");
 
@@ -721,7 +723,7 @@ fn page(title: &str, meta: &Meta, body: &str, at: &Place, file: &str) -> String 
 <!-- publication-nav -->\n\
 <details class=note id=methodology><summary>{method_summary}</summary><p>{method_body}</p></details>\n\
 {body}\n<h2 id=provenance>{provenance}</h2><div class=table-scroll tabindex=0 role=region aria-label=\"{provenance_table}\"><table>{pins}</table></div><ul>{notes}</ul>\n\
-<footer>{footer}</footer>\n</main><script>{THEME_JS}</script></body></html>\n",
+<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}</script></body></html>\n",
         body = scroll_tables(body, l),
         t = esc(title),
         corpus = esc(&meta.corpus),
@@ -816,7 +818,7 @@ pub fn section_page_named(
 <a href=\"../index.html#methodology\">{methodology}</a><a href=\"index.html\" aria-current=page>{section}</a></nav>\
 <div class=end>{switcher}<a href=\"https://github.com/fission-systems/freshbench\">GitHub</a>{theme}</div></div></header>\n\
 <main class=shell>{body}\n\
-<footer>{footer}</footer>\n</main><script>{THEME_JS}</script></body></html>\n",
+<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}</script></body></html>\n",
         t = esc(title),
         body = scroll_tables(body, l),
         lang = l.tag(),
@@ -877,15 +879,51 @@ pub fn dim_table(s: &Summary, dim: &str, order: &[&str], l: Lang) -> String {
     h + "</table>"
 }
 
+/// The rows a GED rank is over. `Scored`, the leaderboard's: the rows each
+/// tool scored. `Common`: the rows every tool of the table scored
+/// (`Summary::common_rows`), the same functions for every tool, but only
+/// those every tool could score.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RankBasis {
+    Scored,
+    Common,
+}
+
+impl RankBasis {
+    /// The `data-basis` value of this basis' view.
+    pub fn name(self) -> &'static str {
+        match self {
+            RankBasis::Scored => "scored",
+            RankBasis::Common => "common",
+        }
+    }
+
+    /// The tool's (mean, mean lower bound) on this basis; None when it has
+    /// none (nothing scored, or no common row).
+    fn mean(self, s: &Summary, d: &Distance) -> Option<(f64, f64)> {
+        match self {
+            _ if d.scored == 0 => None,
+            RankBasis::Scored => Some((d.mean, d.mean_lower_bound)),
+            RankBasis::Common if s.common_rows == 0 => None,
+            RankBasis::Common => Some((d.common_mean, d.common_mean_lower_bound)),
+        }
+    }
+}
+
 /// Tools by mean distance, best first; a tool that scored nothing last.
 pub fn distance_order(s: &Summary) -> Vec<&String> {
+    distance_order_on(s, RankBasis::Scored)
+}
+
+/// [`distance_order`] on `basis`; a tool without a mean on it last.
+pub fn distance_order_on(s: &Summary, basis: RankBasis) -> Vec<&String> {
     let mut order: Vec<&String> = s.tools.iter().collect();
     order.sort_by(|a, b| {
         let d = |t: &String| {
             s.distance
                 .get(t)
-                .filter(|d| d.scored > 0)
-                .map_or(f64::MAX, |d| d.mean)
+                .and_then(|d| basis.mean(s, d))
+                .map_or(f64::MAX, |m| m.0)
         };
         d(a).total_cmp(&d(b)).then(a.cmp(b))
     });
@@ -904,27 +942,60 @@ fn f1(x: Option<&crate::boundaries::Rates>) -> String {
 /// of the next better or next worse rank: the true distances could order
 /// those two the other way. A tool that scored nothing has no rank.
 pub fn distance_ranks(s: &Summary) -> BTreeMap<String, (usize, bool)> {
-    let ranked: BTreeMap<&String, &Distance> =
-        s.distance.iter().filter(|(_, d)| d.scored > 0).collect();
-    let means: Vec<(String, f64)> = ranked
+    distance_ranks_on(s, RankBasis::Scored)
+}
+
+/// [`distance_ranks`] on `basis`: over the common rows, the mean over them
+/// and its lower bound, with the same overlap rule. Empty when no tool has a
+/// mean on `basis`.
+pub fn distance_ranks_on(s: &Summary, basis: RankBasis) -> BTreeMap<String, (usize, bool)> {
+    let ranked: BTreeMap<&String, (f64, f64)> = s
+        .distance
         .iter()
-        .map(|(t, d)| ((*t).clone(), -d.mean))
+        .filter_map(|(t, d)| basis.mean(s, d).map(|m| (t, m)))
         .collect();
+    let means: Vec<(String, f64)> = ranked.iter().map(|(t, m)| ((*t).clone(), -m.0)).collect();
     let ranks = value_ranks(&means);
     ranked
         .iter()
-        .map(|(&t, &d)| {
+        .map(|(&t, &(mean, lower))| {
             let k = ranks[t].0;
-            let overlaps = ranked.iter().any(|(&u, &e)| {
+            let overlaps = ranked.iter().any(|(&u, &(e_mean, e_lower))| {
                 let j = ranks[u].0;
-                u != t
-                    && (j + 1 == k || k + 1 == j || j == k)
-                    && e.mean_lower_bound <= d.mean
-                    && d.mean_lower_bound <= e.mean
+                u != t && (j + 1 == k || k + 1 == j || j == k) && e_lower <= mean && lower <= e_mean
             });
             (t.clone(), (k, overlaps))
         })
         .collect()
+}
+
+/// The toggle between a page's two rank views, with the note on what the
+/// common rows leave out (shown with the common view); empty when no row was
+/// scored by every tool, so there is no second view. Hidden until
+/// `report-basis.js` shows it.
+pub fn basis_toggle(common_rows: u64, l: Lang) -> String {
+    if common_rows == 0 {
+        return String::new();
+    }
+    format!(
+        "<div class=basis-toggle data-basis-toggle role=group aria-label=\"{g}\" hidden><span class=mute>{g}</span>\
+<button type=button data-basis-set=scored aria-pressed=true>{a}</button>\
+<button type=button data-basis-set=common aria-pressed=false>{b}</button></div>\
+<p class=mute data-basis=common hidden>{note}</p>",
+        g = common::BASIS_GROUP.get(l),
+        a = common::BASIS_SCORED.get(l),
+        b = common::BASIS_COMMON.fill(l, &[&num(common_rows)]),
+        note = common::BASIS_NOTE.get(l),
+    )
+}
+
+/// `html` as the view of `basis`: the leaderboard's shown, the common-rows
+/// one hidden until chosen.
+pub fn basis_view(basis: RankBasis, html: &str) -> String {
+    match basis {
+        RankBasis::Scored => format!("<div data-basis=scored>{html}</div>"),
+        RankBasis::Common => format!("<div data-basis=common hidden>{html}</div>"),
+    }
 }
 
 /// A [`distance_ranks`] entry as the rank cell shows it: the rank, `≈` when
@@ -1061,89 +1132,96 @@ fn render_main(s: &Summary, x: &Extras, l: Lang) -> String {
         tr::MAIN_P.get(l),
         tr::NOTATION.get(l)
     );
-    let ranks = distance_ranks(s);
-    let rank = |t: &String| distance_rank_cell(ranks.get(t), l);
     let cov_ranks = coverage_ranks(s);
-    b += "<table><tr>";
-    for h in [
-        tr::RANK.get(l).to_string(),
-        tr::TOOL.get(l).to_string(),
-        tr::GED_SCORED.get(l).to_string(),
-        tr::COVERAGE.get(l).to_string(),
-        tr::ON_COMMON.fill(l, &[&num(s.common_rows)]),
-        tr::WITH_CF.get(l).to_string(),
-        tr::DELTA_NEXT.get(l).to_string(),
-        tr::START_F1_AS_BUILT.get(l).to_string(),
-        tr::START_F1_NO_UNWIND.get(l).to_string(),
-        tr::ENDS_NO_UNWIND.get(l).to_string(),
-        tr::COST_CPU.get(l).to_string(),
-        tr::PEAK_MEMORY.get(l).to_string(),
-        tr::LINE_MAPPINGS.get(l).to_string(),
-    ] {
-        let _ = write!(b, "<th>{h}</th>");
-    }
-    b += "</tr>";
-    let order = distance_order(s);
-    for &t in &order {
-        let d = s.distance.get(t).cloned().unwrap_or_default();
-        let bnd = |v: &str| {
-            x.boundaries
+    // one view of the table: its order and ranks on `basis`; the column that
+    // tests a tool against the next one is the leaderboard order's, so only
+    // that view has it
+    let view = |basis: RankBasis| -> (Vec<&String>, String) {
+        let ranks = distance_ranks_on(s, basis);
+        let rank = |t: &String| distance_rank_cell(ranks.get(t), l);
+        let with_next = basis == RankBasis::Scored;
+        let order = distance_order_on(s, basis);
+        let mut b = String::from("<table><tr>");
+        for h in [
+            tr::RANK.get(l).to_string(),
+            tr::TOOL.get(l).to_string(),
+            tr::GED_SCORED.get(l).to_string(),
+            tr::COVERAGE.get(l).to_string(),
+            tr::ON_COMMON.fill(l, &[&num(s.common_rows)]),
+            tr::WITH_CF.get(l).to_string(),
+            tr::START_F1_AS_BUILT.get(l).to_string(),
+            tr::START_F1_NO_UNWIND.get(l).to_string(),
+            tr::ENDS_NO_UNWIND.get(l).to_string(),
+            tr::COST_CPU.get(l).to_string(),
+            tr::PEAK_MEMORY.get(l).to_string(),
+            tr::LINE_MAPPINGS.get(l).to_string(),
+        ] {
+            let _ = write!(b, "<th>{h}</th>");
+            if with_next && h == tr::WITH_CF.get(l) {
+                let _ = write!(b, "<th>{}</th>", tr::DELTA_NEXT.get(l));
+            }
+        }
+        b += "</tr>";
+        for &t in &order {
+            let d = s.distance.get(t).cloned().unwrap_or_default();
+            let bnd = |v: &str| {
+                x.boundaries
+                    .as_ref()
+                    .and_then(|bs| bs.overall.get(&format!("{t} {v}")))
+            };
+            let sp = x
+                .speed
                 .as_ref()
-                .and_then(|bs| bs.overall.get(&format!("{t} {v}")))
-        };
-        let sp = x
-            .speed
-            .as_ref()
-            .and_then(|sp| sp.overall.get("decompile"))
-            .and_then(|m| m.get(t));
-        // a distance over no row is not a distance of 0: "-" there, never
-        // "0.0–0.0", which reads as perfect
-        let ged = if d.scored > 0 {
-            format!(
-                "{:.1}–{:.1} <span class=mute>med {:.0}–{:.0} · {}/{} at 0{}</span>",
-                d.mean_lower_bound,
-                d.mean,
-                d.median_lower_bound,
-                d.median,
-                num(d.at_zero),
-                num(d.scored),
-                s.clustered
-                    .function
-                    .tools
-                    .get(t)
-                    .and_then(|i| i.micro_mean)
-                    .map(|i| format!(" · 95% CI {:.1}–{:.1}", i.lo, i.hi))
-                    .unwrap_or_default()
-            )
-        } else {
-            "- <span class=mute>nothing scored</span>".into()
-        };
-        let common = if s.common_rows > 0 && d.scored > 0 {
-            format!(
-                "{:.1}–{:.1} <span class=mute>med {:.0}</span>",
-                d.common_mean_lower_bound, d.common_mean, d.common_median
-            )
-        } else {
-            "-".into()
-        };
-        let branching = if d.branching_scored > 0 {
-            format!(
-                "{:.1}–{:.1} <span class=mute>med {:.0}–{:.0} · {}/{} at 0 · {} covered</span>",
-                d.branching_mean_lower_bound,
-                d.branching_mean,
-                d.branching_median_lower_bound,
-                d.branching_median,
-                num(d.branching_at_zero),
-                num(d.branching_scored),
-                pct(d.branching_coverage)
-            )
-        } else {
-            "-".into()
-        };
-        let _ = write!(
+                .and_then(|sp| sp.overall.get("decompile"))
+                .and_then(|m| m.get(t));
+            // a distance over no row is not a distance of 0: "-" there, never
+            // "0.0–0.0", which reads as perfect
+            let ged = if d.scored > 0 {
+                format!(
+                    "{:.1}–{:.1} <span class=mute>med {:.0}–{:.0} · {}/{} at 0{}</span>",
+                    d.mean_lower_bound,
+                    d.mean,
+                    d.median_lower_bound,
+                    d.median,
+                    num(d.at_zero),
+                    num(d.scored),
+                    s.clustered
+                        .function
+                        .tools
+                        .get(t)
+                        .and_then(|i| i.micro_mean)
+                        .map(|i| format!(" · 95% CI {:.1}–{:.1}", i.lo, i.hi))
+                        .unwrap_or_default()
+                )
+            } else {
+                "- <span class=mute>nothing scored</span>".into()
+            };
+            let common = if s.common_rows > 0 && d.scored > 0 {
+                format!(
+                    "{:.1}–{:.1} <span class=mute>med {:.0}</span>",
+                    d.common_mean_lower_bound, d.common_mean, d.common_median
+                )
+            } else {
+                "-".into()
+            };
+            let branching = if d.branching_scored > 0 {
+                format!(
+                    "{:.1}–{:.1} <span class=mute>med {:.0}–{:.0} · {}/{} at 0 · {} covered</span>",
+                    d.branching_mean_lower_bound,
+                    d.branching_mean,
+                    d.branching_median_lower_bound,
+                    d.branching_median,
+                    num(d.branching_at_zero),
+                    num(d.branching_scored),
+                    pct(d.branching_coverage)
+                )
+            } else {
+                "-".into()
+            };
+            let _ = write!(
             b,
             "<tr><td>{rank}</td><td><a href=\"gaps-{f}.html\">{n}</a></td>\
-<td>{ged}</td><td>{} <span class=mute>rank {} · {}/{}</span></td><td>{common}</td><td>{branching}</td><td>{next}</td>\
+<td>{ged}</td><td>{} <span class=mute>rank {} · {}/{}</span></td><td>{common}</td><td>{branching}</td>{next}\
 <td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
             pct(d.coverage),
             rank_text(cov_ranks.get(t)),
@@ -1169,10 +1247,24 @@ fn render_main(s: &Summary, x: &Extras, l: Lang) -> String {
             f = esc(&file_safe(t)),
             n = esc(t),
             rank = rank(t),
-            next = crate::intervals::next_cell_in(s, &order, t, l),
+            next = if with_next {
+                format!("<td>{}</td>", crate::intervals::next_cell_in(s, &order, t, l))
+            } else {
+                String::new()
+            },
         );
+        }
+        b += "</table>";
+        (order, b)
+    };
+    let (order, scored) = view(RankBasis::Scored);
+    if s.common_rows > 0 {
+        b += &basis_toggle(s.common_rows, l);
+        b += &basis_view(RankBasis::Scored, &scored);
+        b += &basis_view(RankBasis::Common, &view(RankBasis::Common).1);
+    } else {
+        b += &scored;
     }
-    b += "</table>";
     b += &crate::intervals::render_in(s, &order, l);
     b += &render_boundaries(x, l);
     if s.distance_unmeasured > 0 {
@@ -1492,9 +1584,10 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
     if !grid.is_empty() {
         let _ = write!(
             b,
-            "<section class=glance-block aria-labelledby=glance-h><h2 id=glance-h>{}</h2><p class=mute>{}</p>{grid}</section>",
+            "<section class=glance-block aria-labelledby=glance-h><h2 id=glance-h>{}</h2><p class=mute>{}</p>{}{grid}</section>",
             crate::i18n::glance::H.get(l),
-            crate::i18n::glance::P_REPORT.get(l)
+            crate::i18n::glance::P_REPORT.get(l),
+            basis_toggle(s.common_rows, l)
         );
     }
     let _ = write!(
@@ -1606,14 +1699,16 @@ pub fn glance_panels(
     if order.is_empty() {
         return String::new();
     }
-    let mk = |id: &str,
-              title: crate::i18n::Text,
-              unit: &str,
-              better: Better,
-              href: Option<&str>,
-              max: f64,
-              bars: Vec<Bar>| {
+    let mk_in = |view: Option<glance::View>,
+                 id: &str,
+                 title: crate::i18n::Text,
+                 unit: &str,
+                 better: Better,
+                 href: Option<&str>,
+                 max: f64,
+                 bars: Vec<Bar>| {
         glance::panel(&Panel {
+            view,
             id: id.into(),
             title: title.get(l).into(),
             unit: unit.into(),
@@ -1630,6 +1725,13 @@ pub fn glance_panels(
             bars,
         })
     };
+    let mk = |id: &str,
+              title: crate::i18n::Text,
+              unit: &str,
+              better: Better,
+              href: Option<&str>,
+              max: f64,
+              bars: Vec<Bar>| mk_in(None, id, title, unit, better, href, max, bars);
     // a share of rows, printed as the tables print it
     let share = |t: &String, v: Option<f64>, iv: Option<(f64, f64)>| Bar {
         tool: t.to_string(),
@@ -1701,7 +1803,18 @@ pub fn glance_panels(
         })
         .collect();
     let max = top(&bars);
-    panels.push(mk(
+    // with common rows, the page has two rank views (`basis_toggle`): this
+    // panel is the leaderboard's, and a second one, over the common rows in
+    // their own order, is the other's
+    let common = s.common_rows > 0;
+    let view = |basis: RankBasis| {
+        common.then(|| glance::View {
+            basis: basis.name().into(),
+            hidden: basis == RankBasis::Common,
+        })
+    };
+    panels.push(mk_in(
+        view(RankBasis::Scored),
         "mean-ged",
         gx::MEAN_GED,
         gx::UNIT_EDITS.get(l),
@@ -1710,6 +1823,45 @@ pub fn glance_panels(
         max,
         bars,
     ));
+    if common {
+        let mean = |t: &String| s.distance.get(t).and_then(|d| RankBasis::Common.mean(s, d));
+        let mut by_common: Vec<&String> = order.to_vec();
+        by_common.sort_by(|a, b| {
+            let m = |t: &String| mean(t).map_or(f64::MAX, |m| m.0);
+            m(a).total_cmp(&m(b)).then(a.cmp(b))
+        });
+        let bars: Vec<Bar> = by_common
+            .iter()
+            .map(|t| {
+                let m = mean(t);
+                Bar {
+                    tool: t.to_string(),
+                    value: m.map(|m| m.0),
+                    interval: None,
+                    label: m
+                        .map(|(m, lo)| {
+                            if lo < m {
+                                format!("{lo:.1}\u{2013}{m:.1}")
+                            } else {
+                                format!("{m:.1}")
+                            }
+                        })
+                        .unwrap_or_default(),
+                }
+            })
+            .collect();
+        let max = top(&bars);
+        panels.push(mk_in(
+            view(RankBasis::Common),
+            "mean-ged-common",
+            gx::MEAN_GED_COMMON,
+            gx::UNIT_EDITS.get(l),
+            Better::Lower,
+            Some(links.ged),
+            max,
+            bars,
+        ));
+    }
 
     // types perfect over every row, as the auxiliary table: a row without
     // type evidence is not perfect; only off C, a tool without any type row
@@ -3123,7 +3275,9 @@ mod tests {
         ]);
         let (a, b) = (s.tools[0].clone(), s.tools[1].clone());
         let h = glance_panels(&s, None, None, &[&a, &b], &SAMPLE, Lang::En);
-        assert_eq!(h.matches("<figure").count(), 3);
+        // three panels, and the common-rows GED one behind the toggle
+        assert_eq!(h.matches("<figure").count(), 4);
+        assert_eq!(h.matches(" data-basis=common hidden").count(), 1);
         for id in ["perfect", "mean-ged", "types"] {
             assert!(h.contains(&format!("id=glance-{id}>")), "{id}");
         }
@@ -3194,7 +3348,9 @@ mod tests {
             ..SAMPLE
         };
         let h = glance_panels(&s, Some(&bs), Some(&sp), &[&a], &opts, Lang::En);
-        assert_eq!(h.matches("<figure").count(), 6);
+        // six panels, and the common-rows GED one behind the toggle
+        assert_eq!(h.matches("<figure").count(), 7);
+        assert_eq!(h.matches(" data-basis=common hidden").count(), 1);
         assert!(figure(&h, "recompile").contains(">75.0%<"));
         assert!(figure(&h, "boundaries").contains(">0.500<"));
         let cost = figure(&h, "cpu");
@@ -3292,6 +3448,131 @@ mod tests {
         assert!(pos.windows(2).all(|w| w[0] < w[1]), "{pos:?}");
         assert!(html.contains(crate::i18n::glance::P_REPORT.get(Lang::En)));
         assert!(first.contains("<a href=\"#auxiliary\">"));
+    }
+
+    /// `a` scores only the easy row, `b` both: over the rows each scored `a`
+    /// ranks first, over the one row both scored `b` does.
+    fn flipped_on_common_rows() -> Summary {
+        glance_table(vec![
+            row("p", "x86_64", "easy", "a", Some(1.0), 3),
+            row("p", "x86_64", "easy", "b", Some(0.0), 3),
+            row("p", "x86_64", "hard", "a", None, 3),
+            row("p", "x86_64", "hard", "b", Some(9.0), 3),
+        ])
+    }
+
+    /// The common-rows rank orders the tools by their mean over the rows every
+    /// tool scored, with the same overlap rule as the leaderboard's rank.
+    #[test]
+    fn common_ranks_follow_the_mean_over_common_rows() {
+        let s = flipped_on_common_rows();
+        assert_eq!(s.common_rows, 1);
+        assert_eq!(distance_ranks(&s)["a"].0, 1);
+        let c = distance_ranks_on(&s, RankBasis::Common);
+        assert_eq!((c["b"], c["a"]), ((1, false), (2, false)));
+        assert_eq!(distance_order_on(&s, RankBasis::Common), ["b", "a"]);
+        assert_eq!(distance_order_on(&s, RankBasis::Scored), distance_order(&s));
+        // no common row: no common rank, the order keeps every tool
+        let none = glance_table(vec![
+            row("p", "x86_64", "f", "a", Some(1.0), 3),
+            row("p", "x86_64", "g", "b", Some(0.0), 3),
+        ]);
+        assert_eq!(none.common_rows, 0);
+        assert!(distance_ranks_on(&none, RankBasis::Common).is_empty());
+        assert_eq!(distance_order_on(&none, RankBasis::Common).len(), 2);
+    }
+
+    /// The main table in both orders: the leaderboard's, shown, and the
+    /// common-rows one behind the toggle, hidden until it is chosen, without
+    /// the column that compares a tool with the next one of the other order.
+    #[test]
+    fn main_table_has_a_common_rows_view_behind_a_toggle() {
+        let s = flipped_on_common_rows();
+        let html = render_main(&s, &Extras::default(), Lang::En);
+        let toggle = html.find("data-basis-toggle").unwrap();
+        let scored = html.find("<div data-basis=scored>").unwrap();
+        let common = html.find("<div data-basis=common hidden>").unwrap();
+        assert!(toggle < scored && scored < common, "{html}");
+        let scored_view = &html[scored..common];
+        let common_view = &html[common..];
+        let at = |v: &str, t: &str| v.find(&format!(">{t}</a>")).unwrap();
+        assert!(at(scored_view, "a") < at(scored_view, "b"));
+        assert!(at(common_view, "b") < at(common_view, "a"));
+        assert!(common_view.contains("<tr><td>1</td><td><a href=\"gaps-b.html\">"));
+        let next = tr::DELTA_NEXT.get(Lang::En);
+        assert!(
+            scored_view.contains(next)
+                && !common_view[..common_view.find("</table>").unwrap()].contains(next)
+        );
+        // the note on what common rows leave out comes with the common view
+        assert!(html.contains(&format!(
+            "<p class=mute data-basis=common hidden>{}</p>",
+            crate::i18n::common::BASIS_NOTE.get(Lang::En)
+        )));
+    }
+
+    /// Without a row every tool scored there is nothing to switch to: no
+    /// toggle and one table, as before.
+    #[test]
+    fn no_common_rows_no_toggle() {
+        let s = glance_table(vec![
+            row("p", "x86_64", "f", "a", Some(1.0), 3),
+            row("p", "x86_64", "g", "b", Some(0.0), 3),
+        ]);
+        let at = Place::new(Lang::En, "test");
+        let html = render_index_at(&s, &Meta::default(), &Extras::default(), &at);
+        // the script is on every page; with nothing to switch it finds no toggle
+        assert!(
+            !html.contains("class=basis-toggle") && !html.contains("<div data-basis"),
+            "{html}"
+        );
+        assert!(!glance_panels(
+            &s,
+            None,
+            None,
+            &[&s.tools[0], &s.tools[1]],
+            &SAMPLE,
+            Lang::En
+        )
+        .contains("mean-ged-common"));
+    }
+
+    /// The glance block has the toggle too, and a second mean-GED panel over
+    /// the common rows, hidden, in its own order; the other panels keep the
+    /// leaderboard's order in both views.
+    #[test]
+    fn glance_has_a_hidden_common_rows_ged_panel() {
+        let s = flipped_on_common_rows();
+        let order = distance_order(&s);
+        let h = glance_panels(&s, None, None, &order, &SAMPLE, Lang::En);
+        assert!(h.contains("<figure class=glance-panel data-basis=scored id=glance-mean-ged>"));
+        assert!(h.contains(
+            "<figure class=glance-panel data-basis=common hidden id=glance-mean-ged-common>"
+        ));
+        let c = figure(&h, "mean-ged-common");
+        assert!(
+            c.find(">b</text>").unwrap() < c.find(">a</text>").unwrap(),
+            "{c}"
+        );
+        assert!(c.contains(">0.0</text>") && c.contains(">1.0</text>") && !c.contains("glance-ci"));
+        let g = figure(&h, "mean-ged");
+        assert!(g.find(">a</text>").unwrap() < g.find(">b</text>").unwrap());
+        let at = Place::new(Lang::En, "test");
+        let html = render_index_at(&s, &Meta::default(), &Extras::default(), &at);
+        let block = &html[html.find("<section class=glance-block").unwrap()..];
+        let block = &block[..block.find("</section>").unwrap()];
+        assert!(
+            block.find("data-basis-toggle").unwrap() < block.find("<div class=glance>").unwrap()
+        );
+    }
+
+    /// Both report pages carry the script that switches the views.
+    #[test]
+    fn pages_carry_the_view_switch() {
+        let at = Place::new(Lang::En, "test");
+        let s = flipped_on_common_rows();
+        let html = render_index_at(&s, &Meta::default(), &Extras::default(), &at);
+        assert!(html.contains(BASIS_JS) && section_page("t", "").contains(BASIS_JS));
     }
 
     /// The sample page lists the auxiliary metrics in the leaderboard's

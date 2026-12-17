@@ -34,6 +34,17 @@ pub struct Panel {
     pub link: Option<(String, String)>,
     pub max: f64,
     pub bars: Vec<Bar>,
+    /// the page view the panel belongs to, when the page has views
+    pub view: Option<View>,
+}
+
+/// A view of a page (`data-basis`): the page's script shows the panels of
+/// the chosen one; `hidden` until then, so without the script only the
+/// panels of the default view show.
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    pub basis: String,
+    pub hidden: bool,
 }
 
 /// Width of the drawing, in SVG units.
@@ -78,8 +89,19 @@ pub fn panel(p: &Panel) -> String {
             format!("{} {}", b.tool, v)
         })
         .collect();
+    let view = p
+        .view
+        .as_ref()
+        .map(|v| {
+            format!(
+                " data-basis={}{}",
+                esc(&v.basis),
+                if v.hidden { " hidden" } else { "" }
+            )
+        })
+        .unwrap_or_default();
     let mut h = format!(
-        "<figure class=glance-panel id=glance-{}><figcaption><b>{}</b> <span class=mute>{} \u{00b7} {arrow} {}</span></figcaption>",
+        "<figure class=glance-panel{view} id=glance-{}><figcaption><b>{}</b> <span class=mute>{} \u{00b7} {arrow} {}</span></figcaption>",
         esc(&p.id),
         esc(&p.title),
         esc(&p.unit),
@@ -174,12 +196,33 @@ mod tests {
             link: Some(("#metrics".into(), "see the table".into())),
             max,
             bars,
+            view: None,
         }
     }
 
     fn svg(html: &str) -> &str {
         let at = html.find("<svg").unwrap();
         &html[at..html.find("</svg>").unwrap()]
+    }
+
+    /// A panel of one of a page's views says which, and one shown only when
+    /// that view is chosen starts hidden; a panel of no view has neither.
+    #[test]
+    fn panel_can_belong_to_a_hidden_view() {
+        let mut p = of(vec![bar("a", Some(1.0), None)], 1.0);
+        assert!(panel(&p).starts_with("<figure class=glance-panel id=glance-perfect>"));
+        p.view = Some(View {
+            basis: "common".into(),
+            hidden: true,
+        });
+        assert!(panel(&p)
+            .starts_with("<figure class=glance-panel data-basis=common hidden id=glance-perfect>"));
+        p.view = Some(View {
+            basis: "scored".into(),
+            hidden: false,
+        });
+        assert!(panel(&p)
+            .starts_with("<figure class=glance-panel data-basis=scored id=glance-perfect>"));
     }
 
     #[test]

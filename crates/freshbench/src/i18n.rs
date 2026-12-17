@@ -244,6 +244,19 @@ pub mod common {
         DARK_MODE: "Dark mode", "다크 모드", "深色模式";
         METRIC_TABLE: "Metric table", "지표 표", "指标表";
         PROVENANCE: "Provenance", "출처 정보", "溯源信息";
+        BASIS_GROUP: "Rank by mean GED over", "평균 GED 순위 기준", "平均 GED 排名依据";
+        BASIS_SCORED: "the rows each tool scored", "각 도구가 채점한 행", "各工具已评分的行";
+        BASIS_COMMON: "the {0} rows every tool scored", "모든 도구가 채점한 {0}개 행", "所有工具都已评分的 {0} 行";
+        BASIS_NOTE:
+            "On the common rows every tool is compared on the same functions, but only on those every tool scored: \
+    they lean towards functions every tool could handle, and they change when a tool is added or removed. \
+    The leaderboard's rank is over the rows each tool scored.",
+            "공통 행에서는 모든 도구를 같은 함수로 비교하지만, 모든 도구가 채점한 함수만 남습니다. \
+    그래서 모든 도구가 처리할 수 있었던 함수 쪽으로 치우치고, 도구가 추가되거나 빠지면 달라집니다. \
+    리더보드의 순위는 각 도구가 채점한 행 기준입니다.",
+            "在共同行上，所有工具在相同的函数上比较，但只包括每个工具都已评分的函数：\
+    它们偏向每个工具都能处理的函数，并且会随工具的增减而变化。\
+    排行榜的排名基于各工具已评分的行。";
     }
 }
 
@@ -755,6 +768,7 @@ pub mod glance {
     每个条形使用其表格的分母；n/a 表示没有数值，而不是零。";
         PERFECT: "Perfect rate", "완전 일치율", "完全一致率";
         MEAN_GED: "Mean GED", "평균 GED", "平均 GED";
+        MEAN_GED_COMMON: "Mean GED on common rows", "공통 행의 평균 GED", "共同行上的平均 GED";
         TYPES: "Types perfect", "타입 완전 일치", "类型完全一致";
         RECOMPILE: "Recompiles", "재컴파일 성공", "可重新编译";
         BOUNDARY_F1: "Boundary start F1, no unwind tables", "경계 시작 F1, 언와인드 테이블 없음", "边界起始 F1，无展开表";
