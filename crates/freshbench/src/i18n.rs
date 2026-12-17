@@ -244,6 +244,19 @@ pub mod common {
         DARK_MODE: "Dark mode", "다크 모드", "深色模式";
         METRIC_TABLE: "Metric table", "지표 표", "指标表";
         PROVENANCE: "Provenance", "출처 정보", "溯源信息";
+        BASIS_GROUP: "Rank by mean GED over", "평균 GED 순위 기준", "平均 GED 排名依据";
+        BASIS_SCORED: "the rows each tool scored", "각 도구가 채점한 행", "各工具已评分的行";
+        BASIS_COMMON: "the {0} rows every tool scored", "모든 도구가 채점한 {0}개 행", "所有工具都已评分的 {0} 行";
+        BASIS_NOTE:
+            "On the common rows every tool is compared on the same functions, but only on those every tool scored: \
+    they lean towards functions every tool could handle, and they change when a tool is added or removed. \
+    The leaderboard's rank is over the rows each tool scored.",
+            "공통 행에서는 모든 도구를 같은 함수로 비교하지만, 모든 도구가 채점한 함수만 남습니다. \
+    그래서 모든 도구가 처리할 수 있었던 함수 쪽으로 치우치고, 도구가 추가되거나 빠지면 달라집니다. \
+    리더보드의 순위는 각 도구가 채점한 행 기준입니다.",
+            "在共同行上，所有工具在相同的函数上比较，但只包括每个工具都已评分的函数：\
+    它们偏向每个工具都能处理的函数，并且会随工具的增减而变化。\
+    排行榜的排名基于各工具已评分的行。";
     }
 }
 
@@ -740,21 +753,22 @@ pub mod glance {
     texts! {
         H: "At a glance", "한눈에 보기", "一览";
         P_SAMPLE:
-            "The tables below as small charts, for the tools run on the sample, in rank order; rescored tools are only in their own table. \
-    Each bar uses its table's denominator; n/a is no value, not zero. These numbers are not M1's.",
-            "샘플에서 실행한 도구에 대해 아래 표를 작은 차트로, 순위순으로 보여 줍니다. 다시 채점한 도구는 그 도구들의 표에만 있습니다. \
-    막대마다 해당 표의 분모를 쓰며, n/a는 0이 아니라 값이 없다는 뜻입니다. 이 수치는 M1의 수치가 아닙니다.",
-            "以小图表按排名展示下方各表中在样本上运行的工具；重新评分的工具只出现在它们自己的表格中。\
-    每个条形使用其表格的分母；n/a 表示没有数值，而不是零。这些数字不是 M1 的。";
+            "The tables below as small charts, for the tools run on the sample, each chart with its best tool first; rescored tools are only in their own table. \
+    Each bar uses its table's denominator; n/a is no value, not zero, and comes last. These numbers are not M1's.",
+            "샘플에서 실행한 도구에 대해 아래 표를 작은 차트로 보여 주며, 차트마다 가장 좋은 도구가 맨 위에 옵니다. 다시 채점한 도구는 그 도구들의 표에만 있습니다. \
+    막대마다 해당 표의 분모를 쓰며, n/a는 0이 아니라 값이 없다는 뜻이고 맨 아래에 둡니다. 이 수치는 M1의 수치가 아닙니다.",
+            "以小图表展示下方各表中在样本上运行的工具，每个图表中最好的工具排在最前；重新评分的工具只出现在它们自己的表格中。\
+    每个条形使用其表格的分母；n/a 表示没有数值，而不是零，排在最后。这些数字不是 M1 的。";
         P_REPORT:
-            "The tables below as small charts, in rank order (mean GED). \
-    Each bar uses its table's denominator; n/a is no value, not zero.",
-            "아래 표를 작은 차트로, 순위순(평균 GED)으로 보여 줍니다. \
-    막대마다 해당 표의 분모를 쓰며, n/a는 0이 아니라 값이 없다는 뜻입니다.",
-            "以小图表按排名（平均 GED）展示下方各表。\
-    每个条形使用其表格的分母；n/a 表示没有数值，而不是零。";
+            "The tables below as small charts, each chart with its best tool first. \
+    Each bar uses its table's denominator; n/a is no value, not zero, and comes last.",
+            "아래 표를 작은 차트로 보여 주며, 차트마다 가장 좋은 도구가 맨 위에 옵니다. \
+    막대마다 해당 표의 분모를 쓰며, n/a는 0이 아니라 값이 없다는 뜻이고 맨 아래에 둡니다.",
+            "以小图表展示下方各表，每个图表中最好的工具排在最前。\
+    每个条形使用其表格的分母；n/a 表示没有数值，而不是零，排在最后。";
         PERFECT: "Perfect rate", "완전 일치율", "完全一致率";
         MEAN_GED: "Mean GED", "평균 GED", "平均 GED";
+        MEAN_GED_COMMON: "Mean GED on common rows", "공통 행의 평균 GED", "共同行上的平均 GED";
         TYPES: "Types perfect", "타입 완전 일치", "类型完全一致";
         RECOMPILE: "Recompiles", "재컴파일 성공", "可重新编译";
         BOUNDARY_F1: "Boundary start F1, no unwind tables", "경계 시작 F1, 언와인드 테이블 없음", "边界起始 F1，无展开表";

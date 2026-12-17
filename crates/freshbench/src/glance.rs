@@ -34,6 +34,17 @@ pub struct Panel {
     pub link: Option<(String, String)>,
     pub max: f64,
     pub bars: Vec<Bar>,
+    /// the page view the panel belongs to, when the page has views
+    pub view: Option<View>,
+}
+
+/// A view of a page (`data-basis`): the page's script shows the panels of
+/// the chosen one; `hidden` until then, so without the script only the
+/// panels of the default view show.
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    pub basis: String,
+    pub hidden: bool,
 }
 
 /// Width of the drawing, in SVG units.
@@ -57,6 +68,24 @@ fn scale(v: f64, max: f64) -> f64 {
     }
 }
 
+/// `bars` best first: by value, higher first where higher is better and lower
+/// first where lower is; a bar without a value last; ties by tool name, so
+/// the order does not depend on the order given.
+pub fn best_first(bars: &mut [Bar], better: Better) {
+    bars.sort_by(|a, b| {
+        let by_value = match (a.value, b.value) {
+            (Some(x), Some(y)) => match better {
+                Better::Higher => y.total_cmp(&x),
+                Better::Lower => x.total_cmp(&y),
+            },
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        };
+        by_value.then_with(|| a.tool.cmp(&b.tool))
+    });
+}
+
 /// A panel as a `<figure>` with its caption, the chart and its link.
 pub fn panel(p: &Panel) -> String {
     use crate::report::esc;
@@ -78,8 +107,19 @@ pub fn panel(p: &Panel) -> String {
             format!("{} {}", b.tool, v)
         })
         .collect();
+    let view = p
+        .view
+        .as_ref()
+        .map(|v| {
+            format!(
+                " data-basis={}{}",
+                esc(&v.basis),
+                if v.hidden { " hidden" } else { "" }
+            )
+        })
+        .unwrap_or_default();
     let mut h = format!(
-        "<figure class=glance-panel id=glance-{}><figcaption><b>{}</b> <span class=mute>{} \u{00b7} {arrow} {}</span></figcaption>",
+        "<figure class=glance-panel{view} id=glance-{}><figcaption><b>{}</b> <span class=mute>{} \u{00b7} {arrow} {}</span></figcaption>",
         esc(&p.id),
         esc(&p.title),
         esc(&p.unit),
@@ -174,12 +214,48 @@ mod tests {
             link: Some(("#metrics".into(), "see the table".into())),
             max,
             bars,
+            view: None,
         }
     }
 
     fn svg(html: &str) -> &str {
         let at = html.find("<svg").unwrap();
         &html[at..html.find("</svg>").unwrap()]
+    }
+
+    /// A panel of one of a page's views says which, and one shown only when
+    /// that view is chosen starts hidden; a panel of no view has neither.
+    #[test]
+    fn panel_can_belong_to_a_hidden_view() {
+        let mut p = of(vec![bar("a", Some(1.0), None)], 1.0);
+        assert!(panel(&p).starts_with("<figure class=glance-panel id=glance-perfect>"));
+        p.view = Some(View {
+            basis: "common".into(),
+            hidden: true,
+        });
+        assert!(panel(&p)
+            .starts_with("<figure class=glance-panel data-basis=common hidden id=glance-perfect>"));
+        p.view = Some(View {
+            basis: "scored".into(),
+            hidden: false,
+        });
+        assert!(panel(&p)
+            .starts_with("<figure class=glance-panel data-basis=scored id=glance-perfect>"));
+    }
+
+    #[test]
+    fn best_first_follows_the_metric_direction_and_puts_no_value_last() {
+        let mut v = vec![
+            bar("n", None, None),
+            bar("b", Some(1.0), None),
+            bar("c", Some(3.0), None),
+            bar("a", Some(1.0), None),
+        ];
+        best_first(&mut v, Better::Higher);
+        let names = |v: &[Bar]| v.iter().map(|b| b.tool.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&v), ["c", "a", "b", "n"]);
+        best_first(&mut v, Better::Lower);
+        assert_eq!(names(&v), ["a", "b", "c", "n"]);
     }
 
     #[test]
