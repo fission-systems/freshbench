@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from ci import site_i18n as i18n
-from ci.assemble_landing import SAMPLE_ANCHOR, assemble
+from ci.assemble_landing import SAMPLE_ANCHOR, SAMPLE_CARD_ANCHOR, assemble
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -59,11 +59,55 @@ class AssembleLanding(unittest.TestCase):
             zh = (out / "zh" / "index.html").read_text()
             self.assertEqual(zh.count('<a href="../sample/index.html">样本集（英文）</a>'), 1)
 
+    def card(self, html):
+        """The sample card of a landing page."""
+        at = html.index('id="card-sample"')
+        return html[at:html.index("</section>", at)]
+
+    def test_with_a_section_the_card_links_to_it(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t)
+            (out / "sample").mkdir()
+            (out / "sample" / "index.html").write_text("x")
+            (out / "ko" / "sample").mkdir(parents=True)
+            (out / "ko" / "sample" / "index.html").write_text("x")
+            assemble(ROOT, t)
+            table = i18n.load()
+            en = self.card((out / "index.html").read_text())
+            self.assertIn(f'<a href="sample/index.html">{table["en"]["card_sample_link"]}</a>', en)
+            ko = self.card((out / "ko" / "index.html").read_text())
+            self.assertIn(f'<a href="sample/index.html">{table["ko"]["card_sample_link"]}</a>', ko)
+            # no Chinese page: the English one, marked as English
+            zh = self.card((out / "zh" / "index.html").read_text())
+            label = table["zh"]["in_english"].replace("{0}", table["zh"]["card_sample_link"])
+            self.assertIn(f'<a href="../sample/index.html">{label}</a>', zh)
+            self.assertNotIn(table["en"]["card_sample_none"], en)
+
+    def test_without_a_section_the_card_says_not_published(self):
+        with tempfile.TemporaryDirectory() as t:
+            assemble(ROOT, t)
+            table = i18n.load()
+            for lang, page in (("en", "index.html"), ("ko", "ko/index.html"), ("zh", "zh/index.html")):
+                html = (Path(t) / page).read_text()
+                card = self.card(html)
+                self.assertIn(table[lang]["card_sample_none"], card, lang)
+                self.assertNotIn("href", card, lang)
+                self.assertNotIn(SAMPLE_CARD_ANCHOR, html, lang)
+                # the official card comes first, both right after the corpus numbers
+                self.assertLess(html.index('id="corpus"'), html.index('id="card-official"'))
+                self.assertLess(html.index('id="card-official"'), html.index('id="card-sample"'))
+                self.assertLess(html.index('id="card-sample"'), html.index('id="leaderboard"'))
+
+    def test_a_template_without_the_card_anchor_is_refused(self):
+        from ci.assemble_landing import render
+        with self.assertRaises(ValueError):
+            render("<p>x</p>" + SAMPLE_ANCHOR, i18n.load(), "en")
+
     def test_an_unknown_placeholder_is_refused(self):
         from ci.assemble_landing import render
         table = i18n.load()
         with self.assertRaises(KeyError):
-            render("<p>{{no_such_key}}</p>" + SAMPLE_ANCHOR, table, "ko")
+            render("<p>{{no_such_key}}</p>" + SAMPLE_ANCHOR + SAMPLE_CARD_ANCHOR, table, "ko")
 
 
 if __name__ == "__main__":

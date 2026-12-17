@@ -21,6 +21,7 @@ pub mod dwarf;
 pub mod evidence;
 pub mod export;
 pub mod ged;
+pub mod glance;
 pub mod headroom;
 /// The site's strings in English, Korean and Simplified Chinese.
 pub mod i18n;

@@ -1468,9 +1468,38 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
             num(v)
         );
     }
+    b += "</div>";
+    // the tables below at a glance, in the index's rank order
+    let grid = glance_panels(
+        s,
+        x.boundaries.as_ref(),
+        x.speed.as_ref(),
+        &distance_order(s),
+        &GlanceOptions {
+            links: GlanceLinks {
+                perfect: "#auxiliary",
+                ged: "#main-metrics",
+                types: "#auxiliary",
+                recompile: "#auxiliary",
+                boundaries: "#boundaries",
+                cost: Some("#main-metrics"),
+            },
+            language: meta.language,
+            tables: GlanceTables::Index,
+        },
+        l,
+    );
+    if !grid.is_empty() {
+        let _ = write!(
+            b,
+            "<section class=glance-block aria-labelledby=glance-h><h2 id=glance-h>{}</h2><p class=mute>{}</p>{grid}</section>",
+            crate::i18n::glance::H.get(l),
+            crate::i18n::glance::P_REPORT.get(l)
+        );
+    }
     let _ = write!(
         b,
-        "</div><nav class=section-nav aria-label=\"{}\">",
+        "<nav class=section-nav aria-label=\"{}\">",
         tr::SECTIONS.get(l)
     );
     for (href, label) in [
@@ -1526,6 +1555,277 @@ pub fn render_index_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> Stri
         &meta.title
     };
     page(title, meta, &b, at, "index.html")
+}
+
+/// Where each at-a-glance panel links: the table it summarises (`cost`:
+/// `None` on a page without a cost table).
+#[derive(Clone, Copy, Debug)]
+pub struct GlanceLinks<'a> {
+    pub perfect: &'a str,
+    pub ged: &'a str,
+    pub types: &'a str,
+    pub recompile: &'a str,
+    pub boundaries: &'a str,
+    pub cost: Option<&'a str>,
+}
+
+/// Which page's tables the at-a-glance panels summarise: each draws the
+/// intervals its own tables print.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlanceTables {
+    /// the report index: the perfect rate's interval resamples projects (the
+    /// auxiliary table), mean GED is a lower-to-upper bound (the main table)
+    Index,
+    /// the sample page: both intervals resample functions (its tables)
+    Sample,
+}
+
+/// How the at-a-glance panels read their page: links, the corpus language
+/// (whether a tool without type rows is "not perfect" or "not applicable",
+/// as in the auxiliary table) and which tables they summarise.
+#[derive(Clone, Copy, Debug)]
+pub struct GlanceOptions<'a> {
+    pub links: GlanceLinks<'a>,
+    pub language: crate::language::Language,
+    pub tables: GlanceTables,
+}
+
+/// The at-a-glance grid: one panel per metric the run measured, every tool
+/// in `order`.
+pub fn glance_panels(
+    s: &Summary,
+    boundaries: Option<&crate::boundaries::Summary>,
+    speed: Option<&crate::speed::Summary>,
+    order: &[&String],
+    opts: &GlanceOptions,
+    l: Lang,
+) -> String {
+    let links = &opts.links;
+    use crate::glance::{self, Bar, Better, Panel};
+    use crate::i18n::glance as gx;
+    if order.is_empty() {
+        return String::new();
+    }
+    let mk = |id: &str,
+              title: crate::i18n::Text,
+              unit: &str,
+              better: Better,
+              href: Option<&str>,
+              max: f64,
+              bars: Vec<Bar>| {
+        glance::panel(&Panel {
+            id: id.into(),
+            title: title.get(l).into(),
+            unit: unit.into(),
+            better,
+            better_text: match better {
+                Better::Higher => gx::HIGHER,
+                Better::Lower => gx::LOWER,
+            }
+            .get(l)
+            .into(),
+            na_text: gx::NA.get(l).into(),
+            link: href.map(|h| (h.to_string(), gx::SEE_TABLE.get(l).to_string())),
+            max,
+            bars,
+        })
+    };
+    // a share of rows, printed as the tables print it
+    let share = |t: &String, v: Option<f64>, iv: Option<(f64, f64)>| Bar {
+        tool: t.to_string(),
+        value: v,
+        interval: iv,
+        label: v.map(|v| format!("{:.1}%", 100.0 * v)).unwrap_or_default(),
+    };
+    let ratio = |n: u64, d: u64| (d > 0).then(|| n as f64 / d as f64);
+    // the largest value drawn (an interval's upper end included)
+    let top = |bars: &[Bar]| {
+        bars.iter()
+            .filter_map(|b| b.interval.map(|i| i.1).or(b.value))
+            .fold(0.0, f64::max)
+    };
+    let cluster = |t: &String| s.clustered.function.tools.get(t);
+    let mut panels = Vec::new();
+
+    // the perfect rate over all rows, with the interval its table prints
+    let bars = order
+        .iter()
+        .map(|t| {
+            let o = s.overall.get(*t).filter(|o| o.rows > 0);
+            let iv = match opts.tables {
+                GlanceTables::Index => o.map(|o| o.perfect_rate_ci95),
+                GlanceTables::Sample => cluster(t)
+                    .and_then(|i| i.micro_perfect)
+                    .map(|i| (i.lo, i.hi)),
+            };
+            share(t, o.map(|o| o.perfect_rate), iv)
+        })
+        .collect();
+    panels.push(mk(
+        "perfect",
+        gx::PERFECT,
+        gx::UNIT_PCT.get(l),
+        Better::Higher,
+        Some(links.perfect),
+        1.0,
+        bars,
+    ));
+
+    // mean GED (the upper bound) over the rows a tool scored, none when it
+    // scored nothing; the label keeps an approximate distance's lower bound,
+    // as the main table does, so exact and approximate stay distinguishable
+    let bars: Vec<Bar> = order
+        .iter()
+        .map(|t| {
+            let d = s.distance.get(*t).filter(|d| d.scored > 0);
+            let iv = match opts.tables {
+                GlanceTables::Index => None,
+                GlanceTables::Sample => d
+                    .and(cluster(t).and_then(|i| i.micro_mean))
+                    .map(|i| (i.lo, i.hi)),
+            };
+            Bar {
+                tool: t.to_string(),
+                value: d.map(|d| d.mean),
+                interval: iv,
+                label: d
+                    .map(|d| {
+                        if d.mean_lower_bound < d.mean {
+                            format!("{:.1}\u{2013}{:.1}", d.mean_lower_bound, d.mean)
+                        } else {
+                            format!("{:.1}", d.mean)
+                        }
+                    })
+                    .unwrap_or_default(),
+            }
+        })
+        .collect();
+    let max = top(&bars);
+    panels.push(mk(
+        "mean-ged",
+        gx::MEAN_GED,
+        gx::UNIT_EDITS.get(l),
+        Better::Lower,
+        Some(links.ged),
+        max,
+        bars,
+    ));
+
+    // types perfect over every row, as the auxiliary table: a row without
+    // type evidence is not perfect; only off C, a tool without any type row
+    // has no value (the table's "-")
+    let bars = order
+        .iter()
+        .map(|t| {
+            let v = s.overall.get(*t).and_then(|o| {
+                if !opts.language.is_c() && o.types_rows == 0 {
+                    None
+                } else {
+                    ratio(o.types_perfect, o.rows)
+                }
+            });
+            share(t, v, None)
+        })
+        .collect();
+    panels.push(mk(
+        "types",
+        gx::TYPES,
+        gx::UNIT_PCT.get(l),
+        Better::Higher,
+        Some(links.types),
+        1.0,
+        bars,
+    ));
+
+    // recompilation, when the run measured it
+    if s.overall.values().any(|o| o.recompile_rows > 0) {
+        let bars = order
+            .iter()
+            .map(|t| {
+                let o = s.overall.get(*t);
+                share(
+                    t,
+                    o.and_then(|o| ratio(o.recompile_compiles, o.recompile_rows)),
+                    None,
+                )
+            })
+            .collect();
+        panels.push(mk(
+            "recompile",
+            gx::RECOMPILE,
+            gx::UNIT_PCT.get(l),
+            Better::Higher,
+            Some(links.recompile),
+            1.0,
+            bars,
+        ));
+    }
+
+    // function boundaries: the ranked start F1, without unwind tables, for
+    // every tool of the boundaries table (those that only list functions
+    // after the others, by name)
+    if let Some(bs) = boundaries {
+        let mut listers: Vec<String> = bs
+            .overall
+            .keys()
+            .filter_map(|k| k.rsplit_once(' ').map(|(t, _)| t.to_string()))
+            .filter(|t| !order.contains(&t))
+            .collect();
+        listers.dedup();
+        let bars = order
+            .iter()
+            .copied()
+            .chain(listers.iter())
+            .map(|t| {
+                let v = bs
+                    .overall
+                    .get(&format!("{t} no-unwind"))
+                    .map(|r| r.start_f1);
+                Bar {
+                    tool: t.to_string(),
+                    value: v,
+                    interval: None,
+                    label: v.map(|v| format!("{v:.3}")).unwrap_or_default(),
+                }
+            })
+            .collect();
+        panels.push(mk(
+            "boundaries",
+            gx::BOUNDARY_F1,
+            "F1",
+            Better::Higher,
+            Some(links.boundaries),
+            1.0,
+            bars,
+        ));
+    }
+
+    // CPU time per function of the decompile track, when measured
+    if let Some(dec) = speed.and_then(|sp| sp.overall.get("decompile")) {
+        let bars: Vec<Bar> = order
+            .iter()
+            .map(|t| {
+                let v = dec.get(*t).map(|v| v.cpu_ms_per_function);
+                Bar {
+                    tool: t.to_string(),
+                    value: v,
+                    interval: None,
+                    label: v.map(|v| format!("{v:.1}")).unwrap_or_default(),
+                }
+            })
+            .collect();
+        let max = top(&bars);
+        panels.push(mk(
+            "cpu",
+            gx::CPU_MS,
+            gx::UNIT_MS.get(l),
+            Better::Lower,
+            links.cost,
+            max,
+            bars,
+        ));
+    }
+    glance::grid(&panels)
 }
 
 /// How [`aux_table`] lists the tools, always by perfect rate: the leaderboard
@@ -2737,6 +3037,261 @@ mod tests {
         let html = render_index(&s, &Meta::default());
         assert!(html.contains(&format!("<th>{UNION_WITH_CONTROL_FLOW}</th>")));
         assert!(html.contains("<span class=mute>(1/2)</span>"), "{html}");
+    }
+
+    /// `t`'s row of `f` with type evidence, perfect or not.
+    fn typed(mut r: Row, perfect: bool) -> Row {
+        let mut v = serde_json::to_value(&r).unwrap();
+        v["types"] = serde_json::json!({
+            "params_truth": 1, "params_output": 1, "params_right": 1,
+            "return_right": perfect, "return_reported": true, "return_truth": true,
+            "locals_truth": 0, "locals_output": 0, "locals_matched": 0,
+            "slots_truth": 0, "perfect": perfect
+        });
+        r = serde_json::from_value(v).unwrap();
+        r
+    }
+
+    fn glance_table(rows: Vec<Row>) -> Summary {
+        let mut t = Table::new();
+        for r in rows {
+            t.entry(r.key.clone())
+                .or_default()
+                .insert(r.tool.clone(), r);
+        }
+        summarize(&t, 20)
+    }
+
+    const LINKS: GlanceLinks<'static> = GlanceLinks {
+        perfect: "#p",
+        ged: "#g",
+        types: "#t",
+        recompile: "#r",
+        boundaries: "#b",
+        cost: None,
+    };
+
+    /// The sample page's tables, a C corpus.
+    const SAMPLE: GlanceOptions<'static> = GlanceOptions {
+        links: LINKS,
+        language: crate::language::Language::C,
+        tables: GlanceTables::Sample,
+    };
+
+    /// The figure `id` of a glance grid.
+    fn figure<'a>(html: &'a str, id: &str) -> &'a str {
+        let at = html.find(&format!("id=glance-{id}>")).unwrap();
+        &html[at..at + html[at..].find("</figure>").unwrap()]
+    }
+
+    /// Types follow the auxiliary table: on C, a tool without type evidence
+    /// is not perfect (0.0%, never a reward); on another language, a tool
+    /// without any type row has no value (`n/a`), as the table's `-`.
+    #[test]
+    fn glance_types_follow_the_tables_applicability() {
+        let s = glance_table(vec![
+            typed(row("p", "x86_64", "f", "a", Some(0.0), 3), true),
+            row("p", "x86_64", "f", "b", Some(0.0), 3),
+        ]);
+        let (a, b) = (s.tools[0].clone(), s.tools[1].clone());
+        let h = glance_panels(&s, None, None, &[&a, &b], &SAMPLE, Lang::En);
+        let types = figure(&h, "types");
+        assert!(
+            types.contains(">0.0%<") && !types.contains("class=glance-na "),
+            "{types}"
+        );
+        let cpp = GlanceOptions {
+            language: crate::language::Language::Cpp,
+            ..SAMPLE
+        };
+        let types = figure(
+            &glance_panels(&s, None, None, &[&a, &b], &cpp, Lang::En),
+            "types",
+        )
+        .to_string();
+        assert!(types.contains(">b</text><text class=glance-na"), "{types}");
+        assert_eq!(types.matches("class=glance-bar").count(), 1);
+    }
+
+    /// Without boundaries, speed or recompilation, their panels are left out,
+    /// never drawn empty.
+    #[test]
+    fn glance_leaves_out_panels_without_data() {
+        let s = glance_table(vec![
+            row("p", "x86_64", "f", "a", Some(0.0), 3),
+            row("p", "x86_64", "f", "b", Some(2.0), 3),
+        ]);
+        let (a, b) = (s.tools[0].clone(), s.tools[1].clone());
+        let h = glance_panels(&s, None, None, &[&a, &b], &SAMPLE, Lang::En);
+        assert_eq!(h.matches("<figure").count(), 3);
+        for id in ["perfect", "mean-ged", "types"] {
+            assert!(h.contains(&format!("id=glance-{id}>")), "{id}");
+        }
+        let empty = Summary::default();
+        assert_eq!(
+            glance_panels(&empty, None, None, &[], &SAMPLE, Lang::En),
+            ""
+        );
+    }
+
+    /// The types bar is the auxiliary table's types perfect rate, over the
+    /// rows with type evidence; mean GED is `n/a` for a tool that scored no
+    /// row, and the panels keep the order they are given.
+    #[test]
+    fn glance_uses_the_tables_denominators() {
+        let s = glance_table(vec![
+            typed(row("p", "x86_64", "f", "a", Some(0.0), 3), true),
+            typed(row("p", "x86_64", "g", "a", Some(4.0), 3), false),
+            row("p", "x86_64", "h", "a", Some(4.0), 3),
+            row("p", "x86_64", "f", "b", None, 3),
+            row("p", "x86_64", "g", "b", None, 3),
+            row("p", "x86_64", "h", "b", None, 3),
+        ]);
+        let o = &s.overall["a"];
+        assert_eq!((o.types_perfect, o.types_rows), (1, 2));
+        let (a, b) = (s.tools[0].clone(), s.tools[1].clone());
+        let h = glance_panels(&s, None, None, &[&b, &a], &SAMPLE, Lang::En);
+        // the auxiliary table's denominator: every row (1 of 3), not the
+        // rows with type evidence (1 of 2)
+        let types = figure(&h, "types");
+        assert!(types.contains(">33.3%<"), "{types}");
+        let ged = figure(&h, "mean-ged");
+        assert!(ged.contains(">b</text><text class=glance-na"), "{ged}");
+        assert!(ged.find(">b<").unwrap() < ged.find(">a<").unwrap());
+        assert!(ged.contains("<a href=\"#g\">"));
+    }
+
+    /// Boundaries (start F1 without unwind tables), recompilation and cost
+    /// get a panel each when the run measured them; cost is lower-is-better.
+    #[test]
+    fn glance_draws_measured_tracks() {
+        let mut s = glance_table(vec![row("p", "x86_64", "f", "a", Some(0.0), 3)]);
+        s.overall.get_mut("a").unwrap().recompile_rows = 4;
+        s.overall.get_mut("a").unwrap().recompile_compiles = 3;
+        let a = s.tools[0].clone();
+        let mut bs = crate::boundaries::Summary::default();
+        for (v, f1) in [("as-built", 0.99), ("no-unwind", 0.5)] {
+            let r = crate::boundaries::Rates {
+                start_f1: f1,
+                ..Default::default()
+            };
+            bs.overall.insert(format!("a {v}"), r);
+        }
+        let mut sp = crate::speed::Summary::default();
+        sp.overall
+            .entry("decompile".into())
+            .or_default()
+            .insert("a".into(), {
+                let mut v = crate::speed::Speed::default();
+                v.cpu_ms_per_function = 12.5;
+                v
+            });
+        let opts = GlanceOptions {
+            links: GlanceLinks {
+                cost: Some("#cost"),
+                ..LINKS
+            },
+            ..SAMPLE
+        };
+        let h = glance_panels(&s, Some(&bs), Some(&sp), &[&a], &opts, Lang::En);
+        assert_eq!(h.matches("<figure").count(), 6);
+        assert!(figure(&h, "recompile").contains(">75.0%<"));
+        assert!(figure(&h, "boundaries").contains(">0.500<"));
+        let cost = figure(&h, "cpu");
+        assert!(cost.contains(">12.5<") && cost.contains("\u{2193}"));
+        assert!(cost.contains("<a href=\"#cost\">"));
+    }
+
+    /// The values do not depend on an interval: without the bootstrap (one
+    /// function, no resamples), perfect rate and mean GED still show the
+    /// tables' values, only without a whisker.
+    #[test]
+    fn glance_values_do_not_need_an_interval() {
+        let mut s = glance_table(vec![
+            row("p", "x86_64", "f", "a", Some(0.0), 3),
+            row("p", "x86_64", "g", "a", Some(4.0), 3),
+        ]);
+        s.clustered = Default::default();
+        let a = s.tools[0].clone();
+        let h = glance_panels(&s, None, None, &[&a], &SAMPLE, Lang::En);
+        assert!(figure(&h, "perfect").contains(">50.0%<"));
+        assert!(figure(&h, "mean-ged").contains(">2.0<"));
+        assert!(!h.contains("class=glance-na ") && !h.contains("class=glance-ci"));
+    }
+
+    /// On the index, the perfect-rate whisker is the auxiliary table's
+    /// interval (projects resampled), and mean GED shows its lower and upper
+    /// bound as the main table does when they differ.
+    #[test]
+    fn glance_on_the_index_draws_the_index_tables_intervals_and_bounds() {
+        let mut s = glance_table(vec![
+            row("p", "x86_64", "f", "a", Some(0.0), 3),
+            row("p", "x86_64", "g", "a", Some(4.0), 3),
+        ]);
+        s.overall.get_mut("a").unwrap().perfect_rate_ci95 = (0.25, 0.75);
+        s.distance.get_mut("a").unwrap().mean_lower_bound = 1.0;
+        let a = s.tools[0].clone();
+        let index = GlanceOptions {
+            tables: GlanceTables::Index,
+            ..SAMPLE
+        };
+        let h = glance_panels(&s, None, None, &[&a], &index, Lang::En);
+        assert!(figure(&h, "perfect").contains("x1=\"136.0\" x2=\"216.0\""));
+        assert!(figure(&h, "mean-ged").contains(">1.0\u{2013}2.0<"));
+        // exact distances keep a single number
+        s.distance.get_mut("a").unwrap().mean_lower_bound = 2.0;
+        let h = glance_panels(&s, None, None, &[&a], &index, Lang::En);
+        assert!(figure(&h, "mean-ged").contains(">2.0<"));
+    }
+
+    /// Every tool of the boundaries table is in the boundaries chart: those
+    /// that only list functions come after the given order, by name.
+    #[test]
+    fn glance_boundaries_include_boundary_only_tools() {
+        let s = glance_table(vec![row("p", "x86_64", "f", "a", Some(0.0), 3)]);
+        let a = s.tools[0].clone();
+        let mut bs = crate::boundaries::Summary::default();
+        for t in ["a", "reko", "b2r2"] {
+            for v in ["as-built", "no-unwind"] {
+                let r = crate::boundaries::Rates {
+                    start_f1: 0.5,
+                    ..Default::default()
+                };
+                bs.overall.insert(format!("{t} {v}"), r);
+            }
+        }
+        let h = glance_panels(&s, Some(&bs), None, &[&a], &SAMPLE, Lang::En);
+        let f = figure(&h, "boundaries");
+        let at = |t: &str| f.find(&format!(">{t}<")).unwrap();
+        assert!(at("a") < at("b2r2") && at("b2r2") < at("reko"));
+        // the other panels keep only the given tools
+        assert!(!figure(&h, "perfect").contains(">reko<"));
+    }
+
+    /// The index leads with the at-a-glance block, before the main table, in
+    /// the index's rank order (not alphabetical).
+    #[test]
+    fn index_glance_follows_rank_order() {
+        let s = glance_table(vec![
+            row("p", "x86_64", "f", "a", Some(5.0), 3),
+            row("p", "x86_64", "f", "m", Some(2.0), 3),
+            row("p", "x86_64", "f", "z", Some(0.0), 3),
+        ]);
+        let order = distance_order(&s);
+        assert_eq!(order, ["z", "m", "a"]);
+        let at = Place::new(Lang::En, "test");
+        let html = render_index_at(&s, &Meta::default(), &Extras::default(), &at);
+        let block = html.find("<section class=glance-block").unwrap();
+        assert!(html.find("<div class=stats>").unwrap() < block);
+        assert!(block < html.find("<h2 id=main-metrics>").unwrap());
+        let first = figure(&html, "perfect");
+        let pos: Vec<usize> = order
+            .iter()
+            .map(|t| first.find(&format!(">{t}<")).unwrap())
+            .collect();
+        assert!(pos.windows(2).all(|w| w[0] < w[1]), "{pos:?}");
+        assert!(html.contains(crate::i18n::glance::P_REPORT.get(Lang::En)));
+        assert!(first.contains("<a href=\"#auxiliary\">"));
     }
 
     /// The sample page lists the auxiliary metrics in the leaderboard's

@@ -733,6 +733,46 @@ pub mod report {
     }
 }
 
+/// The at-a-glance block at the top of the sample page and of the report
+/// index (`glance.rs`, `report::glance_panels`).
+pub mod glance {
+    use super::Text;
+    texts! {
+        H: "At a glance", "한눈에 보기", "一览";
+        P_SAMPLE:
+            "The tables below as small charts, for the tools run on the sample, in rank order; rescored tools are only in their own table. \
+    Each bar uses its table's denominator; n/a is no value, not zero. These numbers are not M1's.",
+            "샘플에서 실행한 도구에 대해 아래 표를 작은 차트로, 순위순으로 보여 줍니다. 다시 채점한 도구는 그 도구들의 표에만 있습니다. \
+    막대마다 해당 표의 분모를 쓰며, n/a는 0이 아니라 값이 없다는 뜻입니다. 이 수치는 M1의 수치가 아닙니다.",
+            "以小图表按排名展示下方各表中在样本上运行的工具；重新评分的工具只出现在它们自己的表格中。\
+    每个条形使用其表格的分母；n/a 表示没有数值，而不是零。这些数字不是 M1 的。";
+        P_REPORT:
+            "The tables below as small charts, in rank order (mean GED). \
+    Each bar uses its table's denominator; n/a is no value, not zero.",
+            "아래 표를 작은 차트로, 순위순(평균 GED)으로 보여 줍니다. \
+    막대마다 해당 표의 분모를 쓰며, n/a는 0이 아니라 값이 없다는 뜻입니다.",
+            "以小图表按排名（平均 GED）展示下方各表。\
+    每个条形使用其表格的分母；n/a 表示没有数值，而不是零。";
+        PERFECT: "Perfect rate", "완전 일치율", "完全一致率";
+        MEAN_GED: "Mean GED", "평균 GED", "平均 GED";
+        TYPES: "Types perfect", "타입 완전 일치", "类型完全一致";
+        RECOMPILE: "Recompiles", "재컴파일 성공", "可重新编译";
+        BOUNDARY_F1: "Boundary start F1, no unwind tables", "경계 시작 F1, 언와인드 테이블 없음", "边界起始 F1，无展开表";
+        CPU_MS: "CPU per function", "함수당 CPU", "每函数 CPU";
+        UNIT_PCT: "%", "%", "%";
+        UNIT_EDITS: "edits", "편집 수", "编辑次数";
+        UNIT_MS: "ms", "ms", "ms";
+        HIGHER: "higher is better", "높을수록 좋음", "越高越好";
+        LOWER: "lower is better", "낮을수록 좋음", "越低越好";
+        NA: "n/a", "n/a", "n/a";
+        SEE_TABLE: "See the table", "표 보기", "查看表格";
+        CHIP_RUN: "run {0}, {1}", "실행 {0}, {1}", "运行 {0}，{1}";
+        CHIP_COMMIT: "commit {0}", "커밋 {0}", "提交 {0}";
+        CHIP_SCORER: "scorer {0}", "채점기 {0}", "评分器 {0}";
+        CHIP_TOOLS: "{0} tools", "도구 {0}개", "{0} 个工具";
+    }
+}
+
 /// The sample section (`/sample/`, `sample.rs`).
 pub mod sample {
     use super::Text;
@@ -1137,6 +1177,7 @@ mod tests {
         common::ALL
             .iter()
             .chain(report::ALL)
+            .chain(glance::ALL)
             .chain(sample::ALL)
             .chain(tracks::ALL)
     }
