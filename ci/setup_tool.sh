@@ -39,6 +39,14 @@ case "$tool" in
     BORER_NO_UPDATE_CHECK=1 "$b" --version
     echo "BORER_BIN=$b" >> "$GITHUB_ENV"
     echo "FB_ADAPTER=$here/adapters/borer/run" >> "$GITHUB_ENV";;
+  zword)
+    curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors -o "$T/zword.tgz" "$ZWORD_URL"
+    echo "$ZWORD_SHA256  $T/zword.tgz" | sha256sum -c -
+    mkdir -p "$T/zword"; tar -xzf "$T/zword.tgz" -C "$T/zword"
+    z=$(find "$T/zword" -type f -name zword -perm -u+x | head -1)
+    "$z" --version
+    echo "ZWORD_BIN=$z" >> "$GITHUB_ENV"
+    echo "FB_ADAPTER=$here/adapters/zword/run" >> "$GITHUB_ENV";;
   unlace)
     # built once by evaluate.yml's build job at UNLACE_SHA (no binary releases)
     u="$RUNNER_TEMP/bins/unlace-bin"; chmod +x "$u/unlace"

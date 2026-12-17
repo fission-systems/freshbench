@@ -4,6 +4,7 @@
   "angr": { "repo": "angr/angr", "version": "angr {ANGR_VERSION}" },
   "kuna": { "repo": "Noelo-Lab/kuna", "version": "kuna {KUNA_TAG} sha256:{KUNA_SHA256}" },
   "borer": { "repo": "imjustprism/borer", "version": "borer {BORER_TAG} sha256:{BORER_SHA256}" },
+  "zword": { "repo": "sai2fast/zword", "version": "zword {ZWORD_TAG} sha256:{ZWORD_SHA256}" },
   "unlace": { "repo": "coleleavitt/unlace", "version": "unlace {UNLACE_SHA}" },
   "ghidra-rs": { "repo": "koute/ghidra-decompiler", "version": "ghidra-rs {GHIDRA_RS_VERSION} sha256:{GHIDRA_RS_CRATE_SHA256}" },
   "revng": { "repo": "revng/revng", "shards": { "x86_64": 4, "i686": 4, "aarch64": 4, "armv7": 4 }, "version": "revng {REVNG_COMMIT} sha256:{REVNG_SHA256}", "sweep": false, "sample": false },

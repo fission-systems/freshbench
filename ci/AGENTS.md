@@ -123,7 +123,7 @@ change is a benchmark change.
     | fission | `--timeout-ms` = `--function-timeout-s` | the harness | none: fission_cli's per-function JSON has only text (`nir_timeout: … timed out after`, an assembly fallback) | no: charged to the tool until fission_cli reports it structurally. Note for whoever adds that marker: a Fission timeout row arrives today with `code` set to its **assembly fallback** (`fell_back`, `fallback: assembly`), and `adapters.rs` (the `Tool::Fission` branch of `call`) takes `code` and never reads `error`, so the row is scored as an assembly blob, not recorded as a timeout; the marker must turn such a function into a timeout record too |
     | ghidra (analysis) | `-analysisTimeoutPerFile` 1800 s | the adapter | none per function (analysis stops, the script still runs) | no |
     | manifold | `MANIFOLD_TIMEOUT` | unset by FreshBench; list mode only | — | no |
-    | angr, kuna, unlace, borer, revng, r2dec, r2sleigh, radare2, reko, b2r2 | none | — | — | the harness's limits apply |
+    | angr, kuna, unlace, borer, zword, revng, r2dec, r2sleigh, radare2, reko, b2r2 | none | — | — | the harness's limits apply |
     A tool-side timeout FreshBench did not configure stays the tool's failure.
   - **Kills** are read in the one documented form: SIGKILL as `run_measured` saw it, or as an adapter reports
     its child's death (`adapters/common/exitnote.py`; `is_oom_kill`).
