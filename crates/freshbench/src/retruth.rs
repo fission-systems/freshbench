@@ -64,6 +64,8 @@ pub fn track_truth_id() -> String {
 fn truth_id_inputs() -> Vec<(&'static str, String)> {
     vec![
         ("retruth.rs", include_str!("retruth.rs").to_string()),
+        ("unwind.rs", include_str!("unwind.rs").to_string()),
+        ("varloc.rs", include_str!("varloc.rs").to_string()),
         (
             "retruth_image.rs",
             include_str!("retruth_image.rs").to_string(),
@@ -206,6 +208,15 @@ pub struct Truth {
     pub jumptables: JumptablesOut,
     pub xrefs: XrefsOut,
     pub audit: AuditOut,
+    /// R6: the CFI row at each direct call instruction of project code
+    /// (`docs/rfc-debug-tracks.md` 5.2). Absent in a pack built before R6,
+    /// which carries another `track_truth_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unwind: Option<crate::unwind::UnwindOut>,
+    /// R7: the scorable variable locations of project functions
+    /// (`docs/rfc-debug-tracks.md` 5.3), with what could not be converted and why
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub varloc: Option<crate::varloc::VarlocOut>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -381,7 +392,7 @@ impl Arch {
         }
     }
 
-    fn of(a: object::Architecture) -> Result<Arch> {
+    pub fn of(a: object::Architecture) -> Result<Arch> {
         Ok(match a {
             object::Architecture::X86_64 => Arch::X86_64,
             object::Architecture::I386 => Arch::I686,
@@ -1225,6 +1236,60 @@ fn derive_from(data: &[u8], with_dwarf: bool) -> Result<Derived> {
     Ok(apply_rules(&m, &dw, d))
 }
 
+/// A direct call instruction of project code (R6, `docs/rfc-debug-tracks.md`
+/// section 7): the unit the unwind track scores.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CallSite {
+    /// the call instruction's address, Thumb bit cleared
+    pub site: u64,
+    /// the entry of the project function that holds it
+    pub caller: u64,
+}
+
+/// Every direct call instruction of a project function that a relocation of
+/// an `--emit-relocs` link names, sorted by address, once each.
+///
+/// The address is the relocation's place minus the opcode bytes before the
+/// field on x86 (`e8 rel32`: one byte), and the place itself where the
+/// relocation covers the instruction (AArch64 `CALL26`, ARM `CALL` and
+/// `THM_CALL`). On x86 the opcode before the field decides call versus jump,
+/// as [`derive`] does; elsewhere the relocation type does. A jump (a tail
+/// call) and every indirect call are not listed: they have no return address
+/// of their own (RFC 5.2).
+pub fn direct_call_sites(data: &[u8]) -> Result<Vec<CallSite>> {
+    let m = read_model(data)?;
+    if !m.relocs.iter().any(|r| r.code) {
+        bail!("no static relocations in code: not linked with --emit-relocs");
+    }
+    let arch = m.arch;
+    let funcs = Functions::new(crate::boundaries::truth(data)?);
+    let mut sites = BTreeSet::new();
+    for r in m.relocs.iter().filter(|r| r.code) {
+        let site = match (arch.is_x86(), class(arch, r.r_type)) {
+            (true, Class::Branch { .. } | Class::Pc) => match r.before.map(x86_site_role) {
+                Some(X86Role::Call) => r.place.checked_sub(1),
+                _ => None,
+            },
+            (false, Class::Branch { tail: Some(false) }) => Some(r.place),
+            _ => None,
+        };
+        let Some(site) = site.map(|s| arch.clear(s)) else {
+            continue;
+        };
+        let Some(caller) = funcs.at(site) else {
+            continue;
+        };
+        let f = &funcs.list[caller];
+        if f.project {
+            sites.insert(CallSite {
+                site,
+                caller: f.start,
+            });
+        }
+    }
+    Ok(sites.into_iter().collect())
+}
+
 /// The rules of R1-R3 over what was read (`d` holds the functions, symbols
 /// and DIEs; the edges, tables and references are added).
 fn apply_rules(m: &Model, dw: &Dwarf, mut d: Derived) -> Derived {
@@ -1996,7 +2061,25 @@ pub struct AuditInput<'a> {
 /// unaudited (`audit.status` `not_run`).
 pub fn binary_truth(data: &[u8], id: &BinaryId, audit_in: Option<AuditInput<'_>>) -> Result<Truth> {
     let d = derive(data)?;
-    Ok(finish(&d, &id.unstripped_sha256, audit_in))
+    let mut t = finish(&d, &id.unstripped_sha256, audit_in);
+    // a CFI reader that cannot read this file is said, never dropped: R6 for
+    // the binary is then `not_measured` with the reason
+    t.unwind = Some(
+        crate::unwind::truth(data).unwrap_or_else(|e| crate::unwind::UnwindOut {
+            status: "not_measured".into(),
+            reason: Some(format!("{e:#}")),
+            sections: Vec::new(),
+            without_cfi: 0,
+            sites: Vec::new(),
+        }),
+    );
+    // likewise for R7: an unreadable DWARF is an explicit `unreadable_dwarf`
+    t.varloc = Some(crate::varloc::truth(data).unwrap_or_else(|_| {
+        let mut v = crate::varloc::VarlocOut::default();
+        v.not_measured.insert("unreadable_dwarf".into(), 1);
+        v
+    }));
+    Ok(t)
 }
 
 fn finish(d: &Derived, unstripped_sha256: &str, audit_in: Option<AuditInput<'_>>) -> Truth {
@@ -2161,6 +2244,8 @@ fn finish(d: &Derived, unstripped_sha256: &str, audit_in: Option<AuditInput<'_>>
                 .collect(),
             jt_sizes_mismatches: d.jt_sizes_mismatches.clone(),
         },
+        unwind: None,
+        varloc: None,
     }
 }
 

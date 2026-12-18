@@ -228,6 +228,305 @@
     "status": "not_measured",
     "tables": []
   },
+  "unwind": {
+    "sections": [
+      ".debug_frame"
+    ],
+    "sites": [
+      {
+        "caller": "0x102bc",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -16,
+            "register": 3
+          },
+          {
+            "cfa_offset": -12,
+            "register": 4
+          },
+          {
+            "cfa_offset": -8,
+            "register": 5
+          }
+        ],
+        "site": "0x102c0"
+      },
+      {
+        "caller": "0x102bc",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -16,
+            "register": 3
+          },
+          {
+            "cfa_offset": -12,
+            "register": 4
+          },
+          {
+            "cfa_offset": -8,
+            "register": 5
+          }
+        ],
+        "site": "0x102c4"
+      },
+      {
+        "caller": "0x102bc",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -16,
+            "register": 3
+          },
+          {
+            "cfa_offset": -12,
+            "register": 4
+          },
+          {
+            "cfa_offset": -8,
+            "register": 5
+          }
+        ],
+        "site": "0x102cc"
+      },
+      {
+        "caller": "0x102bc",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -16,
+            "register": 3
+          },
+          {
+            "cfa_offset": -12,
+            "register": 4
+          },
+          {
+            "cfa_offset": -8,
+            "register": 5
+          }
+        ],
+        "site": "0x102d6"
+      },
+      {
+        "caller": "0x10408",
+        "cfa": {
+          "kind": "sp",
+          "offset": 8
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -8,
+            "register": 3
+          }
+        ],
+        "site": "0x10434"
+      },
+      {
+        "caller": "0x10408",
+        "cfa": {
+          "kind": "sp",
+          "offset": 8
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -8,
+            "register": 3
+          }
+        ],
+        "site": "0x1043a"
+      },
+      {
+        "caller": "0x10440",
+        "cfa": {
+          "kind": "sp",
+          "offset": 8
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -8,
+            "register": 3
+          }
+        ],
+        "site": "0x10446"
+      },
+      {
+        "caller": "0x10440",
+        "cfa": {
+          "kind": "sp",
+          "offset": 8
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -8,
+            "register": 3
+          }
+        ],
+        "site": "0x1044a"
+      }
+    ],
+    "status": "measured",
+    "without_cfi": 0
+  },
+  "varloc": {
+    "not_applicable": {},
+    "not_measured": {},
+    "variables": [
+      {
+        "die": 321,
+        "function": "0x102bc",
+        "ranges": [
+          {
+            "end": "0x102c7",
+            "loc": {
+              "kind": "reg",
+              "register": 0
+            },
+            "start": "0x102bc"
+          },
+          {
+            "end": "0x102e0",
+            "loc": {
+              "kind": "reg",
+              "register": 5
+            },
+            "start": "0x102c6"
+          }
+        ]
+      },
+      {
+        "die": 339,
+        "function": "0x102bc",
+        "ranges": [
+          {
+            "end": "0x102c3",
+            "loc": {
+              "kind": "reg",
+              "register": 1
+            },
+            "start": "0x102bc"
+          }
+        ]
+      },
+      {
+        "die": 673,
+        "function": "0x103bc",
+        "ranges": [
+          {
+            "end": "0x103c8",
+            "loc": {
+              "kind": "reg",
+              "register": 0
+            },
+            "start": "0x103bc"
+          }
+        ]
+      },
+      {
+        "die": 633,
+        "function": "0x103d4",
+        "ranges": [
+          {
+            "end": "0x103e0",
+            "loc": {
+              "kind": "reg",
+              "register": 0
+            },
+            "start": "0x103d4"
+          }
+        ]
+      },
+      {
+        "die": 573,
+        "function": "0x103ec",
+        "ranges": [
+          {
+            "end": "0x10408",
+            "loc": {
+              "kind": "reg",
+              "register": 0
+            },
+            "start": "0x103ec"
+          }
+        ]
+      },
+      {
+        "die": 469,
+        "function": "0x10408",
+        "ranges": [
+          {
+            "end": "0x10415",
+            "loc": {
+              "kind": "reg",
+              "register": 0
+            },
+            "start": "0x10408"
+          },
+          {
+            "end": "0x10430",
+            "loc": {
+              "kind": "reg",
+              "register": 0
+            },
+            "start": "0x1042c"
+          },
+          {
+            "end": "0x10437",
+            "loc": {
+              "kind": "reg",
+              "register": 1
+            },
+            "start": "0x10430"
+          }
+        ]
+      }
+    ]
+  },
   "xrefs": {
     "ambiguous": [
       {

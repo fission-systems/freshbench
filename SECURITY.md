@@ -25,6 +25,9 @@ In scope: code and configuration in this repository.
 - **CI workflows** (`.github/workflows/`), for example injection, token or permission problems,
   or a way to publish without the publication gate.
 - **The published pages** (GitHub Pages for this repository) and the inputs they are built from.
+- **The dynamic sandbox** (the `d1` corpus and its workflow, once they exist): anything that lets a
+  workload reach the network, escape its container, write to a result the harness reads back, or
+  change a truth record. The emulator is not a security boundary; the container confinement is.
 - **Integrity of published results:** a way to change a score, ranking, corpus manifest or
   provenance record without that change being visible.
 
@@ -34,7 +37,8 @@ Out of scope:
   `ci/tools.json`). Report those to their maintainers. A bug in how FreshBench installs or runs one
   of them is in scope.
 - **Corpus projects:** vulnerabilities in the third-party source code compiled into the corpus.
-  FreshBench never executes corpus binaries.
+  The static benchmark never executes corpus binaries; the dynamic track runs only the workloads
+  pinned in its own corpus, inside its sandbox (see the in-scope item below).
 - Third-party services the project uses (GitHub, Hugging Face, Sentry) themselves.
 - A disagreement with a benchmark score or method that is not a security issue. Open a normal
   issue for that.

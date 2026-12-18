@@ -167,6 +167,14 @@ pub const NON_SCORING: &[&str] = &[
     "telemetry.rs",
     // D2 declared layout experiment, own definition id
     "type_layout.rs",
+    // RE track R6 (pilot, docs/rfc-debug-tracks.md): the truth is part of a re-truth
+    // pack (its rules are in track_truth_id), the scorer has no scored row
+    "unwind.rs",
+    // dynamic track (pilot, docs/rfc-dynamic-analysis.md): scores records the
+    // sandboxed emulator and a debugger wrote; its own statuses, not rows.rs
+    "dynamic.rs",
+    // RE track R7 (pilot, docs/rfc-debug-tracks.md): as unwind.rs
+    "varloc.rs",
 ];
 
 /// Crates whose code computes a score: C parsing, DWARF, ELF/object reading,

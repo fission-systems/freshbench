@@ -50,6 +50,9 @@ pub mod lang {
 }
 pub mod dev_dashboard;
 pub mod diff_view;
+/// The dynamic track's scorer (pilot): B1 backtrace and B3 step/finish per stop.
+/// Scores records; executes nothing (docs/rfc-dynamic-analysis.md).
+pub mod dynamic;
 pub mod history;
 pub mod language;
 pub mod manifest;
@@ -83,4 +86,8 @@ pub mod taxonomy;
 pub mod truth;
 pub mod type_layout;
 pub mod types;
+/// RE track R6 (unwind at direct call sites, pilot): truth and scorer.
+pub mod unwind;
+/// RE track R7 (variable location by PC, pilot): truth and scorer.
+pub mod varloc;
 pub mod viewkit;

@@ -21,7 +21,15 @@ Resolve conflicts in that order; easy but wrong numbers are not progress.
   benchmark results.
 - Public rankings contain only tools registered in `ci/tools.json` that are maintained at
   publication time. LLM-based decompilers are not ranked.
-- No corpus binary is executed. The benchmark is static analysis only.
+- The static benchmark (decompilation, boundary and RE-track rows, and every corpus whose
+  `corpus.json` does not declare `"execution": "sandboxed"`) executes no corpus binary. Only the
+  dynamic track (`docs/rfc-dynamic-analysis.md`) executes programs, and only the workloads pinned
+  in a dynamic corpus manifest, under the pinned emulator, inside the dynamic sandbox (no
+  network, no capabilities, read-only inputs, results written outside the program's reach,
+  memory, process and guest-instruction limits). A binary from another corpus runs only as part
+  of such a workload. Dynamic results are never mixed into a static table, and no static metric
+  reads them. `ci/corpora.py` lets only the corpus `d1` declare `"execution": "sandboxed"` and
+  keeps it out of every static list.
 
 ## Repository state
 - v2 is the only line. The DecBench-based v1 release, its tag and its pipeline were removed from
@@ -53,6 +61,11 @@ Resolve conflicts in that order; easy but wrong numbers are not progress.
   pinned provenance and document the new milestone.
 - Missing source information must not be replaced with fabricated values. Ground-truth
   inconsistencies must be reported explicitly.
+- Dynamic truth is the emulator's record of executed instructions (shadow call stack, register
+  and memory snapshots), evaluated by FreshBench's own code. It never comes from a debugger's
+  output, including GDB and LLDB. The emulator, its plugin and the guest sysroot are a pinned
+  measuring instrument; calls in the corpus binary are audited against static truth, and an
+  inconsistency is a reported truth conflict, never a score.
 ### GED
 - Keep exact distances and approximate bounds distinguishable. For an exact score,
   `lower_bound == value`; otherwise `lower_bound < value`.
@@ -84,11 +97,17 @@ Resolve conflicts in that order; easy but wrong numbers are not progress.
 - `load_table` must continue to refuse mixed scorers, conflicting duplicate rows and stale
   recompile side files.
 - Every published number must carry the provenance of the run that produced it.
+- Dynamic rows record module-relative addresses and SP-relative stack values, never
+  host-dependent absolute addresses. A workload enters a dynamic corpus only after runs on two
+  host architectures give identical normalised truth traces. A guest instruction count, not
+  wall time, bounds a workload. A thread, a signal handler, an unpinned time or randomness
+  source or an exhausted budget makes the workload `not_measured` with its reason.
 ### Telemetry
 - Error reporting to Sentry is opt-in: the `sentry` Cargo feature and both `FRESHBENCH_SENTRY=1`
   and `SENTRY_DSN` at run time. Official benchmark runs must not set them; `decompile`,
   `boundaries` and `sweep run` refuse to start while `FRESHBENCH_SENTRY`, `FISSION_SENTRY` or
-  `SENTRY_DSN` is set (`adapters::refuse_instrumented_run`). Do not add a way around it.
+  `SENTRY_DSN` is set (`adapters::refuse_instrumented_run`), and so must every command that
+  executes a dynamic workload. Do not add a way around it.
 - Initialize Sentry only in the binary's `main`. Library code never initializes it.
 - No free text leaves the process: never send a panic message, error text, binaries, corpus
   source, decompiled output, memory, environment variables or paths outside the public
