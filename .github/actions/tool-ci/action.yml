@@ -33,9 +33,15 @@ inputs:
     default: ""
   tool-binary:
     description: >-
-      With adapter: the tool binary this side runs. Its sha256 is recorded, and the head call warns
-      when base and head ran the same binary (a check that cannot fail). fission-cli is recorded
-      without it.
+      With adapter: the tool binary this side runs. Its sha256 is recorded. When base and head ran
+      one binary with the same inputs, or a side recorded none, the comparison is INCONCLUSIVE and the
+      job fails (see allow-identical, on-inconclusive). fission-cli is recorded without it.
+    default: ""
+  fingerprint:
+    description: >-
+      Files and directories the tool reads besides its binary (resources, plugins, configuration), one
+      path per line, relative to the workspace, the same on both sides. Their relative paths and contents
+      are hashed and recorded: a change there makes the same binary a different build.
     default: ""
   fission-cli:
     description: "Path of a fission_cli (the harness's built-in runner; with tool fission). Use instead of adapter."
@@ -62,8 +68,11 @@ inputs:
     description: "Head only: a GED worsening that the bounds prove but that is at most this large is not a regression (0: every proven worsening is one). A perfect score lost is never tolerated."
     default: "0"
   allow-identical:
-    description: "Head only: base and head run the same binary on purpose (a test of the action); no warning."
+    description: "Head only: base and head run the same binary on purpose (a test of the action): accepted, and still marked as not evidence."
     default: "false"
+  on-inconclusive:
+    description: "Head only: `fail` (default): a comparison that is not evidence (one binary on both sides, a binary not recorded) fails the job. `warn`: accept it, marked as not evidence in the comment."
+    default: "fail"
   comment:
     description: "Head only: post (or update) the diff as a pull request comment. Never on a fork's pull request."
     default: "true"
@@ -81,8 +90,11 @@ outputs:
     description: "Head only: rows that got better and nowhere worse."
     value: "${{ steps.diff.outputs.improved }}"
   identical:
-    description: "Head only: true when base and head ran a tool binary of the same sha256."
+    description: "Head only: true when base and head ran a tool binary of the same sha256 with the same inputs."
     value: "${{ steps.diff.outputs.identical }}"
+  inconclusive:
+    description: "Head only: true when the comparison is not evidence (one binary, or a binary not recorded) and was not accepted."
+    value: "${{ steps.diff.outputs.inconclusive }}"
   diff-json:
     description: "Head only: path of diff.json."
     value: "${{ steps.diff.outputs.json }}"
@@ -105,6 +117,7 @@ runs:
         MAX_REGRESSIONS: "${{ inputs.max-regressions }}"
         GED_TOLERANCE: "${{ inputs.ged-tolerance }}"
         ALLOW_IDENTICAL: "${{ inputs.allow-identical }}"
+        ON_INCONCLUSIVE: "${{ inputs.on-inconclusive }}"
       run: |
         set -euo pipefail
         fail() { echo "::error::$1"; exit 1; }
@@ -121,6 +134,7 @@ runs:
         done
         [[ "$GED_TOLERANCE" =~ ^[0-9]{1,6}(\.[0-9]{1,3})?$ ]] || fail "ged-tolerance is a number: $GED_TOLERANCE"
         case "$ALLOW_IDENTICAL" in true|false) ;; *) fail "allow-identical must be true or false";; esac
+        case "$ON_INCONCLUSIVE" in fail|warn) ;; *) fail "on-inconclusive must be fail or warn";; esac
         # the publication gate's rule (validate_rows): an LLM-based tool is not measured
         jq -e --arg t "$TOOL" '(.[$t].llm // false) != true' "$ROOT/ci/tools.json" >/dev/null \
           || fail "$TOOL is LLM-based in ci/tools.json: FreshBench measures static decompilers only"
@@ -203,6 +217,7 @@ runs:
         JOBS: "${{ inputs.jobs }}"
         BINARY_TIMEOUT_S: "${{ inputs.binary-timeout-s }}"
         FUNCTION_TIMEOUT_S: "${{ inputs.function-timeout-s }}"
+        FINGERPRINT: "${{ inputs.fingerprint }}"
       run: |
         set -euo pipefail
         FB="$FB_CI/bin/freshbench"
@@ -216,6 +231,27 @@ runs:
         fi
         if [ -n "$TOOL_BINARY" ]; then tool_sha=$(sha256sum "$(realpath "$TOOL_BINARY")" | cut -d' ' -f1); fi
         if [ -n "$RESOURCE_ROOT" ]; then args+=(--resource-root "$(realpath "$RESOURCE_ROOT")"); fi
+        # What the tool reads besides its binary: the resource root and the `fingerprint` paths,
+        # hashed by relative path and content (a changed resource makes one binary a different build).
+        paths=()
+        if [ -n "$RESOURCE_ROOT" ]; then paths+=("$RESOURCE_ROOT"); fi
+        while IFS= read -r p; do
+          p="${p#"${p%%[![:space:]]*}"}"; p="${p%"${p##*[![:space:]]}"}"
+          if [ -n "$p" ]; then paths+=("$p"); fi
+        done <<< "$FINGERPRINT"
+        inputs_sha=""
+        if [ "${#paths[@]}" -gt 0 ]; then
+          inputs_sha=$({ i=0; for p in "${paths[@]}"; do
+              i=$((i + 1)); echo "== $i"
+              if [ -d "$p" ]; then
+                (cd "$p" && find . \( -type f -o -type l \) -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum)
+              elif [ -f "$p" ]; then
+                echo "$(sha256sum "$p" | cut -d' ' -f1)  ./$(basename "$p")"
+              else
+                echo "::error::fingerprint path not found: $p" >&2; exit 1
+              fi
+            done; } | sha256sum | cut -d' ' -f1)
+        fi
         if [ -n "$ADAPTER" ]; then
           read -ra words <<< "$ADAPTER"
           for i in "${!words[@]}"; do words[i]="${words[i]//\{freshbench\}/"$ROOT"}"; done
@@ -232,12 +268,12 @@ runs:
         test -f "$W/SAMPLE.json"
         jq -n --arg side "$SIDE" --arg tool "$TOOL" --arg version "$VERSION" --arg key "$KEY" --arg limits "$LIMITS" \
           --arg sha "$(sha256sum "$FB" | cut -d' ' -f1)" --arg scorer "$(head -1 "$rows" | jq -r .scorer)" \
-          --arg tool_sha "$tool_sha" \
+          --arg tool_sha "$tool_sha" --arg inputs_sha "$inputs_sha" \
           --arg rule "$(head -1 "$ROOT/corpus/m1/sample.jsonl" | jq -r .sample_set.rule)" \
           --arg rev "$(head -1 "$ROOT/corpus/m1/sample.jsonl" | jq -r .sample_set.corpus_revision)" \
           --argjson seconds "$(( $(date +%s) - start ))" \
           '{sample: true, tool_ci: "freshbench-tool-ci/1", side: $side, tool: $tool, version: $version,
-            tool_sha256: $tool_sha, scorer: $scorer, freshbench_source: $key, freshbench_sha256: $sha,
+            tool_sha256: $tool_sha, inputs_sha256: $inputs_sha, scorer: $scorer, freshbench_source: $key, freshbench_sha256: $sha,
             limits: $limits, sample_rule: $rule, corpus_revision: $rev, seconds: $seconds}' > "$W/provenance.json"
         cat "$W/provenance.json"
     - id: diff
@@ -252,42 +288,41 @@ runs:
         MAX_REGRESSIONS: "${{ inputs.max-regressions }}"
         GED_TOLERANCE: "${{ inputs.ged-tolerance }}"
         ALLOW_IDENTICAL: "${{ inputs.allow-identical }}"
+        ON_INCONCLUSIVE: "${{ inputs.on-inconclusive }}"
       run: |
         set -euo pipefail
         base_version=$(jq -r .version "$FB_CI/base/provenance.json")
+        # whether head is a different build from base is judged by `sample diff` from the two
+        # provenance files (comparison_evidence): the same binary with the same inputs, or a binary
+        # not recorded, is INCONCLUSIVE (exit 3), not a pass
+        extra=(--base-provenance "$FB_CI/base/provenance.json" --head-provenance "$FB_CI/head/provenance.json")
+        if [ "$ALLOW_IDENTICAL" = true ]; then extra+=(--allow-identical); fi
+        if [ "$ON_INCONCLUSIVE" = warn ]; then extra+=(--accept-inconclusive); fi
         set +e
         "$FB_CI/bin/freshbench" sample diff "$FB_CI/base/rows/$TOOL.jsonl" "$FB_CI/head/rows/$TOOL.jsonl" \
           --out "$FB_CI/diff" --max-regressions "$MAX_REGRESSIONS" \
-          --ged-tolerance "$GED_TOLERANCE" --registry "$ROOT/ci/tools.json" \
+          --ged-tolerance "$GED_TOLERANCE" --registry "$ROOT/ci/tools.json" "${extra[@]}" \
           --base-label "${base_version:-base}" --head-label "${VERSION:-head}" --keep 40 > /dev/null
         rc=$?
         set -e
-        # 1: regressions (reported, then the job fails); anything else: refused, nothing to report
-        case "$rc" in 0|1) ;; *) echo "::error::sample diff refused the comparison (exit $rc)"; exit "$rc";; esac
-        # Did both sides run one binary? Then the check compared a build with itself and cannot fail.
-        bs=$(jq -r '.tool_sha256 // ""' "$FB_CI/base/provenance.json")
-        hs=$(jq -r '.tool_sha256 // ""' "$FB_CI/head/provenance.json")
-        identical=false
-        if [ -z "$bs" ] || [ -z "$hs" ]; then
-          note="> The tool binaries were not recorded (\`tool-binary\`), so this check cannot tell whether base and head ran different builds."
-        elif [ "$bs" != "$hs" ]; then
-          note=""
-        elif [ "$ALLOW_IDENTICAL" = true ]; then
-          identical=true
-          note="> Base and head ran the same tool binary on purpose (\`allow-identical\`, sha256 \`$hs\`)."
-        else
-          identical=true
-          note="> [!WARNING]
-        > **Base and head ran the same tool binary** (sha256 \`$hs\`): this compared a build with itself and cannot show a regression. Check that the workflow builds the head into its own target directory."
-          echo "::warning::base and head ran the same tool binary ($hs): the check compared a build with itself"
+        # 1: regressions, 3: inconclusive (reported, then the job fails); anything else: refused
+        case "$rc" in 0|1|3) ;; *) echo "::error::sample diff refused the comparison (exit $rc)"; exit "$rc";; esac
+        J="$FB_CI/diff/diff.json"
+        identical=$(jq -r '((.evidence.relation // "") | startswith("identical"))' "$J")
+        inconclusive=$(jq -r '((.evidence.comparison // "") == "inconclusive")' "$J")
+        reason=$(jq -r '.evidence.reason // ""' "$J")
+        accepted=$(jq -r '((.evidence.comparison // "") == "accepted")' "$J")
+        if [ "$accepted" = true ]; then
+          echo "::warning::this comparison is not evidence ($reason); accepted on purpose"
         fi
-        body="$FB_CI/diff/comment.md"
-        { head -1 "$FB_CI/diff/diff.md"; if [ -n "$note" ]; then printf '%s\n\n' "$note"; fi
-          tail -n +2 "$FB_CI/diff/diff.md"; } > "$body"
-        cat "$body" >> "$GITHUB_STEP_SUMMARY"
+        # diff.md already carries the banner; the comment is the same text
+        cp "$FB_CI/diff/diff.md" "$FB_CI/diff/comment.md"
+        cat "$FB_CI/diff/comment.md" >> "$GITHUB_STEP_SUMMARY"
         {
           echo "rc=$rc"
           echo "identical=$identical"
+          echo "inconclusive=$inconclusive"
+          echo "reason=$reason"
           echo "passed=$(jq -r .passed "$FB_CI/diff/diff.json")"
           echo "regressed=$(jq -r .regressed "$FB_CI/diff/diff.json")"
           echo "improved=$(jq -r .improved "$FB_CI/diff/diff.json")"
@@ -351,8 +386,14 @@ runs:
         RC: "${{ steps.diff.outputs.rc }}"
         REGRESSED: "${{ steps.diff.outputs.regressed }}"
         MAX_REGRESSIONS: "${{ inputs.max-regressions }}"
+        REASON: "${{ steps.diff.outputs.reason }}"
       run: |
-        if [ "$RC" != 0 ]; then
-          echo "::error::$REGRESSED sample rows regressed (allowed: $MAX_REGRESSIONS)"
-          exit 1
-        fi
+        case "$RC" in
+          0) ;;
+          3)
+            echo "::error::INCONCLUSIVE: this comparison is not evidence ($REASON). It does not pass; build the head into its own target directory, record the binary (tool-binary), or accept it on purpose (allow-identical, on-inconclusive: warn)"
+            exit 1;;
+          *)
+            echo "::error::$REGRESSED sample rows regressed (allowed: $MAX_REGRESSIONS)"
+            exit 1;;
+        esac

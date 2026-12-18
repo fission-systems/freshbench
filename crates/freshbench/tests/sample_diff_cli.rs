@@ -167,3 +167,75 @@ fn history_add_and_render_write_a_marked_sample_page() {
     std::fs::write(&bad, r#"{"scorer": "s", "tools": []}"#).unwrap();
     assert!(!add(&bad, "v3").status.success(), "not a sample result");
 }
+
+fn provenance(dir: &Path, name: &str, version: &str, sha: Option<&str>) -> std::path::PathBuf {
+    let p = dir.join(name);
+    let mut v = serde_json::json!({"sample": true, "tool": "t", "version": version});
+    if let Some(s) = sha {
+        v["tool_sha256"] = serde_json::json!(s.repeat(64));
+    }
+    std::fs::write(&p, v.to_string()).unwrap();
+    p
+}
+
+/// The exit codes of the provenance check: 3 is "inconclusive", between a pass and a refusal.
+#[test]
+fn an_identical_or_unrecorded_binary_exits_3_and_a_different_one_compares() {
+    let d = tempfile::tempdir().unwrap();
+    let base = rows(d.path(), "base.jsonl", &[("a", 0.0)], "s");
+    let head = rows(d.path(), "head.jsonl", &[("a", 0.0)], "s");
+    let run = |name: &str, b: &Path, h: &Path, extra: &[&str]| {
+        let (b, h) = (b.to_str().unwrap(), h.to_str().unwrap());
+        let mut args = vec!["--base-provenance", b, "--head-provenance", h];
+        args.extend_from_slice(extra);
+        diff(&base, &head, &d.path().join(name), &args)
+    };
+    let (pa1, pa2) = (
+        provenance(d.path(), "pa1.json", "c1", Some("a")),
+        provenance(d.path(), "pa2.json", "c2", Some("a")),
+    );
+    let pb = provenance(d.path(), "pb.json", "c2", Some("b"));
+    let none = provenance(d.path(), "none.json", "c2", None);
+    let (rc, md) = run("same", &pa1, &pa2, &[]);
+    assert_eq!(rc, 3, "{md}");
+    assert!(md.contains(": INCONCLUSIVE"), "{md}");
+    let j: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(d.path().join("same/diff.json")).unwrap()).unwrap();
+    assert_eq!(
+        (j["passed"].as_bool(), j["evidence"]["comparison"].as_str()),
+        (Some(false), Some("inconclusive"))
+    );
+    assert!(std::fs::read_to_string(d.path().join("same/diff.html"))
+        .unwrap()
+        .contains("Inconclusive"));
+    assert_eq!(
+        run("unrecorded", &pa1, &none, &[]).0,
+        3,
+        "no binary hash: cannot be told"
+    );
+    assert_eq!(run("distinct", &pa1, &pb, &[]).0, 0);
+    assert_eq!(run("allowed", &pa1, &pa2, &["--allow-identical"]).0, 0);
+    assert_eq!(
+        run("unrec-allowed", &pa1, &none, &["--allow-identical"]).0,
+        3
+    );
+    assert_eq!(
+        run("accepted", &pa1, &none, &["--accept-inconclusive"]).0,
+        0
+    );
+    // without provenance nothing is assessed (the old behaviour)
+    assert_eq!(diff(&base, &head, &d.path().join("plain"), &[]).0, 0);
+    // refused: another tool's provenance, a lone flag
+    let mut other = serde_json::json!({"sample": true, "tool": "u", "tool_sha256": "a".repeat(64)});
+    other["version"] = "c".into();
+    let po = d.path().join("po.json");
+    std::fs::write(&po, other.to_string()).unwrap();
+    assert_eq!(run("other", &pa1, &po, &[]).0, 2);
+    let (rc, _) = diff(
+        &base,
+        &head,
+        &d.path().join("lone"),
+        &["--base-provenance", pa1.to_str().unwrap()],
+    );
+    assert_eq!(rc, 2);
+}

@@ -10,6 +10,7 @@
 
 use std::fmt::Write as _;
 
+use crate::comparison_evidence::Comparison;
 use crate::sample_diff::{Diff, RowChange, RowSide, Verdict, GED_BUCKETS};
 use crate::viewkit::{change, esc, n2, nice_axis, page};
 
@@ -302,6 +303,8 @@ pub fn render(d: &Diff, keep: usize) -> String {
     let mut b = String::new();
     let (badge, word) = if d.passed {
         ("pass", "✓ Gate passed")
+    } else if d.inconclusive() {
+        ("warn", "? Inconclusive")
     } else {
         ("fail", "✕ Gate failed")
     };
@@ -315,6 +318,38 @@ pub fn render(d: &Diff, keep: usize) -> String {
         esc(&d.base.label),
         esc(&d.head.label),
     );
+    if let Some(e) = d
+        .evidence
+        .as_ref()
+        .filter(|e| e.comparison != Comparison::Conclusive)
+    {
+        let _ = write!(
+            b,
+            "<div class=note><b>{}</b> {} <span class=mono>base {} · head {}</span></div>",
+            if e.comparison == Comparison::Inconclusive {
+                "Inconclusive: this comparison is not evidence of anything."
+            } else {
+                "Accepted although not evidence."
+            },
+            esc(&e.reason),
+            esc(&e
+                .base
+                .tool_sha256
+                .as_deref()
+                .map_or("not recorded".into(), |h| h
+                    .chars()
+                    .take(12)
+                    .collect::<String>())),
+            esc(&e
+                .head
+                .tool_sha256
+                .as_deref()
+                .map_or("not recorded".into(), |h| h
+                    .chars()
+                    .take(12)
+                    .collect::<String>())),
+        );
+    }
     b += &kpis(d);
 
     let _ = write!(
@@ -456,6 +491,26 @@ mod tests {
             "no request"
         );
         assert_eq!(h.matches("<svg").count(), h.matches("</svg>").count());
+    }
+
+    #[test]
+    fn an_inconclusive_comparison_is_not_shown_as_a_pass() {
+        let r = vec![row("a", Some(1.0), true, None)];
+        let side = |v: &str| crate::comparison_evidence::SideEvidence {
+            version: v.into(),
+            tool_sha256: Some("a".repeat(64)),
+            inputs_sha256: None,
+        };
+        let e = crate::comparison_evidence::assess(side("1"), side("2"), false, false);
+        let d = diff_with(&r, &r, ("a", "b"), 0, 0.0)
+            .unwrap()
+            .with_evidence(e);
+        let h = render(&d, 50);
+        assert!(
+            h.contains("? Inconclusive") && !h.contains("✓ Gate passed"),
+            "{h}"
+        );
+        assert!(h.contains("not evidence of anything"), "{h}");
     }
 
     #[test]
