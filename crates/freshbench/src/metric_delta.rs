@@ -64,7 +64,7 @@ pub struct Counts {
 }
 
 impl Counts {
-    fn add(&mut self, v: V) {
+    pub(crate) fn add(&mut self, v: V) {
         self.compared += 1;
         match v {
             V::Regressed => self.regressed += 1,
@@ -74,7 +74,7 @@ impl Counts {
             V::Unchanged => self.unchanged += 1,
         }
     }
-    fn finish(mut self) -> Self {
+    pub(crate) fn finish(mut self) -> Self {
         let n = self.compared as f64;
         self.regression_rate = (self.compared > 0).then(|| self.regressed as f64 / n);
         self.improvement_rate = (self.compared > 0).then(|| self.improved as f64 / n);

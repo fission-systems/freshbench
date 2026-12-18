@@ -166,6 +166,10 @@ pub const NON_SCORING: &[&str] = &[
     // the dashboard's Builds page: two maps and a table of those cells
     "build_heatmap.rs",
     // the quality log: one record of a tool's rows per commit, and how its metrics moved between them
+    // the D1 / D2 pilots' reports, base against head, over the pairs of a manifest
+    "diagnostics_delta.rs",
+    // the dashboard's Diagnostics page
+    "diagnostics_view.rs",
     "quality_log.rs",
     // the dashboard's Commits page: the trend of each metric over the log
     "quality_view.rs",

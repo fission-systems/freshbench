@@ -91,7 +91,7 @@ footer{color:var(--mute);font-size:13px;margin-top:28px;border-top:1px solid var
 .hm td.c.none{color:var(--mute);background:transparent}
 .hm td.c:not(.bad):not(.good):not(.warn){background:transparent}
 .key .sw{border:1px solid var(--line)}.key .sw.bad{background:var(--bad-bg)}.key .sw.good{background:var(--good-bg)}.key .sw.warn{background:var(--warn-bg)}
-.dv{display:grid;grid-template-columns:minmax(96px,176px) 1fr 1fr;align-items:center;row-gap:7px;margin-top:10px}
+.dv{display:grid;grid-template-columns:minmax(96px,var(--lw,176px)) 1fr 1fr;align-items:center;row-gap:7px;margin-top:10px}
 .dv .h{font-size:12px;font-weight:600;color:var(--mute);padding-bottom:4px}
 .dv .h.l{text-align:right;padding-right:8px}.dv .h.r{padding-left:8px}
 .dv .dl{font:13px var(--mono);overflow-wrap:anywhere;padding-right:10px}

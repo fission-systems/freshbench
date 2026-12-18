@@ -345,6 +345,7 @@ direction is always in words and glyphs, never in colour alone.
   | `functions.html` | every function that moved, worst first, with a chip per metric and a `mixed` mark where one metric regressed and another improved; a link to its inspector page when rows were given |
   | `builds.html` | where the change landed: two maps (architecture and compiler down, optimisation level across), one of the functions proven worse or better, one of the mean GED, and the table behind them |
   | `diff.html` | the gate page above |
+  | `diagnostics.html` | the data-flow (D1) and declared-type-layout (D2) pilots, base against head, fact by fact (with `--diagnostics`) |
   | `commits.html` | each metric of one tool commit by commit, and what each commit made worse and better (with `--commits`) |
   | `history.html` | rank and mean GED by version (with `--history`) |
 
@@ -410,6 +411,39 @@ direction is always in words and glyphs, never in colour alone.
   FreshBench reads no clock: the order is the order of `add`, and a date is text you give. A commit is added
   once, a log holds one tool, and a refused input leaves the log as it was. The log is marked as a sample
   result and never enters a leaderboard.
+
+  **Data flow and type layout, base against head.** The D1 ([docs/d1-data-flow-pilot.md](d1-data-flow-pilot.md))
+  and D2 ([docs/d2-type-layout-pilot.md](d2-type-layout-pilot.md)) pilots compare one explicitly supplied pair. The
+  dev loop wants the same question over many functions, base against head, so `freshbench dev diagnostics`
+  runs the pilots' own `compare` on the base output and on the head output of every pair a manifest lists:
+
+  ```json
+  {"format": "freshbench-diagnostics-pairs/1", "tool": "fission",
+   "pairs": [
+     {"id": "openbox/client_manage",
+      "data_flow":   {"source": "client_manage.c", "base": "base/client_manage.c", "head": "head/client_manage.c"},
+      "type_layout": {"binary": "openbox.elf", "entry": 4096,
+                      "base": {"output": "base/c.c", "evidence": "base/c.json"},
+                      "head": {"output": "head/c.c", "evidence": "head/c.json"}}}]}
+  ```
+
+  ```bash
+  freshbench dev diagnostics pairs.json --out diag                # diagnostics-delta.json and diagnostics.html
+  freshbench dev report diff --diagnostics diag/diagnostics-delta.json --out dev   # or the dashboard's page
+  ```
+
+  Paths are relative to the manifest; a null output means the tool produced none. Nothing is re-implemented:
+  the facts, their eligibility and their `unknown` / `not_applicable` states are the pilots', and the pilots'
+  definition (with the hash of its source) is recorded in the delta. Per pair it says whether the head found
+  more or fewer of the facts the source (or the DWARF) has: recall by facts found, precision as an exact integer
+  fraction (no float), and for D2 whether the total size still agrees, each metric on its own. **Unknown is
+  never a pass:** a pair measured on the base and unknown on the head (the output no longer parses, the
+  evidence is gone) is a regression of evidence, and unknown to measured is an improvement. A pair outside the
+  pilot's closed fragment is counted apart and is in no verdict, a metric with nothing observed to take a
+  precision of is not claimed either way, and a binary the pilot cannot read is an error of the pair, not a
+  result of the tool. This adds no score to a pilot, no ranking and no row format, and it is never combined
+  with a CFG, type or recovery metric. The delta is marked as a sample result. `--diagnostics` refuses a delta
+  whose manifest named another tool.
 
   The dashboard computes nothing: counts and verdicts are read from the two files, and files of
   another tool or scorer, or a directory without the sample marker, are refused and nothing is
