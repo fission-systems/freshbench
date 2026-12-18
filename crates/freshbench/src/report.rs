@@ -691,6 +691,8 @@ pub fn num(x: u64) -> String {
 }
 
 const CSS: &str = include_str!("report.css");
+/// Official tool marks as CSS data URIs (`assets/tools/tool-logos.css`).
+const TOOL_LOGOS_CSS: &str = include_str!("../../../assets/tools/tool-logos.css");
 const THEME_JS: &str = include_str!("report-theme.js");
 /// The rank basis toggle ([`basis_toggle`]); inert on a page without one.
 const BASIS_JS: &str = include_str!("report-basis.js");
@@ -717,7 +719,7 @@ fn page(title: &str, meta: &Meta, body: &str, at: &Place, file: &str) -> String 
         .collect();
     format!(
         "<!doctype html>\n<html lang={lang}><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">\
-<title>{t}</title>{alternates}<style>{CSS}</style></head><body>\n\
+<title>{t}</title>{alternates}<style>{CSS}{TOOL_LOGOS_CSS}</style></head><body>\n\
 <header class=topbar><div class=shell><a class=brand href=\"index.html\"><span class=brand-mark aria-hidden=true>{LOGO}</span>freshbench</a>\
 <nav aria-label=\"{primary}\"><a href=\"index.html\">{leaderboard}</a><a href=\"#provenance\">{provenance}</a><a href=\"#methodology\">{methodology}</a></nav>\
 <div class=end>{switcher}<a href=\"https://github.com/fission-systems/freshbench\">GitHub</a>{theme}</div></div></header>\n\
@@ -827,7 +829,7 @@ pub fn section_page_file(
     let l = at.lang;
     format!(
         "<!doctype html>\n<html lang={lang}><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">\
-<title>{t}</title>{alternates}<style>{CSS}</style></head><body>\n\
+<title>{t}</title>{alternates}<style>{CSS}{TOOL_LOGOS_CSS}</style></head><body>\n\
 <header class=topbar><div class=shell><a class=brand href=\"../index.html\"><span class=brand-mark aria-hidden=true>{LOGO}</span>freshbench</a>\
 <nav aria-label=\"{primary}\"><a href=\"../index.html\">{leaderboard}</a><a href=\"../index.html#corpus\">{corpus}</a>\
 <a href=\"../index.html#methodology\">{methodology}</a><a href=\"index.html\"{current}>{section}</a></nav>\
@@ -2087,37 +2089,43 @@ pub fn glance_panels(
     glance::grid(&panels)
 }
 
-/// A small inline mark for a tool: its initials in a coloured badge. Every
-/// page that lists tools uses the same mark; unknown names get a neutral one.
+/// Registered tools with an official mark in `assets/tools/` (the CSS in
+/// `tool-logos.css` draws it by `data-tool`).
+pub const LOGO_TOOLS: [&str; 15] = [
+    "fission",
+    "ghidra",
+    "ghidra-rs",
+    "angr",
+    "kuna",
+    "borer",
+    "unlace",
+    "reko",
+    "revng",
+    "radare2",
+    "r2sleigh",
+    "manifold",
+    "r2dec",
+    "zword",
+    "b2r2",
+];
+
+/// A tool's mark. Known registered tools use their official brand SVG from
+/// `assets/tools/`; an unknown name gets a neutral initials badge.
 pub fn tool_badge(tool: &str) -> String {
-    let (mark, tone): (String, &str) = match tool {
-        "fission" => ("Fi".into(), "green"),
-        "ghidra" => ("Gh".into(), "red"),
-        "angr" => ("An".into(), "blue"),
-        "kuna" => ("Ku".into(), "purple"),
-        "borer" => ("Bo".into(), "cyan"),
-        "zword" => ("Zw".into(), "sky"),
-        "unlace" => ("Un".into(), "teal"),
-        "ghidra-rs" => ("Gr".into(), "orange"),
-        "r2sleigh" => ("R2".into(), "violet"),
-        "r2dec" => ("Rd".into(), "pink"),
-        "revng" => ("Rv".into(), "amber"),
-        "reko" => ("Re".into(), "indigo"),
-        "radare2" => ("Ra".into(), "lime"),
-        "manifold" => ("Ma".into(), "rose"),
-        "b2r2" => ("B2".into(), "slate"),
-        _ => {
-            let mut cs = tool.chars().filter(|c| c.is_ascii_alphanumeric());
-            let a = cs.next().unwrap_or('?').to_ascii_uppercase();
-            let mark = match cs.next() {
-                Some(b) => format!("{a}{}", b.to_ascii_uppercase()),
-                None => a.to_string(),
-            };
-            (mark, "gray")
-        }
+    if LOGO_TOOLS.contains(&tool) {
+        return format!(
+            "<span class=tool-badge data-tool=\"{}\" aria-hidden=true translate=no></span>",
+            esc(tool)
+        );
+    }
+    let mut cs = tool.chars().filter(|c| c.is_ascii_alphanumeric());
+    let a = cs.next().unwrap_or('?').to_ascii_uppercase();
+    let mark = match cs.next() {
+        Some(b) => format!("{a}{}", b.to_ascii_uppercase()),
+        None => a.to_string(),
     };
     format!(
-        "<span class=tool-badge data-tone={tone} aria-hidden=true translate=no>{}</span>",
+        "<span class=tool-badge data-tone=gray aria-hidden=true translate=no>{}</span>",
         esc(&mark)
     )
 }
@@ -4150,6 +4158,22 @@ mod tests {
     /// track per metric for mean GED, coverage and perfect rate, and prints the
     /// values and a badge. A tool that scored nothing is not drawn, and no
     /// ranked tool means no block.
+    #[test]
+    fn every_registered_tool_has_an_official_logo_style() {
+        let reg = crate::policy::embedded_registry();
+        for t in reg.keys() {
+            assert!(LOGO_TOOLS.contains(&t.as_str()), "no logo mark for {t}");
+            assert!(
+                TOOL_LOGOS_CSS.contains(&format!(".tool-badge[data-tool=\"{t}\"]")),
+                "no logo CSS for {t}"
+            );
+        }
+        assert_eq!(LOGO_TOOLS.len(), reg.len());
+        assert!(tool_badge("ghidra").contains("class=tool-badge data-tool=\"ghidra\""));
+        assert!(tool_badge("unknown")
+            .contains("data-tone=gray aria-hidden=true translate=no>UN</span>"));
+    }
+
     #[test]
     fn metric_facets_place_every_ranked_tool_at_its_three_values() {
         let s = glance_table(vec![

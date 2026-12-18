@@ -4523,8 +4523,11 @@ mod tests {
         let rerun =
             &html[html.find("<h2 id=rerun>").unwrap()..html.find("<h2 id=rescored>").unwrap()];
         assert!(!rerun.contains("sha256:"), "{rerun}");
-        assert!(rerun.contains("tool-badge data-tone=red"), "{rerun}");
-        assert!(rerun.contains("tool-badge data-tone=green"), "{rerun}");
+        assert!(rerun.contains("tool-badge data-tool=\"ghidra\""), "{rerun}");
+        assert!(
+            rerun.contains("tool-badge data-tool=\"fission\""),
+            "{rerun}"
+        );
         assert!(rerun.contains(">12.2 PUBLIC</span>"), "{rerun}");
         assert!(rerun.contains(">cdd2764e4</span>"), "{rerun}");
         assert!(!rerun.contains("workflow run 999"), "{rerun}");

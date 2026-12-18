@@ -92,7 +92,7 @@ only in being started through its built-in path instead of an adapter.
   out for every tool, and the page says how many (PARTIAL).
 * **What it shows.** Tools ranked as on the leaderboard (`report::distance_ranks`: mean GED over the
   rows each tool scored, lower first, `≈` where a neighbour's bound range overlaps). Each row shows
-  its rank, a coloured tool badge and untranslated tool name, the concise pinned version (digest
+  its rank, the official tool logo mark ([sources](https://github.com/fission-systems/freshbench/tree/main/assets/tools)) and untranslated tool name, the concise pinned version (digest
   hashes omitted, long commits shortened), scored/rows and the perfect rate and mean GED with their
   95% intervals over unique functions (#84). The shared run and date are in the page chips and
   provenance table once, not repeated in every row; full pinned versions, manifest, run, commit
