@@ -242,6 +242,32 @@ earlier runs, there is no 14 GB cgroup cap per tool (`ci/capped.sh` needs system
 `FB_TOOL_DEADLINE_MIN` sets one per tool (CI's is 290 minutes). rev.ng alone can take many hours. `ci/test_sample_docker.py`
 checks that the Docker run keeps following the workflow (OS, pins, build commands, `--jobs` table).
 
+## Developer views: the diff page and the version history
+
+Two pages for the development loop, both **sample results** (they carry the sample marker, so the
+publication gate and the official `report` refuse them; nothing of them enters the leaderboard). Both
+are one self-contained HTML file with no script and no request, light and dark by the viewer's setting;
+direction is always in words and glyphs, never in colour alone.
+
+* **`diff.html`**, written next to `diff.md` by `sample diff` ([tool CI](tool-ci.md)): did the gate
+  pass, mean GED and its p95 tail, the rows split into regressed / unproven / improved / unchanged, the
+  GED distribution of base against head, and the regressed rows worst first. A GED is compared by its
+  bounds (proven worse, proven better, or unproven), never as a bare number.
+* **Rank by version**, from `sample site` results:
+
+  ```bash
+  freshbench history add history.json sample-site/results.json --label v0.11 --date 2026-12-01
+  freshbench history render history.json --out history-view
+  ```
+
+  `history add` appends the ranked tools of one `results.json` (a tool the page did not rank, a
+  rescored one, is not there) and refuses a file that is not a sample result and a label used twice.
+  `history render` draws one rank line per tool across the snapshots (an overtaking is a crossing; a
+  hollow dot is an order inside the 95% interval), mean GED by version on one axis, the latest change
+  and a table of every snapshot. It computes no rank and compares no value across two scorers: ranks are
+  those each snapshot published, and the mean-GED lines break where the scorer changed. FreshBench never
+  reads a clock, so a date is whatever `--date` says.
+
 ## A regression gate for your tool
 
 Optional, and no baseline is checked in, since one would pin a tool version:
