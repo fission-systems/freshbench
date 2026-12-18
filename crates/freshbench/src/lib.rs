@@ -50,6 +50,7 @@ pub mod lang {
 pub mod dev_dashboard;
 pub mod diff_view;
 pub mod history;
+pub mod inspector;
 pub mod language;
 pub mod manifest;
 pub mod metric_delta;

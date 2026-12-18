@@ -35,9 +35,10 @@ fn fb(args: &[&std::ffi::OsStr]) -> Output {
         .unwrap()
 }
 
-/// A diff output directory: `a` got much worse, `b` better, `c` the same.
-fn diff_dir(d: &Path) -> PathBuf {
-    let base = rows(d, "base.jsonl", &[("a", 2.0), ("b", 9.0), ("c", 4.0)]);
+/// The two rows files and the output directory of their diff: `a` got much
+/// worse (and lost its perfect GED), `b` better, `c` is the same.
+fn fixture(d: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let base = rows(d, "base.jsonl", &[("a", 0.0), ("b", 9.0), ("c", 4.0)]);
     let head = rows(d, "head.jsonl", &[("a", 80.0), ("b", 3.0), ("c", 4.0)]);
     let out = d.join("diff");
     let o = fb(&[
@@ -49,7 +50,11 @@ fn diff_dir(d: &Path) -> PathBuf {
         out.as_os_str(),
     ]);
     assert_eq!(o.status.code(), Some(1), "a regression fails the gate");
-    out
+    (base, head, out)
+}
+
+fn diff_dir(d: &Path) -> PathBuf {
+    fixture(d).2
 }
 
 fn report(diff: &Path, out: &Path, extra: &[&std::ffi::OsStr]) -> Output {
@@ -257,4 +262,144 @@ fn files_that_do_not_belong_together_are_refused_and_nothing_is_written() {
     let o = report(d.path(), &out, &[]);
     assert!(!o.status.success());
     assert!(String::from_utf8_lossy(&o.stderr).contains("sample diff"));
+}
+
+fn inspect_args<'a>(b: &'a Path, h: &'a Path) -> Vec<&'a std::ffi::OsStr> {
+    vec![
+        "--base-rows".as_ref(),
+        b.as_os_str(),
+        "--head-rows".as_ref(),
+        h.as_os_str(),
+    ]
+}
+
+fn pages(out: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(out.join("fn"))
+        .map(|r| {
+            r.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+#[test]
+fn rows_give_each_moved_function_a_page_linked_from_the_lists() {
+    let d = tempfile::tempdir().unwrap();
+    let (b, h, diff) = fixture(d.path());
+    let out = d.path().join("dev");
+    let o = report(&diff, &out, &inspect_args(&b, &h));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+
+    // a and b moved, c did not
+    let p = pages(&out);
+    assert_eq!(p.len(), 2, "{p:?}");
+    for f in &p {
+        assert!(f.starts_with("f-") && f.ends_with(".html"));
+        let html = std::fs::read_to_string(out.join("fn").join(f)).unwrap();
+        assert!(
+            !html.contains("<script") && !html.contains("http://") && !html.contains("https://")
+        );
+        // the navigation reaches the dashboard from one directory down
+        assert!(
+            html.contains("href=\"../index.html\"") && html.contains("href=\"../functions.html\"")
+        );
+        assert!(html.contains("aria-current=page>Functions"));
+        assert!(html.contains("SAMPLE"));
+    }
+    let functions = std::fs::read_to_string(out.join("functions.html")).unwrap();
+    for f in &p {
+        assert!(
+            functions.contains(&format!("href=\"fn/{f}\"")),
+            "{f} is linked"
+        );
+    }
+    let index = std::fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(index.contains("href=\"fn/f-"));
+
+    // the page of `a`: GED 0 -> 80, perfect lost. Its status line is judged
+    // even though the delta lists no `status.ged` metric for it
+    let a = p
+        .iter()
+        .map(|f| std::fs::read_to_string(out.join("fn").join(f)).unwrap())
+        .find(|h| h.contains("<code>a</code></h1>"))
+        .expect("a page for a");
+    assert!(a.contains("Regressed"));
+    assert!(a.contains("<tr><td>GED</td><td class=mono>0</td><td class=mono>80</td><td><span class=\"chip bad\">✕ worse</span>"), "{a}");
+    assert!(a.contains("<tr><td>ged = 0</td><td class=mono>pass</td><td class=mono>fail</td><td><span class=\"chip bad\">✕ worse</span>"), "{a}");
+    // nothing was measured but the GED: the other groups say so
+    assert!(a.contains("Not measured on either side"), "{a}");
+}
+
+#[test]
+fn inspect_limits_the_pages_worst_first() {
+    let d = tempfile::tempdir().unwrap();
+    let (b, h, diff) = fixture(d.path());
+    let out = d.path().join("dev");
+    let mut args = inspect_args(&b, &h);
+    args.push("--inspect".as_ref());
+    args.push("1".as_ref());
+    assert!(report(&diff, &out, &args).status.success());
+    let p = pages(&out);
+    assert_eq!(p.len(), 1);
+    // the one page is the regressed function's, not the improved one's
+    let html = std::fs::read_to_string(out.join("fn").join(&p[0])).unwrap();
+    assert!(html.contains("<code>a</code></h1>") && html.contains("Regressed"));
+    // the improved function is listed but not linked: one link in all
+    let functions = std::fs::read_to_string(out.join("functions.html")).unwrap();
+    assert!(functions.contains("<code>b</code>"));
+    assert_eq!(functions.matches("<a href=\"fn/f-").count(), 1);
+}
+
+#[test]
+fn pages_are_deterministic() {
+    let d = tempfile::tempdir().unwrap();
+    let (b, h, diff) = fixture(d.path());
+    let (x, y) = (d.path().join("x"), d.path().join("y"));
+    assert!(report(&diff, &x, &inspect_args(&b, &h)).status.success());
+    assert!(report(&diff, &y, &inspect_args(&b, &h)).status.success());
+    let (px, py) = (pages(&x), pages(&y));
+    assert_eq!(px, py);
+    for f in px {
+        assert_eq!(
+            std::fs::read(x.join("fn").join(&f)).unwrap(),
+            std::fs::read(y.join("fn").join(&f)).unwrap()
+        );
+    }
+}
+
+#[test]
+fn rows_that_are_not_the_diffs_are_refused_and_nothing_is_written() {
+    let d = tempfile::tempdir().unwrap();
+    let (b, h, diff) = fixture(d.path());
+
+    // another number of rows than the diff was made from
+    let short = d.path().join("short.jsonl");
+    let text = std::fs::read_to_string(&h).unwrap();
+    std::fs::write(
+        &short,
+        text.lines().take(2).collect::<Vec<_>>().join("\n") + "\n",
+    )
+    .unwrap();
+    let out = d.path().join("o1");
+    let o = report(&diff, &out, &inspect_args(&b, &short));
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("not the same files"));
+    assert!(!out.exists());
+
+    // the same number of rows of another tool
+    let other = d.path().join("other.jsonl");
+    std::fs::write(&other, text.replace("\"tool\":\"t\"", "\"tool\":\"u\"")).unwrap();
+    let out = d.path().join("o2");
+    let o = report(&diff, &out, &inspect_args(&b, &other));
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("another tool"));
+    assert!(!out.exists());
+
+    // one side only is a usage error
+    let out = d.path().join("o3");
+    let o = report(&diff, &out, &["--base-rows".as_ref(), b.as_os_str()]);
+    assert!(!o.status.success());
+    assert!(!out.exists());
 }

@@ -155,6 +155,8 @@ pub const NON_SCORING: &[&str] = &[
     "diff_view.rs",
     // the developer dashboard (`dev report`): lays out a diff's metric delta, computes nothing
     "dev_dashboard.rs",
+    // one page per function, base against head, from two rows and the metric delta
+    "inspector.rs",
     "history.rs",
     "viewkit.rs",
     // D5 static verifier, own definition id
