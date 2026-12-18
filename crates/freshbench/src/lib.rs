@@ -54,6 +54,7 @@ pub mod diff_view;
 /// Scores records; executes nothing (docs/rfc-dynamic-analysis.md).
 pub mod dynamic;
 pub mod history;
+pub mod inspector;
 pub mod language;
 pub mod manifest;
 pub mod metric_delta;

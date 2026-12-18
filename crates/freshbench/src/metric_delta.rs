@@ -242,7 +242,7 @@ impl MetricDelta {
     }
 }
 
-fn status_verdict(b: MetricStatus, h: MetricStatus) -> V {
+pub(crate) fn status_verdict(b: MetricStatus, h: MetricStatus) -> V {
     use MetricStatus::*;
     match (b, h) {
         (x, y) if x == y => V::Unchanged,

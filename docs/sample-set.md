@@ -342,9 +342,24 @@ direction is always in words and glyphs, never in colour alone.
   |------|---------|
   | `index.html` | did the gate pass; one bar per metric with the rows that got worse on the left and better on the right, on one scale; what needs a look (a determinism alarm, rows that lost their GED, unproven rows, mixed functions) |
   | `metrics.html` | by how much: both GEDs (mean, p95, bound width), the base-to-head matrix of every row status, types by component, recovery, recompile, coverage and output churn |
-  | `functions.html` | every function that moved, worst first, with a chip per metric and a `mixed` mark where one metric regressed and another improved |
+  | `functions.html` | every function that moved, worst first, with a chip per metric and a `mixed` mark where one metric regressed and another improved; a link to its inspector page when rows were given |
   | `diff.html` | the gate page above |
   | `history.html` | rank and mean GED by version (with `--history`) |
+
+  With the two rows files `sample diff` was given, every function that moved (worst first, up to
+  `--inspect`, 200 by default) also gets a page of its own, linked from the lists:
+
+  ```bash
+  freshbench dev report diff --base-rows base-rows.jsonl --head-rows head-rows.jsonl --out dev
+  ```
+
+  The **function inspector** (`fn/<id>.html`) puts the two rows side by side in scorer order: outcome,
+  both GEDs (value, exact or an interval), the five row statuses, types by component, what recovery
+  kept of the source's constants, strings, calls and members, recompilation and line mappings, each
+  line with the verdict `metric-delta.json` gave it, and the graph sizes of the source and of each
+  side's output. A row holds the hash of the decompiled text, not the text, so the page says whether
+  the output changed and leaves the text to the run that produced it. Rows files that are not the ones
+  the diff was made from (another row count, another tool or scorer) are refused.
 
   The dashboard computes nothing: counts and verdicts are read from the two files, and files of
   another tool or scorer, or a directory without the sample marker, are refused and nothing is

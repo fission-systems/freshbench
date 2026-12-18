@@ -27,6 +27,7 @@
 //!
 //! NON_SCORING: presentation only.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -46,6 +47,12 @@ const PAGES: [(&str, &str); 3] = [
 ];
 
 fn nav(current: &str, history: bool) -> String {
+    nav_in(current, history, "")
+}
+
+/// The navigation of a page `prefix` away from the dashboard's root (`../`
+/// from a function's page).
+fn nav_in(current: &str, history: bool, prefix: &str) -> String {
     let mut links: Vec<(&str, &str)> = PAGES.to_vec();
     links.push(("diff.html", "Gate"));
     if history {
@@ -55,7 +62,7 @@ fn nav(current: &str, history: bool) -> String {
     for (f, l) in links {
         let _ = write!(
             o,
-            "<a href=\"{f}\"{}>{l}</a>",
+            "<a href=\"{prefix}{f}\"{}>{l}</a>",
             if f == current {
                 " aria-current=page"
             } else {
@@ -378,7 +385,19 @@ fn chip_for(metric: &str, v: V) -> String {
     )
 }
 
-fn function_row(f: &FunctionDelta) -> String {
+/// The pages of the inspector that were written: a function in it is a link.
+pub type Linked = BTreeSet<String>;
+
+fn function_row(f: &FunctionDelta, linked: &Linked) -> String {
+    let slug = crate::inspector::slug(f);
+    let name = if linked.contains(&slug) {
+        format!(
+            "<a href=\"fn/{slug}.html\"><code>{}</code></a>",
+            esc(&f.function)
+        )
+    } else {
+        format!("<code>{}</code>", esc(&f.function))
+    };
     let out = match f.output_changed {
         Some(true) => "changed",
         Some(false) => "same",
@@ -392,21 +411,20 @@ fn function_row(f: &FunctionDelta) -> String {
         chips += " <span class=\"chip warn\">mixed</span>";
     }
     format!(
-        "<tr><td><code>{}</code></td><td class=where><code>{}</code><br>{} / {}</td><td class=out>{out}</td>\
+        "<tr><td>{name}</td><td class=where><code>{}</code><br>{} / {}</td><td class=out>{out}</td>\
          <td class=moves><div class=chips>{chips}</div></td></tr>",
-        esc(&f.function),
         esc(&f.build),
         esc(&f.project),
         esc(&f.binary)
     )
 }
 
-fn function_table(rows: &[&FunctionDelta], keep: usize) -> String {
+fn function_table(rows: &[&FunctionDelta], keep: usize, linked: &Linked) -> String {
     let mut o = String::from(
         "<div class=table-wrap><table class=fn><thead><tr><th>Function</th><th>Where</th><th>Output</th><th>Metrics that moved</th></tr></thead><tbody>",
     );
     for f in rows.iter().take(keep) {
-        o += &function_row(f);
+        o += &function_row(f, linked);
     }
     o += "</tbody></table></div>";
     if rows.len() > keep {
@@ -425,7 +443,13 @@ fn with_verdict(m: &MetricDelta, v: V) -> Vec<&FunctionDelta> {
     m.functions.iter().filter(|f| f.verdict == v).collect()
 }
 
-pub fn render_functions(d: &Diff, m: &MetricDelta, keep: usize, history: bool) -> String {
+pub fn render_functions(
+    d: &Diff,
+    m: &MetricDelta,
+    keep: usize,
+    history: bool,
+    linked: &Linked,
+) -> String {
     let mut b = header(
         d,
         "functions",
@@ -500,7 +524,7 @@ pub fn render_functions(d: &Diff, m: &MetricDelta, keep: usize, history: bool) -
             b,
             "<section class=card id=\"{id}\"><h2>{title} <span class=flat>· {}</span></h2><p class=sub>{text}</p>{}</section>",
             rows.len(),
-            function_table(&rows, keep)
+            function_table(&rows, keep, linked)
         );
     }
     if !any {
@@ -866,7 +890,7 @@ pub fn render_metrics(d: &Diff, m: &MetricDelta, history: bool) -> String {
 
 // ---- overview ------------------------------------------------------------
 
-pub fn render_index(d: &Diff, m: &MetricDelta, history: bool) -> String {
+pub fn render_index(d: &Diff, m: &MetricDelta, history: bool, linked: &Linked) -> String {
     let mut b = header(
         d,
         "overview",
@@ -977,7 +1001,7 @@ pub fn render_index(d: &Diff, m: &MetricDelta, history: bool) -> String {
             "<section class=card><h2>Worst functions</h2><p class=sub>The first of {} regressed functions. \
              <a href=\"functions.html#regressed\">All of them</a>.</p>{}</section>",
             worst.len(),
-            function_table(&worst, 8)
+            function_table(&worst, 8, linked)
         );
     }
     b += &footer(d);
@@ -987,9 +1011,72 @@ pub fn render_index(d: &Diff, m: &MetricDelta, history: bool) -> String {
     )
 }
 
+/// The two rows files `sample diff` was given, for the function inspector: a
+/// page for each of the first `limit` functions of the delta (worst first).
+pub struct InspectRows<'a> {
+    pub base: &'a Path,
+    pub head: &'a Path,
+    pub limit: usize,
+}
+
+/// The rows of the functions that get a page, paired. Refuses rows that are not
+/// the ones the diff was made from, before anything is written.
+fn inspected<'a>(
+    d: &Diff,
+    m: &'a MetricDelta,
+    base: &'a [crate::rows::Row],
+    head: &'a [crate::rows::Row],
+    limit: usize,
+) -> Result<
+    Vec<(
+        &'a FunctionDelta,
+        &'a crate::rows::Row,
+        &'a crate::rows::Row,
+    )>,
+> {
+    ensure!(
+        base.len() == d.base.rows && head.len() == d.head.rows,
+        "the rows files have {} and {} rows, the diff was made from {} and {}: not the same files",
+        base.len(),
+        head.len(),
+        d.base.rows,
+        d.head.rows
+    );
+    for (side, rows) in [("base", base), ("head", head)] {
+        ensure!(
+            rows.iter()
+                .all(|r| r.tool == d.tool && r.scorer == d.scorer),
+            "the {side} rows are of another tool or scorer than the diff ({}, {})",
+            d.tool,
+            d.scorer
+        );
+    }
+    let (bi, hi) = (crate::inspector::index(base), crate::inspector::index(head));
+    let mut out = Vec::new();
+    for f in m.functions.iter().take(limit) {
+        let k = crate::inspector::key_of(f);
+        match (bi.get(&k), hi.get(&k)) {
+            (Some(b), Some(h)) => out.push((f, *b, *h)),
+            _ => bail!(
+                "function {} ({}, {}) of the diff is not in the rows files: not the same files",
+                f.function,
+                f.project,
+                f.build
+            ),
+        }
+    }
+    Ok(out)
+}
+
 /// Write the dashboard of the diff in `diff_dir` into `out`. `history` is the
-/// history file to draw, when there is one.
-pub fn write(diff_dir: &Path, history: Option<&Path>, keep: usize, out: &Path) -> Result<()> {
+/// history file to draw, when there is one; `rows` adds a page per function.
+pub fn write(
+    diff_dir: &Path,
+    history: Option<&Path>,
+    rows: Option<InspectRows>,
+    keep: usize,
+    out: &Path,
+) -> Result<()> {
     let read = |name: &str| -> Result<Vec<u8>> {
         std::fs::read(diff_dir.join(name)).with_context(|| {
             format!(
@@ -1014,16 +1101,46 @@ pub fn write(diff_dir: &Path, history: Option<&Path>, keep: usize, out: &Path) -
         None => None,
     };
     let has_history = hist.is_some();
+    let loaded = match &rows {
+        Some(r) => Some((
+            crate::sample_diff::read_rows(r.base)?,
+            crate::sample_diff::read_rows(r.head)?,
+            r.limit,
+        )),
+        None => None,
+    };
+    let pages = match &loaded {
+        Some((b, h, limit)) => inspected(&d, &m, b, h, *limit)?,
+        None => Vec::new(),
+    };
+    let linked: Linked = pages
+        .iter()
+        .map(|(f, _, _)| crate::inspector::slug(f))
+        .collect();
     std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
-    std::fs::write(out.join("index.html"), render_index(&d, &m, has_history))?;
+    std::fs::write(
+        out.join("index.html"),
+        render_index(&d, &m, has_history, &linked),
+    )?;
     std::fs::write(
         out.join("metrics.html"),
         render_metrics(&d, &m, has_history),
     )?;
     std::fs::write(
         out.join("functions.html"),
-        render_functions(&d, &m, keep, has_history),
+        render_functions(&d, &m, keep, has_history, &linked),
     )?;
+    if !pages.is_empty() {
+        let dir = out.join("fn");
+        std::fs::create_dir_all(&dir)?;
+        let nav = nav_in("functions.html", has_history, "../");
+        for (f, b, h) in &pages {
+            std::fs::write(
+                dir.join(format!("{}.html", crate::inspector::slug(f))),
+                crate::inspector::render(f, b, h, &d, &nav),
+            )?;
+        }
+    }
     d.delta = Some(m);
     std::fs::write(
         out.join("diff.html"),

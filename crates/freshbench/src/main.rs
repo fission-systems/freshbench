@@ -811,6 +811,17 @@ enum DevCmd {
         /// functions listed per section before the rest is left to metric-delta.json
         #[arg(long, default_value_t = 100)]
         keep: usize,
+        /// the base rows file `sample diff` was given: with --head-rows, every
+        /// function that moved (worst first, up to --inspect) gets a page of
+        /// its own, base against head
+        #[arg(long, requires = "head_rows")]
+        base_rows: Option<PathBuf>,
+        /// the head rows file `sample diff` was given
+        #[arg(long, requires = "base_rows")]
+        head_rows: Option<PathBuf>,
+        /// function pages to write (with --base-rows and --head-rows)
+        #[arg(long, default_value_t = 200)]
+        inspect: usize,
         #[arg(long)]
         out: PathBuf,
     },
@@ -2969,9 +2980,20 @@ fn dev_cmd(action: DevCmd) -> Result<ExitCode> {
             diff,
             history,
             keep,
+            base_rows,
+            head_rows,
+            inspect,
             out,
         } => {
-            freshbench::dev_dashboard::write(&diff, history.as_deref(), keep, &out)?;
+            let rows = match (&base_rows, &head_rows) {
+                (Some(b), Some(h)) => Some(freshbench::dev_dashboard::InspectRows {
+                    base: b,
+                    head: h,
+                    limit: inspect,
+                }),
+                _ => None,
+            };
+            freshbench::dev_dashboard::write(&diff, history.as_deref(), rows, keep, &out)?;
             println!("{}", out.join("index.html").display());
         }
     }
