@@ -94,6 +94,12 @@ table.fn td{display:block;border:0;padding:1px 0}
 table.fn td.where{font-size:13px;color:var(--mute)}
 table.fn td.out::before{content:"output ";color:var(--mute)}
 table.fn td.moves{padding-top:5px}
+table.stk thead{display:none}table.stk,table.stk tbody{display:block}
+table.stk tr{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px;padding:8px 12px;border-bottom:1px solid var(--line)}
+table.stk td{border:0;padding:1px 0;min-width:0;overflow-wrap:anywhere;text-align:left}
+table.stk td:first-child{grid-column:1/-1;font-weight:600}
+table.stk td:not(:first-child):not(:empty)::before{content:attr(data-l) " ";color:var(--mute);font:400 12px var(--sans)}
+table.stk td:last-child:nth-child(n+4){grid-column:1/-1}
 table.insp thead{display:none}table.insp,table.insp tbody{display:block}
 table.insp tr{display:grid;grid-template-columns:1fr 1fr;gap:0 10px;padding:8px 12px;border-bottom:1px solid var(--line)}
 table.insp td{border:0;padding:1px 0;min-width:0;overflow-wrap:anywhere}
@@ -102,6 +108,12 @@ table.insp td:nth-child(2)::before{content:"base ";color:var(--mute);font-family
 table.insp td:nth-child(3)::before{content:"head ";color:var(--mute);font-family:var(--sans);font-weight:400}
 table.insp td:nth-child(4){grid-column:1/-1;padding-top:3px}
 table.insp td.grp{padding:3px 0}}
+.stack{display:grid;grid-template-columns:48px 1fr auto;gap:8px 10px;align-items:center;margin-top:8px}
+.stack .sl{font:12px var(--mono);color:var(--mute)}
+.stack .bar{display:flex;height:22px;border-radius:4px;overflow:hidden;background:var(--raised);min-width:0}
+.stack .seg{display:block;height:100%;width:calc(var(--w)*1%);border-right:2px solid var(--surface)}
+.stack .seg:last-child{border-right:0}
+.stack .tot{font:600 13px var(--mono);white-space:nowrap}
 .grp{background:var(--raised);font:600 12px var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
 .sz{display:grid;grid-template-columns:64px 1fr;gap:5px 10px;align-items:center}
 .sz .h{font-weight:600;font-size:14px}.sz .sp{grid-column:1/-1}

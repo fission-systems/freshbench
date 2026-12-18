@@ -147,6 +147,25 @@ fn outcome(r: &Row) -> String {
     }
 }
 
+/// "+3 nodes · -1 edges" (output minus source), "same size", or a dash.
+fn gap(g: Option<&GedScore>) -> String {
+    match g.map(crate::cfg_breakdown::decompose) {
+        Some(Ok(p)) if p.node_gap == 0 && p.edge_gap == 0 => "same size".into(),
+        Some(Ok(p)) => format!("{:+} nodes · {:+} edges", p.node_gap, p.edge_gap),
+        _ => "–".into(),
+    }
+}
+
+/// The edits the size gap does not explain: a relabelled block or a rewired
+/// edge. An upper bound when the GED is not exact.
+fn beyond(g: Option<&GedScore>) -> String {
+    match g.map(crate::cfg_breakdown::decompose) {
+        Some(Ok(p)) if p.exact => n2(p.beyond()),
+        Some(Ok(p)) => format!("≤ {}", n2(p.beyond())),
+        _ => "–".into(),
+    }
+}
+
 fn lines(b: &Row, h: &Row) -> Vec<(&'static str, Vec<Line>)> {
     let mut g: Vec<(&'static str, Vec<Line>)> = Vec::new();
 
@@ -179,6 +198,13 @@ fn lines(b: &Row, h: &Row) -> Vec<(&'static str, Vec<Line>)> {
                 ged_cell(h.ged.as_ref()),
             ),
             line("output graph", None, size(b), size(h)),
+            line("size gap", None, gap(b.ged.as_ref()), gap(h.ged.as_ref())),
+            line(
+                "beyond the size gap",
+                None,
+                beyond(b.ged.as_ref()),
+                beyond(h.ged.as_ref()),
+            ),
         ],
     ));
     let jsize = |r: &Row| {
@@ -197,6 +223,18 @@ fn lines(b: &Row, h: &Row) -> Vec<(&'static str, Vec<Line>)> {
                 ged_cell(h.joern_ged.as_ref()),
             ),
             line("output graph", None, jsize(b), jsize(h)),
+            line(
+                "size gap",
+                None,
+                gap(b.joern_ged.as_ref()),
+                gap(h.joern_ged.as_ref()),
+            ),
+            line(
+                "beyond the size gap",
+                None,
+                beyond(b.joern_ged.as_ref()),
+                beyond(h.joern_ged.as_ref()),
+            ),
         ],
     ));
 
