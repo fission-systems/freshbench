@@ -343,6 +343,7 @@ direction is always in words and glyphs, never in colour alone.
   | `index.html` | did the gate pass; one bar per metric with the rows that got worse on the left and better on the right, on one scale; what needs a look (a determinism alarm, rows that lost their GED, unproven rows, mixed functions) |
   | `metrics.html` | by how much: both GEDs (mean, p95, bound width), where the GED comes from (below), the base-to-head matrix of every row status, types by component, recovery, recompile, coverage and output churn |
   | `functions.html` | every function that moved, worst first, with a chip per metric and a `mixed` mark where one metric regressed and another improved; a link to its inspector page when rows were given |
+  | `builds.html` | where the change landed: two maps (architecture and compiler down, optimisation level across), one of the functions proven worse or better, one of the mean GED, and the table behind them |
   | `diff.html` | the gate page above |
   | `history.html` | rank and mean GED by version (with `--history`) |
 
@@ -373,6 +374,18 @@ direction is always in words and glyphs, never in colour alone.
   part beyond the gap is an upper bound; the gaps are exact. A row whose GED is below its size gap, which
   a valid GED never is, is counted as left out, not silently dropped. `metric-delta.json` carries the
   split (`breakdown`); a file written before it simply has no such card.
+
+  **Where the change landed.** A sample has several builds of the same sources, and a change rarely moves
+  them alike: a rule that helps `gcc -O2` code can hurt `clang -Os` code, which a total over all builds
+  averages away. `builds.html` counts the verdicts once per build. The first map shows the functions with a
+  metric proven worse (`✕`), proven better (`✓`) or unproven (`?`), each function counted once by its worst
+  metric as on the Overview, so a build's numbers add up to the summary's. A build in which something
+  regressed is shaded as regressed even when other functions of it improved: gains elsewhere do not offset
+  a regression. The second map is the mean GED, head minus base, on the functions scored on both sides
+  (`▲` higher, which is worse); it is a mean of reported values, upper bounds where a GED is not exact, and
+  proves nothing, which the page says. Every number is in its cell and in the table below, and direction is a
+  glyph and a word beside the colour. `metric-delta.json` carries the counts (`cells`); a file written
+  before it gets a page that says so.
 
   The dashboard computes nothing: counts and verdicts are read from the two files, and files of
   another tool or scorer, or a directory without the sample marker, are refused and nothing is

@@ -48,6 +48,8 @@ pub mod lang {
     pub mod rust_mir;
     pub mod rust_prepare;
 }
+pub mod build_heatmap;
+pub mod cells;
 pub mod cfg_breakdown;
 pub mod dev_dashboard;
 pub mod diff_view;

@@ -75,6 +75,14 @@ footer{color:var(--mute);font-size:13px;margin-top:28px;border-top:1px solid var
 .nav a{padding:7px 14px;border-radius:9px;color:var(--mute);text-decoration:none;font-weight:600;font-size:14px}
 .nav a:hover{background:var(--raised);color:var(--fg)}
 .nav a[aria-current=page]{background:var(--fg);color:var(--bg)}
+.hm{table-layout:fixed}.hm th{text-transform:none;letter-spacing:0;font-size:13px;white-space:normal;text-align:center}
+.hm th[scope=row]{text-align:left;width:9.5rem;padding-right:10px;font:600 13px var(--sans);color:var(--fg)}
+.hm td.c{text-align:center;padding:8px 4px;background:var(--bad-bg);background:color-mix(in srgb,var(--tint,transparent) calc(var(--a,0)*.4%),transparent);border:1px solid var(--line);line-height:1.25}
+.hm td.c b{display:block;font:700 14px var(--mono)}.hm td.c small{display:block;color:var(--mute);font-size:11px;margin-top:2px}
+.hm td.c.bad{--tint:var(--bad)}.hm td.c.good{--tint:var(--good)}.hm td.c.warn{--tint:var(--warn)}
+.hm td.c.none{color:var(--mute);background:transparent}
+.hm td.c:not(.bad):not(.good):not(.warn){background:transparent}
+.key .sw{border:1px solid var(--line)}.key .sw.bad{background:var(--bad-bg)}.key .sw.good{background:var(--good-bg)}.key .sw.warn{background:var(--warn-bg)}
 .dv{display:grid;grid-template-columns:minmax(96px,176px) 1fr 1fr;align-items:center;row-gap:7px;margin-top:10px}
 .dv .h{font-size:12px;font-weight:600;color:var(--mute);padding-bottom:4px}
 .dv .h.l{text-align:right;padding-right:8px}.dv .h.r{padding-left:8px}
@@ -94,6 +102,7 @@ table.fn td{display:block;border:0;padding:1px 0}
 table.fn td.where{font-size:13px;color:var(--mute)}
 table.fn td.out::before{content:"output ";color:var(--mute)}
 table.fn td.moves{padding-top:5px}
+.hm th[scope=row]{width:5.6rem;padding:6px 8px 6px 4px}.hm th{font-size:12px;padding:6px 2px}.hm td.c{padding:6px 1px}.hm td.c b{font-size:12px}
 table.stk thead{display:none}table.stk,table.stk tbody{display:block}
 table.stk tr{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px;padding:8px 12px;border-bottom:1px solid var(--line)}
 table.stk td{border:0;padding:1px 0;min-width:0;overflow-wrap:anywhere;text-align:left}

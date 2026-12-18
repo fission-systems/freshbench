@@ -221,6 +221,10 @@ pub struct MetricDelta {
     /// (`cfg_breakdown`); absent in a file written before it existed
     #[serde(default)]
     pub breakdown: crate::cfg_breakdown::Breakdown,
+    /// the verdicts counted per build (`cells`); absent in a file written
+    /// before it existed
+    #[serde(default)]
+    pub cells: Vec<crate::cells::Cell>,
     /// functions with a metric that did not stay unchanged, worst first
     pub functions: Vec<FunctionDelta>,
 }
@@ -669,6 +673,7 @@ pub fn compute(base: &[Row], head: &[Row]) -> Result<MetricDelta> {
         ))
     });
     let breakdown = crate::cfg_breakdown::compute(&pairs);
+    let cells = crate::cells::compute(&pairs, &verdicts);
     Ok(MetricDelta {
         format: FORMAT.to_string(),
         sample: true,
@@ -684,6 +689,7 @@ pub fn compute(base: &[Row], head: &[Row]) -> Result<MetricDelta> {
         recovery,
         recompile: rc,
         breakdown,
+        cells,
         functions,
     })
 }
