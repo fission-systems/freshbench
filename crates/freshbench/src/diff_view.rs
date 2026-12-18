@@ -298,6 +298,72 @@ fn section(d: &Diff, v: Verdict, title: &str, class: &str, open: bool, keep: usi
     )
 }
 
+/// The metric vector: one row per metric, the verdicts of its rows side by side
+/// (no sum across metrics: a gain on one never offsets a loss on another).
+fn metric_table(m: &crate::metric_delta::MetricDelta) -> String {
+    let mut o = String::from(
+        "<section class=card><h2>Metric by metric</h2><p class=sub>Rows per verdict for each metric. \
+         A function that got worse on one metric and better on another is counted on both, never netted.</p>\
+         <div class=table-wrap><table><thead><tr><th>Metric</th><th class=num>Compared</th><th class=num>Regressed</th>\
+         <th class=num>Unproven</th><th class=num>Improved</th><th class=num>Unchanged</th><th class=num>Not measured</th></tr></thead><tbody>",
+    );
+    let (shown, empty): (Vec<_>, Vec<_>) = m.lines().into_iter().partition(|l| l.1.compared > 0);
+    for (name, c) in shown {
+        let cell = |n: usize, class: &str| {
+            if n > 0 {
+                format!("<td class=num><span class=\"pill {class}\">{n}</span></td>")
+            } else {
+                "<td class=num>0</td>".to_string()
+            }
+        };
+        let _ = write!(
+            o,
+            "<tr><td><code>{}</code></td><td class=num>{}</td>{}{}{}<td class=num>{}</td><td class=num>{}</td></tr>",
+            esc(&name),
+            c.compared,
+            cell(c.regressed, "bad"),
+            cell(c.uncertain, "warn"),
+            cell(c.improved, "good"),
+            c.unchanged,
+            c.unmeasured
+        );
+    }
+    let churn = if m.churn.compared > 0 {
+        format!(
+            "Output text changed on {} of {} functions ({} of them with no metric moving). ",
+            m.churn.changed, m.churn.compared, m.churn.silent
+        )
+    } else {
+        "No output hash was recorded, so output churn is not known. ".to_string()
+    };
+    let none = if empty.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "No row has a value for {} on both sides. ",
+            empty
+                .iter()
+                .map(|l| l.0.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let _ = write!(
+        o,
+        "</tbody></table></div><p class=sub>{churn}{none}{} functions got worse on one metric and better on another.{}</p></section>",
+        m.summary.functions_mixed,
+        if m.churn.moved_without_output_change > 0 {
+            format!(
+                " <b class=warn>⚠ {} functions have a metric that moved with a byte-identical output: look for a flaky tool or a timeout on one side.</b>",
+                m.churn.moved_without_output_change
+            )
+        } else {
+            String::new()
+        }
+    );
+    o
+}
+
 /// The one-page dashboard for a diff. `keep`: rows listed per section.
 pub fn render(d: &Diff, keep: usize) -> String {
     let mut b = String::new();
@@ -373,6 +439,9 @@ pub fn render(d: &Diff, keep: usize) -> String {
         histogram(d)
     );
 
+    if let Some(delta) = &d.delta {
+        b += &metric_table(delta);
+    }
     b += "<section class=card><h2>Where to look</h2>";
     let any = d.regressed + d.uncertain + d.improved + d.changed > 0;
     if !any {

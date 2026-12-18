@@ -149,7 +149,7 @@ GitHub's images), `jq`, `curl` and `python3`.
    the tool.
 5. **The diff** is `freshbench sample diff <base rows> <head rows> --out DIR` (Rust,
    `crates/freshbench/src/sample_diff.rs`, NON_SCORING: it reads rows and computes no score). It writes
-   `diff.json`, `diff.md`, `diff.html` and the sample marker, prints the Markdown and exits 1 when more rows
+   `diff.json`, `diff.md`, `diff.html`, `metric-delta.json` and the sample marker, prints the Markdown and exits 1 when more rows
    regressed than `--max-regressions`, 3 when the comparison is inconclusive (`--base-provenance`,
    `--head-provenance`), 2 when it refuses. The totals show the perfect count next to the
    total distance on the rows scored on both sides.
@@ -171,6 +171,18 @@ loss). `ged-tolerance` (0 by default) lets a small proven worsening through as *
 score is never tolerated. Before this definition a rise within "scored" (1 to 1000) passed the job: that
 was the gap this closes, and it makes a gate that used to pass fail on exact worsenings, so a workflow
 that wants the old leniency sets `ged-tolerance` high, never silently.
+
+**`metric-delta.json`** (in the artifact, `freshbench-metric-delta/1`) is the vector behind the gate: for
+each metric (the CFG and Joern GED by their bounds, the five row statuses and how rows moved between them,
+types by component, constants / strings / calls / call arguments / members recovery, recompilation) the rows
+that regressed, improved, are uncertain, are not measured, or stayed; the GED mean, p95 and bound width on
+both sides; coverage transitions (`scored->no_output`, and why a row left "scored"); and every function whose
+metrics moved, worst first, with the metrics that moved and whether its output text changed. It never nets a
+gain against a loss (a function worse on one metric and better on another is counted on both and flagged
+`mixed`) and has no composite score. *Output churn* is the share of functions whose output changed;
+`moved_without_output_change` counts rows where a metric moved on a byte-identical output, which one scorer
+cannot do, so it points at a flaky tool or a timeout on one side. The gate itself is unchanged: it still
+reads GED status, types-perfect and the GED bounds.
 
 `diff.html` (in the artifact, next to `diff.md`) is the same facts as one page: the gate, mean GED and its
 p95 tail, rows split into regressed / unproven / improved / unchanged, the GED distribution of base against

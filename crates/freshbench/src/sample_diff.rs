@@ -171,6 +171,9 @@ pub struct Diff {
     pub changed: usize,
     pub unchanged: usize,
     pub max_regressions: usize,
+    /// the vector of changes by metric and function (`metric-delta.json`); not in diff.json
+    #[serde(skip)]
+    pub delta: Option<crate::metric_delta::MetricDelta>,
     /// whether the two sides were different builds (`comparison_evidence`);
     /// absent when no provenance was given: the comparison was not assessed
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -289,7 +292,7 @@ fn show_key(k: &RowKey) -> String {
 
 /// The lower bound of a score's true distance, never above its value: the
 /// value when the score is exact, else the scorer's bound (0 when it has none).
-fn lower_of(g: &crate::rows::GedScore) -> f64 {
+pub(crate) fn lower_of(g: &crate::rows::GedScore) -> f64 {
     if g.exact {
         g.value
     } else {
@@ -345,7 +348,7 @@ fn side_of(r: &Row) -> RowSide {
 }
 
 /// Nearest-rank percentile of an ascending list (None when empty).
-fn percentile(sorted: &[f64], p: f64) -> Option<f64> {
+pub(crate) fn percentile(sorted: &[f64], p: f64) -> Option<f64> {
     if sorted.is_empty() {
         return None;
     }
@@ -426,7 +429,7 @@ pub fn refuse_llm(tool: &str, registry: &Path) -> Result<()> {
 
 /// What head's GED did against base's, from the two intervals.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum GedMove {
+pub(crate) enum GedMove {
     /// the same value
     Same,
     /// head's lower bound is above base's upper bound by this much: worse
@@ -438,12 +441,9 @@ enum GedMove {
     Unknown,
 }
 
-/// Compare two sides that are both scored.
-fn ged_move(b: &RowSide, h: &RowSide) -> GedMove {
-    let (Some(bu), Some(hu)) = (b.ged, h.ged) else {
-        return GedMove::Same;
-    };
-    let (bl, hl) = (b.ged_lower.unwrap_or(bu), h.ged_lower.unwrap_or(hu));
+/// Compare two GED intervals `(lower, upper)` of one row: head against base.
+pub(crate) fn interval_move(b: (f64, f64), h: (f64, f64)) -> GedMove {
+    let ((bl, bu), (hl, hu)) = (b, h);
     if hl > bu {
         GedMove::Worse(hl - bu)
     } else if hu < bl {
@@ -453,6 +453,17 @@ fn ged_move(b: &RowSide, h: &RowSide) -> GedMove {
     } else {
         GedMove::Same
     }
+}
+
+/// Compare two sides that are both scored.
+fn ged_move(b: &RowSide, h: &RowSide) -> GedMove {
+    let (Some(bu), Some(hu)) = (b.ged, h.ged) else {
+        return GedMove::Same;
+    };
+    interval_move(
+        (b.ged_lower.unwrap_or(bu), bu),
+        (h.ged_lower.unwrap_or(hu), hu),
+    )
 }
 
 fn bounds(s: &RowSide) -> String {
@@ -671,6 +682,7 @@ pub fn diff_with(
         unchanged,
         max_regressions,
         evidence: None,
+        delta: Some(crate::metric_delta::compute(base, head)?),
         ged_tolerance,
         passed: regressed <= max_regressions,
         rows,
@@ -764,6 +776,37 @@ pub fn render_markdown(d: &Diff, keep: usize) -> String {
         "| types perfect | {} | {} |\n",
         d.base.types_perfect, d.head.types_perfect
     );
+    if let Some(delta) = &d.delta {
+        let _ = writeln!(
+            o,
+            "<details><summary>Metric by metric (rows per verdict; <code>metric-delta.json</code> has \
+             every function)</summary>\n"
+        );
+        let _ = writeln!(
+            o,
+            "| metric | compared | regressed | uncertain | improved | unchanged | not measured |"
+        );
+        let _ = writeln!(o, "|---|---:|---:|---:|---:|---:|---:|");
+        for (name, c) in delta.lines().into_iter().filter(|l| l.1.compared > 0) {
+            let _ = writeln!(
+                o,
+                "| `{name}` | {} | {} | {} | {} | {} | {} |",
+                c.compared, c.regressed, c.uncertain, c.improved, c.unchanged, c.unmeasured
+            );
+        }
+        if delta.churn.compared > 0 {
+            let _ = writeln!(
+                o,
+                "\nOutput changed on {} of {} functions ({} with no metric moving).",
+                delta.churn.changed, delta.churn.compared, delta.churn.silent
+            );
+        }
+        let _ = writeln!(
+            o,
+            "\n{} functions regressed on one metric and improved on another.\n\n</details>\n",
+            delta.summary.functions_mixed
+        );
+    }
     let _ = writeln!(
         o,
         "**{} regressed, {} improved, {} uncertain, {} changed otherwise, {} unchanged.** The \
@@ -843,6 +886,12 @@ pub fn write(d: &Diff, keep: usize, out: &Path) -> Result<String> {
     let md = render_markdown(d, keep);
     std::fs::write(out.join("diff.json"), serde_json::to_vec_pretty(d)?)?;
     std::fs::write(out.join("diff.md"), &md)?;
+    if let Some(delta) = &d.delta {
+        std::fs::write(
+            out.join("metric-delta.json"),
+            serde_json::to_vec_pretty(delta)?,
+        )?;
+    }
     std::fs::write(out.join("diff.html"), crate::diff_view::render(d, keep))?;
     std::fs::write(
         out.join(crate::sample::MARKER),

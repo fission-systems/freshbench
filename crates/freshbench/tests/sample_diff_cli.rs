@@ -239,3 +239,43 @@ fn an_identical_or_unrecorded_binary_exits_3_and_a_different_one_compares() {
     );
     assert_eq!(rc, 2);
 }
+
+/// The metric vector is written beside the diff and agrees with it.
+#[test]
+fn the_diff_writes_the_metric_vector_beside_it() {
+    let d = tempfile::tempdir().unwrap();
+    let base = rows(
+        d.path(),
+        "base.jsonl",
+        &[("a", 2.0), ("b", 80.0), ("c", 5.0)],
+        "s",
+    );
+    let head = rows(
+        d.path(),
+        "head.jsonl",
+        &[("a", 80.0), ("b", 2.0), ("c", 5.0)],
+        "s",
+    );
+    let (rc, md) = diff(&base, &head, &d.path().join("o"), &[]);
+    assert_eq!(rc, 1, "{md}");
+    assert!(
+        md.contains("Metric by metric") && md.contains("| `ged` | 3 | 1 | 0 | 1 | 1 | 0 |"),
+        "{md}"
+    );
+    let j: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(d.path().join("o/metric-delta.json")).unwrap())
+            .unwrap();
+    assert_eq!(j["format"], "freshbench-metric-delta/1");
+    assert_eq!(j["sample"], true);
+    assert_eq!(j["ged"]["counts"]["regressed"], 1);
+    assert_eq!(j["ged"]["counts"]["improved"], 1);
+    assert_eq!(j["functions"][0]["function"], "a");
+    assert_eq!(j["functions"][0]["metrics"]["ged"], "regressed");
+    // the same numbers as the gate's
+    let g: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(d.path().join("o/diff.json")).unwrap()).unwrap();
+    assert_eq!(g["regressed"], j["ged"]["counts"]["regressed"]);
+    assert!(g.get("delta").is_none(), "diff.json stays small");
+    let html = std::fs::read_to_string(d.path().join("o/diff.html")).unwrap();
+    assert!(html.contains("Metric by metric"), "{html}");
+}
