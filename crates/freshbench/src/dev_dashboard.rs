@@ -8,6 +8,7 @@
 //! | `metrics.html`   | by how much: GED, status transitions, types, recovery, recompile, coverage |
 //! | `functions.html` | which functions, worst first, with the metrics that moved |
 //! | `builds.html`    | which builds (arch, compiler, optimisation) got worse or better |
+//! | `diagnostics.html` | the data-flow and type-layout pilots, base against head (with `--diagnostics`) |
 //! | `diff.html`      | the gate page of `sample diff` (rows, GED distribution) |
 //! | `history.html`   | rank and mean GED by version (when a history is given) |
 //!
@@ -55,6 +56,8 @@ pub struct Extras {
     pub history: bool,
     /// `--commits`: the quality log, commit by commit
     pub commits: bool,
+    /// `--diagnostics`: the data-flow and type-layout pilots, base against head
+    pub diagnostics: bool,
 }
 
 pub(crate) fn nav(current: &str, extras: Extras) -> String {
@@ -66,6 +69,9 @@ pub(crate) fn nav(current: &str, extras: Extras) -> String {
 fn nav_in(current: &str, extras: Extras, prefix: &str) -> String {
     let mut links: Vec<(&str, &str)> = PAGES.to_vec();
     links.push(("diff.html", "Gate"));
+    if extras.diagnostics {
+        links.push(("diagnostics.html", "Diagnostics"));
+    }
     if extras.commits {
         links.push(("commits.html", "Commits"));
     }
@@ -146,7 +152,14 @@ pub fn check_inputs(d: &Diff, m: &MetricDelta) -> Result<()> {
 /// right, on one scale. Rows that stayed unchanged are not drawn (they are
 /// nearly all of them); a metric with nothing to show says so in words.
 fn verdict_chart(m: &MetricDelta) -> String {
-    let lines: Vec<_> = m.lines().into_iter().filter(|l| l.1.compared > 0).collect();
+    verdict_chart_of(m.lines(), 176)
+}
+
+/// The verdict chart of any list of (metric, counts): one bar per metric.
+///
+/// `label_px` is the widest the name column grows: longer names need more.
+pub(crate) fn verdict_chart_of(lines: Vec<(String, &Counts)>, label_px: u32) -> String {
+    let lines: Vec<_> = lines.into_iter().filter(|l| l.1.compared > 0).collect();
     if lines.is_empty() {
         return "<p class=empty>No metric has a value on both sides.</p>".into();
     }
@@ -172,8 +185,8 @@ fn verdict_chart(m: &MetricDelta) -> String {
     let (top, _) = nice_axis(max);
     // a bar keeps 78% of its side at most, so its number fits beside it
     let pct = |n: usize| 78.0 * n as f64 / top;
-    let mut o = String::from(
-        "<div class=dv role=img aria-label=\"Rows that got worse and better, by metric\">\
+    let mut o = format!(
+        "<div class=dv style=\"--lw:{label_px}px\" role=img aria-label=\"Rows that got worse and better, by metric\">\
          <span class=h></span><span class=\"h l\">◀ worse</span><span class=\"h r\">better ▶</span>",
     );
     for (name, c) in &lines {
@@ -385,7 +398,7 @@ fn attention_html(d: &Diff, m: &MetricDelta) -> String {
 
 // ---- functions -----------------------------------------------------------
 
-fn chip_for(metric: &str, v: V) -> String {
+pub(crate) fn chip_for(metric: &str, v: V) -> String {
     let (class, glyph) = match v {
         V::Regressed => ("bad", "✕"),
         V::Improved => ("good", "✓"),
@@ -1267,6 +1280,7 @@ pub fn write(
     diff_dir: &Path,
     history: Option<&Path>,
     commits: Option<&Path>,
+    diagnostics: Option<&Path>,
     rows: Option<InspectRows>,
     keep: usize,
     out: &Path,
@@ -1308,9 +1322,25 @@ pub fn write(
         }
         None => None,
     };
+    let diag = match diagnostics {
+        Some(p) => {
+            let x = crate::diagnostics_delta::read(p)?;
+            if let Some(t) = &x.tool {
+                ensure!(
+                    *t == d.tool,
+                    "{} is of {t}, the diff is of {}: the diagnostics page shows one tool",
+                    p.display(),
+                    d.tool
+                );
+            }
+            Some(x)
+        }
+        None => None,
+    };
     let extras = Extras {
         history: hist.is_some(),
         commits: log.is_some(),
+        diagnostics: diag.is_some(),
     };
     let loaded = match &rows {
         Some(r) => Some((
@@ -1361,6 +1391,22 @@ pub fn write(
             &nav("diff.html", extras),
         ),
     )?;
+    if let Some(x) = &diag {
+        let mut b = header(
+            &d,
+            "diagnostics",
+            "The data-flow and declared-layout pilots on the base's output and the head's. A diagnostic over listed pairs, never a score.",
+        );
+        b += &crate::diagnostics_view::body(x);
+        b += &footer(&d);
+        std::fs::write(
+            out.join("diagnostics.html"),
+            with_nav(
+                &page("Diagnostics", "en", &b),
+                &nav("diagnostics.html", extras),
+            ),
+        )?;
+    }
     if let Some(l) = &log {
         let mut b = header(
             &d,

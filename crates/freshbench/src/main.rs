@@ -800,6 +800,20 @@ enum SampleCmd {
 
 #[derive(Subcommand)]
 enum DevCmd {
+    /// Run the data-flow (D1) and declared-type-layout (D2) pilots on the base
+    /// and on the head output of every pair a manifest lists
+    /// (`freshbench-diagnostics-pairs/1`), and write diagnostics-delta.json,
+    /// diagnostics.html and the sample marker to --out. A diagnostic over the
+    /// pairs you list: no score, no ranking, nothing combined with another
+    /// metric, and the pilots' own reports are unchanged.
+    Diagnostics {
+        /// the pairs manifest (JSON); its paths are relative to it
+        pairs: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "Data flow and type layout")]
+        title: String,
+    },
     /// The quality log: one record of a tool's rows per commit.
     Log {
         #[command(subcommand)]
@@ -817,6 +831,10 @@ enum DevCmd {
         /// Commits page: each metric, commit by commit
         #[arg(long)]
         commits: Option<PathBuf>,
+        /// a `diagnostics-delta.json` (`dev diagnostics`) to draw as a
+        /// Diagnostics page: the data-flow and type-layout pilots
+        #[arg(long)]
+        diagnostics: Option<PathBuf>,
         /// functions listed per section before the rest is left to metric-delta.json
         #[arg(long, default_value_t = 100)]
         keep: usize,
@@ -3019,10 +3037,26 @@ fn sample_report(
 fn dev_cmd(action: DevCmd) -> Result<ExitCode> {
     match action {
         DevCmd::Log { action } => return log_cmd(action),
+        DevCmd::Diagnostics { pairs, out, title } => {
+            let d = freshbench::diagnostics_delta::compute(&pairs)?;
+            freshbench::diagnostics_view::write(&d, &title, &out)?;
+            for (name, t) in [("data_flow", &d.data_flow), ("type_layout", &d.type_layout)] {
+                if let Some(t) = t {
+                    println!(
+                        "{name}: {} judged, {} not applicable, {} moved",
+                        t.compared,
+                        t.not_applicable,
+                        t.pairs.len()
+                    );
+                }
+            }
+            println!("{}", out.join("diagnostics.html").display());
+        }
         DevCmd::Report {
             diff,
             history,
             commits,
+            diagnostics,
             keep,
             base_rows,
             head_rows,
@@ -3041,6 +3075,7 @@ fn dev_cmd(action: DevCmd) -> Result<ExitCode> {
                 &diff,
                 history.as_deref(),
                 commits.as_deref(),
+                diagnostics.as_deref(),
                 rows,
                 keep,
                 &out,

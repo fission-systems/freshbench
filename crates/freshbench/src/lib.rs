@@ -52,6 +52,8 @@ pub mod build_heatmap;
 pub mod cells;
 pub mod cfg_breakdown;
 pub mod dev_dashboard;
+pub mod diagnostics_delta;
+pub mod diagnostics_view;
 pub mod diff_view;
 /// The dynamic track's scorer (pilot): B1 backtrace and B3 step/finish per stop.
 /// Scores records; executes nothing (docs/rfc-dynamic-analysis.md).
