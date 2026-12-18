@@ -1,0 +1,2551 @@
+{
+ "schema": "freshbench-re-tool-catalog-v1",
+ "as_of": "2026-12-16",
+ "source": "Owner-supplied 'FreshBench - Global RE Tool Catalog & Future Evaluation Tracks' (Notion), received 2026-12-18; the 24-row metadata supplement of 2026-12-16 is merged in. Nothing here was re-verified against upstream by this change.",
+ "policy": [
+  "Discovery inventory, not a census or a ranking. Every entry is unmeasured.",
+  "Not a registry: no entry is a registered tool (ci/tools.json), has an adapter, or enters a sweep, a sample run or a leaderboard.",
+  "FreshBench stays static-only: no corpus binary is executed (AGENTS.md). A dynamic track needs an approved RFC and an independent corpus (#237), never a silent change to M1.",
+  "Components, wrappers, frontends and shared engines are catalogued for research; they are not independent competitors (flag not_independent).",
+  "Missing repository, license or push date is recorded as null / unverified, never filled in from memory."
+ ],
+ "tracks": [
+  {
+   "id": "static",
+   "title": "Static",
+   "unit": "Native decompiler",
+   "scope": "Existing FreshBench rules unchanged",
+   "status": "proposal"
+  },
+  {
+   "id": "disassembly",
+   "title": "Disassembly",
+   "unit": "Decoder",
+   "scope": "Documented instruction conformance on synthetic/reference fixtures",
+   "status": "proposal"
+  },
+  {
+   "id": "debugging",
+   "title": "Debugging",
+   "unit": "Debugger",
+   "scope": "State observation correctness on owned sample programs; session reliability",
+   "status": "proposal"
+  },
+  {
+   "id": "emulation",
+   "title": "Emulation",
+   "unit": "CPU/system engine",
+   "scope": "Known-answer synthetic workload results; supported configuration; performance",
+   "status": "proposal"
+  },
+  {
+   "id": "record-replay",
+   "title": "Record/replay",
+   "unit": "Recording engine",
+   "scope": "Replay determinism and resource cost on owned samples",
+   "status": "proposal"
+  },
+  {
+   "id": "instrumentation",
+   "title": "Instrumentation",
+   "unit": "Instrumentation framework",
+   "scope": "Event completeness and overhead on controlled benign workloads",
+   "status": "proposal"
+  },
+  {
+   "id": "formats",
+   "title": "Formats",
+   "unit": "Parser",
+   "scope": "Metadata field agreement against independently generated test artifacts",
+   "status": "proposal"
+  },
+  {
+   "id": "similarity",
+   "title": "Similarity",
+   "unit": "Matcher",
+   "scope": "Version matching accuracy on self-built open-source sample pairs",
+   "status": "proposal"
+  },
+  {
+   "id": "managed-code",
+   "title": "Managed code",
+   "unit": "Language-specific decompiler",
+   "scope": "Per language/version corpus and representation; no native C score reuse",
+   "status": "proposal"
+  },
+  {
+   "id": "firmware",
+   "title": "Firmware",
+   "unit": "Format/architecture inspector",
+   "scope": "Public or self-built firmware metadata and documented parsing accuracy",
+   "status": "proposal"
+  },
+  {
+   "id": "formal-ir",
+   "title": "Formal/IR",
+   "unit": "Solver or validator",
+   "scope": "Independent mathematical/IR test suite; not a decompiler leaderboard",
+   "status": "proposal"
+  },
+  {
+   "id": "profiling",
+   "title": "Profiling",
+   "unit": "Profiler",
+   "scope": "Measurement accuracy/overhead on known workloads",
+   "status": "proposal"
+  },
+  {
+   "id": "infrastructure",
+   "title": "Infrastructure",
+   "unit": "SDK / frontend / container",
+   "scope": "Compatibility, reproducibility, provenance; not an independent engine rank",
+   "status": "proposal"
+  }
+ ],
+ "categories": [
+  {
+   "id": "native-analysis",
+   "title": "Native analysis & disassembly",
+   "tracks": [
+    "disassembly"
+   ],
+   "count": 18
+  },
+  {
+   "id": "debugging-record-replay",
+   "title": "Debugging & record/replay",
+   "tracks": [
+    "debugging",
+    "record-replay"
+   ],
+   "count": 17
+  },
+  {
+   "id": "emulation-simulation",
+   "title": "Emulation & architecture simulation",
+   "tracks": [
+    "emulation"
+   ],
+   "count": 19
+  },
+  {
+   "id": "instrumentation-observability",
+   "title": "Instrumentation & observability",
+   "tracks": [
+    "instrumentation"
+   ],
+   "count": 16
+  },
+  {
+   "id": "formats-metadata-hex",
+   "title": "Formats, metadata & hex tools",
+   "tracks": [
+    "formats"
+   ],
+   "count": 24
+  },
+  {
+   "id": "similarity-signatures",
+   "title": "Similarity, signatures & comparison",
+   "tracks": [
+    "similarity"
+   ],
+   "count": 11
+  },
+  {
+   "id": "managed-language-re",
+   "title": "Managed & language-specific RE",
+   "tracks": [
+    "managed-code"
+   ],
+   "count": 28
+  },
+  {
+   "id": "firmware-specialist-formats",
+   "title": "Firmware & specialist formats",
+   "tracks": [
+    "firmware"
+   ],
+   "count": 14
+  },
+  {
+   "id": "formal-ir-compiler",
+   "title": "Formal / IR & compiler research",
+   "tracks": [
+    "formal-ir"
+   ],
+   "count": 17
+  },
+  {
+   "id": "profiling-performance",
+   "title": "Profiling & performance",
+   "tracks": [
+    "profiling"
+   ],
+   "count": 15
+  },
+  {
+   "id": "research-supporting",
+   "title": "Research & supporting evaluation",
+   "tracks": [],
+   "count": 10
+  }
+ ],
+ "entries": [
+  {
+   "id": "capstone",
+   "name": "Capstone",
+   "category": "native-analysis",
+   "role": "Instruction decoder",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "unverified",
+    "spdx": null
+   },
+   "language": "C",
+   "pushed": "2026-12-16",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "zydis",
+   "name": "Zydis",
+   "category": "native-analysis",
+   "role": "x86 decoder",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "spdx",
+    "spdx": "MIT"
+   },
+   "language": "C",
+   "pushed": "2026-12-15",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "iced",
+   "name": "iced",
+   "category": "native-analysis",
+   "role": "x86 decoder/encoder",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "spdx",
+    "spdx": "MIT"
+   },
+   "language": "Rust",
+   "pushed": "2026-12-13",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "intel-xed",
+   "name": "Intel XED",
+   "category": "native-analysis",
+   "role": "x86 decoder/encoder",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "spdx",
+    "spdx": "Apache-2.0"
+   },
+   "language": "Python",
+   "pushed": "2026-11-29",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "bddisasm",
+   "name": "bddisasm",
+   "category": "native-analysis",
+   "role": "x86 decoder",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "spdx",
+    "spdx": "Apache-2.0"
+   },
+   "language": "C",
+   "pushed": "2026-11-09",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "distorm",
+   "name": "diStorm",
+   "category": "native-analysis",
+   "role": "x86 decoder",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "gnu-objdump",
+   "name": "GNU objdump",
+   "category": "native-analysis",
+   "role": "Disassembly and metadata",
+   "evidence": "official_docs",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "llvm-objdump",
+   "name": "LLVM objdump",
+   "category": "native-analysis",
+   "role": "Disassembly and metadata",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "redasm",
+   "name": "REDasm",
+   "category": "native-analysis",
+   "role": "Native disassembly platform",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "plasma",
+   "name": "PLASMA",
+   "category": "native-analysis",
+   "role": "Disassembly platform",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "vivisect",
+   "name": "Vivisect",
+   "category": "native-analysis",
+   "role": "Static analysis workspace",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "spdx",
+    "spdx": "Apache-2.0"
+   },
+   "language": "Python",
+   "pushed": "2026-11-16",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "panopticon",
+   "name": "Panopticon",
+   "category": "native-analysis",
+   "role": "Disassembly research",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "medusa",
+   "name": "Medusa",
+   "category": "native-analysis",
+   "role": "Disassembly framework",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "falcon",
+   "name": "Falcon",
+   "category": "native-analysis",
+   "role": "Rust IR analysis",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "barf",
+   "name": "BARF",
+   "category": "native-analysis",
+   "role": "IR analysis framework",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "ghidra-wasm-plugin",
+   "name": "Ghidra WASM plugin",
+   "category": "native-analysis",
+   "role": "WASM analysis plugin",
+   "evidence": "candidate_url",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "e9patch",
+   "name": "E9Patch",
+   "category": "native-analysis",
+   "role": "Binary rewriting research (catalog only)",
+   "evidence": "github_discovery",
+   "flags": [
+    "catalog_only"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "ghidra-mcp-ida-mcp",
+   "name": "Ghidra MCP / IDA MCP",
+   "category": "native-analysis",
+   "role": "SDK orchestration; not independent engine",
+   "evidence": "github_discovery",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured",
+   "note": "Identity correction (2026-12-16): the linked repository is mrexodia/ida-pro-mcp, which is IDA Pro MCP only, not Ghidra MCP."
+  },
+  {
+   "id": "gdb",
+   "name": "GDB",
+   "category": "debugging-record-replay",
+   "role": "Native debugging",
+   "evidence": "official_docs",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "lldb",
+   "name": "LLDB",
+   "category": "debugging-record-replay",
+   "role": "Native debugging",
+   "evidence": "official_docs",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "windbg-ttd",
+   "name": "WinDbg / TTD",
+   "category": "debugging-record-replay",
+   "role": "Windows debugger and record/replay",
+   "evidence": "official_docs",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "rr",
+   "name": "rr",
+   "category": "debugging-record-replay",
+   "role": "Record/replay",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "unverified",
+    "spdx": null
+   },
+   "language": "C++",
+   "pushed": "2026-12-16",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "x64dbg",
+   "name": "x64dbg",
+   "category": "debugging-record-replay",
+   "role": "Windows native debugger",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "unverified",
+    "spdx": null
+   },
+   "language": "C++",
+   "pushed": "2026-12-06",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "edb",
+   "name": "EDB",
+   "category": "debugging-record-replay",
+   "role": "Native debugger",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "spdx",
+    "spdx": "GPL-2.0"
+   },
+   "language": "C++",
+   "pushed": "2026-12-10",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "delve",
+   "name": "Delve",
+   "category": "debugging-record-replay",
+   "role": "Go debugging",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "spdx",
+    "spdx": "MIT"
+   },
+   "language": "Go",
+   "pushed": "2026-12-14",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "hyperdbg",
+   "name": "HyperDbg",
+   "category": "debugging-record-replay",
+   "role": "Hypervisor debugger (catalog only)",
+   "evidence": "github_discovery",
+   "flags": [
+    "catalog_only"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "gdb-gui",
+   "name": "GDB GUI",
+   "category": "debugging-record-replay",
+   "role": "Debugger frontend",
+   "evidence": "github_discovery",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "seer",
+   "name": "Seer",
+   "category": "debugging-record-replay",
+   "role": "Debugger frontend",
+   "evidence": "github_discovery",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "gdbfrontend",
+   "name": "GDBFrontend",
+   "category": "debugging-record-replay",
+   "role": "Debugger frontend",
+   "evidence": "github_discovery",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "codelldb",
+   "name": "CodeLLDB",
+   "category": "debugging-record-replay",
+   "role": "Debugger adapter",
+   "evidence": "github_discovery",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "voltron",
+   "name": "Voltron",
+   "category": "debugging-record-replay",
+   "role": "Debugger UI",
+   "evidence": "github_discovery",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "renderdoc",
+   "name": "RenderDoc",
+   "category": "debugging-record-replay",
+   "role": "Graphics frame debugging",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "totalview",
+   "name": "TotalView",
+   "category": "debugging-record-replay",
+   "role": "Commercial debugger; licensing unverified",
+   "evidence": "candidate_url",
+   "flags": [
+    "commercial"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "undo-udb",
+   "name": "Undo UDB",
+   "category": "debugging-record-replay",
+   "role": "Commercial reversible debugger; licensing unverified",
+   "evidence": "candidate_url",
+   "flags": [
+    "commercial"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "ollydbg",
+   "name": "OllyDbg",
+   "category": "debugging-record-replay",
+   "role": "Legacy debugger",
+   "evidence": "candidate_url",
+   "flags": [
+    "legacy"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "qemu",
+   "name": "QEMU",
+   "category": "emulation-simulation",
+   "role": "Machine/user-mode emulation",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "unverified",
+    "spdx": null
+   },
+   "language": "C",
+   "pushed": "2026-12-16",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "unicorn",
+   "name": "Unicorn",
+   "category": "emulation-simulation",
+   "role": "CPU emulation library",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "spdx",
+    "spdx": "GPL-2.0"
+   },
+   "language": "C",
+   "pushed": "2026-11-10",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "panda",
+   "name": "PANDA",
+   "category": "emulation-simulation",
+   "role": "QEMU-based recording/replay research",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "unverified",
+    "spdx": null
+   },
+   "language": "C",
+   "pushed": "2026-11-11",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "renode",
+   "name": "Renode",
+   "category": "emulation-simulation",
+   "role": "Embedded system emulation",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "unverified",
+    "spdx": null
+   },
+   "language": "RobotFramework",
+   "pushed": "2026-12-16",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "bochs",
+   "name": "Bochs",
+   "category": "emulation-simulation",
+   "role": "x86 system simulation",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "spdx",
+    "spdx": "LGPL-2.1"
+   },
+   "language": "C++",
+   "pushed": "2026-12-16",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "gem5",
+   "name": "gem5",
+   "category": "emulation-simulation",
+   "role": "Architecture simulation",
+   "evidence": "github_metadata",
+   "repo": "gem5/gem5",
+   "license": {
+    "state": "spdx",
+    "spdx": "BSD-3-Clause"
+   },
+   "language": "C++",
+   "pushed": "2026-12-16",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "simics",
+   "name": "Simics",
+   "category": "emulation-simulation",
+   "role": "Commercial simulation; availability/license check",
+   "evidence": "candidate_url",
+   "flags": [
+    "commercial"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "fex",
+   "name": "FEX",
+   "category": "emulation-simulation",
+   "role": "Cross-ISA user-mode translation",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "box64",
+   "name": "Box64",
+   "category": "emulation-simulation",
+   "role": "Cross-ISA user-mode translation",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "v86",
+   "name": "v86",
+   "category": "emulation-simulation",
+   "role": "Browser x86 emulator",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "ish",
+   "name": "iSH",
+   "category": "emulation-simulation",
+   "role": "User-mode x86 emulation",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "unidbg",
+   "name": "Unidbg",
+   "category": "emulation-simulation",
+   "role": "Android native emulation",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "rv8",
+   "name": "rv8",
+   "category": "emulation-simulation",
+   "role": "RISC-V simulation",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "spike",
+   "name": "Spike",
+   "category": "emulation-simulation",
+   "role": "RISC-V reference ISA simulator",
+   "evidence": "github_metadata",
+   "repo": "riscv-software-src/riscv-isa-sim",
+   "license": {
+    "state": "noassertion",
+    "spdx": null
+   },
+   "language": "C++",
+   "pushed": "2026-12-15",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "mgba",
+   "name": "mGBA",
+   "category": "emulation-simulation",
+   "role": "Console emulation; specialist",
+   "evidence": "github_discovery",
+   "flags": [
+    "specialist"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "dolphin",
+   "name": "Dolphin",
+   "category": "emulation-simulation",
+   "role": "Console emulation; specialist",
+   "evidence": "github_discovery",
+   "flags": [
+    "specialist"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "pcsx2",
+   "name": "PCSX2",
+   "category": "emulation-simulation",
+   "role": "Console emulation; specialist",
+   "evidence": "github_discovery",
+   "flags": [
+    "specialist"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "rpcs3",
+   "name": "RPCS3",
+   "category": "emulation-simulation",
+   "role": "Console emulation; specialist",
+   "evidence": "github_discovery",
+   "flags": [
+    "specialist"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "86box",
+   "name": "86Box",
+   "category": "emulation-simulation",
+   "role": "Legacy PC emulation",
+   "evidence": "github_discovery",
+   "flags": [
+    "legacy"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "dynamorio",
+   "name": "DynamoRIO",
+   "category": "instrumentation-observability",
+   "role": "Dynamic instrumentation",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "unverified",
+    "spdx": null
+   },
+   "language": "C",
+   "pushed": "2026-12-16",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "intel-pin",
+   "name": "Intel Pin",
+   "category": "instrumentation-observability",
+   "role": "Dynamic instrumentation; license review",
+   "evidence": "official_docs",
+   "flags": [
+    "license_review"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "valgrind",
+   "name": "Valgrind",
+   "category": "instrumentation-observability",
+   "role": "Dynamic instrumentation; Memcheck/Callgrind distinct modes",
+   "evidence": "official_docs",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "frida",
+   "name": "Frida",
+   "category": "instrumentation-observability",
+   "role": "Dynamic instrumentation; authorized test workloads only",
+   "evidence": "official_docs",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "qbdi",
+   "name": "QBDI",
+   "category": "instrumentation-observability",
+   "role": "Dynamic instrumentation",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "unverified",
+    "spdx": null
+   },
+   "language": "C++",
+   "pushed": "2026-12-15",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "strace",
+   "name": "strace",
+   "category": "instrumentation-observability",
+   "role": "System-call observation",
+   "evidence": "github_metadata",
+   "repo": "strace/strace",
+   "license": {
+    "state": "noassertion",
+    "spdx": null
+   },
+   "language": "C",
+   "pushed": "2026-12-16",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "ltrace",
+   "name": "ltrace",
+   "category": "instrumentation-observability",
+   "role": "Library-call observation; source verification pending",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "dtrace",
+   "name": "DTrace",
+   "category": "instrumentation-observability",
+   "role": "System observability",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "bpftrace",
+   "name": "bpftrace",
+   "category": "instrumentation-observability",
+   "role": "Tracing",
+   "evidence": "github_metadata",
+   "repo": "bpftrace/bpftrace",
+   "license": {
+    "state": "spdx",
+    "spdx": "Apache-2.0"
+   },
+   "language": "C++",
+   "pushed": "2026-12-16",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "bcc",
+   "name": "BCC",
+   "category": "instrumentation-observability",
+   "role": "Tracing infrastructure",
+   "evidence": "github_metadata",
+   "repo": "iovisor/bcc",
+   "license": {
+    "state": "spdx",
+    "spdx": "Apache-2.0"
+   },
+   "language": "C",
+   "pushed": "2026-12-10",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "lttng",
+   "name": "LTTng",
+   "category": "instrumentation-observability",
+   "role": "Tracing",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "perfetto",
+   "name": "Perfetto",
+   "category": "instrumentation-observability",
+   "role": "Trace recording/visualization",
+   "evidence": "github_metadata",
+   "repo": "google/perfetto",
+   "license": {
+    "state": "spdx",
+    "spdx": "Apache-2.0"
+   },
+   "language": "C++",
+   "pushed": "2026-12-16",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "systemtap",
+   "name": "SystemTap",
+   "category": "instrumentation-observability",
+   "role": "System observability",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "system-informer",
+   "name": "System Informer",
+   "category": "instrumentation-observability",
+   "role": "System inspection",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "etw-wpr",
+   "name": "ETW / WPR",
+   "category": "instrumentation-observability",
+   "role": "Windows performance traces",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "instruments",
+   "name": "Instruments",
+   "category": "instrumentation-observability",
+   "role": "Apple performance traces",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "imhex",
+   "name": "ImHex",
+   "category": "formats-metadata-hex",
+   "role": "Hex and structured format inspection",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "detect-it-easy",
+   "name": "Detect It Easy",
+   "category": "formats-metadata-hex",
+   "role": "File identification",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "die-engine",
+   "name": "DIE-engine",
+   "category": "formats-metadata-hex",
+   "role": "File identification engine",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "xpeviewer",
+   "name": "XPEViewer",
+   "category": "formats-metadata-hex",
+   "role": "PE viewer",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "010-editor",
+   "name": "010 Editor",
+   "category": "formats-metadata-hex",
+   "role": "Commercial binary editor",
+   "evidence": "candidate_url",
+   "flags": [
+    "commercial"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "hex-fiend",
+   "name": "Hex Fiend",
+   "category": "formats-metadata-hex",
+   "role": "Hex editor",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "kaitai-struct",
+   "name": "Kaitai Struct",
+   "category": "formats-metadata-hex",
+   "role": "Declarative formats",
+   "evidence": "github_metadata",
+   "repo": "kaitai-io/kaitai_struct",
+   "license": {
+    "state": "unknown",
+    "spdx": null
+   },
+   "language": "Shell",
+   "pushed": "2026-12-07",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "pefile",
+   "name": "pefile",
+   "category": "formats-metadata-hex",
+   "role": "PE parser",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "spdx",
+    "spdx": "MIT"
+   },
+   "language": "Python",
+   "pushed": "2026-12-16",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "pe-parse",
+   "name": "pe-parse",
+   "category": "formats-metadata-hex",
+   "role": "PE parser",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "pyelftools",
+   "name": "pyelftools",
+   "category": "formats-metadata-hex",
+   "role": "ELF/DWARF parser",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "unverified",
+    "spdx": null
+   },
+   "language": "Python",
+   "pushed": "2026-12-16",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "goblin",
+   "name": "Goblin",
+   "category": "formats-metadata-hex",
+   "role": "Rust object parser",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "object",
+   "name": "object",
+   "category": "formats-metadata-hex",
+   "role": "Rust object parser",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "spdx",
+    "spdx": "Apache-2.0"
+   },
+   "language": "Rust",
+   "pushed": "2026-12-08",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "gimli",
+   "name": "gimli",
+   "category": "formats-metadata-hex",
+   "role": "Rust DWARF",
+   "evidence": "github_metadata",
+   "repo": "gimli-rs/gimli",
+   "license": {
+    "state": "spdx",
+    "spdx": "Apache-2.0"
+   },
+   "language": "Rust",
+   "pushed": "2026-12-11",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "llvm-readobj-dwarfdump",
+   "name": "LLVM readobj / dwarfdump",
+   "category": "formats-metadata-hex",
+   "role": "Object and debug metadata",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "gnu-readelf",
+   "name": "GNU readelf",
+   "category": "formats-metadata-hex",
+   "role": "ELF metadata",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "asmresolver",
+   "name": "AsmResolver",
+   "category": "formats-metadata-hex",
+   "role": "PE/.NET metadata",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "binread",
+   "name": "binread",
+   "category": "formats-metadata-hex",
+   "role": "Binary parser library",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "file-libmagic",
+   "name": "file / libmagic",
+   "category": "formats-metadata-hex",
+   "role": "File identification",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "machoview",
+   "name": "MachOView",
+   "category": "formats-metadata-hex",
+   "role": "Mach-O inspection; source verification pending",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "pdb-utilities",
+   "name": "PDB utilities",
+   "category": "formats-metadata-hex",
+   "role": "PDB metadata",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "construct",
+   "name": "Construct",
+   "category": "formats-metadata-hex",
+   "role": "Declarative binary parser",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "nom",
+   "name": "nom",
+   "category": "formats-metadata-hex",
+   "role": "Parser combinators",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "binrw",
+   "name": "binrw",
+   "category": "formats-metadata-hex",
+   "role": "Rust binary reader/writer",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "bloaty",
+   "name": "Bloaty",
+   "category": "formats-metadata-hex",
+   "role": "Binary size attribution",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "bindiff",
+   "name": "BinDiff",
+   "category": "similarity-signatures",
+   "role": "Binary comparison",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "spdx",
+    "spdx": "Apache-2.0"
+   },
+   "language": "Java",
+   "pushed": "2026-12-03",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "binexport",
+   "name": "BinExport",
+   "category": "similarity-signatures",
+   "role": "Export representation; not matching engine",
+   "evidence": "github_metadata",
+   "repo": null,
+   "license": {
+    "state": "spdx",
+    "spdx": "Apache-2.0"
+   },
+   "language": "C++",
+   "pushed": "2026-12-04",
+   "archived": false,
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "ghidriff",
+   "name": "Ghidriff",
+   "category": "similarity-signatures",
+   "role": "Ghidra diff frontend; source verification pending",
+   "evidence": "github_metadata",
+   "repo": "clearbluejar/ghidriff",
+   "license": {
+    "state": "spdx",
+    "spdx": "GPL-3.0"
+   },
+   "language": "Python",
+   "pushed": "2026-12-08",
+   "archived": false,
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured",
+   "note": "Identity correction (2026-12-16): the verified upstream is clearbluejar/ghidriff."
+  },
+  {
+   "id": "diaphora",
+   "name": "Diaphora",
+   "category": "similarity-signatures",
+   "role": "Binary similarity",
+   "evidence": "github_metadata",
+   "repo": "joxeankoret/diaphora",
+   "license": {
+    "state": "spdx",
+    "spdx": "AGPL-3.0"
+   },
+   "language": "Python",
+   "pushed": "2026-11-25",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "binsync",
+   "name": "BinSync",
+   "category": "similarity-signatures",
+   "role": "Collaboration and metadata synchronization",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "capa",
+   "name": "capa",
+   "category": "similarity-signatures",
+   "role": "Capability classification on benign corpus",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "tlsh",
+   "name": "TLSH",
+   "category": "similarity-signatures",
+   "role": "Fuzzy hashing",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "ssdeep",
+   "name": "ssdeep",
+   "category": "similarity-signatures",
+   "role": "Fuzzy hashing",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "radiff2",
+   "name": "radiff2",
+   "category": "similarity-signatures",
+   "role": "Existing radare2 subtool; no independent project count",
+   "evidence": "candidate_url",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "vbindiff",
+   "name": "VBinDiff",
+   "category": "similarity-signatures",
+   "role": "Binary diff viewer",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "diffoscope",
+   "name": "diffoscope",
+   "category": "similarity-signatures",
+   "role": "Artifact comparison",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "jadx",
+   "name": "JADX",
+   "category": "managed-language-re",
+   "role": "DEX/Android decompiler",
+   "evidence": "github_metadata",
+   "repo": "skylot/jadx",
+   "license": {
+    "state": "spdx",
+    "spdx": "Apache-2.0"
+   },
+   "language": "Java",
+   "pushed": "2026-12-14",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "apktool",
+   "name": "Apktool",
+   "category": "managed-language-re",
+   "role": "Android resource and DEX inspection",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "androguard",
+   "name": "Androguard",
+   "category": "managed-language-re",
+   "role": "Android analysis",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "ilspy",
+   "name": "ILSpy",
+   "category": "managed-language-re",
+   "role": ".NET decompiler",
+   "evidence": "github_metadata",
+   "repo": "icsharpcode/ILSpy",
+   "license": {
+    "state": "spdx",
+    "spdx": "MIT"
+   },
+   "language": "C#",
+   "pushed": "2026-12-16",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "dnspyex",
+   "name": "dnSpyEx",
+   "category": "managed-language-re",
+   "role": ".NET decompiler/debugger",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "recaf",
+   "name": "Recaf",
+   "category": "managed-language-re",
+   "role": "JVM bytecode inspection",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "vineflower",
+   "name": "Vineflower",
+   "category": "managed-language-re",
+   "role": "Java decompiler",
+   "evidence": "github_metadata",
+   "repo": "Vineflower/vineflower",
+   "license": {
+    "state": "spdx",
+    "spdx": "Apache-2.0"
+   },
+   "language": "Java",
+   "pushed": "2026-11-30",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "fernflower",
+   "name": "Fernflower",
+   "category": "managed-language-re",
+   "role": "Java decompiler lineage",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "cfr",
+   "name": "CFR",
+   "category": "managed-language-re",
+   "role": "Java decompiler",
+   "evidence": "github_metadata",
+   "repo": "leibnitz27/cfr",
+   "license": {
+    "state": "spdx",
+    "spdx": "MIT"
+   },
+   "language": "Java",
+   "pushed": "2026-06-04",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "procyon",
+   "name": "Procyon",
+   "category": "managed-language-re",
+   "role": "Java decompiler",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "jd-core",
+   "name": "JD-Core",
+   "category": "managed-language-re",
+   "role": "Java decompiler",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "bytecode-viewer",
+   "name": "Bytecode Viewer",
+   "category": "managed-language-re",
+   "role": "Multi-engine frontend",
+   "evidence": "github_discovery",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "jpexs",
+   "name": "JPEXS",
+   "category": "managed-language-re",
+   "role": "Flash bytecode",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "pycdc",
+   "name": "pycdc",
+   "category": "managed-language-re",
+   "role": "Python bytecode",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "uncompyle6",
+   "name": "uncompyle6",
+   "category": "managed-language-re",
+   "role": "Python bytecode",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "decompyle3",
+   "name": "decompyle3",
+   "category": "managed-language-re",
+   "role": "Python bytecode",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "pylingual",
+   "name": "PyLingual",
+   "category": "managed-language-re",
+   "role": "Python decompiler research",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "luadec",
+   "name": "LuaDec",
+   "category": "managed-language-re",
+   "role": "Lua bytecode",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "unluac",
+   "name": "unluac",
+   "category": "managed-language-re",
+   "role": "Lua bytecode",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "hermes-dec",
+   "name": "Hermes-dec",
+   "category": "managed-language-re",
+   "role": "Hermes bytecode",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "wabt",
+   "name": "WABT",
+   "category": "managed-language-re",
+   "role": "WASM tooling; confirm version-specific decompile support",
+   "evidence": "github_metadata",
+   "repo": "WebAssembly/wabt",
+   "license": {
+    "state": "spdx",
+    "spdx": "Apache-2.0"
+   },
+   "language": "C++",
+   "pushed": "2026-12-15",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "binaryen",
+   "name": "Binaryen",
+   "category": "managed-language-re",
+   "role": "WASM IR and optimizer",
+   "evidence": "github_metadata",
+   "repo": "WebAssembly/binaryen",
+   "license": {
+    "state": "spdx",
+    "spdx": "Apache-2.0"
+   },
+   "language": "WebAssembly",
+   "pushed": "2026-12-16",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "wasm-tools",
+   "name": "wasm-tools",
+   "category": "managed-language-re",
+   "role": "WASM parsing/validation",
+   "evidence": "github_metadata",
+   "repo": "bytecodealliance/wasm-tools",
+   "license": {
+    "state": "spdx",
+    "spdx": "Apache-2.0"
+   },
+   "language": "Rust",
+   "pushed": "2026-12-14",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "gda",
+   "name": "GDA",
+   "category": "managed-language-re",
+   "role": "Android bytecode; licensing review",
+   "evidence": "github_discovery",
+   "flags": [
+    "license_review"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "cpp2il",
+   "name": "Cpp2IL",
+   "category": "managed-language-re",
+   "role": "Unity IL2CPP analysis",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "il2cppdumper",
+   "name": "Il2CppDumper",
+   "category": "managed-language-re",
+   "role": "Unity IL2CPP metadata",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "m2c",
+   "name": "m2c",
+   "category": "managed-language-re",
+   "role": "MIPS matching decompilation research",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "wakaru",
+   "name": "Wakaru",
+   "category": "managed-language-re",
+   "role": "JavaScript reconstruction; source-language track",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "binwalk",
+   "name": "Binwalk",
+   "category": "firmware-specialist-formats",
+   "role": "Firmware file-format inspection",
+   "evidence": "github_metadata",
+   "repo": "ReFirmLabs/binwalk",
+   "license": {
+    "state": "spdx",
+    "spdx": "MIT"
+   },
+   "language": "Rust",
+   "pushed": "2026-08-11",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "uefitool",
+   "name": "UEFITool",
+   "category": "firmware-specialist-formats",
+   "role": "UEFI image format",
+   "evidence": "github_metadata",
+   "repo": "LongSoft/UEFITool",
+   "license": {
+    "state": "spdx",
+    "spdx": "BSD-2-Clause"
+   },
+   "language": "C",
+   "pushed": "2026-12-14",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "uefi-firmware-parser",
+   "name": "UEFI firmware parser",
+   "category": "firmware-specialist-formats",
+   "role": "UEFI parser",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "ghidra-processor-modules",
+   "name": "Ghidra processor modules",
+   "category": "firmware-specialist-formats",
+   "role": "Existing Ghidra engine; component only",
+   "evidence": "candidate_url",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "chipsec",
+   "name": "CHIPSEC",
+   "category": "firmware-specialist-formats",
+   "role": "Firmware platform assessment; catalog only",
+   "evidence": "candidate_url",
+   "flags": [
+    "catalog_only"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "libopencm3",
+   "name": "libopencm3",
+   "category": "firmware-specialist-formats",
+   "role": "Embedded reference infrastructure, not RE tool",
+   "evidence": "candidate_url",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "sigrok",
+   "name": "Sigrok",
+   "category": "firmware-specialist-formats",
+   "role": "Signal analysis",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "pulseview",
+   "name": "PulseView",
+   "category": "firmware-specialist-formats",
+   "role": "Signal GUI",
+   "evidence": "candidate_url",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "wireshark",
+   "name": "Wireshark",
+   "category": "firmware-specialist-formats",
+   "role": "Protocol analysis on supplied captures",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "tshark",
+   "name": "tshark",
+   "category": "firmware-specialist-formats",
+   "role": "Wireshark CLI component; not independent",
+   "evidence": "candidate_url",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "zeek",
+   "name": "Zeek",
+   "category": "firmware-specialist-formats",
+   "role": "Protocol observation on supplied captures",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "ghidra-gamecube-loader",
+   "name": "Ghidra GameCube loader",
+   "category": "firmware-specialist-formats",
+   "role": "Specialist loader; source verification pending",
+   "evidence": "candidate_url",
+   "flags": [
+    "specialist"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "valveresourceformat",
+   "name": "ValveResourceFormat",
+   "category": "firmware-specialist-formats",
+   "role": "Game asset format inspection",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "undertalemodtool",
+   "name": "UndertaleModTool",
+   "category": "firmware-specialist-formats",
+   "role": "Game format inspection",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "z3",
+   "name": "Z3",
+   "category": "formal-ir-compiler",
+   "role": "SMT solver",
+   "evidence": "github_metadata",
+   "repo": "Z3Prover/z3",
+   "license": {
+    "state": "noassertion",
+    "spdx": null
+   },
+   "language": "C++",
+   "pushed": "2026-12-16",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "cvc5",
+   "name": "cvc5",
+   "category": "formal-ir-compiler",
+   "role": "SMT solver",
+   "evidence": "github_metadata",
+   "repo": "cvc5/cvc5",
+   "license": {
+    "state": "noassertion",
+    "spdx": null
+   },
+   "language": "SMT",
+   "pushed": "2026-12-15",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "bitwuzla",
+   "name": "Bitwuzla",
+   "category": "formal-ir-compiler",
+   "role": "SMT solver",
+   "evidence": "github_metadata",
+   "repo": "bitwuzla/bitwuzla",
+   "license": {
+    "state": "noassertion",
+    "spdx": null
+   },
+   "language": "SMT",
+   "pushed": "2026-12-07",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "boolector",
+   "name": "Boolector",
+   "category": "formal-ir-compiler",
+   "role": "SMT solver; maintenance check",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "lean",
+   "name": "Lean",
+   "category": "formal-ir-compiler",
+   "role": "Theorem prover",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "coq-rocq",
+   "name": "Coq/Rocq",
+   "category": "formal-ir-compiler",
+   "role": "Theorem prover",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "isabelle",
+   "name": "Isabelle",
+   "category": "formal-ir-compiler",
+   "role": "Theorem prover",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "k-framework",
+   "name": "K Framework",
+   "category": "formal-ir-compiler",
+   "role": "Formal semantics",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "alive2",
+   "name": "Alive2",
+   "category": "formal-ir-compiler",
+   "role": "LLVM transformation validation",
+   "evidence": "github_metadata",
+   "repo": "AliveToolkit/alive2",
+   "license": {
+    "state": "spdx",
+    "spdx": "MIT"
+   },
+   "language": "C++",
+   "pushed": "2026-12-15",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "sail",
+   "name": "Sail",
+   "category": "formal-ir-compiler",
+   "role": "ISA specification language",
+   "evidence": "github_metadata",
+   "repo": "rems-project/sail",
+   "license": {
+    "state": "noassertion",
+    "spdx": null
+   },
+   "language": "Sail",
+   "pushed": "2026-12-15",
+   "archived": false,
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "llvm",
+   "name": "LLVM",
+   "category": "formal-ir-compiler",
+   "role": "Compiler IR infrastructure; shared with LLDB",
+   "evidence": "candidate_url",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "mlir",
+   "name": "MLIR",
+   "category": "formal-ir-compiler",
+   "role": "Compiler IR framework; LLVM component",
+   "evidence": "candidate_url",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "egg",
+   "name": "egg",
+   "category": "formal-ir-compiler",
+   "role": "Equality saturation",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "cranelift",
+   "name": "Cranelift",
+   "category": "formal-ir-compiler",
+   "role": "IR/compilation component",
+   "evidence": "candidate_url",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "sootup",
+   "name": "SootUp",
+   "category": "formal-ir-compiler",
+   "role": "Java IR analysis",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "wala",
+   "name": "WALA",
+   "category": "formal-ir-compiler",
+   "role": "Program analysis",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "ikos",
+   "name": "IKOS",
+   "category": "formal-ir-compiler",
+   "role": "Static analysis on source/IR",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "linux-perf",
+   "name": "Linux perf",
+   "category": "profiling-performance",
+   "role": "Hardware/software profiling",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "intel-vtune",
+   "name": "Intel VTune",
+   "category": "profiling-performance",
+   "role": "Profiler; license review",
+   "evidence": "candidate_url",
+   "flags": [
+    "license_review"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "tracy",
+   "name": "Tracy",
+   "category": "profiling-performance",
+   "role": "Profiling",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "hotspot",
+   "name": "Hotspot",
+   "category": "profiling-performance",
+   "role": "Perf visualization",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "flamegraph",
+   "name": "FlameGraph",
+   "category": "profiling-performance",
+   "role": "Visualization",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "flamegraph-rs",
+   "name": "flamegraph-rs",
+   "category": "profiling-performance",
+   "role": "Profiling frontend",
+   "evidence": "github_discovery",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "bytehound",
+   "name": "Bytehound",
+   "category": "profiling-performance",
+   "role": "Memory profiler",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "mtuner",
+   "name": "MTuner",
+   "category": "profiling-performance",
+   "role": "Memory profiler",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "gprof2dot",
+   "name": "gprof2dot",
+   "category": "profiling-performance",
+   "role": "Profile visualization",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "likwid",
+   "name": "LIKWID",
+   "category": "profiling-performance",
+   "role": "Performance monitoring",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "palanteer",
+   "name": "Palanteer",
+   "category": "profiling-performance",
+   "role": "Profiling",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "py-spy",
+   "name": "py-spy",
+   "category": "profiling-performance",
+   "role": "Python profiler",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "scalene",
+   "name": "Scalene",
+   "category": "profiling-performance",
+   "role": "Python profiler",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "viztracer",
+   "name": "VizTracer",
+   "category": "profiling-performance",
+   "role": "Python tracing",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "parca",
+   "name": "Parca",
+   "category": "profiling-performance",
+   "role": "Continuous profiling; infrastructure",
+   "evidence": "github_discovery",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "decbench",
+   "name": "DecBench",
+   "category": "research-supporting",
+   "role": "Decompiler evaluation reference",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "decompiler-explorer",
+   "name": "Decompiler Explorer",
+   "category": "research-supporting",
+   "role": "Multi-tool comparison frontend",
+   "evidence": "github_discovery",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "llm4decompile",
+   "name": "LLM4Decompile",
+   "category": "research-supporting",
+   "role": "AI research, non-ranked separate",
+   "evidence": "github_discovery",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "compiler-explorer",
+   "name": "Compiler Explorer",
+   "category": "research-supporting",
+   "role": "Compiler output comparison",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "ghidra-ida-ret-sync",
+   "name": "Ghidra / IDA ret-sync",
+   "category": "research-supporting",
+   "role": "Debugger synchronization; frontend component",
+   "evidence": "github_discovery",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "joern",
+   "name": "Joern",
+   "category": "research-supporting",
+   "role": "Code property graph research; source/IR reference",
+   "evidence": "candidate_url",
+   "flags": [],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "sleigh-specs",
+   "name": "SLEIGH specs",
+   "category": "research-supporting",
+   "role": "Existing shared specification family",
+   "evidence": "candidate_url",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "gdb-dashboard",
+   "name": "GDB dashboard",
+   "category": "research-supporting",
+   "role": "Debugger UI component",
+   "evidence": "github_discovery",
+   "flags": [
+    "not_independent"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "openocd",
+   "name": "OpenOCD",
+   "category": "research-supporting",
+   "role": "Embedded debugging; owned hardware only",
+   "evidence": "candidate_url",
+   "flags": [
+    "owned_hardware_only"
+   ],
+   "status": "planned_unmeasured"
+  },
+  {
+   "id": "pyocd",
+   "name": "pyOCD",
+   "category": "research-supporting",
+   "role": "Embedded debugging; owned hardware only",
+   "evidence": "candidate_url",
+   "flags": [
+    "owned_hardware_only"
+   ],
+   "status": "planned_unmeasured"
+  }
+ ],
+ "related_rfcs": [
+  {
+   "title": "Static debugger-relevant tracks (R6 unwind, R7 varloc)",
+   "pr": 236,
+   "url": "https://github.com/fission-systems/freshbench/pull/236",
+   "path": "docs/rfc-debug-tracks.md",
+   "summary": "Needs no execution. Owner decisions D1-D9 pending."
+  },
+  {
+   "title": "Sandboxed dynamic track for debuggers (proposes an invariant exception)",
+   "pr": 237,
+   "url": "https://github.com/fission-systems/freshbench/pull/237",
+   "path": "docs/rfc-dynamic-analysis.md",
+   "summary": "Proposes a narrow exception to the static-only rule; first tools GDB and LLDB via gdbstub; Frida, DynamoRIO, Pin, Valgrind and rr out of scope. Owner decisions D1-D11 pending."
+  }
+ ],
+ "related_rfcs_as_of": "2026-12-18",
+ "registry_corrections": [
+  {
+   "name": "Open Decomp",
+   "repo": "DimitriFourny/open-decomp",
+   "status": "Source not found",
+   "note": "GitHub 404; removed from ranking candidates."
+  },
+  {
+   "name": "fast-decomp",
+   "repo": "DimitriFourny/fast-decomp",
+   "status": "Source not found",
+   "note": "GitHub 404; removed from ranking candidates."
+  },
+  {
+   "name": "Imortek",
+   "repo": "odin-loki/RetDec-Decompiler",
+   "status": "Source not found",
+   "note": "GitHub 404; removed from ranking candidates."
+  },
+  {
+   "name": "Snowman",
+   "repo": null,
+   "status": "Excluded from ranking",
+   "note": "Archived; public rankings include only tools maintained at publication time."
+  },
+  {
+   "name": "Boomerang",
+   "repo": null,
+   "status": "Excluded from ranking",
+   "note": "Last activity 2020."
+  },
+  {
+   "name": "fcd",
+   "repo": null,
+   "status": "Excluded from ranking",
+   "note": "Last activity 2021."
+  },
+  {
+   "name": "rev.ng",
+   "repo": null,
+   "status": "Removed from defaults",
+   "note": "Adapter exists; out of the default sweep and sample (freshbench#225, ci/AGENTS.md)."
+  },
+  {
+   "name": "ghidra-rs, r2sleigh, Manifold",
+   "repo": null,
+   "status": "Already integrated",
+   "note": "Not new discoveries; marked as In FreshBench in the registry."
+  },
+  {
+   "name": "Qiling, Manticore",
+   "repo": null,
+   "status": "Out of scope",
+   "note": "They execute corpus code (emulation, symbolic execution). Dynamic evaluation needs its own RFC and an owner decision first."
+  },
+  {
+   "name": "r2ghidra, rz-ghidra",
+   "repo": null,
+   "status": "Shared engine",
+   "note": "Same Ghidra C++ decompiler as ghidra and ghidra-rs. D12 covers the boundary track only; a decompile-side duplicate-engine rule is still needed."
+  },
+  {
+   "name": "jsdec",
+   "repo": null,
+   "status": "Shared engine",
+   "note": "A fork of r2dec; same duplicate-engine rule applies."
+  },
+  {
+   "name": "Ghidrust",
+   "repo": "oofz/Ghidrust",
+   "status": "Needs check",
+   "note": "Three same-named repositories exist (oofz, DMaroo, Trycky64); the registry row is oofz/Ghidrust. Markets itself as AI native: confirm a non-LLM path."
+  },
+  {
+   "name": "Recurse",
+   "repo": null,
+   "status": "Needs check",
+   "note": "Markets itself as AI native: confirm a non-LLM path."
+  },
+  {
+   "name": "Oxidizer",
+   "repo": null,
+   "status": "Language-qualification candidate",
+   "note": "Not a C/M1 target; candidate for Rust corpus language qualification (#163)."
+  }
+ ],
+ "registry_corrections_as_of": "2026-12-16",
+ "registry_cross_references": {
+  "note": "Already in the original 53-entry Native Decompiler Master Registry; cross-reference, do not duplicate.",
+  "names": [
+   "Qiling",
+   "Triton",
+   "Manticore",
+   "Remill",
+   "BINSEC",
+   "Miasm",
+   "angr",
+   "Dyninst",
+   "Fission"
+  ]
+ },
+ "roadmap": [
+  {
+   "id": 1,
+   "title": "Quick wins",
+   "items": [
+    "Review existing adapters and version pins for Fission, Ghidra, Kuna, angr, Unlace, Borer and ghidra-rs (rev.ng is out of the default sweep and sample since freshbench#225).",
+    "Verify licenses and build reproducibility in an isolated Linux environment.",
+    "Contract tests for tool-produced C, line mapping, ABI parameters and stack variables, and independent function boundaries.",
+    "Evaluate on the same corpus, scorer and CPU conditions; keep unmeasured, failed and unsupported distinct. C/M1 has no separate tool qualification; qualification exists only as language qualification (#163, 50% criterion) for non-C corpora."
+   ]
+  },
+  {
+   "id": 2,
+   "title": "Adapter and plugin expansion",
+   "items": [
+    "Confirm the registration of r2dec and r2sleigh; review the output contracts of r2ghidra, rz-ghidra, jsdec and RetDec.",
+    "Evaluate the existing boundaries of B2R2, Reko and Manifold; review ddisasm, Dyninst and BAP as candidates.",
+    "Prevent double counting through shared function-discovery engines; record type and boundary evidence separately.",
+    "Keep GED and Types unmeasured when a tool has no mapping of its own."
+   ]
+  },
+  {
+   "id": 3,
+   "title": "Commercial and frontier",
+   "items": [
+    "IDA/Hex-Rays, Binary Ninja, JEB and Hopper: confirm, per license, the right to run, virtualize and publish results.",
+    "dewolf: review its Binary Ninja headless license dependency separately.",
+    "New engines: confirm a native, non-LLM mode, real ISA and format coverage, and the mapping and type contracts.",
+    "LLM and orchestrator tools stay apart from the existing rankings; legacy projects are on hold."
+   ]
+  }
+ ],
+ "publication_gates": [
+  "Static quality is not evidence of semantic correctness.",
+  "Original source and DWARF go to the scorer only.",
+  "Adapters do no analysis of their own and do not repair output.",
+  "Publish CPU cost, coverage, failed rows and tool versions.",
+  "No M1 leaderboard under the current policy.",
+  "Commercial publication rights stay withheld until separately approved."
+ ],
+ "commercial_references": [
+  {
+   "name": "IDA EULA",
+   "url": "https://hex-rays.com/eula"
+  },
+  {
+   "name": "IDA Headless",
+   "url": "https://hex-rays.com/ida-pro-headless"
+  },
+  {
+   "name": "Binary Ninja FAQ",
+   "url": "https://binary.ninja/faq/"
+  },
+  {
+   "name": "BN Commercial EULA",
+   "url": "https://docs.binary.ninja/about/license/commercial.html"
+  },
+  {
+   "name": "JEB native analysis",
+   "url": "https://www.pnfsoftware.com/jeb/manual/native/"
+  },
+  {
+   "name": "JEB FAQ",
+   "url": "https://www.pnfsoftware.com/jeb/manual/faq/"
+  },
+  {
+   "name": "Hopper EULA",
+   "url": "https://www.hopperapp.com/license_agreement.html"
+  }
+ ],
+ "discovery_procedure": [
+  "Verify the official repository or upstream website and the canonical project identity.",
+  "Record the license file, last default-branch commit or release, archive status, SDK/CLI and tested ISA/OS/format coverage.",
+  "Separate engine, plugin, wrapper, format library, UI and shared specification family.",
+  "Confirm the candidate can emit the relevant data and has a license suitable for research and publication.",
+  "Decide track ownership and approved metric definitions through a separate RFC; keep the static-only constraint until the owner changes it.",
+  "Record only independently measured results, with tool version, workload and environment provenance.",
+  "Keep catalog entries even when excluded from rankings, with documented reasons.",
+  "Expand by checking official sources and deduplicating aliases and forks; no arbitrary star threshold."
+ ]
+}

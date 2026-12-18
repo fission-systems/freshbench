@@ -453,7 +453,7 @@ target/release/freshbench speed results/ boundaries/
 | [`corpus/`](corpus/) | 固定的语料库清单和摘要 |
 | [`selection/`](selection/) | 候选项目枚举和项目列表 |
 | [`ci/`](ci/) | 工具版本固定、工具登记表、资格验证和检查脚本 |
-| [`docs/`](docs/) | DecBench 兼容性审计；[提议中的逆向工具完整性赛道](docs/rfc-re-tool-tracks.md)（RFC，尚未实现）；[AI 反编译器赛道](docs/rfc-ai-track.md)（RFC，已暂缓）；[M2 语料库](docs/rfc-m2-corpus.md)（RFC；C++ 已决定，其余尚未决定） |
+| [`docs/`](docs/) | DecBench 兼容性审计；[提议中的逆向工具完整性赛道](docs/rfc-re-tool-tracks.md)（RFC，尚未实现）；[AI 反编译器赛道](docs/rfc-ai-track.md)（RFC，已暂缓）；[M2 语料库](docs/rfc-m2-corpus.md)（RFC；C++ 已决定，其余尚未决定）；[全球逆向工具目录](docs/re-tool-catalog.md)（发现清单，尚未测量） |
 | [`.github/workflows/`](.github/workflows/) | 测试、资格验证、评测、Pages |
 | [`assets/`](assets/) | 标志（`logo.svg`） |
 

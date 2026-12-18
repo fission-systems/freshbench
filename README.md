@@ -528,7 +528,7 @@ comparison rescore only the rows whose output changed.
 | [`corpus/`](corpus/) | pinned corpus manifests and digests |
 | [`selection/`](selection/) | candidate enumeration and project lists |
 | [`ci/`](ci/) | tool pins, tool registry, qualification and gate scripts |
-| [`docs/`](docs/) | DecBench compatibility audit; [proposed RE tool-completeness tracks](docs/rfc-re-tool-tracks.md) (RFC, not implemented); [AI decompiler track](docs/rfc-ai-track.md) (RFC, deferred); [M2 corpora](docs/rfc-m2-corpus.md) (RFC; C++ decided, the rest not) |
+| [`docs/`](docs/) | DecBench compatibility audit; [proposed RE tool-completeness tracks](docs/rfc-re-tool-tracks.md) (RFC, not implemented); [AI decompiler track](docs/rfc-ai-track.md) (RFC, deferred); [M2 corpora](docs/rfc-m2-corpus.md) (RFC; C++ decided, the rest not); [global RE tool catalog](docs/re-tool-catalog.md) (discovery inventory, nothing measured) |
 | [`.github/workflows/`](.github/workflows/) | tests, qualification, evaluation, Pages |
 | [`assets/`](assets/) | the logo (`logo.svg`) |
 
