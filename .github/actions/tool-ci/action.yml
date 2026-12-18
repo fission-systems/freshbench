@@ -58,6 +58,9 @@ inputs:
   max-regressions:
     description: "Head only: the job fails when more rows than this regressed."
     default: "0"
+  ged-tolerance:
+    description: "Head only: a GED worsening that the bounds prove but that is at most this large is not a regression (0: every proven worsening is one). A perfect score lost is never tolerated."
+    default: "0"
   allow-identical:
     description: "Head only: base and head run the same binary on purpose (a test of the action); no warning."
     default: "false"
@@ -100,6 +103,7 @@ runs:
         BINARY_TIMEOUT_S: "${{ inputs.binary-timeout-s }}"
         FUNCTION_TIMEOUT_S: "${{ inputs.function-timeout-s }}"
         MAX_REGRESSIONS: "${{ inputs.max-regressions }}"
+        GED_TOLERANCE: "${{ inputs.ged-tolerance }}"
         ALLOW_IDENTICAL: "${{ inputs.allow-identical }}"
       run: |
         set -euo pipefail
@@ -115,6 +119,7 @@ runs:
         for n in "$JOBS" "$BINARY_TIMEOUT_S" "$FUNCTION_TIMEOUT_S" "$MAX_REGRESSIONS"; do
           [[ "$n" =~ ^[0-9]{1,6}$ ]] || fail "not a number: $n"
         done
+        [[ "$GED_TOLERANCE" =~ ^[0-9]{1,6}(\.[0-9]{1,3})?$ ]] || fail "ged-tolerance is a number: $GED_TOLERANCE"
         case "$ALLOW_IDENTICAL" in true|false) ;; *) fail "allow-identical must be true or false";; esac
         # the publication gate's rule (validate_rows): an LLM-based tool is not measured
         jq -e --arg t "$TOOL" '(.[$t].llm // false) != true' "$ROOT/ci/tools.json" >/dev/null \
@@ -245,13 +250,15 @@ runs:
         TOOL: "${{ inputs.tool }}"
         VERSION: "${{ inputs.version }}"
         MAX_REGRESSIONS: "${{ inputs.max-regressions }}"
+        GED_TOLERANCE: "${{ inputs.ged-tolerance }}"
         ALLOW_IDENTICAL: "${{ inputs.allow-identical }}"
       run: |
         set -euo pipefail
         base_version=$(jq -r .version "$FB_CI/base/provenance.json")
         set +e
         "$FB_CI/bin/freshbench" sample diff "$FB_CI/base/rows/$TOOL.jsonl" "$FB_CI/head/rows/$TOOL.jsonl" \
-          --out "$FB_CI/diff" --max-regressions "$MAX_REGRESSIONS" --registry "$ROOT/ci/tools.json" \
+          --out "$FB_CI/diff" --max-regressions "$MAX_REGRESSIONS" \
+          --ged-tolerance "$GED_TOLERANCE" --registry "$ROOT/ci/tools.json" \
           --base-label "${base_version:-base}" --head-label "${VERSION:-head}" --keep 40 > /dev/null
         rc=$?
         set -e

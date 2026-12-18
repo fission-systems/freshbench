@@ -4,13 +4,26 @@
 //!
 //! `sample check` compares counts, so ten rows that lose a perfect score and ten
 //! that gain one pass it. This compares every row: a row whose GED status
-//! (perfect > scored > not scored) or whose types-perfect flag got worse is a
-//! regression, whatever the other rows did, and the check fails when there are
-//! more regressed rows than allowed (none by default).
+//! (perfect > scored > not scored), whose types-perfect flag or whose GED
+//! *value* got worse is a regression, whatever the other rows did, and the
+//! check fails when there are more regressed rows than allowed (none by
+//! default).
+//!
+//! A GED is an exact distance or an approximation with a lower bound
+//! (`GedScore::exact`, `lower_bound`), so two values are never compared as bare
+//! numbers: the true distance of a side lies in `[lower, upper]` (`upper` is the
+//! reported value, `lower` equals it for an exact score and is `0` when a
+//! non-exact score reports no bound). Head is *proven worse* when its lower bound
+//! is above base's upper bound, *proven better* when its upper bound is below
+//! base's lower bound, and *uncertain* when the values differ but the intervals
+//! overlap: an uncertain row is listed for review and never counts as a
+//! regression or an improvement.
 //!
 //! It reads rows only, never outputs, and computes no score: both files come
 //! from the normal scorer (`sample run`), and two files of different scorers are
 //! refused instead of compared. NON_SCORING: nothing here changes a row.
+//!
+//! `diff.html` is the same facts as a one-page dashboard (`diff_view`).
 //!
 //! What it writes is a sample result. The output directory carries the sample
 //! marker (`sample::MARKER`), so the publication gate (`refuse_sample`) and the
@@ -48,11 +61,16 @@ pub enum Level {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
-    /// a status got worse (GED level or types perfect), whatever else improved
+    /// a status got worse (GED level, types perfect) or the GED is proven
+    /// worse by more than the tolerance, whatever else improved
     Regressed,
-    /// a status got better and none got worse
+    /// the GED values differ but the bounds cannot say which side is better:
+    /// needs a look, counts as neither a regression nor an improvement
+    Uncertain,
+    /// a status got better or the GED is proven better, and none got worse
     Improved,
-    /// no status moved, but the GED value or the type counts did
+    /// no status moved and no GED move is proven beyond the tolerance, but the
+    /// type counts or a within-tolerance GED value did
     Changed,
 }
 
@@ -65,6 +83,11 @@ pub struct RowSide {
     pub ged: Option<f64>,
     /// the GED value is the exact distance (else an upper bound)
     pub ged_exact: bool,
+    /// lower bound of the true distance: the value itself when exact, the
+    /// scorer's `lower_bound` otherwise (0 when it reports none); `ged` is the
+    /// upper bound
+    #[serde(default)]
+    pub ged_lower: Option<f64>,
     /// the row's types are perfect (`types::TypeScore::perfect`); None: no type score
     pub types_perfect: Option<bool>,
     /// `params right/truth, locals matched/truth`; None: no type score
@@ -96,7 +119,37 @@ pub struct Totals {
     pub types_perfect: usize,
     /// GED summed over the rows scored on both sides (the same rows for both)
     pub distance_on_common: f64,
+    /// the same rows: mean GED (upper bounds), None without such a row
+    #[serde(default)]
+    pub mean_ged_on_common: Option<f64>,
+    /// the same rows: nearest-rank 90th / 95th / 99th percentile of the GED
+    #[serde(default)]
+    pub ged_p90: Option<f64>,
+    #[serde(default)]
+    pub ged_p95: Option<f64>,
+    #[serde(default)]
+    pub ged_p99: Option<f64>,
+    /// the same rows: mean width `upper - lower` of the GED interval, the
+    /// uncertainty of the approximation (0 when every score is exact)
+    #[serde(default)]
+    pub mean_bound_width: Option<f64>,
+    /// the same rows by GED (upper bound), in the buckets of [`GED_BUCKETS`]
+    #[serde(default)]
+    pub ged_histogram: Vec<usize>,
 }
+
+/// Upper edges of the GED histogram's buckets (the last one is open), as
+/// labels: a row is in the first bucket whose edge it does not exceed.
+pub const GED_BUCKETS: [(&str, f64); 8] = [
+    ("0", 0.0),
+    ("1", 1.0),
+    ("2", 2.0),
+    ("3-4", 4.0),
+    ("5-8", 8.0),
+    ("9-16", 16.0),
+    ("17-32", 32.0),
+    ("33+", f64::INFINITY),
+];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Diff {
@@ -111,9 +164,15 @@ pub struct Diff {
     pub common_scored: usize,
     pub regressed: usize,
     pub improved: usize,
+    /// GED values differ, bounds cannot tell which is better
+    #[serde(default)]
+    pub uncertain: usize,
     pub changed: usize,
     pub unchanged: usize,
     pub max_regressions: usize,
+    /// a proven GED move of at most this much is `changed`, not a regression
+    #[serde(default)]
+    pub ged_tolerance: f64,
     pub passed: bool,
     /// every row that is not unchanged, regressed first, then by build and name
     pub rows: Vec<RowChange>,
@@ -163,15 +222,32 @@ fn show_key(k: &RowKey) -> String {
     format!("{} {}/{} {}", k.build(), k.project, k.binary, k.function)
 }
 
+/// The lower bound of a score's true distance, never above its value: the
+/// value when the score is exact, else the scorer's bound (0 when it has none).
+fn lower_of(g: &crate::rows::GedScore) -> f64 {
+    if g.exact {
+        g.value
+    } else {
+        g.lower_bound.unwrap_or(0.0).clamp(0.0, g.value)
+    }
+}
+
 fn side_of(r: &Row) -> RowSide {
-    let (level, status, ged, exact) = match (r.outcome, &r.ged) {
+    let (level, status, ged, exact, lower) = match (r.outcome, &r.ged) {
         (Outcome::Scored, Some(g)) if g.value == 0.0 => (
             Level::Perfect,
             "perfect".to_string(),
             Some(g.value),
             g.exact,
+            Some(0.0),
         ),
-        (Outcome::Scored, Some(g)) => (Level::Scored, "scored".to_string(), Some(g.value), g.exact),
+        (Outcome::Scored, Some(g)) => (
+            Level::Scored,
+            "scored".to_string(),
+            Some(g.value),
+            g.exact,
+            Some(lower_of(g)),
+        ),
         (o, _) => {
             let o = match o {
                 Outcome::Abstain => "abstain",
@@ -184,7 +260,7 @@ fn side_of(r: &Row) -> RowSide {
                 Some(f) => format!("{o}: {}", clean(f)),
                 None => o.to_string(),
             };
-            (Level::NotScored, s, None, false)
+            (Level::NotScored, s, None, false, None)
         }
     };
     RowSide {
@@ -192,6 +268,7 @@ fn side_of(r: &Row) -> RowSide {
         status,
         ged,
         ged_exact: exact,
+        ged_lower: lower,
         types_perfect: r.types.as_ref().map(|t| t.perfect),
         types: r.types.as_ref().map(|t| {
             format!(
@@ -202,18 +279,49 @@ fn side_of(r: &Row) -> RowSide {
     }
 }
 
+/// Nearest-rank percentile of an ascending list (None when empty).
+fn percentile(sorted: &[f64], p: f64) -> Option<f64> {
+    if sorted.is_empty() {
+        return None;
+    }
+    let rank = ((p * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len());
+    Some(sorted[rank - 1])
+}
+
 fn totals(label: &str, m: &BTreeMap<RowKey, RowSide>, common: &BTreeSet<&RowKey>) -> Totals {
+    let mut ged: Vec<f64> = common.iter().filter_map(|k| m[*k].ged).collect();
+    ged.sort_by(f64::total_cmp);
+    let n = ged.len() as f64;
+    // a fold from +0.0: an empty f64 sum is -0.0
+    let sum = ged.iter().fold(0.0, |a, g| a + g);
+    let width = common
+        .iter()
+        .filter_map(|k| m[*k].ged.zip(m[*k].ged_lower).map(|(u, l)| u - l))
+        .fold(0.0, |a, w| a + w);
     Totals {
         label: label.to_string(),
         rows: m.len(),
         scored: m.values().filter(|s| s.level >= Level::Scored).count(),
         perfect: m.values().filter(|s| s.level == Level::Perfect).count(),
         types_perfect: m.values().filter(|s| s.types_perfect == Some(true)).count(),
-        // a fold from +0.0: an empty f64 sum is -0.0
-        distance_on_common: common
+        distance_on_common: sum,
+        mean_ged_on_common: (n > 0.0).then(|| sum / n),
+        ged_p90: percentile(&ged, 0.90),
+        ged_p95: percentile(&ged, 0.95),
+        ged_p99: percentile(&ged, 0.99),
+        mean_bound_width: (n > 0.0).then(|| width / n),
+        ged_histogram: GED_BUCKETS
             .iter()
-            .filter_map(|k| m[*k].ged)
-            .fold(0.0, |a, g| a + g),
+            .enumerate()
+            .map(|(i, (_, hi))| {
+                let lo = if i == 0 {
+                    f64::NEG_INFINITY
+                } else {
+                    GED_BUCKETS[i - 1].1
+                };
+                ged.iter().filter(|g| **g > lo && **g <= *hi).count()
+            })
+            .collect(),
     }
 }
 
@@ -251,13 +359,71 @@ pub fn refuse_llm(tool: &str, registry: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Compare two runs of one tool on the same rows.
+/// What head's GED did against base's, from the two intervals.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum GedMove {
+    /// the same value
+    Same,
+    /// head's lower bound is above base's upper bound by this much: worse
+    /// whatever the true distances are
+    Worse(f64),
+    /// head's upper bound is below base's lower bound by this much: better
+    Better(f64),
+    /// the values differ, the intervals overlap: unknown
+    Unknown,
+}
+
+/// Compare two sides that are both scored.
+fn ged_move(b: &RowSide, h: &RowSide) -> GedMove {
+    let (Some(bu), Some(hu)) = (b.ged, h.ged) else {
+        return GedMove::Same;
+    };
+    let (bl, hl) = (b.ged_lower.unwrap_or(bu), h.ged_lower.unwrap_or(hu));
+    if hl > bu {
+        GedMove::Worse(hl - bu)
+    } else if hu < bl {
+        GedMove::Better(bl - hu)
+    } else if hu != bu {
+        GedMove::Unknown
+    } else {
+        GedMove::Same
+    }
+}
+
+fn bounds(s: &RowSide) -> String {
+    match (s.ged_lower, s.ged) {
+        (Some(l), Some(u)) if l != u => format!("[{l}, {u}]"),
+        (_, Some(u)) => format!("{u}"),
+        _ => s.status.clone(),
+    }
+}
+
+/// Compare two runs of one tool on the same rows: every GED change counts
+/// (tolerance 0), see [`diff_with`].
 pub fn diff(
     base: &[Row],
     head: &[Row],
     labels: (&str, &str),
     max_regressions: usize,
 ) -> Result<Diff> {
+    diff_with(base, head, labels, max_regressions, 0.0)
+}
+
+/// Compare two runs of one tool on the same rows. `ged_tolerance`: a GED move
+/// that is proven but not larger than this is `changed`, not a regression or an
+/// improvement (a perfect score lost or gained is a status and is never
+/// tolerated).
+pub fn diff_with(
+    base: &[Row],
+    head: &[Row],
+    labels: (&str, &str),
+    max_regressions: usize,
+    ged_tolerance: f64,
+) -> Result<Diff> {
+    ensure!(
+        ged_tolerance.is_finite() && ged_tolerance >= 0.0,
+        "the GED tolerance must be a number of at least 0"
+    );
     let tool = one(base, "tool", |r| &r.tool).context("base")?;
     let head_tool = one(head, "tool", |r| &r.tool).context("head")?;
     ensure!(
@@ -299,10 +465,67 @@ pub fn diff(
         let hs = &h[k];
         let mut worse = Vec::new();
         let mut better = Vec::new();
-        if hs.level < bs.level {
-            worse.push(format!("GED {} -> {}", bs.status, hs.status));
-        } else if hs.level > bs.level {
-            better.push(format!("GED {} -> {}", bs.status, hs.status));
+        let mut notes = Vec::new();
+        let mut unknown = false;
+        let ged_delta = match (bs.ged, hs.ged) {
+            (Some(x), Some(y)) => Some(y - x),
+            _ => None,
+        };
+        let both_scored = bs.level >= Level::Scored && hs.level >= Level::Scored;
+        if !both_scored {
+            // one side has no score: a status, not a value
+            if hs.level < bs.level {
+                worse.push(format!("GED {} -> {}", bs.status, hs.status));
+            } else if hs.level > bs.level {
+                better.push(format!("GED {} -> {}", bs.status, hs.status));
+            }
+        } else {
+            let mv = ged_move(bs, hs);
+            let d = ged_delta.unwrap_or(0.0);
+            // an interval is a point when both scores are exact
+            let exact = bs.ged_exact && hs.ged_exact;
+            let sized = |what: &str, by: f64| {
+                if exact {
+                    format!("GED {d:+}")
+                } else {
+                    format!(
+                        "GED {what} by at least {by} (bounds: base {}, head {})",
+                        bounds(bs),
+                        bounds(hs)
+                    )
+                }
+            };
+            match mv {
+                // a perfect score is a status: lost when head cannot be zero
+                GedMove::Worse(_) if bs.level == Level::Perfect => {
+                    worse.push(format!("GED {} -> {}", bs.status, hs.status));
+                }
+                GedMove::Better(_) if hs.level == Level::Perfect => {
+                    better.push(format!("GED {} -> {}", bs.status, hs.status));
+                }
+                GedMove::Worse(by) if by > ged_tolerance => worse.push(sized("worse", by)),
+                GedMove::Better(by) if by > ged_tolerance => better.push(sized("better", by)),
+                GedMove::Worse(by) | GedMove::Better(by) => notes.push(format!(
+                    "{} (within the tolerance {ged_tolerance})",
+                    sized(
+                        if matches!(mv, GedMove::Worse(_)) {
+                            "worse"
+                        } else {
+                            "better"
+                        },
+                        by
+                    )
+                )),
+                GedMove::Unknown => {
+                    unknown = true;
+                    notes.push(format!(
+                        "GED {d:+}, unproven: bounds overlap (base {}, head {})",
+                        bounds(bs),
+                        bounds(hs)
+                    ));
+                }
+                GedMove::Same => {}
+            }
         }
         let (bt, ht) = (
             bs.types_perfect == Some(true),
@@ -313,16 +536,16 @@ pub fn diff(
         } else if ht && !bt {
             better.push("types perfect gained".to_string());
         }
-        let ged_delta = match (bs.ged, hs.ged) {
-            (Some(x), Some(y)) => Some(y - x),
-            _ => None,
-        };
-        let moved =
-            ged_delta.is_some_and(|d| d != 0.0) || bs.types != hs.types || bs.status != hs.status;
+        let moved = ged_delta.is_some_and(|d| d != 0.0)
+            || bs.types != hs.types
+            || bs.status != hs.status
+            || bs.ged_lower != hs.ged_lower;
         let verdict = if !worse.is_empty() {
             Verdict::Regressed
         } else if !better.is_empty() {
             Verdict::Improved
+        } else if unknown {
+            Verdict::Uncertain
         } else if moved {
             Verdict::Changed
         } else {
@@ -331,9 +554,12 @@ pub fn diff(
         };
         let mut reasons = worse;
         reasons.extend(better);
+        reasons.extend(notes);
         if verdict == Verdict::Changed {
-            if let Some(d) = ged_delta.filter(|d| *d != 0.0) {
-                reasons.push(format!("GED {d:+}"));
+            if reasons.is_empty() {
+                if let Some(d) = ged_delta.filter(|d| *d != 0.0) {
+                    reasons.push(format!("GED {d:+}"));
+                }
             }
             if bs.types != hs.types {
                 reasons.push("type counts moved".to_string());
@@ -375,9 +601,11 @@ pub fn diff(
         common_scored: common.len(),
         regressed,
         improved: count(Verdict::Improved),
+        uncertain: count(Verdict::Uncertain),
         changed: count(Verdict::Changed),
         unchanged,
         max_regressions,
+        ged_tolerance,
         passed: regressed <= max_regressions,
         rows,
     })
@@ -386,7 +614,10 @@ pub fn diff(
 fn ged_cell(s: &RowSide) -> String {
     match s.ged {
         Some(g) if s.ged_exact => format!("{g}"),
-        Some(g) => format!("≤{g}"),
+        Some(g) => match s.ged_lower.filter(|l| *l > 0.0) {
+            Some(l) => format!("{l}..{g}"),
+            None => format!("≤{g}"),
+        },
         None => s.status.clone(),
     }
 }
@@ -429,6 +660,27 @@ pub fn render_markdown(d: &Diff, keep: usize) -> String {
         "| total GED on the {} rows scored in both | {} | {} |",
         d.common_scored, d.base.distance_on_common, d.head.distance_on_common
     );
+    let f = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.2}"));
+    let _ = writeln!(
+        o,
+        "| mean GED on those rows | {} | {} |",
+        f(d.base.mean_ged_on_common),
+        f(d.head.mean_ged_on_common)
+    );
+    let _ = writeln!(
+        o,
+        "| GED p95 / p99 on those rows | {} / {} | {} / {} |",
+        f(d.base.ged_p95),
+        f(d.base.ged_p99),
+        f(d.head.ged_p95),
+        f(d.head.ged_p99)
+    );
+    let _ = writeln!(
+        o,
+        "| mean GED bound width (0: all exact) | {} | {} |",
+        f(d.base.mean_bound_width),
+        f(d.head.mean_bound_width)
+    );
     let _ = writeln!(
         o,
         "| types perfect | {} | {} |\n",
@@ -436,16 +688,32 @@ pub fn render_markdown(d: &Diff, keep: usize) -> String {
     );
     let _ = writeln!(
         o,
-        "**{} regressed, {} improved, {} changed otherwise, {} unchanged.** The check fails \
-         when more than {} rows regressed (a row regresses when its GED status, perfect > \
-         scored > not scored, or its types-perfect flag got worse; rows that improved elsewhere \
-         do not offset it).\n",
-        d.regressed, d.improved, d.changed, d.unchanged, d.max_regressions
+        "**{} regressed, {} improved, {} uncertain, {} changed otherwise, {} unchanged.** The \
+         check fails when more than {} rows regressed. A row regresses when its GED status \
+         (perfect > scored > not scored) or its types-perfect flag got worse, or when its GED \
+         is *proven* worse: head's lower bound is above base's upper bound by more than {}. \
+         An *uncertain* row has a different GED whose bounds overlap, so neither side is \
+         proven better; it is listed to be looked at and never counts for or against. Rows \
+         that improved elsewhere do not offset a regression.\n",
+        d.regressed,
+        d.improved,
+        d.uncertain,
+        d.changed,
+        d.unchanged,
+        d.max_regressions,
+        d.ged_tolerance
     );
     for (v, title) in [
         (Verdict::Regressed, "Regressed"),
+        (
+            Verdict::Uncertain,
+            "Uncertain (GED differs, bounds overlap)",
+        ),
         (Verdict::Improved, "Improved"),
-        (Verdict::Changed, "Changed otherwise (no status moved)"),
+        (
+            Verdict::Changed,
+            "Changed otherwise (nothing proven beyond the tolerance)",
+        ),
     ] {
         let rows: Vec<_> = d.rows.iter().filter(|r| r.verdict == v).collect();
         if rows.is_empty() {
@@ -484,7 +752,8 @@ pub fn render_markdown(d: &Diff, keep: usize) -> String {
     }
     let _ = writeln!(
         o,
-        "Scorer `{}`. `≤` marks a GED that is an upper bound, not the exact distance.",
+        "Scorer `{}`. `≤g` marks a GED that is an upper bound, `l..g` an approximation whose true \
+         distance lies between its lower bound `l` and `g`.",
         d.scorer
     );
     o
@@ -496,6 +765,7 @@ pub fn write(d: &Diff, keep: usize, out: &Path) -> Result<String> {
     let md = render_markdown(d, keep);
     std::fs::write(out.join("diff.json"), serde_json::to_vec_pretty(d)?)?;
     std::fs::write(out.join("diff.md"), &md)?;
+    std::fs::write(out.join("diff.html"), crate::diff_view::render(d, keep))?;
     std::fs::write(
         out.join(crate::sample::MARKER),
         serde_json::to_vec_pretty(&serde_json::json!({"sample": true, "diff": FORMAT}))?,
@@ -588,6 +858,200 @@ mod tests {
         assert!(md.contains("... and 7 more in `diff.json`"), "{md}");
     }
 
+    /// A row with an approximate GED: `value` is the upper bound, `lower` the
+    /// scorer's lower bound.
+    fn approx(f: &str, value: f64, lower: Option<f64>) -> Row {
+        let mut r = row(f, "scored", Some(value), None, "s");
+        if let Some(g) = r.ged.as_mut() {
+            g.exact = false;
+            g.lower_bound = lower;
+        }
+        r
+    }
+    fn exact(f: &str, value: f64) -> Row {
+        row(f, "scored", Some(value), None, "s")
+    }
+    fn one_verdict(base: Row, head: Row, tol: f64) -> (Verdict, Vec<String>) {
+        let d = diff_with(&[base], &[head], ("a", "b"), 0, tol).unwrap();
+        match d.rows.first() {
+            Some(r) => (r.verdict, r.reasons.clone()),
+            None => (Verdict::Changed, vec!["unchanged".into()]),
+        }
+    }
+
+    /// The review's table: 2 -> 80 used to be a mere change, 80 -> 2 too.
+    #[test]
+    fn a_large_exact_move_inside_one_status_is_proven_either_way() {
+        assert_eq!(
+            one_verdict(exact("f", 2.0), exact("f", 80.0), 0.0),
+            (Verdict::Regressed, vec!["GED +78".to_string()])
+        );
+        assert_eq!(
+            one_verdict(exact("f", 80.0), exact("f", 2.0), 0.0),
+            (Verdict::Improved, vec!["GED -78".to_string()])
+        );
+        // 10 -> 10 and 0 -> 1 keep their verdicts
+        assert_eq!(
+            one_verdict(exact("f", 10.0), exact("f", 10.0), 0.0).1,
+            ["unchanged"]
+        );
+        assert_eq!(
+            one_verdict(exact("f", 0.0), exact("f", 1.0), 0.0),
+            (
+                Verdict::Regressed,
+                vec!["GED perfect -> scored".to_string()]
+            )
+        );
+        // 5 -> no output
+        let d = diff(
+            &[exact("f", 5.0)],
+            &[row("f", "no_output", None, None, "s")],
+            ("a", "b"),
+            0,
+        )
+        .unwrap();
+        assert_eq!(d.rows[0].verdict, Verdict::Regressed);
+    }
+
+    #[test]
+    fn overlapping_bounds_are_uncertain_and_never_fail_the_gate() {
+        // base 8 (exact); head <= 12, true distance somewhere in 5..12
+        let (v, why) = one_verdict(exact("f", 8.0), approx("f", 12.0, Some(5.0)), 0.0);
+        assert_eq!(v, Verdict::Uncertain);
+        assert!(
+            why[0].starts_with("GED +4, unproven: bounds overlap"),
+            "{why:?}"
+        );
+        assert!(
+            why[0].contains("head 5..12") || why[0].contains("head [5, 12]"),
+            "{why:?}"
+        );
+        let d = diff(
+            &[exact("f", 8.0)],
+            &[approx("f", 12.0, Some(5.0))],
+            ("a", "b"),
+            0,
+        )
+        .unwrap();
+        assert_eq!((d.regressed, d.improved, d.uncertain), (0, 0, 1));
+        assert!(d.passed, "an unproven move must not fail the check");
+        // no lower bound reported: 0, so 8 -> <=12 is also unproven
+        assert_eq!(
+            one_verdict(exact("f", 8.0), approx("f", 12.0, None), 0.0).0,
+            Verdict::Uncertain
+        );
+    }
+
+    #[test]
+    fn a_proven_move_through_bounds_is_a_regression_or_an_improvement() {
+        // head's true distance is at least 20, base's at most 10
+        let (v, why) = one_verdict(
+            approx("f", 10.0, Some(4.0)),
+            approx("f", 30.0, Some(20.0)),
+            0.0,
+        );
+        assert_eq!(v, Verdict::Regressed);
+        assert!(why[0].starts_with("GED worse by at least 10 "), "{why:?}");
+        // and the other way round
+        let (v, why) = one_verdict(
+            approx("f", 30.0, Some(20.0)),
+            approx("f", 10.0, Some(4.0)),
+            0.0,
+        );
+        assert_eq!(v, Verdict::Improved);
+        assert!(why[0].starts_with("GED better by at least 10 "), "{why:?}");
+        // equal values with different bounds: nothing moved in the score
+        let d = diff(
+            &[approx("f", 10.0, Some(4.0))],
+            &[approx("f", 10.0, Some(9.0))],
+            ("a", "b"),
+            0,
+        )
+        .unwrap();
+        assert_eq!((d.regressed, d.uncertain), (0, 0));
+    }
+
+    #[test]
+    fn a_perfect_score_is_lost_only_when_the_head_cannot_be_perfect() {
+        // head <= 6 with lower bound 0 may be a perfect row the search missed
+        assert_eq!(
+            one_verdict(exact("f", 0.0), approx("f", 6.0, Some(0.0)), 0.0).0,
+            Verdict::Uncertain
+        );
+        // lower bound 2: it is not perfect, whatever the tolerance
+        assert_eq!(
+            one_verdict(exact("f", 0.0), approx("f", 6.0, Some(2.0)), 100.0),
+            (
+                Verdict::Regressed,
+                vec!["GED perfect -> scored".to_string()]
+            )
+        );
+        // gaining one needs the same proof about base
+        assert_eq!(
+            one_verdict(approx("f", 6.0, Some(2.0)), exact("f", 0.0), 100.0).0,
+            Verdict::Improved
+        );
+        assert_eq!(
+            one_verdict(approx("f", 6.0, Some(0.0)), exact("f", 0.0), 0.0).0,
+            Verdict::Uncertain
+        );
+    }
+
+    #[test]
+    fn the_tolerance_moves_a_small_proven_change_out_of_the_gate() {
+        let (v, why) = one_verdict(exact("f", 10.0), exact("f", 12.0), 2.0);
+        assert_eq!(v, Verdict::Changed);
+        assert_eq!(why, ["GED +2 (within the tolerance 2)"]);
+        assert_eq!(
+            one_verdict(exact("f", 10.0), exact("f", 13.0), 2.0).0,
+            Verdict::Regressed
+        );
+        assert!(diff_with(&[exact("f", 1.0)], &[exact("f", 1.0)], ("a", "b"), 0, -1.0).is_err());
+        assert!(diff_with(
+            &[exact("f", 1.0)],
+            &[exact("f", 1.0)],
+            ("a", "b"),
+            0,
+            f64::NAN
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_mixed_row_is_a_regression_and_an_improvement_elsewhere_does_not_offset_it() {
+        // 2 -> 80 and 80 -> 2: equal sums, one regression, one improvement
+        let base = vec![exact("a", 2.0), exact("b", 80.0)];
+        let head = vec![exact("a", 80.0), exact("b", 2.0)];
+        let d = diff(&base, &head, ("a", "b"), 0).unwrap();
+        assert_eq!((d.regressed, d.improved), (1, 1));
+        assert_eq!(d.base.distance_on_common, d.head.distance_on_common);
+        assert!(!d.passed);
+    }
+
+    #[test]
+    fn totals_carry_the_tail_and_the_uncertainty_of_the_ged() {
+        let names: Vec<String> = (1..=100).map(|i| format!("f{i:03}")).collect();
+        let base: Vec<Row> = names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| exact(n, i as f64 + 1.0))
+            .collect();
+        let d = diff(&base, &base, ("a", "b"), 0).unwrap();
+        assert_eq!(
+            (d.base.ged_p90, d.base.ged_p95, d.base.ged_p99),
+            (Some(90.0), Some(95.0), Some(99.0))
+        );
+        assert_eq!(d.base.mean_ged_on_common, Some(50.5));
+        assert_eq!(d.base.mean_bound_width, Some(0.0));
+        let wide = vec![approx("a", 10.0, Some(4.0)), approx("b", 6.0, Some(6.0))];
+        let d = diff(&wide, &wide, ("a", "b"), 0).unwrap();
+        assert_eq!(d.base.mean_bound_width, Some(3.0));
+        // nothing scored: no statistic, never NaN
+        let none = vec![row("c", "no_output", None, None, "s")];
+        let d = diff(&none, &none, ("a", "b"), 0).unwrap();
+        assert_eq!((d.base.mean_ged_on_common, d.base.ged_p95), (None, None));
+    }
+
     #[test]
     fn identical_runs_pass_with_nothing_listed() {
         let base = vec![
@@ -610,7 +1074,7 @@ mod tests {
     }
 
     #[test]
-    fn every_status_drop_is_a_regression_and_a_value_move_is_not() {
+    fn every_status_drop_and_every_proven_value_worsening_is_a_regression() {
         let base = vec![
             perfect("lost_score"),
             imperfect("lost_output"),
@@ -641,12 +1105,14 @@ mod tests {
             ["GED scored -> no_output: timeout", "types perfect lost"]
         );
         assert_eq!(v["types_lost"].1, ["types perfect lost"]);
+        // exact 4 -> exact 9: the old gate passed this ("changed"); the bounds
+        // prove it worse
         assert_eq!(
             v["worse_value"],
-            (Verdict::Changed, vec!["GED +5".to_string()])
+            (Verdict::Regressed, vec!["GED +5".to_string()])
         );
         assert_eq!(v["gained"].0, Verdict::Improved);
-        assert_eq!((d.regressed, d.improved, d.changed), (3, 1, 1));
+        assert_eq!((d.regressed, d.improved, d.changed), (4, 1, 0));
         // distance only over the rows scored on both sides
         assert_eq!(d.common_scored, 2);
         assert_eq!(

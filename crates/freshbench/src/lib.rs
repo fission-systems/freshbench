@@ -47,6 +47,8 @@ pub mod lang {
     pub mod rust_mir;
     pub mod rust_prepare;
 }
+pub mod diff_view;
+pub mod history;
 pub mod language;
 pub mod manifest;
 pub mod multilang_research;
@@ -77,3 +79,4 @@ pub mod taxonomy;
 pub mod truth;
 pub mod type_layout;
 pub mod types;
+pub mod viewkit;

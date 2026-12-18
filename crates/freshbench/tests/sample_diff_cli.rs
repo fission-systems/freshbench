@@ -90,3 +90,80 @@ fn sample_diff_exits_0_1_or_2() {
     );
     assert_eq!(rc, 2);
 }
+
+/// The gap this check had: a GED that rises inside one status (2 to 80) passed.
+#[test]
+fn a_large_ged_rise_inside_one_status_fails_unless_the_tolerance_allows_it() {
+    let d = tempfile::tempdir().unwrap();
+    let base = rows(d.path(), "base.jsonl", &[("a", 2.0), ("b", 9.0)], "s");
+    let head = rows(d.path(), "head.jsonl", &[("a", 80.0), ("b", 9.0)], "s");
+    let (rc, md) = diff(&base, &head, &d.path().join("o1"), &[]);
+    assert_eq!(rc, 1, "{md}");
+    assert!(md.contains("1 regressed"), "{md}");
+    let (rc, _) = diff(
+        &base,
+        &head,
+        &d.path().join("o2"),
+        &["--ged-tolerance", "100"],
+    );
+    assert_eq!(rc, 0, "a proven rise within the tolerance is only a change");
+    let (rc, _) = diff(
+        &base,
+        &head,
+        &d.path().join("o3"),
+        &["--ged-tolerance", "-1"],
+    );
+    assert_eq!(rc, 2, "a negative tolerance is refused");
+    let html = std::fs::read_to_string(d.path().join("o1/diff.html")).unwrap();
+    assert!(
+        html.contains("Gate failed") && html.contains("<code>a</code>"),
+        "{html}"
+    );
+}
+
+/// `history add` then `history render`: the file grows, the page is written next
+/// to the sample marker, and what is not a sample result is refused.
+#[test]
+fn history_add_and_render_write_a_marked_sample_page() {
+    let d = tempfile::tempdir().unwrap();
+    let results = |scorer: &str, ged: f64| {
+        serde_json::json!({"sample": true, "scorer": scorer, "rows": 10, "left_out_rows": 0,
+            "tools": [{"tool": "a", "version": "a 1", "rank": 1, "mean_ged": ged, "rows": 10, "scored": 10}]})
+        .to_string()
+    };
+    let (r1, r2) = (d.path().join("r1.json"), d.path().join("r2.json"));
+    std::fs::write(&r1, results("s", 3.0)).unwrap();
+    std::fs::write(&r2, results("s", 2.0)).unwrap();
+    let hist = d.path().join("h.json");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_freshbench"))
+            .arg("history")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let add = |r: &Path, label: &str| {
+        run(&[
+            "add",
+            hist.to_str().unwrap(),
+            r.to_str().unwrap(),
+            "--label",
+            label,
+        ])
+    };
+    assert!(add(&r1, "v1").status.success());
+    assert!(add(&r2, "v2").status.success());
+    assert!(!add(&r2, "v2").status.success(), "a label is used once");
+    let out = d.path().join("view");
+    let o = run(&[
+        "render",
+        hist.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert!(o.status.success());
+    assert!(out.join("history.html").is_file() && out.join("SAMPLE.json").is_file());
+    let bad = d.path().join("bad.json");
+    std::fs::write(&bad, r#"{"scorer": "s", "tools": []}"#).unwrap();
+    assert!(!add(&bad, "v3").status.success(), "not a sample result");
+}

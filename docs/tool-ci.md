@@ -3,8 +3,9 @@
 A reusable GitHub composite action, [`.github/actions/tool-ci`](../.github/actions/tool-ci/action.yml),
 for a decompiler's own repository. On a pull request it runs the tool's base build and its head build
 on FreshBench's pinned [sample set](sample-set.md), scores both with the normal scorer and compares
-them **row by row**: every row whose GED status (perfect > scored > not scored) or types-perfect flag
-got worse is a regression, and the job fails when more rows regressed than allowed (none, by default).
+them **row by row**: every row whose GED status (perfect > scored > not scored), types-perfect flag or
+GED *value* is proven worse is a regression, and the job fails when more rows regressed than allowed
+(none, by default).
 Rows that improved elsewhere do not offset a regression, so ten rows worse and ten rows better fail.
 That is the difference from `sample check`, which compares counts only.
 
@@ -68,12 +69,13 @@ jobs:
 | `version` | what the side's build is (a commit); shown in the comment and recorded |
 | `jobs` (2), `binary-timeout-s` (1800), `function-timeout-s` (300) | as for `sample run`; refused when the two sides differ |
 | `max-regressions` (0) | head only: the job fails when more rows than this regressed |
+| `ged-tolerance` (0) | head only: a GED worsening proven by the bounds that is at most this large is *changed*, not a regression |
 | `allow-identical` (false) | head only: base and head run one binary on purpose (a test of the action, as the dogfood is): a note instead of the warning |
 | `comment` (true), `github-token` (`github.token`) | head only: post or update one comment on the pull request |
 
 Outputs of the head call: `passed`, `regressed`, `improved`, `identical`, `diff-json`. The artifact
 `freshbench-sample-diff-<tool>` (14 days) holds both sides' rows and provenance and `diff/`
-(`diff.json` with every changed row, `diff.md`, and `comment.md`, what was posted).
+(`diff.json` with every changed row, `diff.md`, `diff.html`, and `comment.md`, what was posted).
 
 **Permissions.** Exactly `contents: read` (your own checkouts) and `pull-requests: write` (the comment;
 the action reads the pull request's comments to update its own). No secret is read, nothing is pushed,
@@ -136,11 +138,22 @@ deterministic) is a regression too; the comment names its failure text, so it ca
 Failure texts and names in the comment are always inside code spans, so adapter output cannot mention a
 user, reference an issue or carry a link.
 
-**A design point for the owner.** A GED that rises while the row stays in the "scored" level (from 1 to
-1000, say) is listed as *changed otherwise*, not as a regression, and does not fail the job; only a
-status drop does. The comment shows the delta and the totals show the distance next to the perfect
-count, but there is no threshold on it yet. Whether a large rise within "scored" should count is a
-policy decision this pull request does not make.
+**GED values are compared by their bounds.** A GED is exact or an approximation with a lower bound, so
+two values are never compared as bare numbers. The true distance of a side lies between its lower bound
+and its reported value (the value itself when exact; 0 when an approximation reports no bound). Head is
+*proven worse* when its lower bound is above base's reported value, *proven better* when its reported
+value is below base's lower bound, and *uncertain* when the values differ but the intervals overlap.
+A proven worsening is a regression whatever the row's level (2 to 80 fails; 80 to 2 is an improvement),
+an uncertain row is listed for a look and counts for nothing, and a perfect score lost counts only when
+head's lower bound is above zero (an approximation that merely missed the isomorphism is not a proven
+loss). `ged-tolerance` (0 by default) lets a small proven worsening through as *changed*; a lost perfect
+score is never tolerated. Before this definition a rise within "scored" (1 to 1000) passed the job: that
+was the gap this closes, and it makes a gate that used to pass fail on exact worsenings, so a workflow
+that wants the old leniency sets `ged-tolerance` high, never silently.
+
+`diff.html` (in the artifact, next to `diff.md`) is the same facts as one page: the gate, mean GED and its
+p95 tail, rows split into regressed / unproven / improved / unchanged, the GED distribution of base against
+head, and the regressed rows worst first.
 
 ## In Fission's repository
 

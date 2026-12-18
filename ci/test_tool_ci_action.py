@@ -259,6 +259,16 @@ class ActionStepsTest(unittest.TestCase):
         self.assertEqual(args[2:4], [str(self.temp / "freshbench-tool-ci/base/rows/t.jsonl"),
                                      str(self.temp / "freshbench-tool-ci/head/rows/t.jsonl")])
 
+    def test_the_ged_tolerance_defaults_to_zero(self):
+        self.head(0)
+        args = (self.log / "args-diff").read_text().split("\n")
+        self.assertEqual(args[args.index("--ged-tolerance") + 1], "0")
+
+    def test_the_ged_tolerance_reaches_the_diff(self):
+        self.head(0, **{"ged-tolerance": "2.5"})
+        args = (self.log / "args-diff").read_text().split("\n")
+        self.assertEqual(args[args.index("--ged-tolerance") + 1], "2.5")
+
     def test_a_same_repository_pull_request_gets_a_comment(self):
         self.head(1)
         calls = (self.log / "gh").read_text()
