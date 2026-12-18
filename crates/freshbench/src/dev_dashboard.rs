@@ -9,6 +9,7 @@
 //! | `functions.html` | which functions, worst first, with the metrics that moved |
 //! | `builds.html`    | which builds (arch, compiler, optimisation) got worse or better |
 //! | `diagnostics.html` | the data-flow and type-layout pilots, base against head (with `--diagnostics`) |
+//! | `tracks.html` | run status, function starts and cost of the RE tracks, base against head (with `--tracks`) |
 //! | `diff.html`      | the gate page of `sample diff` (rows, GED distribution) |
 //! | `history.html`   | rank and mean GED by version (when a history is given) |
 //!
@@ -58,6 +59,8 @@ pub struct Extras {
     pub commits: bool,
     /// `--diagnostics`: the data-flow and type-layout pilots, base against head
     pub diagnostics: bool,
+    /// `--tracks`: robustness, function starts and cost, base against head
+    pub tracks: bool,
 }
 
 pub(crate) fn nav(current: &str, extras: Extras) -> String {
@@ -71,6 +74,9 @@ fn nav_in(current: &str, extras: Extras, prefix: &str) -> String {
     links.push(("diff.html", "Gate"));
     if extras.diagnostics {
         links.push(("diagnostics.html", "Diagnostics"));
+    }
+    if extras.tracks {
+        links.push(("tracks.html", "Tracks"));
     }
     if extras.commits {
         links.push(("commits.html", "Commits"));
@@ -1274,17 +1280,34 @@ fn inspected<'a>(
     Ok(out)
 }
 
+/// The files that add a page each to the dashboard (all optional).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ExtraFiles<'a> {
+    /// a history file (`history add`): the rank by version
+    pub history: Option<&'a Path>,
+    /// a quality log (`dev log add`): the Commits page
+    pub commits: Option<&'a Path>,
+    /// a `diagnostics-delta.json`: the Diagnostics page
+    pub diagnostics: Option<&'a Path>,
+    /// a `re-tracks-delta.json`: the Tracks page
+    pub tracks: Option<&'a Path>,
+}
+
 /// Write the dashboard of the diff in `diff_dir` into `out`. `history` is the
 /// history file to draw, when there is one; `rows` adds a page per function.
 pub fn write(
     diff_dir: &Path,
-    history: Option<&Path>,
-    commits: Option<&Path>,
-    diagnostics: Option<&Path>,
+    files: ExtraFiles,
     rows: Option<InspectRows>,
     keep: usize,
     out: &Path,
 ) -> Result<()> {
+    let ExtraFiles {
+        history,
+        commits,
+        diagnostics,
+        tracks,
+    } = files;
     let read = |name: &str| -> Result<Vec<u8>> {
         std::fs::read(diff_dir.join(name)).with_context(|| {
             format!(
@@ -1337,10 +1360,26 @@ pub fn write(
         }
         None => None,
     };
+    let trk = match tracks {
+        Some(p) => {
+            let x = crate::re_track_delta::read(p)?;
+            if let Some(t) = &x.tool {
+                ensure!(
+                    *t == d.tool,
+                    "{} is of {t}, the diff is of {}: the tracks page shows one tool",
+                    p.display(),
+                    d.tool
+                );
+            }
+            Some(x)
+        }
+        None => None,
+    };
     let extras = Extras {
         history: hist.is_some(),
         commits: log.is_some(),
         diagnostics: diag.is_some(),
+        tracks: trk.is_some(),
     };
     let loaded = match &rows {
         Some(r) => Some((
@@ -1405,6 +1444,19 @@ pub fn write(
                 &page("Diagnostics", "en", &b),
                 &nav("diagnostics.html", extras),
             ),
+        )?;
+    }
+    if let Some(x) = &trk {
+        let mut b = header(
+            &d,
+            "tracks",
+            "Whether the tool ran, the function starts it listed and what it cost, on the base and on the head. Each metric on its own; cost is shown, never judged.",
+        );
+        b += &crate::re_track_view::body(x);
+        b += &footer(&d);
+        std::fs::write(
+            out.join("tracks.html"),
+            with_nav(&page("Tracks", "en", &b), &nav("tracks.html", extras)),
         )?;
     }
     if let Some(l) = &log {

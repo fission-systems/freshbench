@@ -445,6 +445,31 @@ direction is always in words and glyphs, never in colour alone.
   with a CFG, type or recovery metric. The delta is marked as a sample result. `--diagnostics` refuses a delta
   whose manifest named another tool.
 
+  **RE tracks, base against head.** What a tool does under the decompiler (`docs/rfc-re-tool-tracks.md`) is
+  shown for one run on the leaderboard; a developer asks whether a change made it crash on a binary it used to
+  read, lose function starts, or get much slower. `freshbench dev tracks` compares two `sample run` work
+  directories (`bound/`, `root/results/`, `rows/`: the files the tracks page reads) tool by tool, run by run:
+
+  ```bash
+  freshbench dev tracks base-work head-work --tool fission --out tracks   # re-tracks-delta.json and tracks.html
+  freshbench dev report diff --tracks tracks/re-tracks-delta.json --out dev
+  ```
+
+  A run's status is R5's own (`r5::entries`: `ok`, `crash`, `timeout`, `oom`, `no_output`, `malformed`,
+  `infrastructure_error`, `not_measured`): a run that passed and now fails regressed, the reverse improved, and
+  failing both times is unchanged (what it failed with is shown). **A run that was not the tool's** (a deadline
+  that cut the job, output nobody could read, a run with no timing line) **on either side is no claim**, never a
+  regression. For the function-list runs the boundary row's own counts are compared per binary: starts found
+  right as integers, the share of listed starts that are right as an exact fraction (no float), and starts with
+  the right end, each on its own; a binary whose stripped hash or truth differs between the sides is no verdict.
+  **Cost is shown and never judged:** wall time and peak memory are compared only between two successful runs
+  under the same number of jobs, and a move of 1.5 times and at least 2 s (128 MB) is marked *unproven* in either
+  direction, with the direction in words; it is never a regression or an improvement. Nothing is averaged over
+  binaries and nothing is combined. The tracks the registry lists for the tool (R1-R3, ...) are named and
+  **not compared**: their scores need the truth packs (`re-truth`), which a sample run does not hold, and the
+  page never fills in a number for them. Runs only one side has are counted apart. The delta is marked as a
+  sample result, adds no scorer and changes no row format, and `--tracks` refuses a delta of another tool.
+
   The dashboard computes nothing: counts and verdicts are read from the two files, and files of
   another tool or scorer, or a directory without the sample marker, are refused and nothing is
   written. There is no composite score anywhere on it. The pages are self-contained (no script, no
