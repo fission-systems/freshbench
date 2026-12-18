@@ -330,6 +330,28 @@ direction is always in words and glyphs, never in colour alone.
   those each snapshot published, and the mean-GED lines break where the scorer changed. FreshBench never
   reads a clock, so a date is whatever `--date` says.
 
+* **The developer dashboard**, one static site over the files `sample diff` writes (`diff.json`,
+  `metric-delta.json`) and, when there is one, a version history:
+
+  ```bash
+  freshbench sample diff base-rows.jsonl head-rows.jsonl --out diff
+  freshbench dev report diff --history history.json --out dev   # --history is optional
+  ```
+
+  | page | answers |
+  |------|---------|
+  | `index.html` | did the gate pass; one bar per metric with the rows that got worse on the left and better on the right, on one scale; what needs a look (a determinism alarm, rows that lost their GED, unproven rows, mixed functions) |
+  | `metrics.html` | by how much: both GEDs (mean, p95, bound width), the base-to-head matrix of every row status, types by component, recovery, recompile, coverage and output churn |
+  | `functions.html` | every function that moved, worst first, with a chip per metric and a `mixed` mark where one metric regressed and another improved |
+  | `diff.html` | the gate page above |
+  | `history.html` | rank and mean GED by version (with `--history`) |
+
+  The dashboard computes nothing: counts and verdicts are read from the two files, and files of
+  another tool or scorer, or a directory without the sample marker, are refused and nothing is
+  written. There is no composite score anywhere on it. The pages are self-contained (no script, no
+  request), follow the viewer's light or dark setting, and stack into one column on a phone; the
+  output is the same bytes for the same input.
+
 ## A regression gate for your tool
 
 Optional, and no baseline is checked in, since one would pin a tool version:

@@ -48,6 +48,7 @@ pub mod lang {
     pub mod rust_mir;
     pub mod rust_prepare;
 }
+pub mod dev_dashboard;
 pub mod diff_view;
 pub mod history;
 pub mod language;

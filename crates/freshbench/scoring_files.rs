@@ -155,6 +155,8 @@ pub const NON_SCORING: &[&str] = &[
     "comparison_evidence.rs",
     // one-page HTML of a sample diff, the version-rank history and their shared page kit
     "diff_view.rs",
+    // the developer dashboard (`dev report`): lays out a diff's metric delta, computes nothing
+    "dev_dashboard.rs",
     "history.rs",
     "viewkit.rs",
     // D5 static verifier, own definition id
