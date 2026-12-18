@@ -2017,6 +2017,8 @@ mod tests {
                 address: *address,
                 code: Some(code.clone()),
                 error: None,
+                name: None,
+                knowledge_provenance: None,
                 evidence: Some(crate::evidence::Evidence {
                     line_mappings: vec![crate::evidence::LineMap {
                         line: 3,

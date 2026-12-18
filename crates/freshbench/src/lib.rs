@@ -7,6 +7,7 @@
 // Index loops over parallel per-node arrays read better than zipped iterators here.
 #![allow(clippy::needless_range_loop)]
 
+pub mod ablation;
 pub mod adapters;
 pub mod bands;
 pub mod boundaries;
@@ -29,6 +30,7 @@ pub mod identity;
 pub mod internal;
 pub mod intervals;
 pub mod joern;
+pub mod knowledge;
 /// The per-language source references (`language.rs`). Their code is outside
 /// the C scorer id: see `scoring_files.rs`.
 pub mod lang {

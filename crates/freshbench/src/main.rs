@@ -334,6 +334,49 @@ enum Cmd {
         #[command(subcommand)]
         action: SweepCmd,
     },
+    /// Four-way knowledge-base ablation (Baseline / Legacy only / FKB only /
+    /// Combined) plus a provenance-off control, on identical inputs and CLI.
+    Ablation {
+        root: PathBuf,
+        /// the fission_cli to measure
+        #[arg(long)]
+        cli: PathBuf,
+        /// the Fission checkout it was built from
+        #[arg(long)]
+        repo: PathBuf,
+        /// the ablation's name: results go to <runs>/<label>
+        #[arg(long)]
+        label: String,
+        #[arg(long, default_value = "runs")]
+        runs: PathBuf,
+        /// legacy FunctionDB/TypeDB resource root
+        #[arg(long)]
+        legacy_resource_root: PathBuf,
+        /// verified FKB generation directory (containing generation.json)
+        #[arg(long)]
+        fkb_generation: PathBuf,
+        /// binaries at once; each fission_cli gets cores/jobs threads
+        #[arg(long, default_value_t = 0)]
+        jobs: usize,
+        /// only these arch-qualified builds (comma list)
+        #[arg(long, value_delimiter = ',')]
+        builds: Vec<String>,
+        /// only binaries whose `<build>/<project>/<binary>` contains this
+        #[arg(long)]
+        only: Option<String>,
+        #[arg(long, default_value_t = 1800)]
+        binary_timeout_s: u64,
+        #[arg(long, default_value_t = 300)]
+        function_timeout_s: u64,
+        #[arg(long, default_value_t = freshbench::ged::DEFAULT_BUDGET)]
+        budget: u64,
+        /// decompile again what is already checkpointed
+        #[arg(long)]
+        force: bool,
+        /// skip the combined provenance-off control
+        #[arg(long)]
+        skip_provenance_overhead: bool,
+    },
     /// Internal comparison of a run that carries other tools' results over
     /// from an earlier sweep (`ci/internal_carry.py`). Prints text for the
     /// maintainers; never a site, never a ranking.
@@ -1372,6 +1415,8 @@ fn run() -> Result<ExitCode> {
                     resource_root,
                     function_timeout_ms: function_timeout_s * 1000,
                     rayon_threads: None,
+                    env: Vec::new(),
+                    env_remove: Vec::new(),
                 }
             } else {
                 anyhow::ensure!(
@@ -1638,6 +1683,8 @@ fn run() -> Result<ExitCode> {
                     resource_root,
                     function_timeout_ms: 0,
                     rayon_threads: None,
+                    env: Vec::new(),
+                    env_remove: Vec::new(),
                 }
             } else {
                 anyhow::ensure!(
@@ -1948,6 +1995,44 @@ fn run() -> Result<ExitCode> {
         } => {
             print_json(&freshbench::quality::run(&corpus, &rows, &manifest)?)?;
         }
+        Cmd::Ablation {
+            root,
+            cli,
+            repo,
+            label,
+            runs,
+            legacy_resource_root,
+            fkb_generation,
+            jobs,
+            builds,
+            only,
+            binary_timeout_s,
+            function_timeout_s,
+            budget,
+            force,
+            skip_provenance_overhead,
+        } => {
+            freshbench::adapters::refuse_instrumented_run("ablation")?;
+            let dir = freshbench::ablation::run(&freshbench::ablation::AblationArgs {
+                root,
+                cli,
+                repo,
+                label,
+                runs,
+                legacy_resource_root,
+                fkb_generation,
+                jobs,
+                builds,
+                only,
+                binary_timeout_s,
+                function_timeout_s,
+                budget,
+                force,
+                provenance_overhead: !skip_provenance_overhead,
+            })?;
+            let text = std::fs::read_to_string(dir.join("ablation.md"))?;
+            print!("{text}");
+        }
         Cmd::Sweep { action } => match action {
             SweepCmd::Run {
                 root,
@@ -1979,6 +2064,8 @@ fn run() -> Result<ExitCode> {
                     function_timeout_s,
                     budget,
                     force,
+                    env: Vec::new(),
+                    env_remove: Vec::new(),
                 })?;
                 print!(
                     "{}",

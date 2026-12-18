@@ -106,6 +106,8 @@ pub const NON_SCORING: &[&str] = &[
     // runs tools and reads what they print; the failure category of a no-output
     // row (`failure_kind`) moved to taxonomy.rs, which is SCORING
     "adapters.rs",
+    // four-way KB ablation runner and report; never changes a ranked row
+    "ablation.rs",
     "bands.rs",
     "callsites.rs",
     "clones.rs",
@@ -120,6 +122,9 @@ pub const NON_SCORING: &[&str] = &[
     "i18n.rs",
     "internal.rs",
     "intervals.rs",
+    // optional structured knowledge provenance read by the ablation command;
+    // never part of a ranked row
+    "knowledge.rs",
     "lib.rs",
     "main.rs",
     // Auxiliary non-C recovery research, never ranked.

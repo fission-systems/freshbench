@@ -33,6 +33,10 @@ pub enum Tool {
         function_timeout_ms: u64,
         /// RAYON_NUM_THREADS for each fission_cli (when several run at once)
         rayon_threads: Option<usize>,
+        /// Extra environment for each fission_cli process (KB ablation variants).
+        env: Vec<(String, String)>,
+        /// Environment removed from each fission_cli process before `env`.
+        env_remove: Vec<String>,
     },
     /// Any adapter following the script contract.
     Script { name: String, command: Vec<String> },
@@ -57,10 +61,23 @@ pub struct Record {
     /// the tool's own line mappings and variables (required to be scored)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<crate::evidence::Evidence>,
+    /// The function name the tool printed/restored, when it reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Structured knowledge provenance emitted for this function, when the
+    /// tool reports it. Optional; normal benchmark rows do not require it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knowledge_provenance: Option<Vec<crate::knowledge::KnowledgeRecord>>,
 }
 
-/// One function's output: its text and the tool's evidence for it.
-pub type Got = (String, Option<crate::evidence::Evidence>);
+/// One function's output: its text, evidence, name and optional provenance.
+#[derive(Clone, Debug)]
+pub struct Got {
+    pub code: String,
+    pub evidence: Option<crate::evidence::Evidence>,
+    pub name: Option<String>,
+    pub knowledge_provenance: Option<Vec<crate::knowledge::KnowledgeRecord>>,
+}
 
 /// Lowest PT_LOAD virtual address, page-aligned down (0 for a typical PIE).
 pub fn elf_base(data: &[u8]) -> Result<u64> {
@@ -356,8 +373,13 @@ fn call(
             resource_root,
             function_timeout_ms,
             rayon_threads,
+            env,
+            env_remove,
         } => {
             let mut c = Command::new(cli);
+            for key in env_remove {
+                c.env_remove(key);
+            }
             if let Some(n) = rayon_threads {
                 c.env("RAYON_NUM_THREADS", n.to_string());
             }
@@ -374,6 +396,9 @@ fn call(
                 c.arg("--resource-root").arg(r);
             }
             c.env("FISSION_BENCHMARK_NO_CACHE", "1");
+            for (key, value) in env {
+                c.env(key, value);
+            }
             let (ok, out, err, u, timed_out) = run_timed(c, timeout)?;
             stats.usage.add(&u);
             if timed_out {
@@ -403,8 +428,25 @@ fn call(
                 else {
                     bail!("fission_cli {NOT_JSON}: invalid address");
                 };
+                let name = it.get("name").and_then(|v| v.as_str()).map(str::to_owned);
+                let knowledge_provenance = match it.get("knowledge_provenance") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(value) => Some(
+                        serde_json::from_value::<Vec<crate::knowledge::KnowledgeRecord>>(
+                            value.clone(),
+                        )
+                        .context(format!(
+                            "fission_cli {NOT_JSON}: invalid knowledge_provenance"
+                        ))?,
+                    ),
+                };
                 let answer = match it.get("code").and_then(|c| c.as_str()) {
-                    Some(code) => Ok((code.to_string(), crate::evidence::Evidence::from_json(&it))),
+                    Some(code) => Ok(Got {
+                        code: code.to_string(),
+                        evidence: crate::evidence::Evidence::from_json(&it),
+                        name,
+                        knowledge_provenance,
+                    }),
                     None => Err(it
                         .get("error")
                         .map(|e| e.to_string())
@@ -467,9 +509,12 @@ fn call(
                     addrs,
                     a,
                     match l.code {
-                        Some(c) if !c.trim().is_empty() => {
-                            Ok((c, crate::evidence::Evidence::from_json(&raw)))
-                        }
+                        Some(c) if !c.trim().is_empty() => Ok(Got {
+                            code: c,
+                            evidence: crate::evidence::Evidence::from_json(&raw),
+                            name: None,
+                            knowledge_provenance: None,
+                        }),
                         _ => Err(l.error.unwrap_or_else(|| "no code".into())),
                     },
                 )?;
@@ -717,9 +762,15 @@ pub fn decompile_binary_until(
         .iter()
         .map(|(a, name)| {
             let r = got.remove(a).unwrap_or_else(|| Err(MISSING.into()));
-            let (code, error, evidence) = match r {
-                Ok((c, ev)) => (Some(c), None, ev),
-                Err(e) => (None, Some(e), None),
+            let (code, error, evidence, got_name, knowledge_provenance) = match r {
+                Ok(got) => (
+                    Some(got.code),
+                    None,
+                    got.evidence,
+                    got.name,
+                    got.knowledge_provenance,
+                ),
+                Err(e) => (None, Some(e), None, None, None),
             };
             Record {
                 binary: binary_name.to_string(),
@@ -728,6 +779,8 @@ pub fn decompile_binary_until(
                 code,
                 error,
                 evidence,
+                name: got_name,
+                knowledge_provenance,
             }
         })
         .collect();
@@ -879,6 +932,8 @@ pub fn solo_verdict(records: Vec<Record>, len: Duration) -> (Vec<Record>, bool) 
             code: None,
             error: Some(text.clone()),
             evidence: None,
+            name: None,
+            knowledge_provenance: None,
             ..r
         })
         .collect();
@@ -954,12 +1009,22 @@ pub fn list_functions_export(tool: &Tool, binary: &Path, timeout: Duration) -> R
     let hex = |s: &str| u64::from_str_radix(s.trim().trim_start_matches("0x"), 16);
     match tool {
         Tool::Fission {
-            cli, resource_root, ..
+            cli,
+            resource_root,
+            env,
+            env_remove,
+            ..
         } => {
             let mut c = Command::new(cli);
+            for key in env_remove {
+                c.env_remove(key);
+            }
             c.arg("--no-db").arg("list").arg(binary).arg("--json");
             if let Some(r) = resource_root {
                 c.arg("--resource-root").arg(r);
+            }
+            for (key, value) in env {
+                c.env(key, value);
             }
             let (ok, out, err, usage) = run_measured(c, timeout)?;
             if !ok {
@@ -1535,11 +1600,77 @@ else echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":nul
             resource_root: None,
             function_timeout_ms: 0,
             rayon_threads: None,
+            env: Vec::new(),
+            env_remove: Vec::new(),
         };
         let me = std::env::current_exe().unwrap();
         let l = list_functions_export(&tool, &me, Duration::from_secs(20)).unwrap();
         assert_eq!(l.found, vec![(0x10, Some(0x20))]);
         assert!(l.export.is_empty() && l.raw.is_none());
+    }
+
+    /// Fission's per-run environment and optional structured provenance are
+    /// forwarded/parsed without disturbing the normal record contract.
+    #[cfg(unix)]
+    #[test]
+    fn fission_env_and_knowledge_provenance_are_forwarded() {
+        let d = tempfile::tempdir().unwrap();
+        let cli = d.path().join("fission_cli");
+        std::fs::write(
+            &cli,
+            r#"#!/bin/sh
+[ "$KB_TEST_ENV" = "set" ] || exit 81
+while [ $# -gt 0 ]; do
+  case "$1" in --addresses-file) A="$2"; shift 2;; *) shift;; esac
+done
+a=$(head -1 "$A")
+cat <<EOF
+[{"address":"$a","code":"int restored(void){return 0;}","name":"restored",
+  "knowledge_provenance":[{"kind":"function_name","status":"applied","source":"fkb",
+    "name":"restored","target_address":16,"location":"function_name",
+    "provenance":{"generation_id":"g","generation_manifest_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "entity_id":"e","record_id":"r","claims":[{"dataset_id":"d","record_id":"r",
+      "claim_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "record_sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "attestation_refs":["a"],"shard_manifest_sha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}],
+      "evidence_refs":["e"],"attestation_refs":["a"],"target_context":[{}],
+      "trust":{"verification":"tested","consumer_policy":"strong_hint"}}}]}]
+EOF
+"#,
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let binary = d.path().join("bin");
+        std::fs::write(&binary, crate::evidence::test_elf(0x10, &[0xc3])).unwrap();
+        let tool = Tool::Fission {
+            cli,
+            resource_root: None,
+            function_timeout_ms: 1000,
+            rayon_threads: None,
+            env: vec![("KB_TEST_ENV".into(), "set".into())],
+            env_remove: Vec::new(),
+        };
+        let funcs: BTreeMap<u64, String> = [(0x10, "restored".to_string())].into();
+        let recs = decompile_binary(
+            &tool,
+            &binary,
+            "bin",
+            &funcs,
+            Duration::from_secs(10),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0].name.as_deref(), Some("restored"));
+        let records = recs[0]
+            .knowledge_provenance
+            .as_ref()
+            .expect("provenance parsed");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].source, "fkb");
+        assert_eq!(records[0].status, "applied");
+        assert!(records[0].trace_complete());
     }
 
     /// A function list the harness cannot read (a malformed line, a bad
@@ -1807,6 +1938,8 @@ grep -qx 0x50 "$A" && { echo "Segmentation fault" >&2; exit 139; }
             code: error.is_none().then(|| "int f(void){}".to_string()),
             error: error.map(str::to_string),
             evidence: None,
+            name: None,
+            knowledge_provenance: None,
         };
         let none = CallStats::default();
         let harness = CallStats {
@@ -1911,6 +2044,8 @@ echo '{"address":"0x10","code":null,"error":"timeout after 300 s"}' > "$out""#;
             code: code.map(str::to_string),
             error: error.map(str::to_string),
             evidence: None,
+            name: None,
+            knowledge_provenance: None,
         };
         let done = rec(0x10, Some("int f(void){}"), None);
         let own = rec(0x20, None, Some("adapter failed: timeout after 300s"));

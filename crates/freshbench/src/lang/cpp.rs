@@ -374,6 +374,8 @@ mod tests {
             code: Some(code.into()),
             error: None,
             evidence: Some(ev(addr)),
+            name: None,
+            knowledge_provenance: None,
         };
         write_records(
             &root.join("results/t/gcc-O0/p/records.jsonl.gz"),

@@ -57,6 +57,10 @@ pub struct RunArgs {
     pub function_timeout_s: u64,
     pub budget: u64,
     pub force: bool,
+    /// Extra environment for each fission_cli process (ablation variants).
+    pub env: Vec<(String, String)>,
+    /// Environment removed from each fission_cli process before `env`.
+    pub env_remove: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -138,7 +142,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     std::fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))
 }
 
-fn git(repo: &Path) -> Git {
+pub fn git(repo: &Path) -> Git {
     let run = |args: &[&str]| {
         std::process::Command::new("git")
             .arg("-C")
@@ -287,6 +291,8 @@ pub fn run(a: &RunArgs) -> Result<PathBuf> {
         ),
         function_timeout_ms: a.function_timeout_s * 1000,
         rayon_threads: Some(rayon_threads),
+        env: a.env.clone(),
+        env_remove: a.env_remove.clone(),
     };
     // largest binaries first, so a long one does not start last
     let mut order: Vec<usize> = (0..jobs.len()).collect();

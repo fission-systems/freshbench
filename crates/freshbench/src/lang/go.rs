@@ -304,6 +304,8 @@ mod tests {
                     "int FUN_1(int a, int b)\n{\n  if (a && b) return 1;\n  return 0;\n}\n".into(),
                 ),
                 error: None,
+                name: None,
+                knowledge_provenance: None,
                 evidence: Some(Evidence {
                     line_mappings: vec![LineMap {
                         line: 3,

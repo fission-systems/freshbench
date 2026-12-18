@@ -669,6 +669,8 @@ mod tests {
             code: code.map(str::to_string),
             error: error.map(str::to_string),
             evidence: None,
+            name: None,
+            knowledge_provenance: None,
         }
     }
 

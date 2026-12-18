@@ -1865,7 +1865,7 @@ pub(crate) mod tests {
                 ],
                 ..Default::default()
             };
-            let rec = Record { binary: "bin".into(), function: "f".into(), address: 0x10, code: Some(code.into()), error: None, evidence: Some(ev) };
+            let rec = Record { binary: "bin".into(), function: "f".into(), address: 0x10, code: Some(code.into()), error: None, evidence: Some(ev), name: None, knowledge_provenance: None };
             write_records(&root.join("results/t").join(&build).join("p/records.jsonl.gz"), &[rec]).unwrap();
         }
     }
@@ -2143,6 +2143,8 @@ pub(crate) mod tests {
                         address: addr,
                         code: Some(out_fn(addr, blocks, k + bi)),
                         error: None,
+                        name: None,
+                        knowledge_provenance: None,
                         evidence: Some(crate::evidence::Evidence {
                             line_mappings: vec![
                                 crate::evidence::LineMap {
@@ -3089,6 +3091,8 @@ pub(crate) mod tests {
                         address: addr,
                         code: Some(code),
                         error: None,
+                        name: None,
+                        knowledge_provenance: None,
                         evidence: Some(crate::evidence::Evidence {
                             line_mappings,
                             ..Default::default()
