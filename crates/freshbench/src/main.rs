@@ -636,6 +636,23 @@ enum SampleCmd {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Derive a smaller, tool-blind tier from the pinned sample file (rule
+    /// `micro-v1`: 8 builds, ~80 rows) for the inner loop of a developer. The
+    /// result is a sample file every `sample` command accepts; its ranking is a
+    /// smoke signal and is never published.
+    Subset {
+        /// the sample set the tier is derived from
+        #[arg(long, default_value = "corpus/m1/sample.jsonl")]
+        from: PathBuf,
+        #[arg(long, default_value = "micro")]
+        tier: String,
+        /// write the tier here
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// fail unless this existing tier file is the derivation of --from
+        #[arg(long)]
+        check: Option<PathBuf>,
+    },
     /// Corpus-relative files a sample run needs (one per line). Without
     /// --corpus: truth and binaries; with a corpus that has the truth: also sources.
     Files {
@@ -2982,6 +2999,36 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
             std::fs::write(&out, s.render()?)?;
             eprintln!("{} ({} binaries)", s.label(), s.header.binaries);
         }
+        SampleCmd::Subset {
+            from,
+            tier,
+            out,
+            check,
+        } => {
+            anyhow::ensure!(tier == "micro", "unknown tier {tier} (known: micro)");
+            anyhow::ensure!(
+                out.is_some() || check.is_some(),
+                "give --out to write the tier or --check to verify one"
+            );
+            let text = read(&from)?;
+            let parent = Sample::parse(&text)?;
+            let s = freshbench::sample_tier::micro(&parent, &text)?;
+            if let Some(p) = check {
+                let have = Sample::parse(&read(&p)?)?;
+                freshbench::sample_tier::check_against_parent(&have, &text)?;
+                anyhow::ensure!(
+                    have.render()? == s.render()?,
+                    "{} is not the byte-identical derivation of {}",
+                    p.display(),
+                    from.display()
+                );
+                eprintln!("{} is the {tier} tier of {}", p.display(), from.display());
+            }
+            if let Some(p) = out {
+                std::fs::write(&p, s.render()?)?;
+                eprintln!("{} ({} builds)", s.label(), s.header.builds);
+            }
+        }
         SampleCmd::Files { sample, corpus } => {
             for f in sample::needed_files(&Sample::read(&sample)?, corpus.as_deref())? {
                 println!("{f}");
@@ -3071,6 +3118,12 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
             max_idle_days,
         } => {
             let s = Sample::read(&sample)?;
+            anyhow::ensure!(
+                s.header.tier.is_none(),
+                "{} is a {} tier, a smoke signal for local runs; the sample section of the site is built from the pinned sample set",
+                sample.display(),
+                s.header.tier.as_ref().map_or("", |t| t.rule.as_str())
+            );
             let info: sample::SiteInfo = serde_json::from_str(&read(&info)?)?;
             let others: BTreeMap<String, sample::Imported> =
                 match std::fs::read(work.join("others.json")) {

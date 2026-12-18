@@ -147,6 +147,8 @@ pub const NON_SCORING: &[&str] = &[
     "sample.rs",
     // per-row comparison of two sample runs (the tool-CI action); reads rows only
     "sample_diff.rs",
+    // smaller, tool-blind subsets derived from the pinned sample (micro tier)
+    "sample_tier.rs",
     // the per-metric, per-function vector of a sample diff; reads rows only
     "metric_delta.rs",
     // is a base/head comparison evidence (provenance of the two sides); reads two small files
