@@ -91,10 +91,13 @@ only in being started through its built-in path instead of an adapter.
 * **Same rows for every tool.** As before, rows of a binary some tool has no output for are left
   out for every tool, and the page says how many (PARTIAL).
 * **What it shows.** Tools ranked as on the leaderboard (`report::distance_ranks`: mean GED over the
-  rows each tool scored, lower first, `≈` where a neighbour's bound range overlaps), each with its
-  rank, pinned version, the run and date,
-  the scorer id, scored/rows and the perfect rate and mean GED with their 95% intervals over unique
-  functions (#84). Every tool is listed under "run on the sample"; nothing is imported from a sweep.
+  rows each tool scored, lower first, `≈` where a neighbour's bound range overlaps). Each row shows
+  its rank, the official tool logo mark ([sources](https://github.com/fission-systems/freshbench/tree/main/assets/tools)) and untranslated tool name, the concise pinned version (digest
+  hashes omitted, long commits shortened), scored/rows and the perfect rate and mean GED with their
+  95% intervals over unique functions (#84). The shared run and date are in the page chips and
+  provenance table once, not repeated in every row; full pinned versions, manifest, run, commit
+  and scorer stay in the page's provenance table and `results.json`. Every tool is listed under
+  "run on the sample"; nothing is imported from a sweep.
   A tool rescored from sweep outputs would be listed apart and unranked: its outputs answered
   other requests, so it is not like for like. `results.json` gives each tool's `rank` (`null` for
   a rescored one) and says what the ranking covers under `ranking`.
@@ -107,10 +110,10 @@ only in being started through its built-in path instead of an adapter.
   own metric (higher or lower first, as its arrow says), a tool without a value last. `results.json` gives each tool's
   `rank_common` and `rank_common_overlaps`, and `ranking.common.rows` the number of those rows.
   The official report has the same toggle.
-* **Charts.** Below the glance block, a 3D view puts every ranked tool at its mean GED, coverage
-  and perfect rate (`report::scatter3d_block`). Each axis spans the tools' values, its ticks give the
-  bounds, and the view makes no combined score. It needs the page's script to draw and rotate;
-  without it the same values are a list. Above the every-metric table, its other columns are charts
+* **Charts.** Below the glance block, a three-metric view puts every ranked tool on one row at its
+  mean GED, coverage and perfect rate (`report::metric_facets_block`): one shared track per metric
+  with the tools' value range and the better direction marked, and no combined score. It is plain
+  HTML/CSS, no script. Above the every-metric table, its other columns are charts
   too (`report::aux_panels`): the same values and denominators, each best first, n/a where a column
   does not apply to a tool. The official report has both.
 * **About and summary pages.** Text that defines a table or explains its method is on the

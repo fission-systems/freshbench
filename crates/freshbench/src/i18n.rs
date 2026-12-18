@@ -829,30 +829,22 @@ pub mod glance {
         AUX_MEDIAN_NORMALIZED: "Median normalized GED", "정규화 GED 중앙값", "归一化 GED 中位数";
         AUX_GED_COMMON: "Total GED on common rows", "공통 행의 GED 합계", "共同行上的 GED 总和";
         UNIT_RATIO: "ratio", "비율", "比值";
-        // the 3D view of three metrics (`report::scatter3d_block`)
-        SCATTER_H: "Three metrics at once (3D)", "세 지표로 본 위치 (3D)", "三项指标一览（3D）";
-        SCATTER_P:
-            "Each ranked tool is one point: mean GED over the rows it scored, coverage and perfect rate. \
-    The better end of every axis points away from the far bottom corner, so a tool ahead on all three sits towards the opposite corner. \
-    Each axis spans the tools' values, not 0 to 100%: its tick labels give its bounds. \
-    No combined score is made: the view only shows where each tool stands on the three. Drag or use the arrow keys to rotate.",
-            "순위가 매겨진 도구마다 점 하나입니다. 축은 각 도구가 채점한 행의 평균 GED, 커버리지, 완전 일치율입니다. \
-    모든 축에서 좋은 쪽이 아래쪽 안쪽 모서리에서 멀어지는 방향이라, 세 지표 모두 앞선 도구는 반대쪽 모서리에 가깝습니다. \
-    각 축은 0~100%가 아니라 도구들의 값 범위에 맞춰져 있으며, 축 끝의 눈금이 그 범위입니다. \
-    합산 점수는 만들지 않습니다. 이 그림은 세 지표에서 각 도구가 어디에 있는지만 보여 줍니다. 드래그하거나 방향키로 돌릴 수 있습니다.",
-            "每个已排名的工具是一个点：其已评分行上的平均 GED、覆盖率和完全一致率。\
-    每个坐标轴上较好的一端都远离底部内侧的角，因此三项都领先的工具靠近对面的角。\
-    每个坐标轴覆盖各工具的取值范围，而不是 0 到 100%：轴端的刻度给出其范围。\
-    不计算综合分数：此图只显示每个工具在三项指标上的位置。拖动或使用方向键旋转。";
-        SCATTER_ITEM: "{0}: mean GED {1}, coverage {2}, perfect {3}", "{0}: 평균 GED {1}, 커버리지 {2}, 완전 일치 {3}", "{0}：平均 GED {1}，覆盖率 {2}，完全一致 {3}";
-        SCATTER_RESET: "Reset view", "보기 초기화", "重置视图";
-        SCATTER_CAPTION:
-            "No combined score: each tool at its three values. Each axis spans the tools' values, not 0 to 100%. Drag to rotate.",
-            "합산 점수 없음: 각 도구를 세 지표 값에 찍었습니다. 각 축은 0~100%가 아니라 도구들의 값 범위입니다. 드래그해서 돌릴 수 있습니다.",
-            "无综合分数：每个工具位于其三项指标的取值处。各轴覆盖的是各工具的取值范围，而非 0 到 100%。拖动以旋转。";
-        SCATTER_AX_GED: "mean GED", "평균 GED", "平均 GED";
-        SCATTER_AX_COVERAGE: "coverage", "커버리지", "覆盖率";
-        SCATTER_AX_PERFECT: "perfect rate", "완전 일치율", "完全一致率";
+        // the three-metric side-by-side view (`report::metric_facets_block`)
+        FACETS_H: "Three metrics side by side", "세 지표 나란히 보기", "三项指标并排查看";
+        FACETS_P:
+            "Each ranked tool occupies one row: mean GED over the rows it scored, coverage and perfect rate. \
+    Each column is a shared track over the tools' values, its endpoints give the bounds and its arrow the better direction. \
+    No combined score is made: the view only shows where each tool stands on the three.",
+            "순위가 매겨진 도구마다 행 하나를 차지합니다: 각 도구가 채점한 행의 평균 GED, 커버리지, 완전 일치율입니다. \
+    각 열은 도구들의 값 범위를 공유하는 트랙이며, 양 끝이 범위를 알려 주고 화살표가 좋은 방향을 나타냅니다. \
+    합산 점수는 만들지 않습니다. 이 그림은 세 지표에서 각 도구가 어디에 있는지만 보여 줍니다.",
+            "每个已排名的工具占一行：其已评分行上的平均 GED、覆盖率和完全一致率。\
+    每一列是覆盖各工具取值的共享轨道，两端给出范围，箭头标出更好的方向。\
+    不计算综合分数：此图只显示每个工具在三项指标上的位置。";
+        FACETS_ITEM: "{0}: mean GED {1}, coverage {2}, perfect {3}", "{0}: 평균 GED {1}, 커버리지 {2}, 완전 일치 {3}", "{0}：平均 GED {1}，覆盖率 {2}，完全一致 {3}";
+        FACETS_AX_GED: "mean GED", "평균 GED", "平均 GED";
+        FACETS_AX_COVERAGE: "coverage", "커버리지", "覆盖率";
+        FACETS_AX_PERFECT: "perfect rate", "완전 일치율", "完全一致率";
     }
 }
 
