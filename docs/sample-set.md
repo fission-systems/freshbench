@@ -32,6 +32,49 @@ built (`corpus/m2-cpp/README.md`). `sample report` labels a report with its rule
 language. The sample page (`sample site`) is written for M1's sample and refuses another rule's
 sample until it has its own text.
 
+## Sample tiers
+
+One sample is too slow for the inner loop (26 minutes for a tool of Fission's speed, [above](#cost-of-one-run))
+and too small to be trusted alone. Tiers say which measurement answers which question. Only L1 and L2
+exist today; the others are the plan, and a tier that is not a file here is not claimed anywhere.
+
+| tier | what | size (M1) | answers | exists |
+|------|------|-----------|---------|--------|
+| L0 | unit tests and fixtures | seconds | does it build, does it still parse | yes (`cargo test`) |
+| L1 | **micro** `corpus/m1/sample-micro.jsonl` | 78 rows, 8 builds | did my last change break something visible | yes |
+| L2 | the pinned sample `corpus/m1/sample.jsonl` | 910 rows, 48 builds | may this go into a pull request | yes |
+| L3 | rotating sample | per period | am I fitting L2 | not yet |
+| L4 | holdout | kept out of reach | release check, never tuned against | not yet |
+| L5 | the full corpus | the leaderboard | publication | yes (the official run) |
+
+The micro tier is **derived from L2 by rule `micro-v1`**, never chosen by hand and never from a tool's
+score: eight builds picked for balance (each architecture twice, each compiler four times, every
+optimisation level, eight projects), and in each a handful of rows per size band, by sha256 of the row's
+key ([`sample_tier.rs`](../crates/freshbench/src/sample_tier.rs) has the rule). Its header names the
+sample file it came from by hash. It is a sample file like the other, so every `sample` command takes it:
+
+```bash
+# run one tool on it, with the same scorer and the same row format (about a twelfth of the rows; the time was not measured)
+ci/fetch_sample_corpus.sh target/debug/freshbench data/m1 corpus/m1/sample-micro.jsonl
+freshbench sample run data/m1 --sample corpus/m1/sample-micro.jsonl --work micro-run --tool mytool ...
+
+# the committed file must be the derivation of the committed sample (CI checks this too)
+freshbench sample subset --check corpus/m1/sample-micro.jsonl
+# regenerate after a new sample rule version
+freshbench sample subset --out corpus/m1/sample-micro.jsonl
+```
+
+What a micro run is and is not:
+
+* It is **a smoke signal**: with 78 rows a difference in one band, one architecture or one compiler is
+  mostly noise, and a tool can improve on the micro rows and regress on the others. Use `sample diff`
+  on two micro runs to see which rows moved; do not read the ranking.
+* It is **never published**: it carries the sample marker like any sample run, and `sample site`
+  refuses a tier file. The tool-CI gate runs on L2; a gate that must hold is not run on L1.
+* A tool must not be tuned to L1, nor to L2 alone. Overfitting to a public sample is the risk the
+  rotating (L3) and holdout (L4) tiers are for; until they exist, treat an L2 gain that no other
+  measurement confirms as unproven.
+
 ## Cost of one run
 
 Measured once, Fission (quick-release build, `--jobs 2`) on the whole sample: 910

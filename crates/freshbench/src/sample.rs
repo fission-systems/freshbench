@@ -141,6 +141,10 @@ pub struct Header {
     pub distinct_functions_after_clone_dedup: usize,
     /// functions of the chosen binaries with no readable source definition
     pub unbanded_functions: usize,
+    /// set when this file is a tier derived from a sample file
+    /// (`sample_tier`), absent in the sample set itself
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<crate::sample_tier::Tier>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -219,6 +223,7 @@ impl Sample {
     pub fn validate(&self) -> Result<()> {
         let h = &self.header;
         let rule = Rule::named(&h.rule)?;
+        crate::sample_tier::check_shape(h)?;
         anyhow::ensure!(
             h.corpus == rule.corpus,
             "sample rule {} is defined for corpus {}, not {}",
@@ -264,6 +269,14 @@ impl Sample {
     }
 
     pub fn label(&self) -> String {
+        if let Some(t) = &self.header.tier {
+            return format!(
+                "{} tier of the sample set, {} rows, {} distinct functions \u{2014} a smoke signal, not the leaderboard",
+                t.rule.trim_end_matches("-v1"),
+                self.header.rows,
+                self.header.distinct_functions
+            );
+        }
         format!(
             "sample set, {} rows, {} distinct functions \u{2014} not the leaderboard",
             self.header.rows, self.header.distinct_functions
@@ -552,6 +565,7 @@ pub fn generate(inp: &Inputs) -> Result<Sample> {
         distinct_functions: ids.len(),
         distinct_functions_after_clone_dedup: after.len(),
         unbanded_functions: unbanded,
+        tier: None,
     };
     let s = Sample { header, rows };
     s.validate()?;
@@ -1011,7 +1025,11 @@ pub fn meta(s: &Sample, tool_note: &str, extra: Vec<String>) -> Result<crate::re
         format!("{}. Rows are a pinned subset chosen without any tool's score ({}); a ranking here is the sample's, never M1's.", s.label(), s.header.rule),
         format!(
             "{} binaries in {} builds from {} projects; band quotas {:?}.",
-            s.header.binaries, s.header.builds, s.header.projects, s.header.quota
+            s.header.binaries,
+            s.header.builds,
+            s.header.projects,
+            // a tier keeps fewer rows per band than its parent: say its own
+            s.header.tier.as_ref().map_or(&s.header.quota, |t| &t.quota)
         ),
         tool_note.to_string(),
     ];

@@ -4,7 +4,11 @@
 # tool-CI action (.github/actions/tool-ci); the same checks as sample.yml's
 # "the sample's corpus files" step.
 #
-#   ci/fetch_sample_corpus.sh <freshbench> <data-dir>
+#   ci/fetch_sample_corpus.sh <freshbench> <data-dir> [<sample-file>]
+#
+# <sample-file> is corpus/m1/sample.jsonl unless given; the micro tier
+# (corpus/m1/sample-micro.jsonl) carries the same pins in its header, so every
+# check below applies to it unchanged.
 #
 # <data-dir> gets the corpus layout (truth/, binaries/, stripped/, sources/).
 # A file already there is not downloaded again but is checked again, so a
@@ -22,7 +26,8 @@ set -euo pipefail
 FB=$1
 DATA=$2
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-SAMPLE="$ROOT/corpus/m1/sample.jsonl"
+SAMPLE=${3:-"$ROOT/corpus/m1/sample.jsonl"}
+[ -f "$SAMPLE" ] || { echo "no sample file $SAMPLE" >&2; exit 1; }
 MANIFEST="$ROOT/corpus/m1/manifest.jsonl.gz"
 
 # M1's pinned dataset revision (corpus/m1/corpus.json, ci/corpora.py)

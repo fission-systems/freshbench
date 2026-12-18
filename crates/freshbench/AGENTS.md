@@ -22,7 +22,7 @@ Root `AGENTS.md` applies. This crate is the v2 scorer and CLI; its output is the
 | `r5.rs` | RE track R5, robustness and cost (`report --tracks`): a status per (tool, binary, mode) from the final rows, `timing.jsonl` and boundary rows, the R5 table and the capability matrix; its own `track_scorer_id` (the language's scorer id plus a hash of the non-SCORING code it depends on), in NON_SCORING and not in `reuse::HARNESS`; also `clip_error`, the boundary row's error text with its kill/timeout marks kept |
 | `language.rs`, `lang/` | The source language of a corpus (`Language`: `c`, `cpp`, `go`, `rust`) and each language's own source reference. C is the built-in path (`csyntax.rs`, `cfg.rs`); `lang/<language>.rs` is that language's builder and is outside the C scorer id |
 | `profile.rs` | `FRESHBENCH_PROFILE` span log (own file, never rows); see `docs/performance-baseline.md` |
-| `sample_diff.rs`, `metric_delta.rs`, `comparison_evidence.rs`, `diff_view.rs`, `history.rs`, `viewkit.rs` | Developer loop (NON_SCORING, rows and provenance only): the per-row gate with GED bounds, the per-metric / per-function vector, whether base and head were different builds, and the self-contained HTML views |
+| `sample_diff.rs`, `sample_tier.rs`, `metric_delta.rs`, `comparison_evidence.rs`, `diff_view.rs`, `history.rs`, `viewkit.rs` | Developer loop (NON_SCORING, rows and provenance only): the micro tier derived from the pinned sample, the per-row gate with GED bounds, the per-metric / per-function vector, whether base and head were different builds, and the self-contained HTML views |
 | `main.rs` | CLI surface; keep commands, flags and help text consistent with behaviour |
 
 ## Local rules

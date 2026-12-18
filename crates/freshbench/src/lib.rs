@@ -71,6 +71,7 @@ pub mod reuse;
 pub mod rows;
 pub mod sample;
 pub mod sample_diff;
+pub mod sample_tier;
 pub mod score;
 pub mod semantic_equivalence;
 pub mod shard;
