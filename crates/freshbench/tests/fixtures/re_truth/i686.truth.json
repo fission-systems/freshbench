@@ -371,6 +371,323 @@
       }
     ]
   },
+  "unwind": {
+    "sections": [
+      ".debug_frame"
+    ],
+    "sites": [
+      {
+        "caller": "0x8048260",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "site": "0x8048286"
+      },
+      {
+        "caller": "0x8048260",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "site": "0x80482aa"
+      },
+      {
+        "caller": "0x8048260",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "site": "0x80482d5"
+      },
+      {
+        "caller": "0x8048260",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "site": "0x80482ed"
+      },
+      {
+        "caller": "0x8048330",
+        "cfa": {
+          "kind": "sp",
+          "offset": 32
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "site": "0x8048339"
+      },
+      {
+        "caller": "0x8048380",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -8,
+            "register": 6
+          }
+        ],
+        "site": "0x804838f"
+      },
+      {
+        "caller": "0x8048380",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -8,
+            "register": 6
+          }
+        ],
+        "site": "0x8048397"
+      },
+      {
+        "caller": "0x80483a0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 32
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -8,
+            "register": 3
+          },
+          {
+            "cfa_offset": -16,
+            "register": 6
+          },
+          {
+            "cfa_offset": -12,
+            "register": 7
+          }
+        ],
+        "site": "0x80483ae"
+      },
+      {
+        "caller": "0x80483a0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 32
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -8,
+            "register": 3
+          },
+          {
+            "cfa_offset": -16,
+            "register": 6
+          },
+          {
+            "cfa_offset": -12,
+            "register": 7
+          }
+        ],
+        "site": "0x80483bc"
+      },
+      {
+        "caller": "0x80483a0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 32
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -8,
+            "register": 3
+          },
+          {
+            "cfa_offset": -16,
+            "register": 6
+          },
+          {
+            "cfa_offset": -12,
+            "register": 7
+          }
+        ],
+        "site": "0x80483e0"
+      },
+      {
+        "caller": "0x80483a0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 32
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -8,
+            "register": 3
+          },
+          {
+            "cfa_offset": -16,
+            "register": 6
+          },
+          {
+            "cfa_offset": -12,
+            "register": 7
+          }
+        ],
+        "site": "0x80483ee"
+      },
+      {
+        "caller": "0x80483a0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 32
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -8,
+            "register": 3
+          },
+          {
+            "cfa_offset": -16,
+            "register": 6
+          },
+          {
+            "cfa_offset": -12,
+            "register": 7
+          }
+        ],
+        "site": "0x8048413"
+      },
+      {
+        "caller": "0x80483a0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 32
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -8,
+            "register": 3
+          },
+          {
+            "cfa_offset": -16,
+            "register": 6
+          },
+          {
+            "cfa_offset": -12,
+            "register": 7
+          }
+        ],
+        "site": "0x804841f"
+      },
+      {
+        "caller": "0x8048430",
+        "cfa": {
+          "kind": "register",
+          "offset": 8,
+          "register": 5
+        },
+        "ra": {
+          "cfa_offset": -4,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -8,
+            "register": 5
+          }
+        ],
+        "site": "0x8048456"
+      }
+    ],
+    "status": "measured",
+    "without_cfi": 0
+  },
+  "varloc": {
+    "not_applicable": {},
+    "not_measured": {
+      "register_based": 4,
+      "register_frame_base": 10
+    },
+    "variables": [
+      {
+        "die": 442,
+        "function": "0x8048320",
+        "ranges": [
+          {
+            "end": "0x804832a",
+            "loc": {
+              "kind": "reg",
+              "register": 1
+            },
+            "start": "0x8048320"
+          }
+        ]
+      },
+      {
+        "die": 573,
+        "function": "0x80483a0",
+        "ranges": [
+          {
+            "end": "0x8048424",
+            "loc": {
+              "kind": "reg",
+              "register": 3
+            },
+            "start": "0x80483f9"
+          }
+        ]
+      }
+    ]
+  },
   "xrefs": {
     "refs": [
       {

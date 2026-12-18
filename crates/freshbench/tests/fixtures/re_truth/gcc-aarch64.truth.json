@@ -228,6 +228,305 @@
     "status": "not_measured",
     "tables": []
   },
+  "unwind": {
+    "sections": [
+      ".eh_frame"
+    ],
+    "sites": [
+      {
+        "caller": "0x4004e0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 32
+        },
+        "ra": {
+          "cfa_offset": -24,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -16,
+            "register": 19
+          },
+          {
+            "cfa_offset": -8,
+            "register": 20
+          },
+          {
+            "cfa_offset": -32,
+            "register": 29
+          }
+        ],
+        "site": "0x4004f0"
+      },
+      {
+        "caller": "0x4004e0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 32
+        },
+        "ra": {
+          "cfa_offset": -24,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -16,
+            "register": 19
+          },
+          {
+            "cfa_offset": -8,
+            "register": 20
+          },
+          {
+            "cfa_offset": -32,
+            "register": 29
+          }
+        ],
+        "site": "0x4004f4"
+      },
+      {
+        "caller": "0x4004e0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 32
+        },
+        "ra": {
+          "cfa_offset": -24,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -16,
+            "register": 19
+          },
+          {
+            "cfa_offset": -8,
+            "register": 20
+          },
+          {
+            "cfa_offset": -32,
+            "register": 29
+          }
+        ],
+        "site": "0x400500"
+      },
+      {
+        "caller": "0x4004e0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 32
+        },
+        "ra": {
+          "cfa_offset": -24,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -16,
+            "register": 19
+          },
+          {
+            "cfa_offset": -8,
+            "register": 20
+          },
+          {
+            "cfa_offset": -32,
+            "register": 29
+          }
+        ],
+        "site": "0x40050c"
+      },
+      {
+        "caller": "0x4006c0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -8,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -16,
+            "register": 29
+          }
+        ],
+        "site": "0x400704"
+      },
+      {
+        "caller": "0x4006c0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -8,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -16,
+            "register": 29
+          }
+        ],
+        "site": "0x40070c"
+      },
+      {
+        "caller": "0x400710",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -8,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -16,
+            "register": 29
+          }
+        ],
+        "site": "0x400720"
+      },
+      {
+        "caller": "0x400710",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -8,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -16,
+            "register": 29
+          }
+        ],
+        "site": "0x400724"
+      }
+    ],
+    "status": "measured",
+    "without_cfi": 0
+  },
+  "varloc": {
+    "not_applicable": {},
+    "not_measured": {},
+    "variables": [
+      {
+        "die": 364,
+        "function": "0x4004e0",
+        "ranges": [
+          {
+            "end": "0x4004f7",
+            "loc": {
+              "kind": "reg",
+              "register": 0
+            },
+            "start": "0x4004e0"
+          },
+          {
+            "end": "0x40051c",
+            "loc": {
+              "kind": "reg",
+              "register": 20
+            },
+            "start": "0x4004f7"
+          }
+        ]
+      },
+      {
+        "die": 382,
+        "function": "0x4004e0",
+        "ranges": [
+          {
+            "end": "0x4004f3",
+            "loc": {
+              "kind": "reg",
+              "register": 1
+            },
+            "start": "0x4004e0"
+          }
+        ]
+      },
+      {
+        "die": 781,
+        "function": "0x400640",
+        "ranges": [
+          {
+            "end": "0x40064c",
+            "loc": {
+              "kind": "reg",
+              "register": 0
+            },
+            "start": "0x400640"
+          }
+        ]
+      },
+      {
+        "die": 733,
+        "function": "0x400660",
+        "ranges": [
+          {
+            "end": "0x400670",
+            "loc": {
+              "kind": "reg",
+              "register": 0
+            },
+            "start": "0x400660"
+          }
+        ]
+      },
+      {
+        "die": 657,
+        "function": "0x400690",
+        "ranges": [
+          {
+            "end": "0x4006b8",
+            "loc": {
+              "kind": "reg",
+              "register": 0
+            },
+            "start": "0x400690"
+          }
+        ]
+      },
+      {
+        "die": 536,
+        "function": "0x4006c0",
+        "ranges": [
+          {
+            "end": "0x4006d3",
+            "loc": {
+              "kind": "reg",
+              "register": 0
+            },
+            "start": "0x4006c0"
+          },
+          {
+            "end": "0x4006e0",
+            "loc": {
+              "kind": "reg",
+              "register": 4
+            },
+            "start": "0x4006d3"
+          },
+          {
+            "end": "0x400700",
+            "loc": {
+              "kind": "reg",
+              "register": 0
+            },
+            "start": "0x4006fc"
+          }
+        ]
+      }
+    ]
+  },
   "xrefs": {
     "ambiguous": [
       {

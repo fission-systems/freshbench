@@ -224,6 +224,265 @@
     "status": "measured",
     "tables": []
   },
+  "unwind": {
+    "sections": [
+      ".eh_frame"
+    ],
+    "sites": [
+      {
+        "caller": "0x4003e0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 32
+        },
+        "ra": {
+          "cfa_offset": -8,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -24,
+            "register": 3
+          },
+          {
+            "cfa_offset": -16,
+            "register": 6
+          }
+        ],
+        "site": "0x4003e8"
+      },
+      {
+        "caller": "0x4003e0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 32
+        },
+        "ra": {
+          "cfa_offset": -8,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -24,
+            "register": 3
+          },
+          {
+            "cfa_offset": -16,
+            "register": 6
+          }
+        ],
+        "site": "0x4003ed"
+      },
+      {
+        "caller": "0x4003e0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 32
+        },
+        "ra": {
+          "cfa_offset": -8,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -24,
+            "register": 3
+          },
+          {
+            "cfa_offset": -16,
+            "register": 6
+          }
+        ],
+        "site": "0x4003f4"
+      },
+      {
+        "caller": "0x4003e0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 32
+        },
+        "ra": {
+          "cfa_offset": -8,
+          "kind": "slot"
+        },
+        "saved": [
+          {
+            "cfa_offset": -24,
+            "register": 3
+          },
+          {
+            "cfa_offset": -16,
+            "register": 6
+          }
+        ],
+        "site": "0x4003fd"
+      },
+      {
+        "caller": "0x400570",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -8,
+          "kind": "slot"
+        },
+        "site": "0x4005a5"
+      },
+      {
+        "caller": "0x400570",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -8,
+          "kind": "slot"
+        },
+        "site": "0x4005af"
+      },
+      {
+        "caller": "0x4005c0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -8,
+          "kind": "slot"
+        },
+        "site": "0x4005cb"
+      },
+      {
+        "caller": "0x4005c0",
+        "cfa": {
+          "kind": "sp",
+          "offset": 16
+        },
+        "ra": {
+          "cfa_offset": -8,
+          "kind": "slot"
+        },
+        "site": "0x4005d2"
+      }
+    ],
+    "status": "measured",
+    "without_cfi": 0
+  },
+  "varloc": {
+    "not_applicable": {},
+    "not_measured": {},
+    "variables": [
+      {
+        "die": 364,
+        "function": "0x4003e0",
+        "ranges": [
+          {
+            "end": "0x4003f8",
+            "loc": {
+              "kind": "reg",
+              "register": 5
+            },
+            "start": "0x4003e0"
+          },
+          {
+            "end": "0x40040b",
+            "loc": {
+              "kind": "reg",
+              "register": 3
+            },
+            "start": "0x4003f8"
+          },
+          {
+            "end": "0x40040d",
+            "loc": {
+              "kind": "reg",
+              "register": 5
+            },
+            "start": "0x40040b"
+          }
+        ]
+      },
+      {
+        "die": 382,
+        "function": "0x4003e0",
+        "ranges": [
+          {
+            "end": "0x4003f8",
+            "loc": {
+              "kind": "reg",
+              "register": 4
+            },
+            "start": "0x4003e0"
+          }
+        ]
+      },
+      {
+        "die": 775,
+        "function": "0x400500",
+        "ranges": [
+          {
+            "end": "0x400513",
+            "loc": {
+              "kind": "reg",
+              "register": 5
+            },
+            "start": "0x400500"
+          }
+        ]
+      },
+      {
+        "die": 733,
+        "function": "0x400520",
+        "ranges": [
+          {
+            "end": "0x40052f",
+            "loc": {
+              "kind": "reg",
+              "register": 5
+            },
+            "start": "0x400520"
+          }
+        ]
+      },
+      {
+        "die": 658,
+        "function": "0x400540",
+        "ranges": [
+          {
+            "end": "0x400561",
+            "loc": {
+              "kind": "reg",
+              "register": 5
+            },
+            "start": "0x400540"
+          }
+        ]
+      },
+      {
+        "die": 536,
+        "function": "0x400570",
+        "ranges": [
+          {
+            "end": "0x400580",
+            "loc": {
+              "kind": "reg",
+              "register": 5
+            },
+            "start": "0x400570"
+          },
+          {
+            "end": "0x4005a5",
+            "loc": {
+              "kind": "reg",
+              "register": 5
+            },
+            "start": "0x400597"
+          }
+        ]
+      }
+    ]
+  },
   "xrefs": {
     "ambiguous": [
       {

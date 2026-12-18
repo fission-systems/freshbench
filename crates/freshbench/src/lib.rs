@@ -77,3 +77,7 @@ pub mod taxonomy;
 pub mod truth;
 pub mod type_layout;
 pub mod types;
+/// RE track R6 (unwind at direct call sites, pilot): truth and scorer.
+pub mod unwind;
+/// RE track R7 (variable location by PC, pilot): truth and scorer.
+pub mod varloc;

@@ -59,9 +59,17 @@ pub enum Track {
     Xrefs,
     /// R4 (pilot): instruction starts and data inside code
     Disasm,
+    /// R6 (pilot): the stack depth, saved registers and return-address slot
+    /// at each direct call (`docs/rfc-debug-tracks.md`)
+    Unwind,
+    /// R7 (pilot): where a variable lives, per PC range
+    Varloc,
 }
 
 impl Track {
+    /// The tracks every report prints. R6 and R7 are pilots that publish
+    /// nothing (`docs/rfc-debug-tracks.md` D4, D5): they are in [`Track::PILOTS`]
+    /// until a report prints them, so no table gains a column by this change.
     pub const ALL: [Track; 4] = [
         Track::Callgraph,
         Track::Jumptables,
@@ -69,12 +77,17 @@ impl Track {
         Track::Disasm,
     ];
 
+    /// The debugger-support tracks a tool may declare and a pilot scores.
+    pub const PILOTS: [Track; 2] = [Track::Unwind, Track::Varloc];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Track::Callgraph => "callgraph",
             Track::Jumptables => "jumptables",
             Track::Xrefs => "xrefs",
             Track::Disasm => "disasm",
+            Track::Unwind => "unwind",
+            Track::Varloc => "varloc",
         }
     }
 }
@@ -310,6 +323,79 @@ pub struct Disasm {
     pub data_ranges: Vec<DataRange>,
 }
 
+/// A callee-saved register's slot: `sp_offset` is the slot's signed byte
+/// offset from the stack pointer value at the function's entry (negative
+/// below it); the scorer converts it to a CFA offset.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct SavedSlot {
+    pub reg: String,
+    pub sp_offset: i64,
+}
+
+/// The return-address slot, as an offset from the entry stack pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct RaSlot {
+    pub sp_offset: i64,
+}
+
+/// What a tool says about the frame at one direct call instruction.
+/// `sp_depth` is the number of bytes the stack pointer is below its value at
+/// the function's entry (`entry SP - SP`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct UnwindSite {
+    #[serde(with = "hex")]
+    pub site: u64,
+    pub sp_depth: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved: Vec<SavedSlot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ra: Option<RaSlot>,
+}
+
+/// R6 (pilot): the frame at each direct call.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unwind {
+    #[serde(default)]
+    pub sites: Vec<UnwindSite>,
+}
+
+/// Where a variable lives over a PC range: a register by its ABI name, or a
+/// stack slot as a signed byte offset from the entry stack pointer.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Loc {
+    Reg { reg: String },
+    Slot { sp_offset: i64 },
+}
+
+/// `[start, end)` and where the variable is on it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct VarRange {
+    #[serde(with = "hex")]
+    pub start: u64,
+    #[serde(with = "hex")]
+    pub end: u64,
+    pub loc: Loc,
+}
+
+/// One variable of the function that starts at `function`. The name is for a
+/// reader only: a scorer never matches by it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct VarEntry {
+    #[serde(with = "hex")]
+    pub function: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    pub ranges: Vec<VarRange>,
+}
+
+/// R7 (pilot): variable locations by PC.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Varloc {
+    #[serde(default)]
+    pub vars: Vec<VarEntry>,
+}
+
 /// One track line: `{"track": "<name>", ...payload}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "track", rename_all = "lowercase")]
@@ -318,6 +404,8 @@ pub enum TrackLine {
     Jumptables(Jumptables),
     Xrefs(Xrefs),
     Disasm(Disasm),
+    Unwind(Unwind),
+    Varloc(Varloc),
 }
 
 impl TrackLine {
@@ -327,6 +415,8 @@ impl TrackLine {
             TrackLine::Jumptables(_) => Track::Jumptables,
             TrackLine::Xrefs(_) => Track::Xrefs,
             TrackLine::Disasm(_) => Track::Disasm,
+            TrackLine::Unwind(_) => Track::Unwind,
+            TrackLine::Varloc(_) => Track::Varloc,
         }
     }
 
@@ -360,6 +450,37 @@ impl TrackLine {
                     }
                 }
             }
+            TrackLine::Unwind(u) => {
+                let mut seen = std::collections::BTreeSet::new();
+                for (i, s) in u.sites.iter().enumerate() {
+                    // two answers for one call: which is the tool's is not ours to say
+                    if !seen.insert(s.site) {
+                        bail!("site {i}: {:#x} listed twice", s.site);
+                    }
+                    if let Some(r) = s.saved.iter().find(|r| r.reg.is_empty()) {
+                        bail!("site {i}: a saved register without a name ({r:?})");
+                    }
+                }
+            }
+            TrackLine::Varloc(v) => {
+                for (i, e) in v.vars.iter().enumerate() {
+                    if e.ranges.is_empty() {
+                        bail!("variable {i}: no ranges");
+                    }
+                    for r in &e.ranges {
+                        if r.start >= r.end {
+                            bail!(
+                                "variable {i}: range {:#x}..{:#x} is empty or reversed",
+                                r.start,
+                                r.end
+                            );
+                        }
+                        if matches!(&r.loc, Loc::Reg { reg } if reg.is_empty()) {
+                            bail!("variable {i}: a register without a name");
+                        }
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -385,6 +506,10 @@ pub struct Export {
     pub xrefs: Option<Xrefs>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disasm: Option<Disasm>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unwind: Option<Unwind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub varloc: Option<Varloc>,
     /// track name -> why its line could not be used
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub errors: BTreeMap<String, String>,
@@ -399,6 +524,8 @@ impl Default for Export {
             jumptables: None,
             xrefs: None,
             disasm: None,
+            unwind: None,
+            varloc: None,
             errors: BTreeMap::new(),
         }
     }
@@ -417,6 +544,8 @@ impl Export {
             Track::Jumptables => self.jumptables.is_some(),
             Track::Xrefs => self.xrefs.is_some(),
             Track::Disasm => self.disasm.is_some(),
+            Track::Unwind => self.unwind.is_some(),
+            Track::Varloc => self.varloc.is_some(),
         }
     }
 
@@ -426,6 +555,8 @@ impl Export {
             TrackLine::Jumptables(j) => self.jumptables = Some(j),
             TrackLine::Xrefs(x) => self.xrefs = Some(x),
             TrackLine::Disasm(d) => self.disasm = Some(d),
+            TrackLine::Unwind(u) => self.unwind = Some(u),
+            TrackLine::Varloc(v) => self.varloc = Some(v),
         }
     }
 
@@ -437,6 +568,8 @@ impl Export {
             "jumptables" => self.drop_track(Track::Jumptables),
             "xrefs" => self.drop_track(Track::Xrefs),
             "disasm" => self.drop_track(Track::Disasm),
+            "unwind" => self.drop_track(Track::Unwind),
+            "varloc" => self.drop_track(Track::Varloc),
             _ => {}
         }
     }
@@ -477,6 +610,21 @@ impl Export {
             d.instructions.dedup();
             d.data_ranges.sort();
             d.data_ranges.dedup();
+        }
+        if let Some(u) = &mut self.unwind {
+            for s in &mut u.sites {
+                s.saved.sort();
+                s.saved.dedup();
+            }
+            u.sites.sort();
+        }
+        if let Some(v) = &mut self.varloc {
+            for e in &mut v.vars {
+                e.ranges.sort();
+                e.ranges.dedup();
+            }
+            v.vars.sort();
+            v.vars.dedup();
         }
     }
 }
@@ -581,6 +729,8 @@ impl Export {
             Track::Jumptables => self.jumptables = None,
             Track::Xrefs => self.xrefs = None,
             Track::Disasm => self.disasm = None,
+            Track::Unwind => self.unwind = None,
+            Track::Varloc => self.varloc = None,
         }
     }
 }
