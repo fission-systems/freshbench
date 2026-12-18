@@ -147,6 +147,8 @@ pub const NON_SCORING: &[&str] = &[
     "sample.rs",
     // per-row comparison of two sample runs (the tool-CI action); reads rows only
     "sample_diff.rs",
+    // the per-metric, per-function vector of a sample diff; reads rows only
+    "metric_delta.rs",
     // is a base/head comparison evidence (provenance of the two sides); reads two small files
     "comparison_evidence.rs",
     // one-page HTML of a sample diff, the version-rank history and their shared page kit

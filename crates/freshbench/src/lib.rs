@@ -52,6 +52,7 @@ pub mod diff_view;
 pub mod history;
 pub mod language;
 pub mod manifest;
+pub mod metric_delta;
 pub mod multilang_research;
 pub mod pilot;
 pub mod policy;
