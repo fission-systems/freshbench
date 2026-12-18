@@ -694,8 +694,6 @@ const CSS: &str = include_str!("report.css");
 const THEME_JS: &str = include_str!("report-theme.js");
 /// The rank basis toggle ([`basis_toggle`]); inert on a page without one.
 const BASIS_JS: &str = include_str!("report-basis.js");
-/// The rotating 3D view ([`scatter3d_block`]); inert on a page without one.
-const SCATTER3D_JS: &str = include_str!("report-scatter3d.js");
 /// The copy button of a summary page ([`crate::about::summary_body`]).
 const COPY_JS: &str = include_str!("report-copy.js");
 /// The mark in the report pages' top bar: the same file the landing page serves as logo.svg.
@@ -727,7 +725,7 @@ fn page(title: &str, meta: &Meta, body: &str, at: &Place, file: &str) -> String 
 <!-- publication-nav -->\n\
 <details class=note id=methodology><summary>{method_summary}</summary><p>{method_body}</p></details>\n\
 {body}\n<h2 id=provenance>{provenance}</h2><div class=table-scroll tabindex=0 role=region aria-label=\"{provenance_table}\"><table>{pins}</table></div><ul>{notes}</ul>\n\
-<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}{SCATTER3D_JS}{COPY_JS}</script></body></html>\n",
+<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}{COPY_JS}</script></body></html>\n",
         body = scroll_tables(body, l),
         t = esc(title),
         corpus = esc(&meta.corpus),
@@ -835,7 +833,7 @@ pub fn section_page_file(
 <a href=\"../index.html#methodology\">{methodology}</a><a href=\"index.html\"{current}>{section}</a></nav>\
 <div class=end>{switcher}<a href=\"https://github.com/fission-systems/freshbench\">GitHub</a>{theme}</div></div></header>\n\
 <main class=shell>{body}\n\
-<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}{SCATTER3D_JS}{COPY_JS}</script></body></html>\n",
+<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}{COPY_JS}</script></body></html>\n",
         t = esc(title),
         body = scroll_tables(body, l),
         lang = l.tag(),
@@ -1628,7 +1626,7 @@ pub fn index_pages_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> (Stri
             basis_toggle(s.common_rows, l)
         );
     }
-    b += &scatter3d_block(s, &distance_order(s), l);
+    b += &metric_facets_block(s, &distance_order(s), l);
     let _ = write!(
         b,
         "<nav class=section-nav aria-label=\"{}\">",
@@ -2089,14 +2087,49 @@ pub fn glance_panels(
     glance::grid(&panels)
 }
 
-/// The 3D view of three ranked metrics: every tool of `order` that scored
-/// something, at its mean GED over the rows it scored (the leaderboard's,
+/// A small inline mark for a tool: its initials in a coloured badge. Every
+/// page that lists tools uses the same mark; unknown names get a neutral one.
+pub fn tool_badge(tool: &str) -> String {
+    let (mark, tone): (String, &str) = match tool {
+        "fission" => ("Fi".into(), "green"),
+        "ghidra" => ("Gh".into(), "red"),
+        "angr" => ("An".into(), "blue"),
+        "kuna" => ("Ku".into(), "purple"),
+        "borer" => ("Bo".into(), "cyan"),
+        "zword" => ("Zw".into(), "sky"),
+        "unlace" => ("Un".into(), "teal"),
+        "ghidra-rs" => ("Gr".into(), "orange"),
+        "r2sleigh" => ("R2".into(), "violet"),
+        "r2dec" => ("Rd".into(), "pink"),
+        "revng" => ("Rv".into(), "amber"),
+        "reko" => ("Re".into(), "indigo"),
+        "radare2" => ("Ra".into(), "lime"),
+        "manifold" => ("Ma".into(), "rose"),
+        "b2r2" => ("B2".into(), "slate"),
+        _ => {
+            let mut cs = tool.chars().filter(|c| c.is_ascii_alphanumeric());
+            let a = cs.next().unwrap_or('?').to_ascii_uppercase();
+            let mark = match cs.next() {
+                Some(b) => format!("{a}{}", b.to_ascii_uppercase()),
+                None => a.to_string(),
+            };
+            (mark, "gray")
+        }
+    };
+    format!(
+        "<span class=tool-badge data-tone={tone} aria-hidden=true translate=no>{}</span>",
+        esc(&mark)
+    )
+}
+
+/// Three ranked metrics side by side: every tool of `order` that scored
+/// something, at its mean GED over the rows it scored (the leaderboard's
 /// upper bound), its coverage and its perfect rate, the values the tables
-/// print. It makes no combined score. `report-scatter3d.js` draws and rotates
-/// it; without the script the same values are a list. Empty when no tool of
-/// `order` scored anything.
-pub fn scatter3d_block(s: &Summary, order: &[&String], l: Lang) -> String {
+/// print. Each metric column is a shared track across the tool rows; no
+/// combined score is made. Empty when no tool of `order` scored anything.
+pub fn metric_facets_block(s: &Summary, order: &[&String], l: Lang) -> String {
     use crate::i18n::glance as gx;
+    use std::fmt::Write as _;
     let tools: Vec<(&String, &Distance, &ToolSummary)> = order
         .iter()
         .filter_map(|t| {
@@ -2108,23 +2141,68 @@ pub fn scatter3d_block(s: &Summary, order: &[&String], l: Lang) -> String {
     if tools.is_empty() {
         return String::new();
     }
-    let points: Vec<serde_json::Value> = tools
-        .iter()
-        .map(|(t, d, o)| {
-            serde_json::json!({
-                "tool": t,
-                "ged": d.mean,
-                "ged_lower": d.mean_lower_bound,
-                "coverage": d.coverage,
-                "perfect": o.perfect_rate,
-            })
-        })
-        .collect();
-    let labels = serde_json::json!({
-        "ged": gx::SCATTER_AX_GED.get(l),
-        "coverage": gx::SCATTER_AX_COVERAGE.get(l),
-        "perfect": gx::SCATTER_AX_PERFECT.get(l),
-    });
+    let span =
+        |vs: &[f64], unit: f64, clamp_lo: Option<f64>, clamp_hi: Option<f64>| -> (f64, f64) {
+            let mut lo = vs.iter().copied().fold(f64::INFINITY, f64::min);
+            let mut hi = vs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let pad = ((hi - lo) * 0.12).max(unit);
+            lo -= pad;
+            hi += pad;
+            if let Some(m) = clamp_lo {
+                lo = lo.max(m);
+            }
+            if let Some(m) = clamp_hi {
+                hi = hi.min(m);
+            }
+            if hi <= lo {
+                (lo, lo + unit)
+            } else {
+                (lo, hi)
+            }
+        };
+    let (ged_lo, ged_hi) = span(
+        &tools.iter().map(|(_, d, _)| d.mean).collect::<Vec<_>>(),
+        1.0,
+        Some(0.0),
+        None,
+    );
+    let (cov_lo, cov_hi) = span(
+        &tools.iter().map(|(_, d, _)| d.coverage).collect::<Vec<_>>(),
+        0.02,
+        Some(0.0),
+        Some(1.0),
+    );
+    let (per_lo, per_hi) = span(
+        &tools
+            .iter()
+            .map(|(_, _, o)| o.perfect_rate)
+            .collect::<Vec<_>>(),
+        0.02,
+        Some(0.0),
+        Some(1.0),
+    );
+    let pos = |v: f64, (lo, hi): (f64, f64)| -> f64 {
+        if hi > lo {
+            ((v - lo) / (hi - lo) * 100.0).clamp(0.0, 100.0)
+        } else {
+            50.0
+        }
+    };
+    let ged_tick = |v: f64| {
+        if (ged_hi - ged_lo) < 10.0 {
+            format!("{v:.1}")
+        } else {
+            format!("{v:.0}")
+        }
+    };
+    let pct_tick = |v: f64| format!("{:.0}%", 100.0 * v);
+    let metric_head = |title: &str, arrow: &str, dir: &str, lo: &str, hi: &str| {
+        format!(
+            "<th scope=col class=metric-facets-metric><span class=metric-title>{title}</span>\
+             <span class=metric-dir><span aria-hidden=true>{arrow}</span> {dir}</span>\
+             <span class=metric-range aria-hidden=true><span>{lo}</span><span>{hi}</span></span></th>"
+        )
+    };
     let items: Vec<String> = tools
         .iter()
         .map(|(t, d, o)| {
@@ -2134,24 +2212,73 @@ pub fn scatter3d_block(s: &Summary, order: &[&String], l: Lang) -> String {
             } else {
                 format!("{:.1}", d.mean)
             };
-            gx::SCATTER_ITEM.fill(l, &[&esc(t), &ged, &pct(d.coverage), &pct(o.perfect_rate)])
+            gx::FACETS_ITEM.fill(
+                l,
+                &[
+                    &esc(t),
+                    &ged,
+                    &crate::report::pct(d.coverage),
+                    &crate::report::pct(o.perfect_rate),
+                ],
+            )
         })
         .collect();
-    format!(
-        "<section class=scatter3d-block aria-labelledby=scatter3d-h><h2 id=scatter3d-h>{h}</h2><!--about--><p class=mute>{p}</p><!--/about--><p class=mute>{caption}</p>\
-<figure class=scatter3d data-scatter3d data-points=\"{points}\" data-labels=\"{labels}\">\
-<div class=scatter3d-bar hidden><button type=button data-scatter3d-reset>{reset}</button></div>\
-<svg class=scatter3d-svg viewBox=\"0 0 640 460\" role=img tabindex=0 aria-label=\"{aria}\" hidden></svg>\
-<ul class=scatter3d-list>{list}</ul></figure></section>",
-        h = gx::SCATTER_H.get(l),
-        p = gx::SCATTER_P.get(l),
-        caption = gx::SCATTER_CAPTION.get(l),
-        points = esc(&serde_json::Value::Array(points).to_string()),
-        labels = esc(&labels.to_string()),
-        reset = gx::SCATTER_RESET.get(l),
-        aria = esc(&format!("{}: {}", gx::SCATTER_H.get(l), items.join("; "))),
-        list = items.iter().map(|i| format!("<li>{i}</li>")).collect::<String>(),
-    )
+    let mut b = String::new();
+    let _ = write!(
+        b,
+        "<section class=metric-facets-block aria-labelledby=metric-facets-h><h2 id=metric-facets-h>{h}</h2>\
+         <!--about--><p class=mute>{p}</p><!--/about-->\
+         <table class=metric-facets-table aria-label=\"{aria}\"><thead><tr><th scope=col>{tool}</th>{ged}{cov}{per}</tr></thead><tbody>",
+        h = gx::FACETS_H.get(l),
+        p = gx::FACETS_P.get(l),
+        aria = esc(&format!("{}: {}", gx::FACETS_H.get(l), items.join("; "))),
+        tool = crate::i18n::report::TOOL.get(l),
+        ged = metric_head(
+            gx::FACETS_AX_GED.get(l),
+            "\u{2193}",
+            gx::LOWER.get(l),
+            &ged_tick(ged_lo),
+            &ged_tick(ged_hi),
+        ),
+        cov = metric_head(
+            gx::FACETS_AX_COVERAGE.get(l),
+            "\u{2191}",
+            gx::HIGHER.get(l),
+            &pct_tick(cov_lo),
+            &pct_tick(cov_hi),
+        ),
+        per = metric_head(
+            gx::FACETS_AX_PERFECT.get(l),
+            "\u{2191}",
+            gx::HIGHER.get(l),
+            &pct_tick(per_lo),
+            &pct_tick(per_hi),
+        ),
+    );
+    for (t, d, o) in &tools {
+        let ged = if d.mean_lower_bound < d.mean {
+            format!("{:.1}\u{2013}{:.1}", d.mean_lower_bound, d.mean)
+        } else {
+            format!("{:.1}", d.mean)
+        };
+        let _ = write!(
+            b,
+            "<tr><td class=metric-facets-tool><span class=tool-ident>{}<span class=tool-name translate=no>{}</span></span></td>\
+             <td class=metric-facets-cell><span class=metric-track aria-hidden=true><span class=metric-dot style=\"left:{:.1}%\"></span></span><span class=metric-value>{}</span></td>\
+             <td class=metric-facets-cell><span class=metric-track aria-hidden=true><span class=metric-dot style=\"left:{:.1}%\"></span></span><span class=metric-value>{}</span></td>\
+             <td class=metric-facets-cell><span class=metric-track aria-hidden=true><span class=metric-dot style=\"left:{:.1}%\"></span></span><span class=metric-value>{}</span></td></tr>",
+            tool_badge(t),
+            esc(t),
+            pos(d.mean, (ged_lo, ged_hi)),
+            esc(&ged),
+            pos(d.coverage, (cov_lo, cov_hi)),
+            esc(&crate::report::pct(d.coverage)),
+            pos(o.perfect_rate, (per_lo, per_hi)),
+            esc(&crate::report::pct(o.perfect_rate)),
+        );
+    }
+    b += "</tbody></table></section>";
+    b
 }
 
 /// The auxiliary table's other columns as charts, each best first, with the
@@ -4019,12 +4146,12 @@ mod tests {
         assert!(files["ko/summary.md"].contains(crate::i18n::common::SUMMARY_OVERLAP.get(Lang::Ko)));
     }
 
-    /// The 3D block puts every ranked tool at its mean GED, coverage and
-    /// perfect rate, the values the tables print, and lists them for a reader
-    /// without the script; it makes no combined score. A tool that scored
-    /// nothing is not drawn, and no ranked tool means no block.
+    /// The three-metric block keeps one row per ranked tool, with a shared
+    /// track per metric for mean GED, coverage and perfect rate, and prints the
+    /// values and a badge. A tool that scored nothing is not drawn, and no
+    /// ranked tool means no block.
     #[test]
-    fn scatter3d_places_every_ranked_tool_at_its_three_values() {
+    fn metric_facets_place_every_ranked_tool_at_its_three_values() {
         let s = glance_table(vec![
             row("p", "x86_64", "f", "a", Some(0.0), 3),
             row("p", "x86_64", "g", "a", Some(4.0), 3),
@@ -4034,45 +4161,38 @@ mod tests {
             row("p", "x86_64", "g", "c", None, 3),
         ]);
         let order = distance_order(&s);
-        let h = scatter3d_block(&s, &order, Lang::En);
-        let points = h.split("data-points=\"").nth(1).unwrap();
-        let points = points[..points.find('"').unwrap()].replace("&quot;", "\"");
-        let v: serde_json::Value = serde_json::from_str(&points).unwrap();
-        let tools: Vec<&str> = v
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|p| p["tool"].as_str().unwrap())
-            .collect();
-        assert_eq!(tools, ["b", "a"]);
-        let a = &v[1];
-        assert_eq!(
-            (
-                a["ged"].as_f64(),
-                a["coverage"].as_f64(),
-                a["perfect"].as_f64()
-            ),
-            (Some(2.0), Some(1.0), Some(0.5))
-        );
+        let h = metric_facets_block(&s, &order, Lang::En);
+        assert!(h.contains("<section class=metric-facets-block"), "{h}");
+        assert!(h.contains("class=metric-facets-table"), "{h}");
+        assert!(h.contains("<span class=tool-badge"), "{h}");
+        let b = h.find("translate=no>b<").unwrap();
+        let a = h.find("translate=no>a<").unwrap();
+        assert!(b < a, "{h}");
+        assert!(h.contains("2.0") && h.contains("1.0"), "{h}");
+        assert!(h.contains("100.0%") && h.contains("50.0%"), "{h}");
+        assert!(h.contains(crate::i18n::glance::FACETS_P.get(Lang::En)));
         assert!(
-            h.contains("<li>a: mean GED 2.0, coverage 100.0%, perfect 50.0%</li>"),
+            h.contains("a: mean GED 2.0, coverage 100.0%, perfect 50.0%"),
             "{h}"
         );
-        assert!(h.contains(crate::i18n::glance::SCATTER_P.get(Lang::En)));
         let none = glance_table(vec![row("p", "x86_64", "f", "c", None, 3)]);
-        assert_eq!(scatter3d_block(&none, &distance_order(&none), Lang::En), "");
+        assert_eq!(
+            metric_facets_block(&none, &distance_order(&none), Lang::En),
+            ""
+        );
     }
 
-    /// The index has the block right after the glance block, and the script.
+    /// The index has the block right after the glance block, with no 3D script.
     #[test]
-    fn index_has_the_3d_block_after_the_glance_block() {
+    fn index_has_the_metric_facets_after_the_glance_block() {
         let s = flipped_on_common_rows();
         let at = Place::new(Lang::En, "test");
         let html = render_index_at(&s, &Meta::default(), &Extras::default(), &at);
         let glance = html.find("<section class=glance-block").unwrap();
-        let block = html.find("<section class=scatter3d-block").unwrap();
+        let block = html.find("<section class=metric-facets-block").unwrap();
         assert!(glance < block && block < html.find("<h2 id=main-metrics>").unwrap());
-        assert!(html.contains(SCATTER3D_JS) && section_page("t", "").contains(SCATTER3D_JS));
+        assert!(!html.contains("scatter3d"));
+        assert!(!section_page("t", "").contains("scatter3d"));
     }
 
     /// Every chart lists its tools best first on its own metric, whatever

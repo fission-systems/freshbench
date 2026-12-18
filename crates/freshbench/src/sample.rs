@@ -1375,6 +1375,44 @@ pub fn tool_set(
     }
 }
 
+/// A version string for a table cell: no digest hashes, long pinned commits
+/// shortened to nine characters, the leading tool name and a `tool_` version
+/// prefix removed (the tool name is the cell's heading).
+fn short_version(tool: &str, version: &str) -> String {
+    let mut tokens: Vec<String> = version
+        .split_whitespace()
+        .filter(|tok| {
+            let lower = tok.to_ascii_lowercase();
+            !(lower.starts_with("sha256:")
+                || lower.starts_with("sha512:")
+                || lower.starts_with("sha1:"))
+                && *tok != "lock"
+        })
+        .map(|tok| {
+            if tok.len() >= 12 && tok.chars().all(|c| c.is_ascii_hexdigit()) {
+                tok.chars().take(9).collect()
+            } else {
+                tok.to_string()
+            }
+        })
+        .collect();
+    if tokens.first().is_some_and(|t| t == tool) {
+        tokens.remove(0);
+    }
+    let prefix = format!("{tool}_");
+    if let Some(first) = tokens.first_mut() {
+        if let Some(rest) = first.strip_prefix(&prefix) {
+            *first = rest.replace('_', " ");
+        }
+    }
+    let out = tokens.join(" ");
+    if out.is_empty() {
+        version.to_owned()
+    } else {
+        out
+    }
+}
+
 /// "Sample set (m1-sample-v1: 910 rows, 786 distinct functions, 48 builds) — ranked on the sample, not M1's ranking"
 pub fn banner(s: &Sample) -> String {
     banner_in(s, Lang::En)
@@ -1815,7 +1853,7 @@ pub fn site_with_registry(
                     l,
                 ),
             );
-            b += &crate::report::scatter3d_block(&sum, &reruns, l);
+            b += &crate::report::metric_facets_block(&sum, &reruns, l);
         }
         let _ = writeln!(
             b,
@@ -1929,28 +1967,12 @@ pub fn site_with_registry(
             crate::i18n::common::PAGE_SUMMARY.get(l),
         );
 
-        // text columns (version, origin) read left to right; numbers stay
+        // text columns (tool, origin) read left to right; numbers stay
         // right-aligned in the theme's monospace; only the tools run on the
-        // sample have a rank column
-        let mut plain_head = String::new();
-        for (i, h) in [
-            tx::TH_TOOL,
-            tx::TH_VERSION,
-            tx::TH_FROM,
-            tx::TH_SCORED,
-            tx::TH_PERFECT,
-            tx::TH_MEAN,
-            tx::TH_MEDIAN,
-            tx::TH_COMMON,
-        ]
-        .iter()
-        .enumerate()
-        {
-            let class = if matches!(i, 1 | 2) { " class=ex" } else { "" };
-            let _ = write!(plain_head, "<th scope=col{class}>{}</th>", h.get(l));
-        }
-        plain_head += "</tr></thead><tbody>";
-        let table_head = |ranked: bool| -> String {
+        // sample have a rank column. A tool's concise version sits under its
+        // name, and the shared run/commit is in the provenance and glance
+        // blocks instead of repeated in every row.
+        let table_head = |ranked: bool, origin: bool| -> String {
             let mut head = String::from("<table><thead><tr>");
             if ranked {
                 let _ = write!(
@@ -1959,7 +1981,33 @@ pub fn site_with_registry(
                     crate::i18n::report::RANK.get(l)
                 );
             }
-            head + &plain_head
+            let _ = write!(head, "<th scope=col>{}</th>", tx::TH_TOOL.get(l));
+            if origin {
+                let _ = write!(head, "<th scope=col class=ex>{}</th>", tx::TH_FROM.get(l));
+            }
+            for h in [
+                tx::TH_SCORED,
+                tx::TH_PERFECT,
+                tx::TH_MEAN,
+                tx::TH_MEDIAN,
+                tx::TH_COMMON,
+            ] {
+                let _ = write!(head, "<th scope=col>{}</th>", h.get(l));
+            }
+            head += "</tr></thead><tbody>";
+            head
+        };
+        let tool_cell = |t: &str, version: &str| -> String {
+            let short = short_version(t, version);
+            format!(
+                "<td class=tool-cell><span class=tool-ident>{}<span class=tool-label>\
+                 <span class=tool-name translate=no>{}</span>\
+                 <span class=tool-version translate=no>{}</span>\
+                 </span></span></td>",
+                crate::report::tool_badge(t),
+                esc(t),
+                esc(&short),
+            )
         };
         let tool_cells = |t: &str| -> String {
             let o = sum.overall.get(t).cloned().unwrap_or_default();
@@ -2009,22 +2057,18 @@ pub fn site_with_registry(
         } else {
             // one view of the table: the tools in `order`, ranked by `rk`
             let view = |order: &[&String], rk: &BTreeMap<String, (usize, bool)>| -> String {
-                let mut b = table_head(true);
+                let mut b = table_head(true, false);
                 for t in order {
                     let Origin::Rerun(r) = &origins[t.as_str()] else {
                         continue;
                     };
                     let _ = write!(
-                    b,
-                    "<tr><td>{}</td><td>{}</td><td class=ex><code>{}</code></td><td class=ex>workflow run {}, {}<br><span class=mute>freshbench <code>{}</code></span></td>{}</tr>",
-                    crate::report::distance_rank_cell(rk.get(*t), l),
-                    esc(t),
-                    esc(&r.version),
-                    esc(&info.run_id),
-                    esc(&info.run_date),
-                    esc(&info.freshbench_commit.chars().take(9).collect::<String>()),
-                    tool_cells(t)
-                );
+                        b,
+                        "<tr><td>{}</td>{}{}</tr>",
+                        crate::report::distance_rank_cell(rk.get(*t), l),
+                        tool_cell(t, &r.version),
+                        tool_cells(t)
+                    );
                 }
                 b + "</tbody></table>"
             };
@@ -2059,7 +2103,7 @@ pub fn site_with_registry(
                 "<div class=note role=note>{}</div>",
                 tx::RESCORED_P.get(l)
             );
-            b += &table_head(false);
+            b += &table_head(false, true);
             for t in &rescored {
                 let Origin::Rescored(i) = &origins[t.as_str()] else {
                     continue;
@@ -2070,23 +2114,22 @@ pub fn site_with_registry(
                     .map(|r| format!("{} ({})", esc(r), run_date(r, &i.provenance_date)))
                     .collect();
                 let _ = write!(
-                b,
-                "<tr><td>{}</td><td class=ex><code>{}</code></td><td class=ex>sweep evaluate run{} {}<br><span class=mute>outputs for {} of the {} sample binaries; freshbench {}</span></td>{}</tr>",
-                esc(t),
-                esc(&i.tool_version),
-                if i.evaluate_runs.len() == 1 { "" } else { "s" },
-                runs.join(", "),
-                num(i.units.len() as u64),
-                num(s.units().len() as u64),
-                esc(
-                    &i.freshbench_commits
-                        .iter()
-                        .map(|c| c.chars().take(9).collect::<String>())
-                        .collect::<Vec<_>>()
-                        .join("+")
-                ),
-                tool_cells(t)
-            );
+                    b,
+                    "<tr>{}<td class=ex>sweep evaluate run{} {}<br><span class=mute>outputs for {} of the {} sample binaries; freshbench {}</span></td>{}</tr>",
+                    tool_cell(t, &i.tool_version),
+                    if i.evaluate_runs.len() == 1 { "" } else { "s" },
+                    runs.join(", "),
+                    num(i.units.len() as u64),
+                    num(s.units().len() as u64),
+                    esc(
+                        &i.freshbench_commits
+                            .iter()
+                            .map(|c| c.chars().take(9).collect::<String>())
+                            .collect::<Vec<_>>()
+                            .join("+")
+                    ),
+                    tool_cells(t)
+                );
             }
             b += "</tbody></table>";
         }
@@ -3324,6 +3367,18 @@ mod tests {
             .unwrap()
     }
 
+    /// True when the ranked table view `v` has a row for `rank` and `tool`:
+    /// the first cell is the rank, the second the tool cell, and the tool name
+    /// is the untranslated span inside that row.
+    fn ranked_row(v: &str, rank: usize, tool: &str) -> bool {
+        let start = format!("<tr><td>{rank}</td><td class=tool-cell>");
+        v.find(&start).is_some_and(|i| {
+            v[i..].split("</tr>").next().is_some_and(|row| {
+                row.contains(&format!("<span class=tool-name translate=no>{tool}</span>"))
+            })
+        })
+    }
+
     /// Rows of the first `n` sample rows for `tools`; the first one scores 0.
     fn section_table(s: &Sample, tools: &[&str], n: usize) -> Table {
         let mut table = Table::new();
@@ -3763,12 +3818,13 @@ mod tests {
         // re-run tools and rescored tools are in different tables, in this order
         let rerun = html.find("id=rerun").unwrap();
         let rescored = html.find("id=rescored").unwrap();
-        let (alpha, beta, zulu) = (
-            html.find("<td>alpha</td>").unwrap(),
-            html.find("<td>beta</td>").unwrap(),
-            html.find("<td>zulu</td>").unwrap(),
-        );
-        assert!(rerun < alpha && alpha < rescored && rescored < beta && beta < zulu);
+        assert!(rerun < rescored);
+        let rerun_section = &html[rerun..rescored];
+        assert!(rerun_section.contains("<span class=tool-name translate=no>alpha</span>"));
+        let rescored_section = &html[rescored..];
+        let beta = rescored_section.find("translate=no>beta<").unwrap();
+        let zulu = rescored_section.find("translate=no>zulu<").unwrap();
+        assert!(beta < zulu);
         // the difference in address lists is stated
         assert!(html.contains("Not like for like"));
         assert!(html.contains("up to 300"));
@@ -3801,14 +3857,11 @@ mod tests {
         for banned in ["id=pareto", "gaps-", "summary.json"] {
             assert!(!body.to_lowercase().contains(banned), "page has {banned}");
         }
-        // the only drawings: the glance charts and the 3D view of three
-        // metrics, neither of them the leaderboard's Pareto chart
+        // the only drawings: the glance charts, not the leaderboard's Pareto chart
         assert_eq!(
             body.matches("<svg").count(),
             body.matches("<svg class=glance-svg").count()
-                + body.matches("<svg class=scatter3d-svg").count()
         );
-        assert_eq!(body.matches("<svg class=scatter3d-svg").count(), 1);
         let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
         assert!(json.get("not_a_ranking").is_none());
         assert_eq!(json["ranking"]["scope"], "sample");
@@ -3861,15 +3914,13 @@ mod tests {
             &html[html.find("<h2 id=rerun>").unwrap()..html.find("<h2 id=rescored>").unwrap()];
         assert!(rerun.contains("<thead><tr><th scope=col>rank</th><th scope=col>tool</th>"));
         for (k, t) in [(1, "zulu"), (2, "mid"), (3, "alpha")] {
-            assert!(
-                rerun.contains(&format!("<tr><td>{k}</td><td>{t}</td>")),
-                "{t}"
-            );
+            assert!(ranked_row(rerun, k, t), "{t}");
         }
         let rescored =
             &html[html.find("<h2 id=rescored>").unwrap()..html.find("<h2 id=metrics>").unwrap()];
         assert!(
-            rescored.contains("<tr><td>beta</td>") && !rescored.contains("<th scope=col>rank</th>")
+            rescored.contains("<tr><td class=tool-cell>")
+                && !rescored.contains("<th scope=col>rank</th>")
         );
         let json: serde_json::Value = serde_json::from_slice(&files["results.json"]).unwrap();
         let rank = |t: &str| {
@@ -3889,7 +3940,7 @@ mod tests {
         // the same ranks in every language
         for n in ["ko/index.html", "zh/index.html"] {
             let p = String::from_utf8(files[n].clone()).unwrap();
-            assert!(p.contains("<tr><td>1</td><td>zulu</td>"), "{n}");
+            assert!(ranked_row(&p, 1, "zulu"), "{n}");
         }
     }
 
@@ -3936,14 +3987,13 @@ mod tests {
         let scored = rerun.find("<div data-basis=scored>").unwrap();
         let common = rerun.find("<div data-basis=common hidden>").unwrap();
         assert!(toggle < scored && scored < common);
-        let row = |v: &str, k: usize, t: &str| v.contains(&format!("<tr><td>{k}</td><td>{t}</td>"));
         let (sv, cv) = (&rerun[scored..common], &rerun[common..]);
         assert!(
-            row(sv, 1, "mid") && row(sv, 2, "zulu") && row(sv, 3, "alpha"),
+            ranked_row(sv, 1, "mid") && ranked_row(sv, 2, "zulu") && ranked_row(sv, 3, "alpha"),
             "{sv}"
         );
         assert!(
-            row(cv, 1, "zulu") && row(cv, 2, "mid") && row(cv, 3, "alpha"),
+            ranked_row(cv, 1, "zulu") && ranked_row(cv, 2, "mid") && ranked_row(cv, 3, "alpha"),
             "{cv}"
         );
         // the glance block switches with it
@@ -3974,10 +4024,10 @@ mod tests {
         assert_eq!(json["ranking"]["common"]["rows"], json["common_rows"]);
     }
 
-    /// The sample page has the 3D block after the glance block, with the
-    /// tools run on the sample only.
+    /// The sample page has the three-metric block after the glance block, with
+    /// the tools run on the sample only and no 3D script.
     #[test]
-    fn the_sample_page_has_the_3d_block_after_the_glance_block() {
+    fn the_sample_page_has_the_metric_facets_after_the_glance_block() {
         let s = checked_in();
         let table = section_table(&s, &["alpha"], 8);
         let files = site(
@@ -3992,9 +4042,10 @@ mod tests {
         .unwrap();
         let html = html_of(&files);
         let glance = html.find("<section class=glance-block").unwrap();
-        let block = html.find("<section class=scatter3d-block").unwrap();
+        let block = html.find("<section class=metric-facets-block").unwrap();
         assert!(glance < block && block < html.find("<h2 id=rerun>").unwrap());
-        assert!(html[block..].contains("<li>alpha: mean GED"));
+        assert!(html[block..].contains("<span class=tool-name translate=no>alpha</span>"));
+        assert!(!html.contains("scatter3d"));
     }
 
     /// The every-metric section draws the table's other columns as charts,
@@ -4371,14 +4422,18 @@ mod tests {
         assert!(at("<div class=stats>") < at("class=statusline"));
         assert!(at("class=statusline") < at("A ranking on the sample, not the leaderboard."));
         assert!(at("class=section-nav") < at("id=rerun"));
-        // the tables have column headers; text columns read left to right
-        assert!(
-            html.contains("<thead><tr><th scope=col>tool</th><th scope=col class=ex>version</th>")
-        );
-        assert!(html.contains("<td class=ex><code>24ecf5b2cff1</code></td>"));
-        // run on the sample (in both rank views), rescored, size bands
-        // (provenance is a key/value table)
-        assert_eq!(html.matches("<thead>").count(), 4);
+        // the tables have column headers; the tool cell carries its badge and
+        // concise version, not a separate hash-filled version column
+        assert!(html.contains(
+            "<thead><tr><th scope=col>rank</th><th scope=col>tool</th><th scope=col>scored / rows</th>"
+        ));
+        assert!(html.contains(
+            "<span class=tool-badge data-tone=gray aria-hidden=true translate=no>AL</span>"
+        ));
+        assert!(html.contains("<span class=tool-version translate=no>24ecf5b2c</span>"));
+        // three-metric view, run on the sample (in both rank views), rescored,
+        // size bands (provenance is a key/value table)
+        assert_eq!(html.matches("<thead>").count(), 5);
         // every caveat, in callouts
         for caveat in [
             "ranked on the sample, not M1's ranking",
@@ -4432,6 +4487,77 @@ mod tests {
         let both: BTreeMap<_, _> = [("alpha".to_string(), imported("1"))].into();
         let table = section_table(&s, &["alpha"], 4);
         assert!(site(&table, 0, &[], &s, &both, &info(), &SiteExtras::default()).is_err());
+    }
+
+    #[test]
+    fn sample_table_hides_digests_and_shows_tool_badges() {
+        let s = checked_in();
+        let table = section_table(&s, &["ghidra", "fission"], 4);
+        let mut i = info();
+        i.rerun = [
+            (
+                "ghidra".to_string(),
+                Rerun {
+                    version: "ghidra ghidra_12.2_PUBLIC sha256:2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67".into(),
+                },
+            ),
+            (
+                "fission".to_string(),
+                Rerun {
+                    version: "fission cdd2764e4f99ec715188f23d609c14123b935066".into(),
+                },
+            ),
+        ]
+        .into();
+        let files = site(
+            &table,
+            0,
+            &[],
+            &s,
+            &BTreeMap::new(),
+            &i,
+            &SiteExtras::default(),
+        )
+        .unwrap();
+        let html = html_of(&files);
+        let rerun =
+            &html[html.find("<h2 id=rerun>").unwrap()..html.find("<h2 id=rescored>").unwrap()];
+        assert!(!rerun.contains("sha256:"), "{rerun}");
+        assert!(rerun.contains("tool-badge data-tone=red"), "{rerun}");
+        assert!(rerun.contains("tool-badge data-tone=green"), "{rerun}");
+        assert!(rerun.contains(">12.2 PUBLIC</span>"), "{rerun}");
+        assert!(rerun.contains(">cdd2764e4</span>"), "{rerun}");
+        assert!(!rerun.contains("workflow run 999"), "{rerun}");
+        assert!(
+            rerun.contains("<span class=tool-name translate=no>ghidra</span>"),
+            "{rerun}"
+        );
+        // the full provenance stays on the page below the tables
+        assert!(html.contains("workflow run 999"));
+        assert!(html.contains("2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67"));
+    }
+
+    #[test]
+    fn table_versions_drop_digests_and_shorten_commits() {
+        assert_eq!(
+            short_version("borer", "borer v0.3.2 sha256:ecd288194cdc541a5d068658dd2663fa0f019da566870109d25bff08facdcc76"),
+            "v0.3.2"
+        );
+        assert_eq!(
+            short_version(
+                "fission",
+                "fission cdd2764e4f99ec715188f23d609c14123b935066"
+            ),
+            "cdd2764e4"
+        );
+        assert_eq!(
+            short_version("ghidra", "ghidra ghidra_12.2_PUBLIC sha256:2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67"),
+            "12.2 PUBLIC"
+        );
+        assert_eq!(
+            short_version("r2dec", "r2dec 6.2.0 sha256:3bca1319f3cd4e60050c2bdc62061cae2739e8bc85f654eecb26f4e374837559 radare2 6.2.6 sha256:0dddf90e217e38a6a658881b9ec7e217198487c75b7f82a332b3cbd30834636f"),
+            "6.2.0 radare2 6.2.6"
+        );
     }
 
     #[test]
