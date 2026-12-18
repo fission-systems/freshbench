@@ -347,6 +347,13 @@ enum Cmd {
         #[command(subcommand)]
         action: SampleCmd,
     },
+    /// Version history of the sample ranking: append the `results.json` of a
+    /// `sample site` run, draw how the tools rank from one version to the next.
+    /// A sample result: never a leaderboard, never published.
+    History {
+        #[command(subcommand)]
+        action: HistoryCmd,
+    },
     /// Merge a prepared tree (`prepare --out`) into a corpus root with
     /// arch-qualified builds: binaries/ stripped/ truth/ sources/<arch>/ projects/.
     Assemble {
@@ -733,6 +740,27 @@ enum SampleCmd {
         out: PathBuf,
         #[arg(long, default_value_t = 0)]
         max_regressions: usize,
+        /// a GED move proven by the bounds (head's lower bound above base's upper
+        /// bound, or the reverse) of at most this much is "changed", not a
+        /// regression; 0 (default): every proven worsening is one. A perfect score
+        /// lost is never tolerated.
+        #[arg(long, default_value_t = 0.0)]
+        ged_tolerance: f64,
+        /// the base side's provenance.json (tool-CI action): with --head-provenance,
+        /// judge whether the two sides were different builds. The same binary and
+        /// inputs, or a binary not recorded, make the comparison INCONCLUSIVE (exit 3):
+        /// a run that cannot differ cannot show a regression
+        #[arg(long, requires = "head_provenance")]
+        base_provenance: Option<PathBuf>,
+        #[arg(long, requires = "base_provenance")]
+        head_provenance: Option<PathBuf>,
+        /// accept two sides that ran one binary with the same inputs (a test of the
+        /// action); the comparison is still marked as not evidence
+        #[arg(long)]
+        allow_identical: bool,
+        /// accept any inconclusive comparison (a warning instead of exit 3)
+        #[arg(long)]
+        accept_inconclusive: bool,
         /// tool registry (ci/tools.json): a tool it marks LLM-based is refused
         #[arg(long)]
         registry: Option<PathBuf>,
@@ -743,6 +771,34 @@ enum SampleCmd {
         /// rows listed per verdict in diff.md (diff.json has all)
         #[arg(long, default_value_t = 50)]
         keep: usize,
+    },
+}
+
+#[derive(Subcommand)]
+enum HistoryCmd {
+    /// Append the snapshot of a sample `results.json` to a history file
+    /// (created when missing). Refuses a file that is not a sample result and a
+    /// label already used.
+    Add {
+        /// the history file (JSON)
+        history: PathBuf,
+        /// `results.json` of a `sample site` run
+        results: PathBuf,
+        /// the snapshot's name on the x axis (a release, a run): unique
+        #[arg(long)]
+        label: String,
+        /// shown under the label (written as given; FreshBench never reads a clock)
+        #[arg(long)]
+        date: Option<String>,
+    },
+    /// Write history.html (rank by version, mean GED by version, tables) and
+    /// the sample marker to --out.
+    Render {
+        history: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "Sample ranking by version")]
+        title: String,
     },
 }
 
@@ -2295,6 +2351,7 @@ fn run() -> Result<ExitCode> {
             InternalCmd::Compare { run } => print!("{}", freshbench::internal::compare(&run)?),
         },
         Cmd::Sample { action } => return sample_cmd(action),
+        Cmd::History { action } => return history_cmd(action),
         Cmd::Signature { binary, address } => {
             let sigs = freshbench::dwarf::signatures(&std::fs::read(&binary)?)?;
             print_json(&sigs.get(&address))?;
@@ -2863,6 +2920,45 @@ fn sample_report(
     Ok(())
 }
 
+fn history_cmd(action: HistoryCmd) -> Result<ExitCode> {
+    use freshbench::history;
+    match action {
+        HistoryCmd::Add {
+            history: path,
+            results,
+            label,
+            date,
+        } => {
+            let mut h = if path.exists() {
+                history::read(&path)?
+            } else {
+                history::History::default()
+            };
+            let r: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(&results).with_context(|| format!("read {}", results.display()))?,
+            )
+            .with_context(|| format!("{}: not JSON", results.display()))?;
+            history::add(&mut h, history::snapshot_of(&r, &label, date.as_deref())?)?;
+            history::write_history(&h, &path)?;
+            println!(
+                "{}: {} snapshot(s), last {label}",
+                path.display(),
+                h.snapshots.len()
+            );
+        }
+        HistoryCmd::Render {
+            history: path,
+            out,
+            title,
+        } => {
+            let h = history::read(&path)?;
+            history::write(&h, &title, &out)?;
+            println!("{}", out.join("history.html").display());
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
     use freshbench::sample::{self, Sample};
     match action {
@@ -3051,6 +3147,11 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
             head,
             out,
             max_regressions,
+            ged_tolerance,
+            base_provenance,
+            head_provenance,
+            allow_identical,
+            accept_inconclusive,
             registry,
             base_label,
             head_label,
@@ -3064,10 +3165,27 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
             if let (Some(reg), Some(r)) = (&registry, b.first().or(h.first())) {
                 sample_diff::refuse_llm(&r.tool, reg)?;
             }
-            let d = sample_diff::diff(&b, &h, (&base_label, &head_label), max_regressions)?;
+            let mut d = sample_diff::diff_with(
+                &b,
+                &h,
+                (&base_label, &head_label),
+                max_regressions,
+                ged_tolerance,
+            )?;
+            if let (Some(bp), Some(hp)) = (&base_provenance, &head_provenance) {
+                use freshbench::comparison_evidence as ce;
+                let ((bs, bt), (hs, ht)) = (ce::read_side(bp)?, ce::read_side(hp)?);
+                anyhow::ensure!(
+                    bt == d.tool && ht == d.tool,
+                    "the provenance is of {bt} and {ht}, the rows of {}: one tool on both sides",
+                    d.tool
+                );
+                d = d.with_evidence(ce::assess(bs, hs, allow_identical, accept_inconclusive));
+            }
             print!("{}", sample_diff::write(&d, keep, &out)?);
-            if !d.passed {
-                return Ok(ExitCode::from(1));
+            match d.exit_code() {
+                0 => {}
+                c => return Ok(ExitCode::from(c)),
             }
         }
     }

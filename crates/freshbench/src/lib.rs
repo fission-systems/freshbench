@@ -14,6 +14,7 @@ pub mod boundaries;
 pub mod callsites;
 pub mod cfg;
 pub mod clones;
+pub mod comparison_evidence;
 pub mod corpus;
 pub mod csyntax;
 pub mod data_flow;
@@ -47,9 +48,11 @@ pub mod lang {
     pub mod rust_mir;
     pub mod rust_prepare;
 }
+pub mod diff_view;
 /// The dynamic track's scorer (pilot): B1 backtrace and B3 step/finish per stop.
 /// Scores records; executes nothing (docs/rfc-dynamic-analysis.md).
 pub mod dynamic;
+pub mod history;
 pub mod language;
 pub mod manifest;
 pub mod multilang_research;
@@ -84,3 +87,4 @@ pub mod types;
 pub mod unwind;
 /// RE track R7 (variable location by PC, pilot): truth and scorer.
 pub mod varloc;
+pub mod viewkit;

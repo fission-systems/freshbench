@@ -41,7 +41,7 @@ jobs:
           python3 ci/corpora.py check-run "$CORPUS" "$QUALIFY_RUN"
           case "$TRUTH_MODE" in auto|off) ;; *) exit 1;; esac
           echo "language=$(python3 ci/corpora.py field "$CORPUS" language)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -58,7 +58,7 @@ jobs:
           if [ -n "$ref" ] && ! [[ "$ref" =~ ^[A-Za-z0-9_./+@*][A-Za-z0-9_./+@*-]*$ ]]; then echo "invalid fission_ref: $ref" >&2; exit 1; fi
           if [ -n "$ref" ]; then sha=$(ci/retry.sh git ls-remote "$FISSION_REPO" "$ref" | head -1 | cut -f1); [ -n "$sha" ] || sha="$ref"; else sha="$FISSION_SHA"; fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"; echo "FISSION_SHA=$sha" >> "$GITHUB_ENV"
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: fc
         with: { path: fission-bin, key: "fission-cli-${{ steps.ref.outputs.sha }}" }
       - if: contains(inputs.tools, 'fission') && steps.fc.outputs.cache-hit != 'true'
@@ -67,7 +67,7 @@ jobs:
           git init -q fsrc && ci/retry.sh git -C fsrc fetch -q --depth 1 "$FISSION_REPO" "$FISSION_SHA" && git -C fsrc checkout -q FETCH_HEAD
           (cd fsrc && cargo build -p fission-cli --release --locked)
           mkdir -p fission-bin && cp fsrc/target/release/fission_cli fission-bin/ && cp -r fsrc/utils fission-bin/utils
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: uc
         if: contains(inputs.tools, 'unlace')
         with: { path: unlace-bin, key: "unlace-${{ hashFiles('ci/pins.env') }}" }
@@ -77,7 +77,7 @@ jobs:
           git init -q usrc && ci/retry.sh git -C usrc fetch -q --depth 1 "$UNLACE_REPO" "$UNLACE_SHA" && git -C usrc checkout -q FETCH_HEAD
           (cd usrc && cargo build --release --locked -p unlace-cli)
           mkdir -p unlace-bin && cp usrc/target/release/unlace unlace-bin/ && cp -r usrc/specs unlace-bin/specs
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: grc
         if: contains(inputs.tools, 'ghidra-rs')
         with:
@@ -92,7 +92,7 @@ jobs:
           grep -A3 '^name = "ghidra-decompiler"$' "$lock" | grep -qx "checksum = \"$GHIDRA_RS_CRATE_SHA256\""
           cargo build --release --locked --manifest-path adapters/ghidra-rs/Cargo.toml
           mkdir -p ghidra-rs-bin && cp adapters/ghidra-rs/target/release/freshbench-ghidra-rs ghidra-rs-bin/
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: rc
         if: contains(inputs.tools, 'r2sleigh')
         with: { path: r2sleigh-bin, key: "r2sleigh-v2-${{ hashFiles('ci/pins.env') }}" }
@@ -105,7 +105,7 @@ jobs:
           # builds r2s and writes its build-info: its reuse key names the build's
           # inputs, not the bytes of r2s (not reproducible)
           ci/r2sleigh_build.sh rsrc r2sleigh-bin
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: r2c
         if: contains(inputs.tools, 'r2dec')
         with: { path: r2dec-bin, key: "r2dec-${{ hashFiles('ci/pins.env') }}" }
@@ -120,7 +120,7 @@ jobs:
           # QuickJS is vendored in the zip: no download during the build
           (cd r2dsrc && meson setup build --buildtype=release --wrap-mode=nodownload && ninja -C build)
           mkdir -p r2dec-bin && cp r2dsrc/build/libcore_pdd.so r2dec-bin/
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: mfc
         if: contains(inputs.tools, 'manifold')
         with:
@@ -149,7 +149,7 @@ jobs:
           cp "$Z3/LICENSE.txt" manifold-bin/z3-LICENSE.txt
           ldd manifold-bin/manifold | grep -q "libz3.so => $PWD/manifold-bin/libz3.so"
           rm -rf "$M" z3
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: b2c
         if: contains(inputs.tools, 'b2r2')
         with:
@@ -176,7 +176,7 @@ jobs:
           rm -rf "$S" "$RUNNER_TEMP/dotnet-sdk.tgz" "$RUNNER_TEMP/nuget" "$RUNNER_TEMP/b2r2-build"
       # rev.ng's distribution (564 MB) is fetched from rev.ng once per pin, not
       # once per job; run jobs take it from this run's artifact
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: rvc
         if: contains(inputs.tools, 'revng')
         with: { path: revng-dist, key: "revng-${{ hashFiles('ci/pins.env') }}" }
@@ -217,9 +217,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: bins, path: "${{ runner.temp }}/bins" }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.build.outputs.language == 'c'
         with: { name: "qual-${{ matrix.project }}-${{ inputs.arch }}", path: "${{ runner.temp }}/qual", run-id: "${{ inputs.qualify_run }}", github-token: "${{ github.token }}" }
       - name: verified non-C project inputs
@@ -295,15 +295,15 @@ jobs:
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         if: matrix.tool == 'ghidra'
         with: { distribution: temurin, java-version: "${{ steps.pins.outputs.java }}" }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: bins, path: "${{ runner.temp }}/bins" }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.build.outputs.language == 'c'
         with: { name: "qual-${{ matrix.project }}-${{ inputs.arch }}", path: "${{ runner.temp }}/qual", run-id: "${{ inputs.qualify_run }}", github-token: "${{ github.token }}" }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: matrix.tool == 'revng'
         with: { name: revng-dist, path: "${{ runner.temp }}/revng-dist" }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.track == 'decompile' && inputs.truth_mode == 'auto'
         with: { name: "truth-${{ matrix.project }}", path: "${{ runner.temp }}/truth" }
       - name: verified non-C inputs

@@ -147,6 +147,12 @@ pub const NON_SCORING: &[&str] = &[
     "sample.rs",
     // per-row comparison of two sample runs (the tool-CI action); reads rows only
     "sample_diff.rs",
+    // is a base/head comparison evidence (provenance of the two sides); reads two small files
+    "comparison_evidence.rs",
+    // one-page HTML of a sample diff, the version-rank history and their shared page kit
+    "diff_view.rs",
+    "history.rs",
+    "viewkit.rs",
     // D5 static verifier, own definition id
     "semantic_equivalence.rs",
     "shard.rs",

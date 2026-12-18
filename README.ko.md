@@ -519,7 +519,7 @@ target/release/freshbench speed results/ boundaries/
 | [`corpus/`](corpus/) | 고정된 코퍼스 매니페스트와 다이제스트 |
 | [`selection/`](selection/) | 후보 열거와 프로젝트 목록 |
 | [`ci/`](ci/) | 도구 고정 버전, 도구 레지스트리, 자격 검증 및 게이트 스크립트 |
-| [`docs/`](docs/) | DecBench 호환성 감사, [제안된 RE 도구 완전성 트랙](docs/rfc-re-tool-tracks.md)(RFC, 미구현), [AI 디컴파일러 트랙](docs/rfc-ai-track.md)(RFC, 보류), [M2 코퍼스](docs/rfc-m2-corpus.md)(RFC, C++는 결정, 나머지는 미결정) |
+| [`docs/`](docs/) | DecBench 호환성 감사, [제안된 RE 도구 완전성 트랙](docs/rfc-re-tool-tracks.md)(RFC, 미구현), [AI 디컴파일러 트랙](docs/rfc-ai-track.md)(RFC, 보류), [M2 코퍼스](docs/rfc-m2-corpus.md)(RFC, C++는 결정, 나머지는 미결정), [전역 RE 도구 카탈로그](docs/re-tool-catalog.md)(탐색 목록, 측정 없음) |
 | [`.github/workflows/`](.github/workflows/) | 테스트, 자격 검증, 평가, Pages |
 | [`assets/`](assets/) | 로고(`logo.svg`) |
 

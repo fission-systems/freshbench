@@ -1,0 +1,5 @@
+x86_64: truth CHANGED with gdb attached
+i686: truth unchanged with gdb attached
+aarch64: truth CHANGED with gdb attached
+armv7: truth unchanged with gdb attached
+done
