@@ -109,9 +109,26 @@ case "$2" in
     rc=${STUB_RC:-0}
     if [ "$rc" = 2 ]; then exit 2; fi
     o=$(arg --out "$@"); mkdir -p "$o"
-    printf '<!-- freshbench-sample-diff:t -->\n### stub diff\n' > "$o/diff.md"
+    bp=$(arg --base-provenance "$@"); hp=$(arg --head-provenance "$@")
+    ev=""; banner=""
+    # the judgement of comparison_evidence, as far as the action's wiring needs it
+    if [ -n "$bp" ]; then
+      bs=$(jq -r '.tool_sha256 // ""' "$bp"); hs=$(jq -r '.tool_sha256 // ""' "$hp")
+      if [ -z "$bs" ] || [ -z "$hs" ]; then rel=unrecorded
+      elif [ "$bs" != "$hs" ]; then rel=distinct
+      else rel=identical_source_changed; fi
+      cmp=conclusive
+      if [ "$rel" != distinct ]; then cmp=inconclusive; fi
+      case " $* " in *" --allow-identical "*) if [ "$rel" = identical_source_changed ]; then cmp=accepted; fi;; esac
+      case " $* " in *" --accept-inconclusive "*) if [ "$cmp" = inconclusive ]; then cmp=accepted; fi;; esac
+      ev=", \"evidence\": {\"relation\": \"$rel\", \"comparison\": \"$cmp\", \"reason\": \"stub reason\"}"
+      if [ "$cmp" = inconclusive ]; then banner='> INCONCLUSIVE stub\n\n'; if [ "$rc" = 0 ]; then rc=3; fi; fi
+      if [ "$cmp" = accepted ]; then banner='> Accepted stub\n\n'; fi
+    fi
+    printf '<!-- freshbench-sample-diff:t -->\n%b### stub diff\n' "$banner" > "$o/diff.md"
     if [ "$rc" = 0 ]; then p=true; n=0; else p=false; n=3; fi
-    echo "{\"passed\": $p, \"regressed\": $n, \"improved\": 0}" > "$o/diff.json"
+    if [ "$rc" = 3 ]; then n=0; fi
+    echo "{\"passed\": $p, \"regressed\": $n, \"improved\": 0$ev}" > "$o/diff.json"
     exit "$rc";;
 esac
 """
@@ -306,20 +323,85 @@ class ActionStepsTest(unittest.TestCase):
         self.assertEqual(prov["sample"], True)
         self.assertEqual(len(prov["tool_sha256"]), 64)
 
-    def test_one_binary_on_both_sides_warns(self):
-        diff, _, _ = self.head(0, head_binary=self.bin_a)
-        self.ok(diff)
-        self.assertEqual(self.outputs["diff"]["identical"], "true")
-        self.assertIn("::warning::base and head ran the same tool binary", diff.stdout)
-        comment = (self.temp / "freshbench-tool-ci/diff/comment.md").read_text()
-        self.assertTrue(comment.startswith("<!-- freshbench-sample-diff:t -->\n> [!WARNING]\n> **Base and head ran the same tool binary**"), comment)
-        self.assertIn("Base and head ran the same tool binary", self.summary.read_text())
+    def test_one_binary_on_both_sides_is_inconclusive_and_fails_the_job(self):
+        diff, comment, final = self.head(0, head_binary=self.bin_a)
+        self.ok(diff)  # the report goes out first
+        self.assertEqual(self.outputs["diff"]["rc"], "3")
+        self.assertEqual((self.outputs["diff"]["identical"], self.outputs["diff"]["inconclusive"]), ("true", "true"))
+        self.ok(comment)
+        self.assertNotEqual(final.returncode, 0)
+        self.assertIn("INCONCLUSIVE", final.stdout)
+        self.assertNotIn("sample rows regressed", final.stdout)
+        text = (self.temp / "freshbench-tool-ci/diff/comment.md").read_text()
+        self.assertTrue(text.startswith("<!-- freshbench-sample-diff:t -->\n> INCONCLUSIVE"), text)
+        self.assertIn("INCONCLUSIVE", self.summary.read_text())
 
-    def test_allow_identical_notes_it_without_a_warning(self):
-        diff, _, _ = self.head(0, head_binary=self.bin_a, **{"allow-identical": "true"})
+    def test_the_diff_is_given_both_provenances(self):
+        self.head(0)
+        args = (self.log / "args-diff").read_text().split("\n")
+        root = str(self.temp / "freshbench-tool-ci")
+        self.assertEqual(args[args.index("--base-provenance") + 1], f"{root}/base/provenance.json")
+        self.assertEqual(args[args.index("--head-provenance") + 1], f"{root}/head/provenance.json")
+        self.assertNotIn("--allow-identical", args)
+        self.assertNotIn("--accept-inconclusive", args)
+
+    def test_allow_identical_accepts_it_and_says_so(self):
+        diff, _, final = self.head(0, head_binary=self.bin_a, **{"allow-identical": "true"})
         self.ok(diff)
-        self.assertNotIn("::warning::", diff.stdout)
-        self.assertIn("on purpose", (self.temp / "freshbench-tool-ci/diff/comment.md").read_text())
+        self.ok(final)
+        self.assertIn("::warning::this comparison is not evidence", diff.stdout)
+        self.assertIn("--allow-identical", (self.log / "args-diff").read_text())
+        self.assertIn("Accepted", (self.temp / "freshbench-tool-ci/diff/comment.md").read_text())
+
+    def test_on_inconclusive_warn_accepts_any_inconclusive_comparison(self):
+        diff, _, final = self.head(0, head_binary=self.bin_a, **{"on-inconclusive": "warn"})
+        self.ok(diff)
+        self.ok(final)
+        self.assertIn("--accept-inconclusive", (self.log / "args-diff").read_text())
+        self.assertEqual(self.outputs["diff"]["inconclusive"], "false")
+
+    def test_on_inconclusive_must_be_fail_or_warn(self):
+        r = self.run_step("setup", {"side": "base", "tool": "t", "fission-cli": str(self.bin_a), "on-inconclusive": "ignore"})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("on-inconclusive must be fail or warn", r.stdout)
+
+    def test_the_inputs_are_fingerprinted_and_a_change_is_recorded(self):
+        res_a, res_b = self.tmp / "res-a", self.tmp / "res-b"
+        for d, body in ((res_a, "one"), (res_b, "two")):
+            (d / "sub").mkdir(parents=True)
+            (d / "sub" / "x.sla").write_text(body)
+        self.side("base", self.bin_a, **{"resource-root": str(res_a)})
+        base = json.loads((self.temp / "freshbench-tool-ci/base/provenance.json").read_text())
+        self.assertEqual(len(base["inputs_sha256"]), 64)
+        shutil.rmtree(self.temp / "freshbench-tool-ci/head", ignore_errors=True)
+        self.side("head", self.bin_a, **{"resource-root": str(res_b)})
+        head = json.loads((self.temp / "freshbench-tool-ci/head/provenance.json").read_text())
+        self.assertNotEqual(base["inputs_sha256"], head["inputs_sha256"])
+
+    def test_the_same_content_under_another_path_has_the_same_fingerprint(self):
+        res_a, res_b = self.tmp / "res-a", self.tmp / "res-b"
+        for d in (res_a, res_b):
+            (d / "sub").mkdir(parents=True)
+            (d / "sub" / "x.sla").write_text("one")
+        self.side("base", self.bin_a, **{"resource-root": str(res_a)})
+        self.side("head", self.bin_b, **{"resource-root": str(res_b)})
+        shas = [json.loads((self.temp / f"freshbench-tool-ci/{s}/provenance.json").read_text())["inputs_sha256"]
+                for s in ("base", "head")]
+        self.assertEqual(shas[0], shas[1])
+        self.assertEqual(len(shas[0]), 64)
+
+    def test_no_input_named_records_none(self):
+        self.side("base", self.bin_a)
+        prov = json.loads((self.temp / "freshbench-tool-ci/base/provenance.json").read_text())
+        self.assertEqual(prov["inputs_sha256"], "")
+
+    def test_a_fingerprint_path_that_is_missing_fails_the_run(self):
+        self.side("base", self.bin_a)
+        inputs = {"side": "head", "tool": "t", "fission-cli": str(self.bin_b), "fingerprint": "no/such/dir"}
+        self.ok(self.run_step("setup", inputs))
+        r = self.run_step("run", inputs)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("fingerprint path not found", r.stdout + r.stderr)
 
     def test_two_builds_carry_no_note(self):
         self.head(0)

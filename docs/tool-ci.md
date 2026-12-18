@@ -27,8 +27,26 @@ side, and the binary copied out (`bin-base/`, `bin-head/`). With one shared targ
 trees checked out before either build, every head source is older than the base build's outputs, cargo
 (which decides freshness by modification time) finds nothing to do, and the head side runs the base
 binary: no row can regress and every pull request passes. The action records each side's tool binary
-(`fission-cli`, or `tool-binary` for an adapter) and warns in the summary, the comment and the log when
-base and head ran the same one.
+(`fission-cli`, or `tool-binary` for an adapter) and what the tool reads besides it, and `sample diff`
+judges from those records whether the two sides were different builds:
+
+| relation | meaning | comparison |
+|---|---|---|
+| `distinct` | the binary, or a fingerprinted input (resources, plugins, config), differs | conclusive |
+| `identical_source_changed` | one binary, same inputs, but the sides' `version`s differ: the change is not in what ran | **inconclusive** |
+| `identical_same_version` | one binary, same inputs, same version: a build compared with itself | **inconclusive** |
+| `unrecorded` | a side has no binary hash, or only one side has an input fingerprint | **inconclusive** |
+
+An inconclusive comparison is **not a pass**: `sample diff` exits 3, the comment and `diff.html` say
+INCONCLUSIVE, and the job fails (a regression, exit 1, outranks it). It used to be a warning on a green
+job, which is a check that cannot fail reporting that it did not. Accept one on purpose with
+`allow-identical: true` (the two `identical_*` relations; the dogfood does) or `on-inconclusive: warn`
+(any); an accepted comparison is compared normally and marked "Accepted although not evidence" in the
+comment, the summary and `diff.json` (`evidence`). `fingerprint` lists the files and directories the tool
+reads (one per line, relative to the workspace, the same on both sides); the `resource-root` is always
+included. They are hashed by relative path and content, so the same resources under another path match,
+and a changed resource makes one binary a different build. Hashing a large resource tree costs time on
+each side.
 
 ```yaml
 permissions: {}
@@ -69,11 +87,13 @@ jobs:
 | `version` | what the side's build is (a commit); shown in the comment and recorded |
 | `jobs` (2), `binary-timeout-s` (1800), `function-timeout-s` (300) | as for `sample run`; refused when the two sides differ |
 | `max-regressions` (0) | head only: the job fails when more rows than this regressed |
+| `fingerprint` | files and directories the tool reads besides its binary, one per line; with `resource-root`, hashed and recorded (`inputs_sha256`) |
+| `on-inconclusive` (`fail`) | head only: `warn` accepts a comparison that is not evidence (marked as such) instead of failing the job |
 | `ged-tolerance` (0) | head only: a GED worsening proven by the bounds that is at most this large is *changed*, not a regression |
 | `allow-identical` (false) | head only: base and head run one binary on purpose (a test of the action, as the dogfood is): a note instead of the warning |
 | `comment` (true), `github-token` (`github.token`) | head only: post or update one comment on the pull request |
 
-Outputs of the head call: `passed`, `regressed`, `improved`, `identical`, `diff-json`. The artifact
+Outputs of the head call: `passed`, `regressed`, `improved`, `identical`, `inconclusive`, `diff-json`. The artifact
 `freshbench-sample-diff-<tool>` (14 days) holds both sides' rows and provenance and `diff/`
 (`diff.json` with every changed row, `diff.md`, `diff.html`, and `comment.md`, what was posted).
 
@@ -129,8 +149,9 @@ GitHub's images), `jq`, `curl` and `python3`.
    the tool.
 5. **The diff** is `freshbench sample diff <base rows> <head rows> --out DIR` (Rust,
    `crates/freshbench/src/sample_diff.rs`, NON_SCORING: it reads rows and computes no score). It writes
-   `diff.json`, `diff.md` and the sample marker, prints the Markdown and exits 1 when more rows
-   regressed than `--max-regressions`, 2 when it refuses. The totals show the perfect count next to the
+   `diff.json`, `diff.md`, `diff.html` and the sample marker, prints the Markdown and exits 1 when more rows
+   regressed than `--max-regressions`, 3 when the comparison is inconclusive (`--base-provenance`,
+   `--head-provenance`), 2 when it refuses. The totals show the perfect count next to the
    total distance on the rows scored on both sides.
 
 A row moving although nothing changed (a timeout that fires on one side only, or a tool that is not

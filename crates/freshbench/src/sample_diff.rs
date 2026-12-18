@@ -38,6 +38,7 @@ use std::path::Path;
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::comparison_evidence::{Comparison, Evidence};
 use crate::rows::{Outcome, Row, RowKey};
 
 pub const FORMAT: &str = "freshbench-sample-diff/1";
@@ -170,12 +171,76 @@ pub struct Diff {
     pub changed: usize,
     pub unchanged: usize,
     pub max_regressions: usize,
+    /// whether the two sides were different builds (`comparison_evidence`);
+    /// absent when no provenance was given: the comparison was not assessed
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<Evidence>,
     /// a proven GED move of at most this much is `changed`, not a regression
     #[serde(default)]
     pub ged_tolerance: f64,
     pub passed: bool,
     /// every row that is not unchanged, regressed first, then by build and name
     pub rows: Vec<RowChange>,
+}
+
+impl Diff {
+    /// The comparison is not evidence and was not accepted: the check does not pass
+    /// (a diff without provenance is not assessed and is never inconclusive).
+    pub fn inconclusive(&self) -> bool {
+        self.evidence
+            .as_ref()
+            .is_some_and(|e| e.comparison == Comparison::Inconclusive)
+    }
+
+    /// Attach the judgement of the two sides' provenance. An inconclusive
+    /// comparison does not pass, whatever the rows say.
+    pub fn with_evidence(mut self, e: Evidence) -> Self {
+        self.evidence = Some(e);
+        self.passed = self.regressed <= self.max_regressions && !self.inconclusive();
+        self
+    }
+
+    /// The exit code of `sample diff`: 0 passed, 1 too many regressed rows (the
+    /// finding that matters most), 3 inconclusive (2 is a refusal).
+    pub fn exit_code(&self) -> u8 {
+        if self.regressed > self.max_regressions {
+            1
+        } else if self.inconclusive() {
+            3
+        } else {
+            0
+        }
+    }
+}
+
+/// The banner of an assessed comparison; empty for a conclusive one.
+pub fn evidence_banner(e: &Evidence) -> String {
+    let (head, tail) = match e.comparison {
+        Comparison::Conclusive => return String::new(),
+        Comparison::Inconclusive => (
+            "> [!WARNING]\n> **INCONCLUSIVE: this comparison is not evidence of anything.**",
+            "The check does not pass: a run that cannot differ cannot show a regression. Build the head \
+             into its own target directory, record the binary (`tool-binary`), or name the resources it \
+             reads (`fingerprint`).",
+        ),
+        Comparison::Accepted => (
+            "> **Accepted although not evidence.**",
+            "It was accepted on purpose (`allow-identical`, `on-inconclusive: warn`), so the rows are \
+             compared as usual, but a pass here proves nothing about the change.",
+        ),
+    };
+    format!(
+        "{head}\n> {}\n> base `{}` binary `{}`, head `{}` binary `{}`. {tail}\n",
+        clean(&e.reason),
+        clean(&e.base.version),
+        short(e.base.tool_sha256.as_deref()),
+        clean(&e.head.version),
+        short(e.head.tool_sha256.as_deref()),
+    )
+}
+
+fn short(h: Option<&str>) -> String {
+    h.map_or("not recorded".to_string(), |h| h.chars().take(12).collect())
 }
 
 /// Read a rows file (JSON lines, `.gz` allowed).
@@ -605,6 +670,7 @@ pub fn diff_with(
         changed: count(Verdict::Changed),
         unchanged,
         max_regressions,
+        evidence: None,
         ged_tolerance,
         passed: regressed <= max_regressions,
         rows,
@@ -635,12 +701,24 @@ fn types_cell(s: &RowSide) -> String {
 pub fn render_markdown(d: &Diff, keep: usize) -> String {
     let mut o = String::new();
     let _ = writeln!(o, "{COMMENT_MARK}:{} -->", d.tool);
-    let verdict = if d.passed { "passed" } else { "FAILED" };
+    let verdict = if d.passed {
+        "passed"
+    } else if d.exit_code() == 3 {
+        "INCONCLUSIVE"
+    } else {
+        "FAILED"
+    };
     let _ = writeln!(
         o,
         "### FreshBench sample diff for `{}`: {verdict}\n",
         d.tool
     );
+    if let Some(e) = &d.evidence {
+        let b = evidence_banner(e);
+        if !b.is_empty() {
+            let _ = writeln!(o, "{b}");
+        }
+    }
     let _ = writeln!(
         o,
         "Rows of the pinned M1 sample set, base against head of one tool. A check, never a \
@@ -1050,6 +1128,125 @@ mod tests {
         let none = vec![row("c", "no_output", None, None, "s")];
         let d = diff(&none, &none, ("a", "b"), 0).unwrap();
         assert_eq!((d.base.mean_ged_on_common, d.base.ged_p95), (None, None));
+    }
+
+    fn ev(
+        bv: &str,
+        bt: Option<&str>,
+        hv: &str,
+        ht: Option<&str>,
+        allow: bool,
+        accept: bool,
+    ) -> Evidence {
+        let side = |v: &str, t: Option<&str>| crate::comparison_evidence::SideEvidence {
+            version: v.into(),
+            tool_sha256: t.map(|t| t.repeat(64)),
+            inputs_sha256: None,
+        };
+        crate::comparison_evidence::assess(side(bv, bt), side(hv, ht), allow, accept)
+    }
+
+    /// The failure this closes: base and head ran one binary, every row is equal, the check
+    /// passed and said (at most) "warning".
+    #[test]
+    fn an_identical_binary_is_inconclusive_and_does_not_pass() {
+        let rows = vec![perfect("a"), imperfect("b")];
+        let d = diff(&rows, &rows, ("c1", "c2"), 0).unwrap();
+        assert!(
+            d.passed && d.exit_code() == 0,
+            "without provenance: not assessed"
+        );
+        let d = d.with_evidence(ev("c1", Some("a"), "c2", Some("a"), false, false));
+        assert!(!d.passed && d.inconclusive());
+        assert_eq!(d.exit_code(), 3);
+        let md = render_markdown(&d, 50);
+        assert!(
+            md.contains(": INCONCLUSIVE") && md.contains("not evidence of anything"),
+            "{md}"
+        );
+        assert!(md.contains("[!WARNING]"), "{md}");
+        // the banner comes before the numbers; the mark stays the first line
+        assert!(md.starts_with("<!-- freshbench-sample-diff:t -->\n"));
+        assert!(md.find("INCONCLUSIVE").unwrap() < md.find("| rows |").unwrap());
+        let json = serde_json::to_value(&d).unwrap();
+        assert_eq!(json["evidence"]["relation"], "identical_source_changed");
+        assert_eq!(json["evidence"]["comparison"], "inconclusive");
+        assert_eq!(json["passed"], false);
+    }
+
+    #[test]
+    fn a_regression_outranks_an_inconclusive_comparison_in_the_exit_code() {
+        let (base, head) = (vec![perfect("a")], vec![imperfect("a")]);
+        let d = diff(&base, &head, ("a", "b"), 0).unwrap().with_evidence(ev(
+            "1",
+            Some("a"),
+            "2",
+            Some("a"),
+            false,
+            false,
+        ));
+        assert_eq!(d.exit_code(), 1);
+        // allowed regressions: only the inconclusive comparison is left
+        let d = diff(&base, &head, ("a", "b"), 1).unwrap().with_evidence(ev(
+            "1",
+            Some("a"),
+            "2",
+            Some("a"),
+            false,
+            false,
+        ));
+        assert_eq!(d.exit_code(), 3);
+    }
+
+    #[test]
+    fn a_distinct_or_accepted_comparison_keeps_the_rows_verdict() {
+        let rows = vec![perfect("a")];
+        let d = diff(&rows, &rows, ("a", "b"), 0).unwrap();
+        let conclusive = d
+            .clone()
+            .with_evidence(ev("1", Some("a"), "2", Some("b"), false, false));
+        assert!(conclusive.passed && conclusive.exit_code() == 0);
+        assert!(!render_markdown(&conclusive, 50).contains("INCONCLUSIVE"));
+        assert!(!render_markdown(&conclusive, 50).contains("Accepted"));
+        let accepted = d.with_evidence(ev("1", Some("a"), "2", Some("a"), true, false));
+        assert!(accepted.passed && !accepted.inconclusive());
+        let md = render_markdown(&accepted, 50);
+        assert!(
+            md.contains("Accepted although not evidence") && md.contains(": passed"),
+            "{md}"
+        );
+        // accepted, but a regression still fails
+        let (b, h) = (vec![perfect("a")], vec![imperfect("a")]);
+        let r = diff(&b, &h, ("a", "b"), 0).unwrap().with_evidence(ev(
+            "1",
+            Some("a"),
+            "2",
+            Some("a"),
+            true,
+            true,
+        ));
+        assert_eq!(r.exit_code(), 1);
+    }
+
+    #[test]
+    fn a_version_name_cannot_break_the_banner() {
+        let rows = vec![perfect("a")];
+        let e = ev("@a `x`\n<b>", Some("a"), "#1 | y", Some("a"), false, false);
+        let md = render_markdown(
+            &diff(&rows, &rows, ("a", "b"), 0).unwrap().with_evidence(e),
+            50,
+        );
+        let banner: String = md.lines().filter(|l| l.starts_with("> base")).collect();
+        for bad in ["@a", "#1", "<b>", "|"] {
+            assert!(
+                !banner
+                    .split('`')
+                    .step_by(2)
+                    .collect::<String>()
+                    .contains(bad),
+                "{bad}: {banner}"
+            );
+        }
     }
 
     #[test]

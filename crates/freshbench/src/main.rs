@@ -746,6 +746,21 @@ enum SampleCmd {
         /// lost is never tolerated.
         #[arg(long, default_value_t = 0.0)]
         ged_tolerance: f64,
+        /// the base side's provenance.json (tool-CI action): with --head-provenance,
+        /// judge whether the two sides were different builds. The same binary and
+        /// inputs, or a binary not recorded, make the comparison INCONCLUSIVE (exit 3):
+        /// a run that cannot differ cannot show a regression
+        #[arg(long, requires = "head_provenance")]
+        base_provenance: Option<PathBuf>,
+        #[arg(long, requires = "base_provenance")]
+        head_provenance: Option<PathBuf>,
+        /// accept two sides that ran one binary with the same inputs (a test of the
+        /// action); the comparison is still marked as not evidence
+        #[arg(long)]
+        allow_identical: bool,
+        /// accept any inconclusive comparison (a warning instead of exit 3)
+        #[arg(long)]
+        accept_inconclusive: bool,
         /// tool registry (ci/tools.json): a tool it marks LLM-based is refused
         #[arg(long)]
         registry: Option<PathBuf>,
@@ -3133,6 +3148,10 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
             out,
             max_regressions,
             ged_tolerance,
+            base_provenance,
+            head_provenance,
+            allow_identical,
+            accept_inconclusive,
             registry,
             base_label,
             head_label,
@@ -3146,16 +3165,27 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
             if let (Some(reg), Some(r)) = (&registry, b.first().or(h.first())) {
                 sample_diff::refuse_llm(&r.tool, reg)?;
             }
-            let d = sample_diff::diff_with(
+            let mut d = sample_diff::diff_with(
                 &b,
                 &h,
                 (&base_label, &head_label),
                 max_regressions,
                 ged_tolerance,
             )?;
+            if let (Some(bp), Some(hp)) = (&base_provenance, &head_provenance) {
+                use freshbench::comparison_evidence as ce;
+                let ((bs, bt), (hs, ht)) = (ce::read_side(bp)?, ce::read_side(hp)?);
+                anyhow::ensure!(
+                    bt == d.tool && ht == d.tool,
+                    "the provenance is of {bt} and {ht}, the rows of {}: one tool on both sides",
+                    d.tool
+                );
+                d = d.with_evidence(ce::assess(bs, hs, allow_identical, accept_inconclusive));
+            }
             print!("{}", sample_diff::write(&d, keep, &out)?);
-            if !d.passed {
-                return Ok(ExitCode::from(1));
+            match d.exit_code() {
+                0 => {}
+                c => return Ok(ExitCode::from(c)),
             }
         }
     }
