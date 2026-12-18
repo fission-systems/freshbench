@@ -39,7 +39,7 @@ jobs:
           ref="$FISSION_REF"; sha="$FISSION_SHA"
           if [ -n "$ref" ]; then sha=$(git ls-remote "$FISSION_REPO" "$ref" | head -1 | cut -f1); [ -n "$sha" ] || sha="$ref"; fi
           echo "FISSION_SHA=$sha" >> "$GITHUB_ENV"; echo "FISSION_REPO=$FISSION_REPO" >> "$GITHUB_ENV"
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: c
         with: { path: fsrc/target/release/fission_cli, key: "probe-fission-${{ matrix.os }}-${{ env.FISSION_SHA }}" }
       - run: |
