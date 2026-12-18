@@ -173,6 +173,9 @@ pub const NON_SCORING: &[&str] = &[
     "quality_log.rs",
     // the dashboard's Commits page: the trend of each metric over the log
     "quality_view.rs",
+    // the RE tracks (run status, function starts, cost), base against head, and the dashboard's Tracks page
+    "re_track_delta.rs",
+    "re_track_view.rs",
     "history.rs",
     "viewkit.rs",
     // D5 static verifier, own definition id

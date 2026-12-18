@@ -75,6 +75,8 @@ pub mod quality_log;
 pub mod quality_view;
 /// RE tool track R5 (robustness and cost) and the tracks page.
 pub mod r5;
+pub mod re_track_delta;
+pub mod re_track_view;
 pub mod recompile;
 pub mod recovery;
 pub mod report;

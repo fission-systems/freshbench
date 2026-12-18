@@ -814,6 +814,28 @@ enum DevCmd {
         #[arg(long, default_value = "Data flow and type layout")]
         title: String,
     },
+    /// Compare the RE tracks of two runs of one tool: whether it ran, the
+    /// function starts it listed and what it cost, binary by binary, from the
+    /// work directories of two `sample run`s (bound/, root/results/, rows/).
+    /// Writes re-tracks-delta.json, tracks.html and the sample marker to --out.
+    /// A run that was not the tool's is no claim; cost is shown and never
+    /// judged; the tracks that need a truth pack are named and not compared.
+    Tracks {
+        /// the base run's work directory
+        base: PathBuf,
+        /// the head run's work directory
+        head: PathBuf,
+        /// compare this tool only (default: every tool both runs have)
+        #[arg(long)]
+        tool: Option<String>,
+        /// the tool registry (default: the one this build was made with)
+        #[arg(long)]
+        tools: Option<PathBuf>,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "RE tracks")]
+        title: String,
+    },
     /// The quality log: one record of a tool's rows per commit.
     Log {
         #[command(subcommand)]
@@ -835,6 +857,10 @@ enum DevCmd {
         /// Diagnostics page: the data-flow and type-layout pilots
         #[arg(long)]
         diagnostics: Option<PathBuf>,
+        /// a `re-tracks-delta.json` (`dev tracks`) of the same tool to draw as
+        /// a Tracks page: run status, function starts and cost
+        #[arg(long)]
+        tracks: Option<PathBuf>,
         /// functions listed per section before the rest is left to metric-delta.json
         #[arg(long, default_value_t = 100)]
         keep: usize,
@@ -3052,11 +3078,46 @@ fn dev_cmd(action: DevCmd) -> Result<ExitCode> {
             }
             println!("{}", out.join("diagnostics.html").display());
         }
+        DevCmd::Tracks {
+            base,
+            head,
+            tool,
+            tools,
+            out,
+            title,
+        } => {
+            let registry: std::collections::BTreeMap<String, freshbench::policy::ToolInfo> =
+                match &tools {
+                    Some(p) => serde_json::from_slice(
+                        &std::fs::read(p).with_context(|| format!("read {}", p.display()))?,
+                    )
+                    .with_context(|| format!("{}: not a tool registry", p.display()))?,
+                    None => freshbench::policy::embedded_registry(),
+                };
+            let d = freshbench::re_track_delta::compute(&base, &head, &registry, tool.as_deref())?;
+            freshbench::re_track_view::write(&d, &title, &out)?;
+            for (name, t) in &d.tools {
+                for (mode, m) in &t.modes {
+                    println!(
+                        "{name} · {mode}: {} compared, {} moved{}",
+                        m.compared,
+                        m.runs.len(),
+                        if m.only_base + m.only_head > 0 {
+                            format!(", {} on one side only", m.only_base + m.only_head)
+                        } else {
+                            String::new()
+                        }
+                    );
+                }
+            }
+            println!("{}", out.join("tracks.html").display());
+        }
         DevCmd::Report {
             diff,
             history,
             commits,
             diagnostics,
+            tracks,
             keep,
             base_rows,
             head_rows,
@@ -3073,9 +3134,12 @@ fn dev_cmd(action: DevCmd) -> Result<ExitCode> {
             };
             freshbench::dev_dashboard::write(
                 &diff,
-                history.as_deref(),
-                commits.as_deref(),
-                diagnostics.as_deref(),
+                freshbench::dev_dashboard::ExtraFiles {
+                    history: history.as_deref(),
+                    commits: commits.as_deref(),
+                    diagnostics: diagnostics.as_deref(),
+                    tracks: tracks.as_deref(),
+                },
                 rows,
                 keep,
                 &out,
