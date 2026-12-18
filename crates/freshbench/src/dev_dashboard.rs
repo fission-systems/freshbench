@@ -48,16 +48,28 @@ const PAGES: [(&str, &str); 4] = [
     ("builds.html", "Builds"),
 ];
 
-pub(crate) fn nav(current: &str, history: bool) -> String {
-    nav_in(current, history, "")
+/// The optional pages of a dashboard: each is there when its file was given.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Extras {
+    /// `--history`: rank by version
+    pub history: bool,
+    /// `--commits`: the quality log, commit by commit
+    pub commits: bool,
+}
+
+pub(crate) fn nav(current: &str, extras: Extras) -> String {
+    nav_in(current, extras, "")
 }
 
 /// The navigation of a page `prefix` away from the dashboard's root (`../`
 /// from a function's page).
-fn nav_in(current: &str, history: bool, prefix: &str) -> String {
+fn nav_in(current: &str, extras: Extras, prefix: &str) -> String {
     let mut links: Vec<(&str, &str)> = PAGES.to_vec();
     links.push(("diff.html", "Gate"));
-    if history {
+    if extras.commits {
+        links.push(("commits.html", "Commits"));
+    }
+    if extras.history {
         links.push(("history.html", "History"));
     }
     let mut o = String::from("<nav class=nav aria-label=\"Developer dashboard\">");
@@ -449,7 +461,7 @@ pub fn render_functions(
     d: &Diff,
     m: &MetricDelta,
     keep: usize,
-    history: bool,
+    extras: Extras,
     linked: &Linked,
 ) -> String {
     let mut b = header(
@@ -533,10 +545,7 @@ pub fn render_functions(
         b += "<p class=empty>No function moved on any metric.</p>";
     }
     b += &footer(d);
-    with_nav(
-        &page("Functions", "en", &b),
-        &nav("functions.html", history),
-    )
+    with_nav(&page("Functions", "en", &b), &nav("functions.html", extras))
 }
 
 // ---- metrics -------------------------------------------------------------
@@ -877,7 +886,7 @@ fn breakdown_html(m: &MetricDelta) -> String {
         + &breakdown_graph("Where the Joern GED comes from", &m.breakdown.joern)
 }
 
-pub fn render_metrics(d: &Diff, m: &MetricDelta, history: bool) -> String {
+pub fn render_metrics(d: &Diff, m: &MetricDelta, extras: Extras) -> String {
     let mut b = header(
         d,
         "metrics",
@@ -1069,12 +1078,12 @@ pub fn render_metrics(d: &Diff, m: &MetricDelta, history: bool) -> String {
         }
     );
     b += &footer(d);
-    with_nav(&page("Metrics", "en", &b), &nav("metrics.html", history))
+    with_nav(&page("Metrics", "en", &b), &nav("metrics.html", extras))
 }
 
 // ---- overview ------------------------------------------------------------
 
-pub fn render_index(d: &Diff, m: &MetricDelta, history: bool, linked: &Linked) -> String {
+pub fn render_index(d: &Diff, m: &MetricDelta, extras: Extras, linked: &Linked) -> String {
     let mut b = header(
         d,
         "overview",
@@ -1191,7 +1200,7 @@ pub fn render_index(d: &Diff, m: &MetricDelta, history: bool, linked: &Linked) -
     b += &footer(d);
     with_nav(
         &page("Developer dashboard", "en", &b),
-        &nav("index.html", history),
+        &nav("index.html", extras),
     )
 }
 
@@ -1257,6 +1266,7 @@ fn inspected<'a>(
 pub fn write(
     diff_dir: &Path,
     history: Option<&Path>,
+    commits: Option<&Path>,
     rows: Option<InspectRows>,
     keep: usize,
     out: &Path,
@@ -1284,7 +1294,24 @@ pub fn write(
         Some(p) => Some(crate::history::read(p)?),
         None => None,
     };
-    let has_history = hist.is_some();
+    let log = match commits {
+        Some(p) => {
+            let l = crate::quality_log::read(p)?;
+            ensure!(
+                l.tool == d.tool,
+                "{} is a log of {}, the diff is of {}: the commits page shows one tool",
+                p.display(),
+                l.tool,
+                d.tool
+            );
+            Some(l)
+        }
+        None => None,
+    };
+    let extras = Extras {
+        history: hist.is_some(),
+        commits: log.is_some(),
+    };
     let loaded = match &rows {
         Some(r) => Some((
             crate::sample_diff::read_rows(r.base)?,
@@ -1304,24 +1331,21 @@ pub fn write(
     std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
     std::fs::write(
         out.join("index.html"),
-        render_index(&d, &m, has_history, &linked),
+        render_index(&d, &m, extras, &linked),
     )?;
-    std::fs::write(
-        out.join("metrics.html"),
-        render_metrics(&d, &m, has_history),
-    )?;
+    std::fs::write(out.join("metrics.html"), render_metrics(&d, &m, extras))?;
     std::fs::write(
         out.join("functions.html"),
-        render_functions(&d, &m, keep, has_history, &linked),
+        render_functions(&d, &m, keep, extras, &linked),
     )?;
     std::fs::write(
         out.join("builds.html"),
-        crate::build_heatmap::render(&d, &m, has_history),
+        crate::build_heatmap::render(&d, &m, extras),
     )?;
     if !pages.is_empty() {
         let dir = out.join("fn");
         std::fs::create_dir_all(&dir)?;
-        let nav = nav_in("functions.html", has_history, "../");
+        let nav = nav_in("functions.html", extras, "../");
         for (f, b, h) in &pages {
             std::fs::write(
                 dir.join(format!("{}.html", crate::inspector::slug(f))),
@@ -1334,15 +1358,34 @@ pub fn write(
         out.join("diff.html"),
         with_nav(
             &crate::diff_view::render(&d, keep),
-            &nav("diff.html", has_history),
+            &nav("diff.html", extras),
         ),
     )?;
+    if let Some(l) = &log {
+        let mut b = header(
+            &d,
+            "commits",
+            "How this tool's quality vector moved, commit by commit. Each metric on its own; a drift too small for any one gate shows here.",
+        );
+        b += &crate::quality_view::body(l);
+        b += &footer(&d);
+        std::fs::write(
+            out.join("commits.html"),
+            with_nav(&page("Commits", "en", &b), &nav("commits.html", extras)),
+        )?;
+    }
     if let Some(h) = hist {
         std::fs::write(
             out.join("history.html"),
             with_nav(
                 &crate::history::render(&h, "Version history"),
-                &nav("history.html", true),
+                &nav(
+                    "history.html",
+                    Extras {
+                        history: true,
+                        ..extras
+                    },
+                ),
             ),
         )?;
     }
@@ -1383,11 +1426,26 @@ mod tests {
 
     #[test]
     fn the_current_page_is_marked_and_the_history_link_is_optional() {
-        let n = nav("metrics.html", false);
+        let n = nav("metrics.html", Extras::default());
         assert!(n.contains("aria-current=page>Metrics"));
         assert_eq!(n.matches("aria-current").count(), 1);
         assert!(!n.contains("history.html"));
-        assert!(nav("history.html", true).contains("aria-current=page>History"));
+        assert!(nav(
+            "history.html",
+            Extras {
+                history: true,
+                ..Extras::default()
+            }
+        )
+        .contains("aria-current=page>History"));
+        let n = nav(
+            "commits.html",
+            Extras {
+                commits: true,
+                ..Extras::default()
+            },
+        );
+        assert!(n.contains("aria-current=page>Commits") && !n.contains("history.html"));
     }
 
     #[test]

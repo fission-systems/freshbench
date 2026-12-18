@@ -75,6 +75,14 @@ footer{color:var(--mute);font-size:13px;margin-top:28px;border-top:1px solid var
 .nav a{padding:7px 14px;border-radius:9px;color:var(--mute);text-decoration:none;font-weight:600;font-size:14px}
 .nav a:hover{background:var(--raised);color:var(--fg)}
 .nav a[aria-current=page]{background:var(--fg);color:var(--bg)}
+.smg{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;margin-top:12px}
+.sm{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface);min-width:0}
+.sm h3{margin:0;font-size:14px}.sm .dir{font-weight:400;color:var(--mute);font-size:12px;white-space:nowrap}
+.sm svg{width:100%;height:auto;display:block;margin:6px 0 2px}
+.sm .now{margin:0;font:700 20px var(--mono)}.sm .now .flat{font:400 12px var(--sans)}.sm .sub{margin:4px 0 0;font-size:13px}
+.sm .ln{fill:none;stroke:var(--s1);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.sm .pt{fill:var(--s1);stroke:var(--surface);stroke-width:1.5}.sm .pt.hollow{fill:var(--surface);stroke:var(--s1);stroke-width:2}
+.sm .brk{stroke:var(--mute);stroke-width:1.5;stroke-dasharray:4 3}.sm .ax{font-size:11px;fill:var(--mute)}
 .hm{table-layout:fixed}.hm th{text-transform:none;letter-spacing:0;font-size:13px;white-space:normal;text-align:center}
 .hm th[scope=row]{text-align:left;width:9.5rem;padding-right:10px;font:600 13px var(--sans);color:var(--fg)}
 .hm td.c{text-align:center;padding:8px 4px;background:var(--bad-bg);background:color-mix(in srgb,var(--tint,transparent) calc(var(--a,0)*.4%),transparent);border:1px solid var(--line);line-height:1.25}

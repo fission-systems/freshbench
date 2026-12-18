@@ -165,6 +165,10 @@ pub const NON_SCORING: &[&str] = &[
     "cells.rs",
     // the dashboard's Builds page: two maps and a table of those cells
     "build_heatmap.rs",
+    // the quality log: one record of a tool's rows per commit, and how its metrics moved between them
+    "quality_log.rs",
+    // the dashboard's Commits page: the trend of each metric over the log
+    "quality_view.rs",
     "history.rs",
     "viewkit.rs",
     // D5 static verifier, own definition id

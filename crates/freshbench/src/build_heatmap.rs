@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use crate::cells::{config_rank, Cell};
-use crate::dev_dashboard::{footer, header, moved, nav, table};
+use crate::dev_dashboard::{footer, header, moved, nav, table, Extras};
 use crate::metric_delta::MetricDelta;
 use crate::sample_diff::Diff;
 use crate::viewkit::{esc, f2, page, with_nav};
@@ -207,7 +207,7 @@ fn builds_table(cells: &[Cell]) -> String {
     )
 }
 
-pub fn render(d: &Diff, m: &MetricDelta, history: bool) -> String {
+pub fn render(d: &Diff, m: &MetricDelta, extras: Extras) -> String {
     let mut b = header(
         d,
         "builds",
@@ -216,7 +216,7 @@ pub fn render(d: &Diff, m: &MetricDelta, history: bool) -> String {
     if m.cells.is_empty() {
         b += "<p class=empty>This <code>metric-delta.json</code> has no per-build counts (it was written before they existed). Run <code>freshbench sample diff</code> again.</p>";
         b += &footer(d);
-        return with_nav(&page("Builds", "en", &b), &nav("builds.html", history));
+        return with_nav(&page("Builds", "en", &b), &nav("builds.html", extras));
     }
     let worse = m.cells.iter().filter(|c| c.regressed > 0).count();
     let better = m
@@ -262,7 +262,7 @@ pub fn render(d: &Diff, m: &MetricDelta, history: bool) -> String {
         builds_table(&m.cells)
     );
     b += &footer(d);
-    with_nav(&page("Builds", "en", &b), &nav("builds.html", history))
+    with_nav(&page("Builds", "en", &b), &nav("builds.html", extras))
 }
 
 #[cfg(test)]
