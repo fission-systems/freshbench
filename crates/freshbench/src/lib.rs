@@ -47,6 +47,9 @@ pub mod lang {
     pub mod rust_mir;
     pub mod rust_prepare;
 }
+/// The dynamic track's scorer (pilot): B1 backtrace and B3 step/finish per stop.
+/// Scores records; executes nothing (docs/rfc-dynamic-analysis.md).
+pub mod dynamic;
 pub mod language;
 pub mod manifest;
 pub mod multilang_research;

@@ -229,7 +229,9 @@ compiler and linker metadata and no composite score, are described in
 * **No favouritism.** No tool gets its own scoring, parsing, compilation or repair
   path. FreshBench belongs to the fission-systems organisation, which also develops
   the Fission decompiler; that gives Fission no special treatment.
-* **Static only.** No corpus binary is executed.
+* **Static only.** The benchmark executes no corpus binary. The one exception is the pilot dynamic track
+  (`docs/rfc-dynamic-analysis.md`): it runs only the workloads pinned in the `d1` corpus
+  (`"execution": "sandboxed"`), under a pinned emulator in a sandbox, and its results never enter a static table.
 * **Every row counts.** The pinned manifest and truth define the rows. A missing
   result, crash, timeout or parse failure stays visible as its own outcome and is never
   a perfect score; all tools are compared on the same rows.
@@ -297,7 +299,9 @@ Rules:
   manifest entry records the compiler version line, target and flags.
 * **Stripped input only.** Decompilers see stripped copies. Names, addresses and
   types come from the unstripped original, for grading only.
-* **Static only.** No corpus binary is executed.
+* **Static only.** The benchmark executes no corpus binary. The one exception is the pilot dynamic track
+  (`docs/rfc-dynamic-analysis.md`): it runs only the workloads pinned in the `d1` corpus
+  (`"execution": "sandboxed"`), under a pinned emulator in a sandbox, and its results never enter a static table.
 * **Same functions across the matrix.** Selection order is
   sha256(`project/source/name`), independent of architecture and compiler.
 

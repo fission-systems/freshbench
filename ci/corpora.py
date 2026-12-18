@@ -25,7 +25,11 @@ README), never by editing a script. M1 is the corpus `m1`.
 - `site_path`: where its ranking is on the site: "" (the root) or `<id>/`;
 - `sample_section`: the site's sample section (sample.yml) is of this corpus;
 - `split`: the projects a sweep gives one job per build;
-- `dedup`: its `duplicates-<arch>.json` files, one per arch.
+- `dedup`: its `duplicates-<arch>.json` files, one per arch;
+- `execution`: `"sandboxed"` only for the dynamic corpus `d1` (`docs/rfc-dynamic-analysis.md`),
+  which alone may run programs, and only inside the dynamic sandbox. Absent in every
+  static corpus, which executes no corpus binary. `available()` lists static corpora
+  only, so no static gate, sweep or page ever picks `d1` up; `sandboxed()` lists it.
 
 `ci/leaderboard_runs.json` holds one list of evaluate run IDs per corpus,
 `{"<id>": [run, ...]}`: each list is one table, so a table can never mix
@@ -65,7 +69,10 @@ FIELDS = {
     "projects": int, "truth_files": int, "targets": int,
     "recompile": bool, "site_path": str, "split": list, "dedup": list,
 }
-OPTIONAL = {"sample_section": bool}
+OPTIONAL = {"sample_section": bool, "execution": str}
+# the one corpus allowed to declare it, and the one value it may have
+DYNAMIC_ID = "d1"
+SANDBOXED = "sandboxed"
 
 
 def require(condition, message):
@@ -119,6 +126,15 @@ def load(corpus_id, corpora=CORPORA, check_manifest=True):
     unknown = sorted(set(meta) - set(FIELDS) - set(OPTIONAL))
     require(not unknown, f"{path}: unknown fields {unknown}")
     require(meta["id"] == corpus_id, f"{path}: id {meta['id']!r} is not its directory's name")
+    if "execution" in meta:
+        require(meta["execution"] == SANDBOXED,
+                f"{path}: execution is {meta['execution']!r}; the only value is {SANDBOXED!r}")
+        require(corpus_id == DYNAMIC_ID,
+                f"{path}: only the dynamic corpus {DYNAMIC_ID!r} may declare execution {SANDBOXED!r}; "
+                "every other corpus executes no binary")
+    else:
+        require(corpus_id != DYNAMIC_ID,
+                f"{path}: the dynamic corpus {DYNAMIC_ID!r} must declare execution {SANDBOXED!r}")
     require(meta["language"] in LANGUAGES, f"{path}: unknown language {meta['language']!r}")
     require(meta["site_path"] in ("", f"{corpus_id}/"),
             f"{path}: site_path is the site's root or {corpus_id}/, not {meta['site_path']!r}")
@@ -141,9 +157,24 @@ def load(corpus_id, corpora=CORPORA, check_manifest=True):
     return meta
 
 
+def _declares_sandboxed(path):
+    try:
+        meta = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return False  # a broken file is loaded, and refused, by `load`
+    return isinstance(meta, dict) and meta.get("execution") == SANDBOXED
+
+
 def available(corpora=CORPORA):
-    """Ids of every corpus: a directory with a `corpus.json` (the pilots have none)."""
-    return sorted(p.parent.name for p in Path(corpora).glob("*/corpus.json"))
+    """Ids of every static corpus: a directory with a `corpus.json` (the pilots have
+    none) that does not declare `"execution": "sandboxed"`. A dynamic corpus is never
+    in this list, so the static gate, sweep plan, pages and run lists cannot pick it up."""
+    return sorted(p.parent.name for p in Path(corpora).glob("*/corpus.json") if not _declares_sandboxed(p))
+
+
+def sandboxed(corpora=CORPORA):
+    """Ids of the corpora that declare `"execution": "sandboxed"`."""
+    return sorted(p.parent.name for p in Path(corpora).glob("*/corpus.json") if _declares_sandboxed(p))
 
 
 # what two corpora never share: one build is one corpus, one manifest is one

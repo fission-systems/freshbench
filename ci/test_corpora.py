@@ -254,6 +254,33 @@ class MetadataAndRunListTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not a corpus id"):
             corpora.load("../m1", self.pins)
 
+    def test_only_the_dynamic_corpus_may_execute_and_static_gates_never_see_it(self):
+        # a static corpus cannot declare it, and no other value exists
+        self.m2.write_meta(execution="sandboxed")
+        with self.assertRaisesRegex(ValueError, "only the dynamic corpus 'd1'"):
+            corpora.load("m2-test", self.pins)
+        self.m2.write_meta(execution="host")
+        with self.assertRaisesRegex(ValueError, "the only value is 'sandboxed'"):
+            corpora.load("m2-test", self.pins)
+        del self.m2.meta["execution"]
+        self.m2.write_meta()
+        corpora.load("m2-test", self.pins)
+        self.assertEqual(corpora.sandboxed(self.pins), [])
+
+        # the id d1 is the dynamic corpus's: without the declaration it is refused
+        d1 = Corpus(self.tmp.name, "d1")
+        with self.assertRaisesRegex(ValueError, "must declare execution 'sandboxed'"):
+            corpora.load("d1", self.pins)
+        d1.write_meta(execution="sandboxed")
+        self.assertEqual(corpora.load("d1", self.pins)["execution"], "sandboxed")
+        # ... and then it is in the dynamic list and in no static one
+        self.assertEqual(corpora.sandboxed(self.pins), ["d1"])
+        self.assertNotIn("d1", corpora.available(self.pins))
+        self.assertEqual(corpora.available(self.pins), ["m1", "m2-test"])
+        corpora.check_distinct(self.pins)
+        with self.assertRaisesRegex(ValueError, "unknown corpus|no corpus"):
+            corpora.load_run_list(json.dumps({"d1": ["1"]}), self.pins)
+
     def test_the_run_list_is_one_list_per_corpus_and_a_bare_list_is_m1s(self):
         load = lambda text: corpora.load_run_list(text, self.pins)  # noqa: E731
         self.assertEqual(load("[]"), {"m1": []})
