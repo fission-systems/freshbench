@@ -7,6 +7,7 @@
 //! | `index.html`     | did the gate pass, which metric moved which way, what needs a look |
 //! | `metrics.html`   | by how much: GED, status transitions, types, recovery, recompile, coverage |
 //! | `functions.html` | which functions, worst first, with the metrics that moved |
+//! | `builds.html`    | which builds (arch, compiler, optimisation) got worse or better |
 //! | `diff.html`      | the gate page of `sample diff` (rows, GED distribution) |
 //! | `history.html`   | rank and mean GED by version (when a history is given) |
 //!
@@ -40,13 +41,14 @@ use crate::sample_diff::Diff;
 use crate::viewkit::{change, esc, f2, n2, nice_axis, page, with_nav};
 
 /// Pages, in navigation order: (file, label).
-const PAGES: [(&str, &str); 3] = [
+const PAGES: [(&str, &str); 4] = [
     ("index.html", "Overview"),
     ("metrics.html", "Metrics"),
     ("functions.html", "Functions"),
+    ("builds.html", "Builds"),
 ];
 
-fn nav(current: &str, history: bool) -> String {
+pub(crate) fn nav(current: &str, history: bool) -> String {
     nav_in(current, history, "")
 }
 
@@ -73,7 +75,7 @@ fn nav_in(current: &str, history: bool, prefix: &str) -> String {
     o + "</nav>"
 }
 
-fn header(d: &Diff, what: &str, sub: &str) -> String {
+pub(crate) fn header(d: &Diff, what: &str, sub: &str) -> String {
     let (badge, word) = if d.passed {
         ("pass", "✓ Gate passed")
     } else if d.inconclusive() {
@@ -93,7 +95,7 @@ fn header(d: &Diff, what: &str, sub: &str) -> String {
     )
 }
 
-fn footer(d: &Diff) -> String {
+pub(crate) fn footer(d: &Diff) -> String {
     format!(
         "<footer>Scorer <code>{}</code>. A sample result: rows of the pinned sample, base against head of one tool. \
          Not a ranking, and not published.</footer>",
@@ -542,7 +544,7 @@ pub fn render_functions(
 /// A table that stacks into cards on a phone: every cell carries its column's
 /// name (`data-l`), which the stylesheet prints before it once the columns no
 /// longer fit. A table with a `class` of its own (a matrix) is left a table.
-fn table(head: &[(&str, bool)], rows: &[Vec<String>], class: &str) -> String {
+pub(crate) fn table(head: &[(&str, bool)], rows: &[Vec<String>], class: &str) -> String {
     let class = if class.is_empty() { "stk" } else { class };
     let mut o = format!("<div class=table-wrap><table class=\"{class}\"><thead><tr>");
     for (h, num) in head {
@@ -565,7 +567,7 @@ fn table(head: &[(&str, bool)], rows: &[Vec<String>], class: &str) -> String {
 }
 
 /// base, head and the change in words, for one number.
-fn moved(
+pub(crate) fn moved(
     b: Option<f64>,
     h: Option<f64>,
     lower_is_better: bool,
@@ -1311,6 +1313,10 @@ pub fn write(
     std::fs::write(
         out.join("functions.html"),
         render_functions(&d, &m, keep, has_history, &linked),
+    )?;
+    std::fs::write(
+        out.join("builds.html"),
+        crate::build_heatmap::render(&d, &m, has_history),
     )?;
     if !pages.is_empty() {
         let dir = out.join("fn");

@@ -161,6 +161,10 @@ pub const NON_SCORING: &[&str] = &[
     "inspector.rs",
     // splits a reported GED into the size gap and the rest, from the sizes a row carries
     "cfg_breakdown.rs",
+    // per build (arch, compiler, optimisation), the verdicts the metric delta already decided
+    "cells.rs",
+    // the dashboard's Builds page: two maps and a table of those cells
+    "build_heatmap.rs",
     "history.rs",
     "viewkit.rs",
     // D5 static verifier, own definition id

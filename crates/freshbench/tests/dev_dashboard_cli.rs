@@ -77,7 +77,13 @@ fn report_writes_the_linked_pages_and_the_sample_marker() {
     let o = report(&diff, &out, &[]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 
-    for f in ["index.html", "metrics.html", "functions.html", "diff.html"] {
+    for f in [
+        "index.html",
+        "metrics.html",
+        "functions.html",
+        "builds.html",
+        "diff.html",
+    ] {
         let h = std::fs::read_to_string(out.join(f)).unwrap();
         assert!(
             !h.contains("<script") && !h.contains("http://") && !h.contains("https://"),
@@ -89,6 +95,7 @@ fn report_writes_the_linked_pages_and_the_sample_marker() {
             ("index.html", "Overview"),
             ("metrics.html", "Metrics"),
             ("functions.html", "Functions"),
+            ("builds.html", "Builds"),
             ("diff.html", "Gate"),
         ] {
             assert!(h.contains(&format!("href=\"{l}\"")), "{f} links {l}");
@@ -131,7 +138,13 @@ fn report_is_deterministic() {
     let (a, b) = (d.path().join("a"), d.path().join("b"));
     assert!(report(&diff, &a, &[]).status.success());
     assert!(report(&diff, &b, &[]).status.success());
-    for f in ["index.html", "metrics.html", "functions.html", "diff.html"] {
+    for f in [
+        "index.html",
+        "metrics.html",
+        "functions.html",
+        "builds.html",
+        "diff.html",
+    ] {
         assert_eq!(
             std::fs::read(a.join(f)).unwrap(),
             std::fs::read(b.join(f)).unwrap(),
@@ -466,4 +479,132 @@ fn a_delta_from_before_the_split_still_renders_without_it() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let html = std::fs::read_to_string(out.join("metrics.html")).unwrap();
     assert!(!html.contains("Where the CFG GED comes from"));
+}
+
+/// One row of the build `arch`/`compiler`/`config`.
+fn build_row(f: &str, build: (&str, &str, &str), ged: f64) -> String {
+    serde_json::json!({
+        "project": "p", "arch": build.0, "compiler": build.1, "config": build.2,
+        "binary": "b", "function": f, "tool": "t", "outcome": "scored", "scorer": "s",
+        "ged": {"value": ged, "exact": true, "source_nodes": 3, "source_edges": 2,
+                "output_nodes": 3, "output_edges": 2},
+    })
+    .to_string()
+        + "\n"
+}
+
+/// Three builds: `gcc -O2` where a function got worse, `gcc -Os` where one got
+/// better, and `aarch64 clang -O0` where nothing moved.
+fn builds_diff(d: &Path) -> PathBuf {
+    let gcc_o2 = ("x86_64", "gcc", "O2");
+    let gcc_os = ("x86_64", "gcc", "Os");
+    let arm = ("aarch64", "clang", "O0");
+    let mk = |name: &str, g: [f64; 4]| {
+        let p = d.join(name);
+        let body: String = [
+            ("a", gcc_o2, g[0]),
+            ("b", gcc_o2, g[1]),
+            ("c", gcc_os, g[2]),
+            ("d", arm, g[3]),
+        ]
+        .iter()
+        .map(|(f, b, x)| build_row(f, *b, *x))
+        .collect();
+        std::fs::write(&p, body).unwrap();
+        p
+    };
+    let base = mk("base.jsonl", [0.0, 5.0, 9.0, 4.0]);
+    let head = mk("head.jsonl", [80.0, 5.0, 3.0, 4.0]);
+    let out = d.join("diff");
+    let o = fb(&[
+        "sample".as_ref(),
+        "diff".as_ref(),
+        base.as_os_str(),
+        head.as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+    ]);
+    assert_eq!(o.status.code(), Some(1));
+    out
+}
+
+#[test]
+fn the_builds_page_says_which_build_got_worse_and_which_got_better() {
+    let d = tempfile::tempdir().unwrap();
+    let diff = builds_diff(d.path());
+    let out = d.path().join("dev");
+    let o = report(&diff, &out, &[]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let html = std::fs::read_to_string(out.join("builds.html")).unwrap();
+
+    // the grid: one line per arch and compiler, one column per level, in order
+    assert!(html.contains("Which builds got worse"));
+    assert!(
+        html.contains("<b class=\"bad\">1</b> of 3 builds"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<b class=\"good\">1</b> only got better"),
+        "{html}"
+    );
+    let (o2, os) = (
+        html.find("<th scope=col>O2</th>"),
+        html.find("<th scope=col>Os</th>"),
+    );
+    assert!(o2.is_some() && o2 < os, "O2 comes before Os");
+    // the regression keeps its own shading although the build has a better function too
+    assert!(html.contains("class=\"c bad\"") && html.contains("class=\"c good\""));
+    assert!(html.contains("✕ 1") && html.contains("✓ 1"), "{html}");
+    // a line of the grid with no such build says so
+    assert!(html.contains("class=\"c none\""), "{html}");
+    // the GED map points the right way, and the table carries the numbers
+    assert!(
+        html.contains("▲ +40.0") && html.contains("▼ −6.0"),
+        "{html}"
+    );
+    assert!(html.contains("<code>aarch64-clang-O0</code>"));
+    assert!(!html.contains("<script"));
+}
+
+#[test]
+fn the_builds_of_the_delta_add_up_to_its_summary() {
+    let d = tempfile::tempdir().unwrap();
+    let diff = builds_diff(d.path());
+    let m: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(diff.join("metric-delta.json")).unwrap()).unwrap();
+    let cells = m["cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 3);
+    let sum = |k: &str| cells.iter().map(|c| c[k].as_u64().unwrap()).sum::<u64>();
+    let s = &m["summary"];
+    assert_eq!(sum("rows"), s["rows"].as_u64().unwrap());
+    assert_eq!(sum("regressed"), s["functions_regressed"].as_u64().unwrap());
+    assert_eq!(
+        sum("improved"),
+        s["functions_improved_only"].as_u64().unwrap()
+    );
+    assert_eq!(sum("unchanged"), s["functions_unchanged"].as_u64().unwrap());
+    // sorted by arch, compiler, config: the order of the file does not move
+    let names: Vec<String> = cells
+        .iter()
+        .map(|c| format!("{}/{}/{}", c["arch"], c["compiler"], c["config"]))
+        .collect();
+    let mut sorted = names.clone();
+    sorted.sort();
+    assert_eq!(names, sorted);
+}
+
+#[test]
+fn a_delta_from_before_the_builds_still_renders_and_says_why_the_page_is_bare() {
+    let d = tempfile::tempdir().unwrap();
+    let diff = diff_dir(d.path());
+    let path = diff.join("metric-delta.json");
+    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    m.as_object_mut().unwrap().remove("cells").unwrap();
+    std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+    let out = d.path().join("dev");
+    let o = report(&diff, &out, &[]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let html = std::fs::read_to_string(out.join("builds.html")).unwrap();
+    assert!(html.contains("no per-build counts"), "{html}");
+    assert!(!html.contains("<table class=hm"));
 }
