@@ -539,7 +539,11 @@ pub fn render_functions(
 
 // ---- metrics -------------------------------------------------------------
 
+/// A table that stacks into cards on a phone: every cell carries its column's
+/// name (`data-l`), which the stylesheet prints before it once the columns no
+/// longer fit. A table with a `class` of its own (a matrix) is left a table.
 fn table(head: &[(&str, bool)], rows: &[Vec<String>], class: &str) -> String {
+    let class = if class.is_empty() { "stk" } else { class };
     let mut o = format!("<div class=table-wrap><table class=\"{class}\"><thead><tr>");
     for (h, num) in head {
         let _ = write!(o, "<th{}>{h}</th>", if *num { " class=num" } else { "" });
@@ -550,7 +554,8 @@ fn table(head: &[(&str, bool)], rows: &[Vec<String>], class: &str) -> String {
         for (i, c) in r.iter().enumerate() {
             let _ = write!(
                 o,
-                "<td{}>{c}</td>",
+                "<td data-l=\"{}\"{}>{c}</td>",
+                esc(head[i].0),
                 if head[i].1 { " class=num" } else { "" }
             );
         }
@@ -695,6 +700,181 @@ fn pct1(x: f64) -> String {
     format!("{:.1}%", 100.0 * x)
 }
 
+// ---- where the GED comes from ----------------------------------------------
+
+/// Base and head as two stacked bars of one GED total, on one scale: the size
+/// gap (nodes, edges) and what it does not explain. Every segment's number is
+/// in the legend below, so colour tells the parts apart and nothing more.
+fn composition_bars(g: &crate::cfg_breakdown::GraphBreakdown) -> String {
+    let max = g.base.ged.max(g.head.ged).max(1.0);
+    let seg = |v: f64, var: &str| {
+        if v > 0.0 {
+            format!(
+                "<i class=seg style=\"--w:{:.3};background:var(--{var})\"></i>",
+                100.0 * v / max
+            )
+        } else {
+            String::new()
+        }
+    };
+    let mut o = String::from("<div class=stack>");
+    for (name, s) in [("base", &g.base), ("head", &g.head)] {
+        let _ = write!(
+            o,
+            "<span class=sl>{name}</span><span class=bar>{}{}{}</span><span class=tot>{}</span>",
+            seg(s.node_gap_total, "s1"),
+            seg(s.edge_gap_total, "s3"),
+            seg(s.beyond_total, "s2"),
+            n2(s.ged)
+        );
+    }
+    o += "</div><ul class=legend>";
+    for (var, label, key) in [
+        ("s1", "node gap", 0),
+        ("s3", "edge gap", 1),
+        ("s2", "beyond the size gap", 2),
+    ] {
+        let part = |s: &crate::cfg_breakdown::Side| match key {
+            0 => s.node_gap_total,
+            1 => s.edge_gap_total,
+            _ => s.beyond_total,
+        };
+        let _ = write!(
+            o,
+            "<li><span class=sw style=\"background:var(--{var})\"></span><span>{label}: base <b>{}</b> → head <b>{}</b></span></li>",
+            n2(part(&g.base)),
+            n2(part(&g.head))
+        );
+    }
+    o + "</ul>"
+}
+
+fn breakdown_graph(title: &str, g: &crate::cfg_breakdown::GraphBreakdown) -> String {
+    if g.common == 0 {
+        return String::new();
+    }
+    let (b, h) = (&g.base, &g.head);
+    let mean = |s: &crate::cfg_breakdown::Side| s.ged / s.rows as f64;
+    let gap = |x: Option<f64>| x.map_or("–".to_string(), |v| format!("{v:+.2}"));
+    let share = |s: &crate::cfg_breakdown::Side| s.beyond_share().map_or("–".to_string(), pct1);
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut moved_row = |label: &str, bv: Option<f64>, hv: Option<f64>, fmt: fn(f64) -> String| {
+        let mut r = vec![label.to_string()];
+        r.extend(moved(bv, hv, true, fmt));
+        rows.push(r);
+    };
+    moved_row("mean GED", Some(mean(b)), Some(mean(h)), f2);
+    moved_row(
+        "mean node gap, size only",
+        Some(b.node_gap_total / b.rows as f64),
+        Some(h.node_gap_total / h.rows as f64),
+        f2,
+    );
+    moved_row(
+        "mean edge gap, size only",
+        Some(b.edge_gap_total / b.rows as f64),
+        Some(h.edge_gap_total / h.rows as f64),
+        f2,
+    );
+    moved_row(
+        "mean beyond the size gap",
+        Some(b.beyond_total / b.rows as f64),
+        Some(h.beyond_total / h.rows as f64),
+        f2,
+    );
+    let plain =
+        |label: &str, bv: String, hv: String| vec![label.to_string(), bv, hv, String::new()];
+    rows.push(plain("share beyond the size gap", share(b), share(h)));
+    rows.push(plain(
+        "output has more nodes than the source",
+        format!("{} rows", b.nodes_more),
+        format!("{} rows", h.nodes_more),
+    ));
+    rows.push(plain(
+        "output has fewer nodes",
+        format!("{} rows", b.nodes_fewer),
+        format!("{} rows", h.nodes_fewer),
+    ));
+    rows.push(plain(
+        "output has as many nodes",
+        format!("{} rows", b.nodes_same),
+        format!("{} rows", h.nodes_same),
+    ));
+    rows.push(plain(
+        "mean node difference (signed)",
+        gap(b.mean_node_gap),
+        gap(h.mean_node_gap),
+    ));
+    rows.push(plain(
+        "mean edge difference (signed)",
+        gap(b.mean_edge_gap),
+        gap(h.mean_edge_gap),
+    ));
+
+    let band_rows: Vec<Vec<String>> = g
+        .bands
+        .iter()
+        .map(|r| {
+            let (t, c) = change(r.base_mean_ged, r.head_mean_ged, true);
+            vec![
+                format!("<code>{}</code>", esc(&r.band)),
+                r.rows.to_string(),
+                f2(r.base_mean_ged),
+                f2(r.head_mean_ged),
+                format!("<span class={c}>{}</span>", esc(&t)),
+                r.head_beyond_share.map_or("–".into(), pct1),
+            ]
+        })
+        .collect();
+    let left_out: usize = g.skipped.values().sum();
+    format!(
+        "<section class=card><h2>{}</h2>\
+         <p class=sub>The {} rows scored on both sides. Every GED is at least the size difference of its graphs \
+         (a block more or fewer is one edit, so is an edge): that part is the <b>size gap</b>. The rest is \
+         <b>beyond the size gap</b>, edits that need a relabelled block or a rewired edge, a graph of the right size \
+         and the wrong shape. A split of the number, not the edit path.</p>{}{}\
+         <h3 style=\"margin:16px 0 2px;font-size:1rem\">By source size</h3>\
+         <p class=sub>Source graphs grouped by node count; mean GED per row, base against head.</p>{}{}</section>",
+        esc(title),
+        g.common,
+        composition_bars(g),
+        table(
+            &[("", false), ("Base", true), ("Head", true), ("Change", false)],
+            &rows,
+            ""
+        ),
+        table(
+            &[
+                ("Source nodes", false),
+                ("Rows", true),
+                ("Base mean", true),
+                ("Head mean", true),
+                ("Change", false),
+                ("Beyond gap (head)", true)
+            ],
+            &band_rows,
+            ""
+        ),
+        if left_out > 0 {
+            format!(
+                "<p class=sub>{left_out} rows are left out of this split: {}.</p>",
+                g.skipped
+                    .iter()
+                    .map(|(k, n)| format!("{n} {}", esc(&k.replace('_', " "))))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        } else {
+            String::new()
+        }
+    )
+}
+
+fn breakdown_html(m: &MetricDelta) -> String {
+    breakdown_graph("Where the CFG GED comes from", &m.breakdown.cfg)
+        + &breakdown_graph("Where the Joern GED comes from", &m.breakdown.joern)
+}
+
 pub fn render_metrics(d: &Diff, m: &MetricDelta, history: bool) -> String {
     let mut b = header(
         d,
@@ -719,6 +899,8 @@ pub fn render_metrics(d: &Diff, m: &MetricDelta, history: bool) -> String {
             no_ged.join(" or ")
         );
     }
+
+    b += &breakdown_html(m);
 
     // row statuses
     let mut st = String::new();

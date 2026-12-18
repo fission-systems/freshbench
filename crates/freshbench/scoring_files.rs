@@ -159,6 +159,8 @@ pub const NON_SCORING: &[&str] = &[
     "dev_dashboard.rs",
     // one page per function, base against head, from two rows and the metric delta
     "inspector.rs",
+    // splits a reported GED into the size gap and the rest, from the sizes a row carries
+    "cfg_breakdown.rs",
     "history.rs",
     "viewkit.rs",
     // D5 static verifier, own definition id

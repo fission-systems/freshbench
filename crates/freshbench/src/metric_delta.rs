@@ -217,6 +217,10 @@ pub struct MetricDelta {
     /// constants, strings, calls, call_args, members
     pub recovery: BTreeMap<String, RecoveryDelta>,
     pub recompile: RecompileDelta,
+    /// where the GEDs come from: the size gap and what it does not explain
+    /// (`cfg_breakdown`); absent in a file written before it existed
+    #[serde(default)]
+    pub breakdown: crate::cfg_breakdown::Breakdown,
     /// functions with a metric that did not stay unchanged, worst first
     pub functions: Vec<FunctionDelta>,
 }
@@ -664,6 +668,7 @@ pub fn compute(base: &[Row], head: &[Row]) -> Result<MetricDelta> {
             &b.function,
         ))
     });
+    let breakdown = crate::cfg_breakdown::compute(&pairs);
     Ok(MetricDelta {
         format: FORMAT.to_string(),
         sample: true,
@@ -678,6 +683,7 @@ pub fn compute(base: &[Row], head: &[Row]) -> Result<MetricDelta> {
         types,
         recovery,
         recompile: rc,
+        breakdown,
         functions,
     })
 }

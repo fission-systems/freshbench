@@ -403,3 +403,67 @@ fn rows_that_are_not_the_diffs_are_refused_and_nothing_is_written() {
     assert!(!o.status.success());
     assert!(!out.exists());
 }
+
+#[test]
+fn the_metrics_page_splits_the_ged_into_its_size_gap_and_the_rest() {
+    let d = tempfile::tempdir().unwrap();
+    let (b, h, diff) = fixture(d.path());
+    let out = d.path().join("dev");
+    assert!(report(&diff, &out, &inspect_args(&b, &h)).status.success());
+
+    // the delta carries the split, so the page needs no extra input
+    let m: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(diff.join("metric-delta.json")).unwrap()).unwrap();
+    let cfg = &m["breakdown"]["cfg"];
+    assert_eq!(cfg["common"], 3);
+    // sizes are equal in the fixture: the whole GED is beyond the size gap
+    assert_eq!(cfg["base"]["node_gap_total"], 0.0);
+    assert_eq!(cfg["head"]["beyond_total"], cfg["head"]["ged"]);
+    // the parts add up to the GED on both sides
+    for side in ["base", "head"] {
+        let s = &cfg[side];
+        let sum = s["node_gap_total"].as_f64().unwrap()
+            + s["edge_gap_total"].as_f64().unwrap()
+            + s["beyond_total"].as_f64().unwrap();
+        assert_eq!(sum, s["ged"].as_f64().unwrap(), "{side}");
+    }
+
+    let html = std::fs::read_to_string(out.join("metrics.html")).unwrap();
+    assert!(html.contains("Where the CFG GED comes from"), "{html}");
+    assert!(html.contains("beyond the size gap") && html.contains("By source size"));
+    // a Joern GED nobody scored has no card of its own
+    assert!(!html.contains("Where the Joern GED comes from"));
+    // every table carries its column names for the phone layout
+    assert!(html.contains("data-l=\"Base\""));
+
+    // and the function page says it too
+    let p = pages(&out);
+    let a = p
+        .iter()
+        .map(|f| std::fs::read_to_string(out.join("fn").join(f)).unwrap())
+        .find(|h| h.contains("<code>a</code></h1>"))
+        .unwrap();
+    assert!(
+        a.contains("<tr><td>size gap</td><td class=mono>same size</td>"),
+        "{a}"
+    );
+    assert!(
+        a.contains("<tr><td>beyond the size gap</td><td class=mono>0</td><td class=mono>80</td>"),
+        "{a}"
+    );
+}
+
+#[test]
+fn a_delta_from_before_the_split_still_renders_without_it() {
+    let d = tempfile::tempdir().unwrap();
+    let diff = diff_dir(d.path());
+    let path = diff.join("metric-delta.json");
+    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    m.as_object_mut().unwrap().remove("breakdown").unwrap();
+    std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+    let out = d.path().join("dev");
+    let o = report(&diff, &out, &[]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let html = std::fs::read_to_string(out.join("metrics.html")).unwrap();
+    assert!(!html.contains("Where the CFG GED comes from"));
+}

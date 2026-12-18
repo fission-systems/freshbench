@@ -48,6 +48,7 @@ pub mod lang {
     pub mod rust_mir;
     pub mod rust_prepare;
 }
+pub mod cfg_breakdown;
 pub mod dev_dashboard;
 pub mod diff_view;
 /// The dynamic track's scorer (pilot): B1 backtrace and B3 step/finish per stop.

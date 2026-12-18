@@ -341,7 +341,7 @@ direction is always in words and glyphs, never in colour alone.
   | page | answers |
   |------|---------|
   | `index.html` | did the gate pass; one bar per metric with the rows that got worse on the left and better on the right, on one scale; what needs a look (a determinism alarm, rows that lost their GED, unproven rows, mixed functions) |
-  | `metrics.html` | by how much: both GEDs (mean, p95, bound width), the base-to-head matrix of every row status, types by component, recovery, recompile, coverage and output churn |
+  | `metrics.html` | by how much: both GEDs (mean, p95, bound width), where the GED comes from (below), the base-to-head matrix of every row status, types by component, recovery, recompile, coverage and output churn |
   | `functions.html` | every function that moved, worst first, with a chip per metric and a `mixed` mark where one metric regressed and another improved; a link to its inspector page when rows were given |
   | `diff.html` | the gate page above |
   | `history.html` | rank and mean GED by version (with `--history`) |
@@ -360,6 +360,19 @@ direction is always in words and glyphs, never in colour alone.
   side's output. A row holds the hash of the decompiled text, not the text, so the page says whether
   the output changed and leaves the text to the run that produced it. Rows files that are not the ones
   the diff was made from (another row count, another tool or scorer) are refused.
+
+  **Where the GED comes from.** `metrics.html` and each function page split a reported GED in two,
+  from the graph sizes a row already carries. FreshBench's GED has unit costs, so a graph with a block or
+  an edge more or fewer than the source needs at least one edit for each: that is the **size gap**
+  (`|output nodes - source nodes| + |output edges - source edges|`, the engine's own lower bound). The
+  rest of the GED is **beyond the size gap**: a relabelled block or a rewired edge, a graph of the right
+  size and the wrong shape. The page draws base and head as two bars on one scale, counts the rows whose
+  output has more, fewer or as many nodes as the source (a block split or duplicated against merged or
+  dropped), and gives the mean GED by size of the source graph. It is a split of the number, not the edit
+  path: the path is not in a row, and recording it would change the scorer. Where a GED is not exact the
+  part beyond the gap is an upper bound; the gaps are exact. A row whose GED is below its size gap, which
+  a valid GED never is, is counted as left out, not silently dropped. `metric-delta.json` carries the
+  split (`breakdown`); a file written before it simply has no such card.
 
   The dashboard computes nothing: counts and verdicts are read from the two files, and files of
   another tool or scorer, or a directory without the sample marker, are refused and nothing is
