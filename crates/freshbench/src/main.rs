@@ -354,6 +354,13 @@ enum Cmd {
         #[command(subcommand)]
         action: HistoryCmd,
     },
+    /// The developer dashboard: from the output directory of a `sample diff`,
+    /// write a static site (overview, metrics, functions, the gate page and,
+    /// with a history, the rank by version). A sample result: never published.
+    Dev {
+        #[command(subcommand)]
+        action: DevCmd,
+    },
     /// Merge a prepared tree (`prepare --out`) into a corpus root with
     /// arch-qualified builds: binaries/ stripped/ truth/ sources/<arch>/ projects/.
     Assemble {
@@ -788,6 +795,24 @@ enum SampleCmd {
         /// rows listed per verdict in diff.md (diff.json has all)
         #[arg(long, default_value_t = 50)]
         keep: usize,
+    },
+}
+
+#[derive(Subcommand)]
+enum DevCmd {
+    /// Write index.html, metrics.html, functions.html and diff.html (and
+    /// history.html with --history) and the sample marker to --out.
+    Report {
+        /// the `--out` directory of a `sample diff` (diff.json, metric-delta.json)
+        diff: PathBuf,
+        /// a history file (`history add`) to draw as the rank by version
+        #[arg(long)]
+        history: Option<PathBuf>,
+        /// functions listed per section before the rest is left to metric-delta.json
+        #[arg(long, default_value_t = 100)]
+        keep: usize,
+        #[arg(long)]
+        out: PathBuf,
     },
 }
 
@@ -2369,6 +2394,7 @@ fn run() -> Result<ExitCode> {
         },
         Cmd::Sample { action } => return sample_cmd(action),
         Cmd::History { action } => return history_cmd(action),
+        Cmd::Dev { action } => return dev_cmd(action),
         Cmd::Signature { binary, address } => {
             let sigs = freshbench::dwarf::signatures(&std::fs::read(&binary)?)?;
             print_json(&sigs.get(&address))?;
@@ -2935,6 +2961,21 @@ fn sample_report(
     }
     println!("report: {}", out.join("index.html").display());
     Ok(())
+}
+
+fn dev_cmd(action: DevCmd) -> Result<ExitCode> {
+    match action {
+        DevCmd::Report {
+            diff,
+            history,
+            keep,
+            out,
+        } => {
+            freshbench::dev_dashboard::write(&diff, history.as_deref(), keep, &out)?;
+            println!("{}", out.join("index.html").display());
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn history_cmd(action: HistoryCmd) -> Result<ExitCode> {

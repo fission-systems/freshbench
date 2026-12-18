@@ -14,7 +14,7 @@ use crate::comparison_evidence::Comparison;
 use crate::sample_diff::{Diff, RowChange, RowSide, Verdict, GED_BUCKETS};
 use crate::viewkit::{change, esc, n2, nice_axis, page};
 
-fn kpi(label: &str, value: &str, delta: &str, class: &str, note: &str) -> String {
+pub(crate) fn kpi(label: &str, value: &str, delta: &str, class: &str, note: &str) -> String {
     format!(
         "<div class=kpi><p class=k>{}</p><p class=v>{}</p><p class=\"d {}\">{}</p><p class=n>{}</p></div>",
         esc(label),

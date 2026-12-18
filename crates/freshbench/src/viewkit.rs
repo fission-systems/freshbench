@@ -71,6 +71,33 @@ details>summary:focus-visible,a:focus-visible{outline:2px solid var(--s1);outlin
 .empty{color:var(--mute);border:1px dashed var(--line);border-radius:10px;padding:14px 16px}
 footer{color:var(--mute);font-size:13px;margin-top:28px;border-top:1px solid var(--line);padding-top:14px}
 .scrollhint{display:none;font-size:13px}@media(max-width:560px){.scrollhint{display:block}}
+.nav{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 22px;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:12px;position:sticky;top:8px;z-index:2}
+.nav a{padding:7px 14px;border-radius:9px;color:var(--mute);text-decoration:none;font-weight:600;font-size:14px}
+.nav a:hover{background:var(--raised);color:var(--fg)}
+.nav a[aria-current=page]{background:var(--fg);color:var(--bg)}
+.dv{display:grid;grid-template-columns:minmax(96px,176px) 1fr 1fr;align-items:center;row-gap:7px;margin-top:10px}
+.dv .h{font-size:12px;font-weight:600;color:var(--mute);padding-bottom:4px}
+.dv .h.l{text-align:right;padding-right:8px}.dv .h.r{padding-left:8px}
+.dv .dl{font:13px var(--mono);overflow-wrap:anywhere;padding-right:10px}
+.dv .side{display:flex;align-items:center;height:24px;min-width:0}
+.dv .left{justify-content:flex-end;border-right:2px solid var(--fg)}
+.dv .bar{display:block;height:18px;flex:none;border-radius:3px;margin:0 1px;width:calc(var(--w)*1%)}
+.dv .bar.bad{background:var(--bad)}.dv .bar.good{background:var(--good)}
+.dv .bar.warn{background:repeating-linear-gradient(135deg,var(--warn) 0 4px,transparent 4px 7px);outline:1.5px solid var(--warn);outline-offset:-1.5px}
+.dv .num{font:600 12px var(--mono);padding:0 7px;white-space:nowrap}
+a{color:var(--s1)}a:visited{color:var(--s7)}
+@media(max-width:560px){
+.dv{grid-template-columns:1fr 1fr}.dv .dl{grid-column:1/-1;padding-top:8px}.dv .h:first-child{display:none}.dv .bar{width:calc(var(--w)*.55%)}.dv .num{padding:0 4px}
+table.fn thead{display:none}table.fn,table.fn tbody{display:block}
+table.fn tr{display:block;padding:10px 12px;border-bottom:1px solid var(--line)}
+table.fn td{display:block;border:0;padding:1px 0}
+table.fn td.where{font-size:13px;color:var(--mute)}
+table.fn td.out::before{content:"output ";color:var(--mute)}
+table.fn td.moves{padding-top:5px}}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+.chip{display:inline-block;border-radius:6px;padding:1px 7px;font:600 12px var(--mono);background:var(--raised);white-space:nowrap}
+.chip.bad{background:var(--bad-bg);color:var(--bad)}.chip.good{background:var(--good-bg);color:var(--good)}.chip.warn{background:var(--warn-bg);color:var(--warn)}
+.matrix td.diag{color:var(--mute)}.matrix td.off{font-weight:700}
 .hist svg .line{transition:opacity .15s}
 .hist svg:has(.tool:hover) .tool:not(:hover){opacity:.18}
 .tool:hover .line{stroke-width:4.5}
@@ -89,6 +116,12 @@ pub fn page(title: &str, lang: &str, body: &str) -> String {
         CSS,
         body
     )
+}
+
+/// Put `nav` at the top of a page made by [`page`] (the views that are also
+/// written alone do not carry one).
+pub fn with_nav(html: &str, nav: &str) -> String {
+    html.replacen("<main>\n", &format!("<main>\n{nav}\n"), 1)
 }
 
 /// The CSS variable of a categorical slot: eight in a fixed order, a muted
