@@ -345,6 +345,7 @@ direction is always in words and glyphs, never in colour alone.
   | `functions.html` | every function that moved, worst first, with a chip per metric and a `mixed` mark where one metric regressed and another improved; a link to its inspector page when rows were given |
   | `builds.html` | where the change landed: two maps (architecture and compiler down, optimisation level across), one of the functions proven worse or better, one of the mean GED, and the table behind them |
   | `diff.html` | the gate page above |
+  | `commits.html` | each metric of one tool commit by commit, and what each commit made worse and better (with `--commits`) |
   | `history.html` | rank and mean GED by version (with `--history`) |
 
   With the two rows files `sample diff` was given, every function that moved (worst first, up to
@@ -386,6 +387,29 @@ direction is always in words and glyphs, never in colour alone.
   proves nothing, which the page says. Every number is in its cell and in the table below, and direction is a
   glyph and a word beside the colour. `metric-delta.json` carries the counts (`cells`); a file written
   before it gets a page that says so.
+
+  **Quality by commit.** A quality that erodes by a hair per commit never fails a base-against-head gate
+  and nobody sees it until the total is large. `freshbench dev log add` keeps one record per commit, from the
+  rows file of that commit, in a log of one tool:
+
+  ```bash
+  freshbench dev log add quality-log.json rows.jsonl --commit "$(git rev-parse HEAD)" --label v0.9.3 --date 2026-12-18
+  freshbench dev log render quality-log.json --out commits           # a page of its own
+  freshbench dev report diff --commits quality-log.json --out dev    # or the dashboard's Commits page
+  ```
+
+  A record is a vector, never a score: coverage, the rate of rows that pass each status (CFG, Joern graph,
+  types, recompile, strict), the GED mean and p95 on the rows scored, and the recall of each kind of
+  recovered text. The page has one small chart per metric (each on its own scale: they have different
+  units), the drift of each metric since the start of the comparable run, and a table of what each commit made
+  worse and better than the one before, newest first. A commit that helped one metric and hurt another is both,
+  never a net. **Only comparable steps are judged:** a change of scorer or of the set of rows is a dashed break
+  in the line and nothing is compared across it (the drift is measured from after it), and when the *scored*
+  rows differ the GED means are not judged either, because a function that stops being scored would otherwise
+  look like an improvement; the point is drawn hollow. The rates are over all rows, so they stay comparable.
+  FreshBench reads no clock: the order is the order of `add`, and a date is text you give. A commit is added
+  once, a log holds one tool, and a refused input leaves the log as it was. The log is marked as a sample
+  result and never enters a leaderboard.
 
   The dashboard computes nothing: counts and verdicts are read from the two files, and files of
   another tool or scorer, or a directory without the sample marker, are refused and nothing is

@@ -69,6 +69,8 @@ pub mod profile;
 pub mod provenance;
 pub mod qualify;
 pub mod quality;
+pub mod quality_log;
+pub mod quality_view;
 /// RE tool track R5 (robustness and cost) and the tracks page.
 pub mod r5;
 pub mod recompile;

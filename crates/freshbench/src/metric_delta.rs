@@ -345,7 +345,7 @@ fn ged_delta(
     d
 }
 
-fn recovery_of(r: &Row, kind: &str) -> Option<Recovery> {
+pub(crate) fn recovery_of(r: &Row, kind: &str) -> Option<Recovery> {
     let t = r.text.as_ref()?;
     Some(match kind {
         "constants" => t.constants,
@@ -356,7 +356,8 @@ fn recovery_of(r: &Row, kind: &str) -> Option<Recovery> {
     })
 }
 
-const RECOVERY_KINDS: [&str; 5] = ["constants", "strings", "calls", "call_args", "members"];
+pub(crate) const RECOVERY_KINDS: [&str; 5] =
+    ["constants", "strings", "calls", "call_args", "members"];
 
 /// Pair the rows of two runs by key. Refuses what the gate refuses.
 /// The rows of the two runs paired by key, with the tool and the scorer they share.

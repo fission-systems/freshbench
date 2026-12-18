@@ -800,6 +800,11 @@ enum SampleCmd {
 
 #[derive(Subcommand)]
 enum DevCmd {
+    /// The quality log: one record of a tool's rows per commit.
+    Log {
+        #[command(subcommand)]
+        action: LogCmd,
+    },
     /// Write index.html, metrics.html, functions.html and diff.html (and
     /// history.html with --history) and the sample marker to --out.
     Report {
@@ -808,6 +813,10 @@ enum DevCmd {
         /// a history file (`history add`) to draw as the rank by version
         #[arg(long)]
         history: Option<PathBuf>,
+        /// a quality log (`dev log add`) of the same tool to draw as a
+        /// Commits page: each metric, commit by commit
+        #[arg(long)]
+        commits: Option<PathBuf>,
         /// functions listed per section before the rest is left to metric-delta.json
         #[arg(long, default_value_t = 100)]
         keep: usize,
@@ -824,6 +833,39 @@ enum DevCmd {
         inspect: usize,
         #[arg(long)]
         out: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum LogCmd {
+    /// Append the numbers of a rows file to a quality log (created when
+    /// missing): coverage, the rate of rows passing each status, the GED mean
+    /// and p95, the recall of each kind of recovered text. Refuses a commit
+    /// already in the log, rows of another tool, and rows that are not one
+    /// run of one tool and one scorer. FreshBench reads no clock: the order is
+    /// the order of `add`.
+    Add {
+        /// the log file (JSON)
+        log: PathBuf,
+        /// the rows file of the run at this commit (`sample run` output)
+        rows: PathBuf,
+        /// the commit, as you name it (a sha or a tag): unique in the log
+        #[arg(long)]
+        commit: String,
+        /// what the page shows for the commit (the first ten characters of it)
+        #[arg(long)]
+        label: Option<String>,
+        /// shown beside the label (written as given)
+        #[arg(long)]
+        date: Option<String>,
+    },
+    /// Write commits.html and the sample marker to --out.
+    Render {
+        log: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "Quality by commit")]
+        title: String,
     },
 }
 
@@ -2976,9 +3018,11 @@ fn sample_report(
 
 fn dev_cmd(action: DevCmd) -> Result<ExitCode> {
     match action {
+        DevCmd::Log { action } => return log_cmd(action),
         DevCmd::Report {
             diff,
             history,
+            commits,
             keep,
             base_rows,
             head_rows,
@@ -2993,8 +3037,50 @@ fn dev_cmd(action: DevCmd) -> Result<ExitCode> {
                 }),
                 _ => None,
             };
-            freshbench::dev_dashboard::write(&diff, history.as_deref(), rows, keep, &out)?;
+            freshbench::dev_dashboard::write(
+                &diff,
+                history.as_deref(),
+                commits.as_deref(),
+                rows,
+                keep,
+                &out,
+            )?;
             println!("{}", out.join("index.html").display());
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn log_cmd(action: LogCmd) -> Result<ExitCode> {
+    use freshbench::quality_log as ql;
+    match action {
+        LogCmd::Add {
+            log: path,
+            rows,
+            commit,
+            label,
+            date,
+        } => {
+            let rows = freshbench::sample_diff::read_rows(&rows)?;
+            let (tool, record) = ql::record_of(&rows, &commit, label.as_deref(), date.as_deref())?;
+            let mut l = if path.exists() {
+                ql::read(&path)?
+            } else {
+                ql::QualityLog::new(&tool)
+            };
+            ql::add(&mut l, &tool, record)?;
+            ql::write_log(&l, &path)?;
+            println!(
+                "{}: {} record(s) of {}, last {commit}",
+                path.display(),
+                l.records.len(),
+                l.tool
+            );
+        }
+        LogCmd::Render { log, out, title } => {
+            let l = ql::read(&log)?;
+            freshbench::quality_view::write(&l, &title, &out)?;
+            println!("{}", out.join("commits.html").display());
         }
     }
     Ok(ExitCode::SUCCESS)
