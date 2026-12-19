@@ -27,7 +27,7 @@
 //! NON_SCORING: reads the text a tool printed, writes a view. It uses
 //! `csyntax`'s parser and function lookup and changes neither.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use tree_sitter::Node;
@@ -160,6 +160,20 @@ struct Uses {
     escapes: bool,
 }
 
+/// True when `n` names a parameter (inside a `parameter_declaration` of the
+/// function's own list or of a function-pointer parameter's list).
+fn in_parameter(n: Node) -> bool {
+    let mut cur = n;
+    while let Some(p) = cur.parent() {
+        match p.kind() {
+            "parameter_declaration" => return true,
+            "compound_statement" | "function_definition" => return false,
+            _ => cur = p,
+        }
+    }
+    false
+}
+
 /// Counts over the subtree of `def` (a function_definition) of `src`.
 pub fn count(def: Node, src: &str) -> Counts {
     let mut c = Counts {
@@ -167,6 +181,9 @@ pub fn count(def: Node, src: &str) -> Counts {
         ..Counts::default()
     };
     let mut names: BTreeMap<&str, Uses> = BTreeMap::new();
+    // names the function's parameters use: a local of the same name is
+    // ambiguous (two scopes, one name) and is left out like a twice-declared one
+    let mut params: BTreeSet<&str> = BTreeSet::new();
     // (node, nesting depth, node is the `if` of an `else if`)
     let mut stack = vec![(def, 0u32, false)];
     while let Some((n, depth, else_if)) = stack.pop() {
@@ -212,14 +229,25 @@ pub fn count(def: Node, src: &str) -> Counts {
                 }
             }
             "ERROR" => c.parse_errors += 1,
+            "identifier" if in_parameter(n) => {
+                params.insert(text(n, src));
+            }
             "identifier" => {
                 let u = names.entry(text(n, src)).or_default();
+                // `(x)` is a use of `x` like any other: look through parentheses
+                let mut at = n;
+                while let Some(q) = at
+                    .parent()
+                    .filter(|q| q.kind() == "parenthesized_expression")
+                {
+                    at = q;
+                }
                 if let Some(init) = declares(n) {
                     u.declared += 1;
                     u.initialized |= init;
-                } else if let Some(p) = n.parent() {
+                } else if let Some(p) = at.parent() {
                     match p.kind() {
-                        "assignment_expression" if p.child_by_field_name("left") == Some(n) => {
+                        "assignment_expression" if p.child_by_field_name("left") == Some(at) => {
                             if p.child_by_field_name("operator").map(|o| o.kind()) == Some("=") {
                                 u.writes += 1;
                             } else {
@@ -247,7 +275,11 @@ pub fn count(def: Node, src: &str) -> Counts {
             stack.push((k, if continues { depth } else { inner }, continues));
         }
     }
-    for u in names.values().filter(|u| u.declared == 1) {
+    for u in names
+        .iter()
+        .filter(|(name, u)| u.declared == 1 && !params.contains(*name))
+        .map(|(_, u)| u)
+    {
         c.locals += 1;
         let writes = u.writes + u32::from(u.initialized);
         if writes == 1 && u.reads == 1 && !u.escapes {
@@ -553,6 +585,39 @@ int f(int a, int b) {
             "f",
         );
         assert_eq!(c.locals, 0, "two scopes, one name: ambiguous, left out");
+    }
+
+    #[test]
+    fn parentheses_do_not_change_what_a_use_is() {
+        // `g(&x)` and `g(&(x))` take the address alike, so neither is a temporary
+        for body in ["g(&x);", "g(&(x));", "g(&((x)));", "(x)++;", "(x) += 1;"] {
+            let c = counts(
+                &format!("int f(void){{ int x = 1; {body} return x; }}"),
+                "f",
+            );
+            assert_eq!(c.locals, 1, "{body}");
+            assert_eq!(c.single_use_temps, 0, "{body}: x escapes or is updated");
+        }
+        // a parenthesised plain write and read still make a temporary
+        let t = counts("int f(int a){ int x; (x) = a; return (x); }", "f");
+        assert_eq!(t.single_use_temps, 1, "{t:?}");
+        // `*(p)` dereferences: a read, not an escape
+        let d = counts("int f(int *a){ int p = 1; return *(&p) + *a; }", "f");
+        assert_eq!(d.single_use_temps, 0, "{d:?}");
+    }
+
+    #[test]
+    fn a_parameter_name_is_not_a_local_and_renaming_it_changes_nothing() {
+        let same = counts("int f(int x){ { int x = 1; return x; } }", "f");
+        let renamed = counts("int f(int y){ { int x = 1; return x; } }", "f");
+        assert_eq!(same.locals, 0, "parameter and local share a name: left out");
+        assert_eq!(renamed.locals, 1);
+        // a parameter alone is never counted, whatever it is used for
+        let p = counts("int f(int a, int b){ return a + b; }", "f");
+        assert_eq!((p.locals, p.single_use_temps), (0, 0), "{p:?}");
+        // a function-pointer parameter's own parameter names count as parameters too
+        let fp = counts("int f(int (*cb)(int n)){ int n = 2; return cb(n); }", "f");
+        assert_eq!(fp.locals, 0, "{fp:?}");
     }
 
     #[test]
