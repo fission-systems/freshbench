@@ -3160,7 +3160,11 @@ fn dev_cmd(action: DevCmd) -> Result<ExitCode> {
         DevCmd::Diagnostics { pairs, out, title } => {
             let d = freshbench::diagnostics_delta::compute(&pairs)?;
             freshbench::diagnostics_view::write(&d, &title, &out)?;
-            for (name, t) in [("data_flow", &d.data_flow), ("type_layout", &d.type_layout)] {
+            for (name, t) in [
+                ("data_flow", &d.data_flow),
+                ("type_layout", &d.type_layout),
+                ("semantic", &d.semantic),
+            ] {
                 if let Some(t) = t {
                     println!(
                         "{name}: {} judged, {} not applicable, {} moved",
