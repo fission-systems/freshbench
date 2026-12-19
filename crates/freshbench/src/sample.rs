@@ -392,7 +392,24 @@ fn choose_binaries(us: &[Unit], rule: Rule, sel: &Selection) -> Result<(Chosen, 
             .targets
             .binaries
             .iter()
-            .map(|(n, b)| (b.functions.len(), n))
+            .map(|(n, b)| {
+                // Functions another sample already holds do not count: a
+                // binary they emptied would otherwise be chosen and give no
+                // rows. Nothing is excluded in the pinned selection, so its
+                // count (and so its choice) is the plain function count.
+                let left = b
+                    .functions
+                    .iter()
+                    .filter(|f| {
+                        !sel.exclude_functions.contains(&(
+                            u.targets.project.clone(),
+                            f.source.clone(),
+                            f.name.clone(),
+                        ))
+                    })
+                    .count();
+                (left, n)
+            })
             .filter(|(c, _)| *c >= MIN_BINARY_FUNCTIONS)
             .filter(|(_, n)| {
                 !sel.exclude_binaries.contains(&(
@@ -545,13 +562,13 @@ pub fn generate_with(inp: &Inputs, sel: &Selection) -> Result<(Sample, Vec<Strin
     let us = units(inp.root)?;
     anyhow::ensure!(!us.is_empty(), "no truth under {}", inp.root.display());
     let rule = Rule::of_languages(us.iter().map(|u| u.targets.language), "the corpus builds")?;
-    let (chosen, left_out) = choose_binaries(&us, rule, sel)?;
+    let (picked, left_out) = choose_binaries(&us, rule, sel)?;
     let prefix = sel.prefix(rule);
     let by_unit: BTreeMap<(&str, &str), &Unit> = us
         .iter()
         .map(|u| ((u.build.as_str(), u.targets.project.as_str()), u))
         .collect();
-    let work: Vec<(&String, &(String, String))> = chosen.iter().collect();
+    let work: Vec<(&String, &(String, String))> = picked.iter().collect();
     let pool = crate::dataset::big_stack_pool()?;
     use rayon::prelude::*;
     let per: Vec<Result<(Vec<SampleRow>, usize)>> = pool.install(|| {
@@ -610,11 +627,26 @@ pub fn generate_with(inp: &Inputs, sel: &Selection) -> Result<(Sample, Vec<Strin
     });
     let mut rows = Vec::new();
     let mut unbanded = 0;
-    for p in per {
+    let mut chosen: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let mut left_out = left_out;
+    for ((build, pick), p) in work.iter().zip(per) {
         let (r, u) = p?;
+        // A derived draw may come up empty (its functions all unbanded, copies
+        // or held by another sample): the build is left out, as when it has no
+        // eligible binary. The pinned sample never does, and `validate` says so.
+        if r.is_empty() && sel.derived() {
+            left_out.push((*build).clone());
+            continue;
+        }
+        chosen.insert((*build).clone(), (*pick).clone());
         rows.extend(r);
         unbanded += u;
     }
+    left_out.sort();
+    anyhow::ensure!(
+        !chosen.is_empty() || !sel.derived(),
+        "no function is left in any chosen binary after leaving out the other samples"
+    );
     rows.sort_by_key(|r| r.key());
     let ids: BTreeSet<_> = rows.iter().map(|r| r.identity()).collect();
     let after: BTreeSet<_> = ids
@@ -5066,6 +5098,43 @@ mod tests {
         );
         // and the pinned rule itself still refuses a build it cannot fill
         assert!(rot::rotate(&inputs(d.path()), "p", &[]).is_err());
+    }
+
+    #[test]
+    fn a_binary_whose_functions_are_all_held_elsewhere_is_not_chosen() {
+        let d = tempfile::tempdir().unwrap();
+        // eight builds, so a project's binary is the first of some build by
+        // its hash: the project whose functions are all held must never be it
+        corpus_of(
+            d.path(),
+            &[
+                ("x86_64", "gcc-O0"),
+                ("x86_64", "gcc-O2"),
+                ("x86_64", "clang-O0"),
+                ("x86_64", "clang-O2"),
+                ("aarch64", "gcc-O0"),
+                ("aarch64", "gcc-O2"),
+                ("aarch64", "clang-O0"),
+                ("aarch64", "clang-O2"),
+            ],
+            &["a__a", "b__b", "c__c", "d__d"],
+            &[("big", 90)],
+        );
+        let held: BTreeSet<Identity> = (0..100)
+            .map(|i| ("a__a".to_string(), "main.c".to_string(), format!("f{i}")))
+            .collect();
+        let sel = Selection {
+            salt: Some("rotating/p".into()),
+            exclude_functions: held,
+            ..Selection::default()
+        };
+        let (s, left_out) = generate_with(&inputs(d.path()), &sel).unwrap();
+        assert!(s.rows.iter().all(|r| r.project != "a__a"));
+        // three projects with functions left can fill all eight builds (cap
+        // three each): no build is given up for a binary with nothing in it
+        assert!(left_out.is_empty(), "{left_out:?}");
+        assert_eq!(s.header.builds, 8);
+        assert_eq!(s.header.binaries, 8);
     }
 
     #[test]

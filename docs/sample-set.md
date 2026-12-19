@@ -125,7 +125,10 @@ and is not in the holdout file. Policy, which the commands enforce where they ca
   anything else.
 * **No per-function view of a holdout run.** `sample diff`, `dev log add` and `dev report` read their rows
   through one reader that refuses a rows file under a marked run directory: what moved, function by function,
-  is the list of what to tune. Read the holdout's aggregate (`sample report`) and nothing finer.
+  is the list of what to tune. `sample baseline` and `sample check` (a distance for every function) refuse
+  it too. Read the holdout's aggregate (`sample report`) and nothing finer: the report of a holdout run
+  leaves out the per-tool `gaps-*` pages and files, which name the functions a tool is worst at, and a
+  report keeps the run's mark whichever sample file it is made with.
 * **The guard is for accidents, not for a determined copy.** A marker is a file; the protection of the
   holdout is that its list is not shared. Do not hand the file, a per-function result or the salt to the
   people who tune the tool.

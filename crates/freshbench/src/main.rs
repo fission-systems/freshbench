@@ -3098,14 +3098,22 @@ fn sample_report(
         }
     }
     let meta = freshbench::sample::meta(s, tool_note, extra)?;
-    let files = freshbench::report::site_with(&table, &meta, 2000, 5, &Default::default());
+    let mut files = freshbench::report::site_with(&table, &meta, 2000, 5, &Default::default());
+    // A holdout run stays one whichever sample file the report is made with
+    // (`sample report` without `--sample` reads the pinned one): the mark the
+    // run was given is kept, and the report of a holdout is aggregate-only.
+    let holdout = s.header.derivation.as_ref().is_some_and(|d| d.is_holdout())
+        || freshbench::sample_rotation::is_holdout_run(work);
+    if holdout {
+        files = freshbench::sample_rotation::aggregate_only(files)?;
+    }
     let out = work.join("report");
     std::fs::create_dir_all(&out)?;
     for (n, b) in &files {
         std::fs::write(out.join(n), b)?;
     }
     let mut marker = serde_json::json!({"sample": true, "label": s.label()});
-    if s.header.derivation.as_ref().is_some_and(|d| d.is_holdout()) {
+    if holdout {
         marker["holdout"] = true.into();
     }
     std::fs::write(
@@ -3663,6 +3671,7 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
             eprintln!("{} files written to {}", files.len(), out.display());
         }
         SampleCmd::Baseline { rows, out } => {
+            freshbench::sample_rotation::refuse_holdout_run(&rows, "a baseline")?;
             let r = read_rows_file(&rows)?;
             let tool = r.first().map(|x| x.tool.clone()).unwrap_or_default();
             std::fs::write(
@@ -3671,6 +3680,7 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
             )?;
         }
         SampleCmd::Check { rows, baseline } => {
+            freshbench::sample_rotation::refuse_holdout_run(&rows, "a check against a baseline")?;
             let r = read_rows_file(&rows)?;
             let tool = r.first().map(|x| x.tool.clone()).unwrap_or_default();
             let base: sample::Baseline = serde_json::from_str(&read(&baseline)?)?;

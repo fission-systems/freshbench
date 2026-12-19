@@ -251,6 +251,112 @@ fn the_per_function_views_refuse_the_rows_of_a_holdout_run() {
     let o = add(&pinned);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(log.exists());
+    // a baseline and a check against one list every function's distance
+    let base = d.path().join("baseline.json");
+    let o = fb(&[
+        "sample".as_ref(),
+        "baseline".as_ref(),
+        held.as_os_str(),
+        "--out".as_ref(),
+        base.as_os_str(),
+    ]);
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("is a holdout run"));
+    assert!(!base.exists());
+    let o = fb(&[
+        "sample".as_ref(),
+        "baseline".as_ref(),
+        pinned.as_os_str(),
+        "--out".as_ref(),
+        base.as_os_str(),
+    ]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let o = fb(&[
+        "sample".as_ref(),
+        "check".as_ref(),
+        held.as_os_str(),
+        "--baseline".as_ref(),
+        base.as_os_str(),
+    ]);
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("is a holdout run"));
+}
+
+/// A work directory with one tool's rows for the first unit of the pinned
+/// sample and the record file that says the tool has an output for it.
+fn work_of_pinned(root: &Path, marker: &str) -> PathBuf {
+    let s = Sample::parse(&pinned_text()).unwrap();
+    let r = &s.rows[0];
+    let work = root.join("work");
+    let rows = work.join("rows");
+    std::fs::create_dir_all(&rows).unwrap();
+    let line = serde_json::json!({
+        "project": r.project, "arch": r.arch, "compiler": r.compiler, "config": r.config,
+        "binary": r.binary, "function": r.function, "tool": "t", "outcome": "scored",
+        "scorer": "s", "source_graph": {"nodes": 3, "edges": 2},
+        "ged": {"value": 0.0, "exact": true, "source_nodes": 3, "source_edges": 2,
+                "output_nodes": 3, "output_edges": 2},
+    });
+    std::fs::write(rows.join("t.jsonl"), format!("{line}\n")).unwrap();
+    let rec = work.join("root/results/t").join(r.build()).join(&r.project);
+    std::fs::create_dir_all(&rec).unwrap();
+    std::fs::write(rec.join("records.jsonl.gz"), b"").unwrap();
+    std::fs::write(work.join("SAMPLE.json"), marker).unwrap();
+    work
+}
+
+#[test]
+fn a_report_of_a_holdout_run_keeps_the_mark_and_names_no_function() {
+    let d = tempfile::tempdir().unwrap();
+    let pinned_file = corpus("sample.jsonl");
+    // the report is made with the pinned sample file, as `sample report`
+    // does when it is not given the holdout's
+    let held = work_of_pinned(&d.path().join("held"), r#"{"sample":true,"holdout":true}"#);
+    let o = fb(&[
+        "sample".as_ref(),
+        "report".as_ref(),
+        held.as_os_str(),
+        "--sample".as_ref(),
+        pinned_file.as_os_str(),
+    ]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let marker: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(held.join("SAMPLE.json")).unwrap()).unwrap();
+    assert_eq!(marker["holdout"], true);
+    let report = held.join("report");
+    let names: Vec<String> = std::fs::read_dir(&report)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(names.iter().any(|n| n == "index.html"), "{names:?}");
+    assert!(names.iter().all(|n| !n.starts_with("gaps-")), "{names:?}");
+    for n in &names {
+        let text = std::fs::read_to_string(report.join(n)).unwrap();
+        assert!(!text.contains("gaps-"), "{n}");
+    }
+    // and its rows stay refused after the report
+    let o = fb(&[
+        "sample".as_ref(),
+        "baseline".as_ref(),
+        held.join("rows/t.jsonl").as_os_str(),
+        "--out".as_ref(),
+        d.path().join("b.json").as_os_str(),
+    ]);
+    assert!(!o.status.success());
+    // a pinned run's report has them
+    let plain = work_of_pinned(&d.path().join("plain"), r#"{"sample":true}"#);
+    let o = fb(&[
+        "sample".as_ref(),
+        "report".as_ref(),
+        plain.as_os_str(),
+        "--sample".as_ref(),
+        pinned_file.as_os_str(),
+    ]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(plain.join("report/gaps-t.html").is_file());
+    let marker: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(plain.join("SAMPLE.json")).unwrap()).unwrap();
+    assert!(marker.get("holdout").is_none());
 }
 
 #[test]

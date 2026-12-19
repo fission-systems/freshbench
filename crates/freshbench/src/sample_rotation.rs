@@ -428,9 +428,75 @@ pub fn refuse_holdout_run(path: &Path, what: &str) -> Result<()> {
     Ok(())
 }
 
+/// The files of a report of a holdout run: aggregates only. The per-tool
+/// `gaps-*` pages and files name the functions a tool is worst at, which is
+/// the list of what to tune; they are left out and the links to them removed
+/// from the pages. Fails rather than leave a reference behind.
+pub fn aggregate_only(files: Vec<(String, String)>) -> Result<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for (name, body) in files {
+        if name.starts_with("gaps-") {
+            continue;
+        }
+        let body = if name.ends_with(".html") {
+            unlink_gaps(&body)
+        } else {
+            body
+        };
+        ensure!(
+            !body.contains("gaps-"),
+            "{name} still refers to a per-function gaps page; a holdout report is aggregate-only"
+        );
+        out.push((name, body));
+    }
+    Ok(out)
+}
+
+/// `<a href="gaps-x.html">text</a>` becomes `text`.
+fn unlink_gaps(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(i) = rest.find("<a href=\"gaps-") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i..];
+        let Some(open_end) = after.find('>') else {
+            out.push_str(after);
+            return out;
+        };
+        let Some(close) = after[open_end..].find("</a>") else {
+            out.push_str(after);
+            return out;
+        };
+        out.push_str(&after[open_end + 1..open_end + close]);
+        rest = &after[open_end + close + 4..];
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_holdout_report_keeps_no_gaps_page_and_no_link_to_one() {
+        let files = vec![
+            (
+                "index.html".to_string(),
+                "<td><a href=\"gaps-a.html\">a</a></td><td><a href=\"gaps-b_x_.html\">b/x</a></td><p>x</p>"
+                    .to_string(),
+            ),
+            ("gaps-a.html".to_string(), "<p>f1</p>".to_string()),
+            ("gaps-a.json".to_string(), "{}".to_string()),
+            ("summary.json".to_string(), "{\"a\":1}".to_string()),
+        ];
+        let kept = aggregate_only(files).unwrap();
+        let names: Vec<_> = kept.iter().map(|f| f.0.as_str()).collect();
+        assert_eq!(names, ["index.html", "summary.json"]);
+        assert_eq!(kept[0].1, "<td>a</td><td>b/x</td><p>x</p>");
+        // a reference that is not a link it knows how to remove is an error
+        assert!(aggregate_only(vec![("x.json".into(), "gaps-a.json".into())]).is_err());
+    }
 
     #[test]
     fn a_period_is_a_short_label() {
