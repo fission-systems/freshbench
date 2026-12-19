@@ -407,7 +407,7 @@ direction is always in words and glyphs, never in colour alone.
   | `functions.html` | every function that moved, worst first, with a chip per metric and a `mixed` mark where one metric regressed and another improved; a link to its inspector page when rows were given |
   | `builds.html` | where the change landed: two maps (architecture and compiler down, optimisation level across), one of the functions proven worse or better, one of the mean GED, and the table behind them |
   | `diff.html` | the gate page above |
-  | `diagnostics.html` | the data-flow (D1), declared-type-layout (D2) and static-equivalence (D5) pilots, base against head (with `--diagnostics`) |
+  | `diagnostics.html` | the data-flow (D1), declared-type-layout (D2), static-equivalence (D5) and readability diagnostics, base against head (with `--diagnostics`) |
   | `commits.html` | each metric of one tool commit by commit, and what each commit made worse and better (with `--commits`) |
   | `history.html` | rank and mean GED by version (with `--history`) |
 
@@ -489,7 +489,9 @@ direction is always in words and glyphs, never in colour alone.
                       "base": {"output": "base/c.c", "evidence": "base/c.json"},
                       "head": {"output": "head/c.c", "evidence": "head/c.json"}},
       "semantic":    {"binary": "openbox.elf", "function": "client_manage_hash",
-                      "base": "base/hash.c", "head": "head/hash.c"}}]}
+                      "base": "base/hash.c", "head": "head/hash.c"},
+      "readability": {"source": "client_manage.c", "function": "client_manage",
+                      "base": "base/client_manage.c", "head": "head/client_manage.c"}}]}
   ```
 
   ```bash
@@ -524,6 +526,23 @@ direction is always in words and glyphs, never in colour alone.
   every denominator and is never counted as either answer, so a tool does not look better by producing code
   the verifier cannot read. These are diagnostics: not a score, not a ranking, and never summed with a
   structural metric (a decompilation can be structurally far from the source and right, or close and wrong).
+
+  **Readability of the printed C.** A `readability` entry names a source file, the function in it and the base
+  and head output of that function. The source function and both outputs go through the same parser
+  (tree-sitter-c) and the same counting, and eight counts are compared per pair: goto density (gotos per
+  statement), nesting depth (an else-if is not a level), cyclomatic complexity of the output minus the
+  source's, syntax-tree size and token count against the source's, single-use temporaries (locals written once
+  and read once, per local), casts per statement and casts of casts per statement. Densities and ratios are
+  integer fractions compared by cross-multiplication, never floats; a fraction with nothing to divide by is
+  undefined and counted apart. **These are not quality scores and nothing in them is good or bad:** a `goto`,
+  a deeper nesting or a longer function is not a wrong decompilation, and a tidy one is not a right one. The
+  page says only which way the head went against the base (▼ less, = same, ▲ more) with a neutral colour, the
+  pairs that went each way are counted apart and never netted (a function that got less nested does not make
+  up for one that got more), and the track has no verdict, no gate and no ranking, and is never combined with
+  a structural or a semantic metric. A pair is in the counts only when the source function and both outputs
+  were found: a tool is not made to look tidier by printing nothing, and the pairs left out are counted. There
+  is no type information, so casts are counted and not called redundant. The counting's definition carries the
+  hash of its source.
 
   **RE tracks, base against head.** What a tool does under the decompiler (`docs/rfc-re-tool-tracks.md`) is
   shown for one run on the leaderboard; a developer asks whether a change made it crash on a binary it used to

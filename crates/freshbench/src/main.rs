@@ -3174,6 +3174,14 @@ fn dev_cmd(action: DevCmd) -> Result<ExitCode> {
                     );
                 }
             }
+            if let Some(r) = &d.readability {
+                println!(
+                    "readability: {} compared, {} left out, {} differ",
+                    r.compared,
+                    r.incomplete,
+                    r.pairs.len()
+                );
+            }
             println!("{}", out.join("diagnostics.html").display());
         }
         DevCmd::Tracks {

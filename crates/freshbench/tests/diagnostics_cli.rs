@@ -168,7 +168,7 @@ fn a_bad_manifest_is_refused_and_nothing_is_written() {
         (
             "a pair with neither pilot",
             serde_json::json!({"format": "freshbench-diagnostics-pairs/1", "pairs": [{"id": "a"}]}),
-            "none of data_flow, type_layout and semantic",
+            "none of data_flow, type_layout, semantic and readability",
         ),
     ] {
         let o = run(&write(m), &out);
@@ -430,7 +430,79 @@ fn the_static_equivalence_track_counts_counterexamples_and_never_calls_unknown_a
     assert!(h.contains("Static semantic equivalence (D5)"), "{h}");
     assert!(h.contains("Counterexample rate"), "{h}");
     assert!(h.contains("1 of 5 (20.0%)"), "{h}");
-    assert!(h.contains("counterexample: inputs"), "{h}");
+    assert!(h.contains("head counterexample: inputs"), "{h}");
+    // a pair that stopped being `different` still shows what its base got wrong
+    assert!(h.contains("base counterexample: inputs"), "{h}");
     assert!(h.contains("equivalent → unknown"), "{h}");
+    assert!(!h.contains("<script") && !h.contains("https://"));
+}
+
+const READ_SRC: &str = "int f(int a, int b) { if (a > b) { return a - b; } return b - a; }\n";
+const READ_TIDY: &str = "int f(int a, int b) { if (a > b) { return a - b; } return b - a; }\n";
+const READ_MESSY: &str = "int f(int a, int b) {\n    int t1; int t2;\n    t1 = (int)(long)a;\n    if (t1 <= b) goto L1;\n    t2 = a - b;\n    return t2;\nL1:\n    t2 = b - a;\n    return t2;\n}\n";
+
+#[test]
+fn the_readability_track_says_which_way_the_head_went_and_never_good_or_bad() {
+    let d = tempfile::tempdir().unwrap();
+    let src = file(d.path(), "src.c", READ_SRC);
+    let tidy = file(d.path(), "tidy.c", READ_TIDY);
+    let messy = file(d.path(), "messy.c", READ_MESSY);
+    let pair = |id: &str, base: Option<&str>, head: Option<&str>| {
+        serde_json::json!({"id": id, "readability": {
+            "source": src, "function": "f", "base": base, "head": head}})
+    };
+    let m = serde_json::json!({
+        "format": "freshbench-diagnostics-pairs/1",
+        "pairs": [
+            pair("tidier", Some(messy), Some(tidy)),
+            pair("messier", Some(tidy), Some(messy)),
+            pair("same", Some(tidy), Some(tidy)),
+            pair("printed nothing", Some(tidy), None),
+        ],
+    });
+    let p = d.path().join("pairs.json");
+    std::fs::write(&p, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
+    let out = d.path().join("out");
+    let o = run(&p, &out);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let delta = read(&out.join("diagnostics-delta.json"));
+    let t = &delta["readability"];
+    assert!(t["definition"]
+        .as_str()
+        .unwrap()
+        .starts_with("readability-c-v1+"));
+    // the pair that printed nothing is in no count: a tool is not made tidier by silence
+    assert_eq!(
+        (t["compared"].as_u64(), t["incomplete"].as_u64()),
+        (Some(3), Some(1))
+    );
+    let g = &t["metrics"]["goto_density"]["moves"];
+    let n = |k: &str| g[k].as_u64().unwrap();
+    // one pair has fewer gotos in the head, one more, one the same: apart, not netted
+    assert_eq!((n("less"), n("same"), n("more")), (1, 1, 1));
+    // there is no verdict anywhere in the track
+    let raw = serde_json::to_string(t).unwrap();
+    assert!(
+        !raw.contains("regressed") && !raw.contains("improved"),
+        "{raw}"
+    );
+    let ids: Vec<&str> = t["pairs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"tidier") && ids.contains(&"messier") && !ids.contains(&"same"));
+    let h = std::fs::read_to_string(out.join("diagnostics.html")).unwrap();
+    let card = &h[h.find("Readability of the printed C").unwrap()..];
+    assert!(card.contains("Not a score, and not good or bad"), "{card}");
+    assert!(card.contains("▼ 1 less · = 1 same · ▲ 1 more"), "{card}");
+    assert!(card.contains("goto density"), "{card}");
+    assert!(card.contains("3 pairs compared, 1 left out"), "{card}");
+    // direction is a glyph and a word; no colour says good or bad
+    assert!(
+        !card.contains("class=\"chip") && !card.contains("class=bad"),
+        "{card}"
+    );
     assert!(!h.contains("<script") && !h.contains("https://"));
 }
