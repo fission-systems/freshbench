@@ -145,6 +145,11 @@ table.insp td.grp{padding:3px 0}}
 .chip.bad{background:var(--bad-bg);color:var(--bad)}.chip.good{background:var(--good-bg);color:var(--good)}.chip.warn{background:var(--warn-bg);color:var(--warn)}
 .matrix td.diag{color:var(--mute)}.matrix td.off{font-weight:700}
 .hist svg .line{transition:opacity .15s}
+.hscroll{overflow-x:auto;direction:rtl}.hscroll>svg,.hscroll>table{direction:ltr}
+.hist svg{min-width:min(var(--w),600px)}
+table.snap th:first-child,table.snap td:first-child{position:sticky;left:0;background:var(--surface);box-shadow:1px 0 0 var(--line)}
+table.snap th:first-child{background:var(--raised)}
+@media(max-width:560px){.hist svg{min-width:var(--w)}}
 .hist svg:has(.tool:hover) .tool:not(:hover){opacity:.18}
 .tool:hover .line{stroke-width:4.5}
 "#;
