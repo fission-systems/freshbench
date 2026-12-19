@@ -274,7 +274,7 @@ impl Frac {
         self.d != 0
     }
     /// `self` against `o`, by cross-multiplication; None if either is undefined
-    pub fn cmp(&self, o: &Frac) -> Option<std::cmp::Ordering> {
+    pub fn compare(&self, o: &Frac) -> Option<std::cmp::Ordering> {
         if !self.defined() || !o.defined() {
             return None;
         }
@@ -428,7 +428,7 @@ pub fn fold(items: Vec<(String, Option<Measured>)>) -> Track {
         for (name, _, _) in METRICS {
             let (x, y) = (b[name], h[name]);
             let s = t.metrics.entry(name.to_string()).or_default();
-            match x.cmp(&y) {
+            match x.compare(&y) {
                 None => s.moves.undefined += 1,
                 Some(std::cmp::Ordering::Equal) => s.moves.same += 1,
                 Some(std::cmp::Ordering::Less) => {
@@ -569,13 +569,13 @@ int f(int a, int b) {
     #[test]
     fn fractions_compare_exactly_and_an_undefined_one_compares_with_nothing() {
         use std::cmp::Ordering::*;
-        assert_eq!(Frac::new(1, 3).cmp(&Frac::new(2, 6)), Some(Equal));
-        assert_eq!(Frac::new(2, 3).cmp(&Frac::new(3, 5)), Some(Greater));
-        assert_eq!(Frac::new(-2, 1).cmp(&Frac::new(0, 1)), Some(Less));
-        assert_eq!(Frac::new(0, 0).cmp(&Frac::new(1, 2)), None);
+        assert_eq!(Frac::new(1, 3).compare(&Frac::new(2, 6)), Some(Equal));
+        assert_eq!(Frac::new(2, 3).compare(&Frac::new(3, 5)), Some(Greater));
+        assert_eq!(Frac::new(-2, 1).compare(&Frac::new(0, 1)), Some(Less));
+        assert_eq!(Frac::new(0, 0).compare(&Frac::new(1, 2)), None);
         // no overflow at the ends of the integers
         assert_eq!(
-            Frac::new(i64::MAX, u64::MAX).cmp(&Frac::new(i64::MAX, u64::MAX)),
+            Frac::new(i64::MAX, u64::MAX).compare(&Frac::new(i64::MAX, u64::MAX)),
             Some(Equal)
         );
     }

@@ -64,6 +64,22 @@ pub struct Pair {
     pub type_layout: Option<LayoutPair>,
     #[serde(default)]
     pub semantic: Option<SemanticPair>,
+    #[serde(default)]
+    pub readability: Option<ReadabilityPair>,
+}
+
+/// Readability of the C a tool printed, against the source function of the
+/// same name (`crate::readability`): a source file (a translation unit) and
+/// the base and head output of the function; a null output is no output.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadabilityPair {
+    pub source: PathBuf,
+    pub function: String,
+    #[serde(default)]
+    pub base: Option<PathBuf>,
+    #[serde(default)]
+    pub head: Option<PathBuf>,
 }
 
 /// D5: one function of an unstripped ELF (its DWARF says the signature) and the
@@ -241,6 +257,10 @@ pub struct DiagnosticsDelta {
     pub type_layout: Option<Track>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semantic: Option<Track>,
+    /// readability counts: diagnostics in their own words (less, more), never a
+    /// verdict and never a score
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readability: Option<crate::readability::Track>,
 }
 
 // ---- judging ---------------------------------------------------------------
@@ -540,8 +560,11 @@ pub fn compute(manifest: &Path) -> Result<DiagnosticsDelta> {
         );
         ensure!(ids.insert(p.id.as_str()), "pair {} is there twice", p.id);
         ensure!(
-            p.data_flow.is_some() || p.type_layout.is_some() || p.semantic.is_some(),
-            "pair {} has none of data_flow, type_layout and semantic",
+            p.data_flow.is_some()
+                || p.type_layout.is_some()
+                || p.semantic.is_some()
+                || p.readability.is_some(),
+            "pair {} has none of data_flow, type_layout, semantic and readability",
             p.id
         );
     }
@@ -553,6 +576,7 @@ pub fn compute(manifest: &Path) -> Result<DiagnosticsDelta> {
     let mut sem: Vec<(PairDelta, BTreeMap<String, V>)> = Vec::new();
     let (mut sem_def, mut sem_na) = (String::new(), 0usize);
     let mut outcomes = Outcomes::default();
+    let mut read: Vec<(String, Option<crate::readability::Measured>)> = Vec::new();
     let mut binaries: BTreeMap<PathBuf, Vec<u8>> = BTreeMap::new();
 
     for p in &m.pairs {
@@ -625,6 +649,19 @@ pub fn compute(manifest: &Path) -> Result<DiagnosticsDelta> {
                     layout.push((pd, all));
                 }
             }
+        }
+        if let Some(d) = &p.readability {
+            let src = dir.join(&d.source);
+            let source = std::fs::read_to_string(&src)
+                .with_context(|| format!("pair {}: read {}", p.id, src.display()))?;
+            let (bo, ho) = (
+                read_text(dir, &d.base).with_context(|| format!("pair {}", p.id))?,
+                read_text(dir, &d.head).with_context(|| format!("pair {}", p.id))?,
+            );
+            read.push((
+                p.id.clone(),
+                crate::readability::measure(&source, &d.function, bo.as_deref(), ho.as_deref()),
+            ));
         }
         if let Some(d) = &p.semantic {
             let path = dir.join(&d.binary);
@@ -702,8 +739,13 @@ pub fn compute(manifest: &Path) -> Result<DiagnosticsDelta> {
             t.outcomes = Some(outcomes);
             t
         }),
+        readability: (!read.is_empty()).then(|| crate::readability::fold(read)),
     };
-    if delta.data_flow.is_none() && delta.type_layout.is_none() && delta.semantic.is_none() {
+    if delta.data_flow.is_none()
+        && delta.type_layout.is_none()
+        && delta.semantic.is_none()
+        && delta.readability.is_none()
+    {
         bail!("no pair could be judged");
     }
     Ok(delta)

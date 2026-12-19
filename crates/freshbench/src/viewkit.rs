@@ -131,6 +131,8 @@ table.insp td.grp{padding:3px 0}}
 .stack .seg{display:block;height:100%;width:calc(var(--w)*1%);border-right:2px solid var(--surface)}
 .stack .seg:last-child{border-right:0}
 .stack .tot{font:600 13px var(--mono);white-space:nowrap}
+.stack.wide{grid-template-columns:minmax(130px,230px) 1fr auto}
+@media(max-width:560px){.stack.wide{grid-template-columns:1fr}.stack.wide .tot{white-space:normal}.stack.wide .sl{margin-top:6px}}
 .grp{background:var(--raised);font:600 12px var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
 .sz{display:grid;grid-template-columns:64px 1fr;gap:5px 10px;align-items:center}
 .sz .h{font-weight:600;font-size:14px}.sz .sp{grid-column:1/-1}

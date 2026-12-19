@@ -21,6 +21,7 @@ use anyhow::{Context, Result};
 use crate::dev_dashboard::{chip_for, table, verdict_chart_of};
 use crate::diagnostics_delta::{Decided, DiagnosticsDelta, Outcomes, PairDelta, Side, Track};
 use crate::metric_delta::V;
+use crate::readability::{self, Frac};
 use crate::viewkit::{esc, page};
 
 /// pairs listed per track before the rest is left to the JSON
@@ -47,8 +48,11 @@ fn facts(b: &Side, h: &Side) -> Vec<String> {
             why(h)
         ));
     }
-    if let Some(d) = &h.detail {
-        out.push(format!("counterexample: {}", esc(d)));
+    // a pair that stopped being `different` still shows what its base got wrong
+    for (side, s) in [("base", b), ("head", h)] {
+        if let Some(d) = &s.detail {
+            out.push(format!("{side} counterexample: {}", esc(d)));
+        }
     }
     if b.status == "measured" && h.status == "measured" {
         for (k, x) in &b.tallies {
@@ -228,6 +232,178 @@ fn track_card(title: &str, what: &str, t: &Track) -> String {
     o + "</section>"
 }
 
+/// How a metric's number is written: a count, a signed difference, a share
+/// in percent or a ratio.
+#[derive(Clone, Copy, PartialEq)]
+enum Shape {
+    Count,
+    Delta,
+    Share,
+    Ratio,
+}
+
+fn shape_of(metric: &str) -> Shape {
+    match metric {
+        "max_nesting" => Shape::Count,
+        "cyclomatic_delta" => Shape::Delta,
+        "ast_size_ratio" | "expansion_ratio" => Shape::Ratio,
+        _ => Shape::Share,
+    }
+}
+
+/// `3/40 (7.5%)`, `31/20 (1.55×)`, `+2`, or a dash when there is nothing to
+/// divide by. A pooled value (more than one pair) of a count or a difference is
+/// the mean, with the sum and the number of pairs beside it.
+fn show(metric: &str, f: &Frac, pooled: bool) -> String {
+    let Some(v) = f.value() else {
+        return "–".to_string();
+    };
+    match shape_of(metric) {
+        Shape::Share => format!("{}/{} ({:.1}%)", f.n, f.d, 100.0 * v),
+        Shape::Ratio => format!("{}/{} ({:.2}×)", f.n, f.d, v),
+        Shape::Count if !pooled => f.n.to_string(),
+        Shape::Delta if !pooled => format!("{:+}", f.n),
+        Shape::Count => format!("{v:.2} mean ({} over {} pairs)", f.n, f.d),
+        Shape::Delta => format!("{v:+.2} mean ({:+} over {} pairs)", f.n, f.d),
+    }
+}
+
+/// Which way the head went on a metric, as a glyph and a word: never a colour
+/// that says good or bad, because these are not verdicts.
+fn way(less: usize, same: usize, more: usize) -> String {
+    format!("▼ {less} less · = {same} same · ▲ {more} more")
+}
+
+fn readability_card(t: &readability::Track) -> String {
+    let mut o = format!(
+        "<section class=card><h2>Readability of the printed C</h2>\
+         <p class=sub>Counts over the C the tool printed, read with the same parser as the source function. \
+         <b>Not a score, and not good or bad:</b> a <code>goto</code>, a deeper nesting or a longer function is not a wrong decompilation, \
+         and a tidy one is not a right one. Each metric says only which way the head went against the base, pair by pair; \
+         the pairs that went each way are counted apart and never netted, and nothing here is combined with a structural or semantic metric.</p>\
+         <p class=sub><code style=\"overflow-wrap:anywhere\">{}</code><br>{} pair{} compared, {} left out (the source function or an output is missing){}</p>",
+        esc(&t.definition),
+        t.compared,
+        if t.compared == 1 { "" } else { "s" },
+        t.incomplete,
+        if t.parse_errors != (0, 0) {
+            format!(
+                "; the parser had to recover from errors in the output of {} base and {} head pair{}",
+                t.parse_errors.0,
+                t.parse_errors.1,
+                if t.parse_errors.0 + t.parse_errors.1 == 1 { "" } else { "s" }
+            )
+        } else {
+            String::new()
+        }
+    );
+    if t.compared == 0 {
+        return o + "<p class=empty>No pair has the source function and both outputs, so there is nothing to compare.</p></section>";
+    }
+    // which way the head went, one bar per metric (pairs, undefined left out)
+    o += "<div class=\"stack wide\">";
+    for (id, label, _) in readability::METRICS {
+        let Some(s) = t.metrics.get(id) else { continue };
+        let m = s.moves;
+        let n = (m.less + m.same + m.more).max(1) as f64;
+        let seg = |c: usize, var: &str| {
+            if c == 0 {
+                String::new()
+            } else {
+                format!(
+                    "<i class=seg style=\"--w:{:.3};background:var(--{var})\"></i>",
+                    100.0 * c as f64 / n
+                )
+            }
+        };
+        let _ = write!(
+            o,
+            "<span class=sl style=\"font-family:var(--sans);font-size:13px\">{}</span><span class=bar>{}{}{}</span><span class=tot>{}</span>",
+            esc(label),
+            seg(m.less, "s1"),
+            seg(m.same, "other"),
+            seg(m.more, "s7"),
+            way(m.less, m.same, m.more)
+        );
+    }
+    o += "</div><ul class=legend>\
+          <li><span class=sw style=\"background:var(--s1)\"></span><span>▼ less in the head than in the base</span></li>\
+          <li><span class=sw style=\"background:var(--other)\"></span><span>= the same</span></li>\
+          <li><span class=sw style=\"background:var(--s7)\"></span><span>▲ more in the head</span></li></ul>";
+    // every number
+    let rows: Vec<Vec<String>> = readability::METRICS
+        .iter()
+        .filter_map(|(id, label, what)| t.metrics.get(*id).map(|s| (id, label, what, s)))
+        .map(|(id, label, what, s)| {
+            vec![
+                format!("{}<br><span class=flat>{}</span>", esc(label), esc(what)),
+                show(id, &s.base, true),
+                show(id, &s.head, true),
+                s.moves.undefined.to_string(),
+            ]
+        })
+        .collect();
+    o += &table(
+        &[
+            ("Metric", false),
+            ("Base, all pairs together", false),
+            ("Head, all pairs together", false),
+            ("Undefined pairs", true),
+        ],
+        &rows,
+        "",
+    );
+    // the pairs that moved
+    if t.pairs.is_empty() {
+        o += "<p class=empty>= No pair differs on any metric.</p>";
+    } else {
+        let rows: Vec<Vec<String>> = t
+            .pairs
+            .iter()
+            .take(KEEP)
+            .map(|p| {
+                let what: Vec<String> = readability::METRICS
+                    .iter()
+                    .filter_map(|(id, label, _)| {
+                        p.moved.get(*id).map(|(b, h)| {
+                            let up = b.compare(h) == Some(std::cmp::Ordering::Less);
+                            format!(
+                                "{} {}: {} → {}",
+                                if up { "▲" } else { "▼" },
+                                esc(label),
+                                show(id, b, false),
+                                show(id, h, false)
+                            )
+                        })
+                    })
+                    .collect();
+                vec![
+                    format!(
+                        "<code style=\"overflow-wrap:break-word\">{}</code>",
+                        esc(&p.id)
+                    ),
+                    what.join("<br>"),
+                ]
+            })
+            .collect();
+        let _ = write!(
+            o,
+            "<h3 style=\"margin:16px 0 2px;font-size:1rem\">Pairs that differ <span class=flat>· {} of {}, the most metrics first</span></h3>{}",
+            t.pairs.len(),
+            t.compared,
+            table(&[("Pair", false), ("What changed, base → head", false)], &rows, "")
+        );
+        if t.pairs.len() > KEEP {
+            let _ = write!(
+                o,
+                "<p class=sub>{} more are in <code>diagnostics-delta.json</code>.</p>",
+                t.pairs.len() - KEEP
+            );
+        }
+    }
+    o + "</section>"
+}
+
 /// The page's body.
 pub fn body(d: &DiagnosticsDelta) -> String {
     let mut b = String::from(
@@ -256,6 +432,9 @@ pub fn body(d: &DiagnosticsDelta) -> String {
             t,
         );
     }
+    if let Some(t) = &d.readability {
+        b += &readability_card(t);
+    }
     b
 }
 
@@ -263,7 +442,7 @@ pub fn body(d: &DiagnosticsDelta) -> String {
 pub fn render(d: &DiagnosticsDelta, title: &str) -> String {
     let h = format!(
         "<header class=top><div><p class=eyebrow><span class=sample>SAMPLE</span>FreshBench diagnostics{}</p>\
-         <h1>{}</h1><p class=sub>Data flow, declared layout and static equivalence, base against head. A sample result: never published, never a ranking.</p></div></header>",
+         <h1>{}</h1><p class=sub>Data flow, declared layout, static equivalence and readability, base against head. A sample result: never published, never a ranking.</p></div></header>",
         d.tool
             .as_ref()
             .map(|t| format!(" · {}", esc(t)))
