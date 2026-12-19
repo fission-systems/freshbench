@@ -1,0 +1,324 @@
+{
+  "format": "freshbench-history/1",
+  "sample": true,
+  "metric": "mean GED over the rows each tool scored (lower is better)",
+  "snapshots": [
+    {
+      "label": "main@6ef59d4",
+      "date": "2026-12-17",
+      "scorer": "freshbench-2.0.0-dev+26c1ce78aa6e79f2 ged-budget=200000",
+      "rows": 904,
+      "left_out_rows": 0,
+      "tools": [
+        {
+          "tool": "borer",
+          "version": "borer v0.3.2 sha256:ecd288194cdc541a5d068658dd2663fa0f019da566870109d25bff08facdcc76",
+          "rank": 1,
+          "rank_overlaps": true,
+          "mean_ged": 45.879396984924625,
+          "perfect_rate": 0.22566371681415928,
+          "rows": 904,
+          "scored": 796
+        },
+        {
+          "tool": "r2dec",
+          "version": "r2dec 6.2.0 sha256:3bca1319f3cd4e60050c2bdc62061cae2739e8bc85f654eecb26f4e374837559 radare2 6.2.6 sha256:0dddf90e217e38a6a658881b9ec7e217198487c75b7f82a332b3cbd30834636f",
+          "rank": 2,
+          "rank_overlaps": true,
+          "mean_ged": 49.572104018912526,
+          "perfect_rate": 0.17920353982300885,
+          "rows": 904,
+          "scored": 846
+        },
+        {
+          "tool": "angr",
+          "version": "angr 10.0.9",
+          "rank": 3,
+          "rank_overlaps": true,
+          "mean_ged": 62.82333333333333,
+          "perfect_rate": 0.2754424778761062,
+          "rows": 904,
+          "scored": 900
+        },
+        {
+          "tool": "fission",
+          "version": "fission cdd2764e4f99ec715188f23d609c14123b935066",
+          "rank": 4,
+          "rank_overlaps": true,
+          "mean_ged": 64.76328502415458,
+          "perfect_rate": 0.18694690265486727,
+          "rows": 904,
+          "scored": 828
+        },
+        {
+          "tool": "unlace",
+          "version": "unlace ed9ebd41f34f50b5b090d2f57f43d049e4b7ef48",
+          "rank": 5,
+          "rank_overlaps": true,
+          "mean_ged": 66.07230255839822,
+          "perfect_rate": 0.29314159292035397,
+          "rows": 904,
+          "scored": 899
+        },
+        {
+          "tool": "kuna",
+          "version": "kuna v1.1003 sha256:b30098c91780ecbc7a839e41ca4e2129e26557075741a387925771a25d06ba3d",
+          "rank": 6,
+          "rank_overlaps": true,
+          "mean_ged": 66.44555555555556,
+          "perfect_rate": 0.2721238938053097,
+          "rows": 904,
+          "scored": 900
+        },
+        {
+          "tool": "ghidra",
+          "version": "ghidra ghidra_12.2_PUBLIC sha256:2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67",
+          "rank": 7,
+          "rank_overlaps": true,
+          "mean_ged": 67.43728813559322,
+          "perfect_rate": 0.27101769911504425,
+          "rows": 904,
+          "scored": 885
+        },
+        {
+          "tool": "r2sleigh",
+          "version": "r2sleigh bd8d52ce4a2de53c2ec61f29f1563e825fe764f6",
+          "rank": 8,
+          "rank_overlaps": true,
+          "mean_ged": 68.95104895104895,
+          "perfect_rate": 0.10619469026548672,
+          "rows": 904,
+          "scored": 429
+        },
+        {
+          "tool": "ghidra-rs",
+          "version": "ghidra-rs 2.1.0 sha256:a68a5bd2d6e7f477e4e9cd41f3ebcd7d2e43e30775c2fd620c05786f60c60a92",
+          "rank": 9,
+          "rank_overlaps": true,
+          "mean_ged": 69.55467869222097,
+          "perfect_rate": 0.2323008849557522,
+          "rows": 904,
+          "scored": 887
+        }
+      ]
+    },
+    {
+      "label": "main@d8bae81",
+      "date": "2026-12-17",
+      "scorer": "freshbench-2.0.0-dev+26c1ce78aa6e79f2 ged-budget=200000",
+      "rows": 904,
+      "left_out_rows": 0,
+      "tools": [
+        {
+          "tool": "borer",
+          "version": "borer v0.3.2 sha256:ecd288194cdc541a5d068658dd2663fa0f019da566870109d25bff08facdcc76",
+          "rank": 1,
+          "rank_overlaps": true,
+          "mean_ged": 45.879396984924625,
+          "perfect_rate": 0.22566371681415928,
+          "rows": 904,
+          "scored": 796
+        },
+        {
+          "tool": "r2dec",
+          "version": "r2dec 6.2.0 sha256:3bca1319f3cd4e60050c2bdc62061cae2739e8bc85f654eecb26f4e374837559 radare2 6.2.6 sha256:0dddf90e217e38a6a658881b9ec7e217198487c75b7f82a332b3cbd30834636f",
+          "rank": 2,
+          "rank_overlaps": true,
+          "mean_ged": 49.572104018912526,
+          "perfect_rate": 0.17920353982300885,
+          "rows": 904,
+          "scored": 846
+        },
+        {
+          "tool": "angr",
+          "version": "angr 10.0.9",
+          "rank": 3,
+          "rank_overlaps": true,
+          "mean_ged": 62.82333333333333,
+          "perfect_rate": 0.2754424778761062,
+          "rows": 904,
+          "scored": 900
+        },
+        {
+          "tool": "fission",
+          "version": "fission cdd2764e4f99ec715188f23d609c14123b935066",
+          "rank": 4,
+          "rank_overlaps": true,
+          "mean_ged": 64.76328502415458,
+          "perfect_rate": 0.18694690265486727,
+          "rows": 904,
+          "scored": 828
+        },
+        {
+          "tool": "unlace",
+          "version": "unlace ed9ebd41f34f50b5b090d2f57f43d049e4b7ef48",
+          "rank": 5,
+          "rank_overlaps": true,
+          "mean_ged": 66.07230255839822,
+          "perfect_rate": 0.29314159292035397,
+          "rows": 904,
+          "scored": 899
+        },
+        {
+          "tool": "kuna",
+          "version": "kuna v1.1003 sha256:b30098c91780ecbc7a839e41ca4e2129e26557075741a387925771a25d06ba3d",
+          "rank": 6,
+          "rank_overlaps": true,
+          "mean_ged": 66.44555555555556,
+          "perfect_rate": 0.2721238938053097,
+          "rows": 904,
+          "scored": 900
+        },
+        {
+          "tool": "ghidra",
+          "version": "ghidra ghidra_12.2_PUBLIC sha256:2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67",
+          "rank": 7,
+          "rank_overlaps": true,
+          "mean_ged": 67.43728813559322,
+          "perfect_rate": 0.27101769911504425,
+          "rows": 904,
+          "scored": 885
+        },
+        {
+          "tool": "r2sleigh",
+          "version": "r2sleigh bd8d52ce4a2de53c2ec61f29f1563e825fe764f6",
+          "rank": 8,
+          "rank_overlaps": true,
+          "mean_ged": 68.95104895104895,
+          "perfect_rate": 0.10619469026548672,
+          "rows": 904,
+          "scored": 429
+        },
+        {
+          "tool": "ghidra-rs",
+          "version": "ghidra-rs 2.1.0 sha256:a68a5bd2d6e7f477e4e9cd41f3ebcd7d2e43e30775c2fd620c05786f60c60a92",
+          "rank": 9,
+          "rank_overlaps": true,
+          "mean_ged": 69.55467869222097,
+          "perfect_rate": 0.2323008849557522,
+          "rows": 904,
+          "scored": 887
+        },
+        {
+          "tool": "zword",
+          "version": "zword v0.2.3 sha256:419effa4964b2a648c0f70a2cd482e81a6e8d3f6d02049f9c001f8698540ecb3",
+          "rank": 10,
+          "rank_overlaps": true,
+          "mean_ged": 77.8652561247216,
+          "perfect_rate": 0.23672566371681417,
+          "rows": 904,
+          "scored": 898
+        }
+      ]
+    },
+    {
+      "label": "main@70a79d8",
+      "date": "2026-12-18",
+      "scorer": "freshbench-2.0.0-dev+26c1ce78aa6e79f2 ged-budget=200000",
+      "rows": 904,
+      "left_out_rows": 0,
+      "tools": [
+        {
+          "tool": "borer",
+          "version": "borer v0.3.2 sha256:ecd288194cdc541a5d068658dd2663fa0f019da566870109d25bff08facdcc76",
+          "rank": 1,
+          "rank_overlaps": true,
+          "mean_ged": 45.879396984924625,
+          "perfect_rate": 0.22566371681415928,
+          "rows": 904,
+          "scored": 796
+        },
+        {
+          "tool": "r2dec",
+          "version": "r2dec 6.2.0 sha256:3bca1319f3cd4e60050c2bdc62061cae2739e8bc85f654eecb26f4e374837559 radare2 6.2.6 sha256:0dddf90e217e38a6a658881b9ec7e217198487c75b7f82a332b3cbd30834636f",
+          "rank": 2,
+          "rank_overlaps": true,
+          "mean_ged": 49.572104018912526,
+          "perfect_rate": 0.17920353982300885,
+          "rows": 904,
+          "scored": 846
+        },
+        {
+          "tool": "angr",
+          "version": "angr 10.0.9",
+          "rank": 3,
+          "rank_overlaps": true,
+          "mean_ged": 62.82333333333333,
+          "perfect_rate": 0.2754424778761062,
+          "rows": 904,
+          "scored": 900
+        },
+        {
+          "tool": "fission",
+          "version": "fission cdd2764e4f99ec715188f23d609c14123b935066",
+          "rank": 4,
+          "rank_overlaps": true,
+          "mean_ged": 64.76328502415458,
+          "perfect_rate": 0.18694690265486727,
+          "rows": 904,
+          "scored": 828
+        },
+        {
+          "tool": "unlace",
+          "version": "unlace ed9ebd41f34f50b5b090d2f57f43d049e4b7ef48",
+          "rank": 5,
+          "rank_overlaps": true,
+          "mean_ged": 66.07230255839822,
+          "perfect_rate": 0.29314159292035397,
+          "rows": 904,
+          "scored": 899
+        },
+        {
+          "tool": "kuna",
+          "version": "kuna v1.1003 sha256:b30098c91780ecbc7a839e41ca4e2129e26557075741a387925771a25d06ba3d",
+          "rank": 6,
+          "rank_overlaps": true,
+          "mean_ged": 66.44555555555556,
+          "perfect_rate": 0.2721238938053097,
+          "rows": 904,
+          "scored": 900
+        },
+        {
+          "tool": "ghidra",
+          "version": "ghidra ghidra_12.2_PUBLIC sha256:2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67",
+          "rank": 7,
+          "rank_overlaps": true,
+          "mean_ged": 67.43728813559322,
+          "perfect_rate": 0.27101769911504425,
+          "rows": 904,
+          "scored": 885
+        },
+        {
+          "tool": "r2sleigh",
+          "version": "r2sleigh bd8d52ce4a2de53c2ec61f29f1563e825fe764f6",
+          "rank": 8,
+          "rank_overlaps": true,
+          "mean_ged": 68.95104895104895,
+          "perfect_rate": 0.10619469026548672,
+          "rows": 904,
+          "scored": 429
+        },
+        {
+          "tool": "ghidra-rs",
+          "version": "ghidra-rs 2.1.0 sha256:a68a5bd2d6e7f477e4e9cd41f3ebcd7d2e43e30775c2fd620c05786f60c60a92",
+          "rank": 9,
+          "rank_overlaps": true,
+          "mean_ged": 69.55467869222097,
+          "perfect_rate": 0.2323008849557522,
+          "rows": 904,
+          "scored": 887
+        },
+        {
+          "tool": "zword",
+          "version": "zword v0.2.3 sha256:419effa4964b2a648c0f70a2cd482e81a6e8d3f6d02049f9c001f8698540ecb3",
+          "rank": 10,
+          "rank_overlaps": true,
+          "mean_ged": 77.8652561247216,
+          "perfect_rate": 0.23672566371681417,
+          "rows": 904,
+          "scored": 898
+        }
+      ]
+    }
+  ]
+}
