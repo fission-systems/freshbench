@@ -305,8 +305,7 @@ fn rank_chart(h: &History, order: &[String]) -> String {
     let plot_bottom = g.top + row * (k.saturating_sub(1)) as f64;
     let vh = plot_bottom + 74.0;
     let mut s = format!(
-        "<svg viewBox=\"0 0 {vw:.0} {vh:.0}\" style=\"min-width:{:.0}px\" role=img aria-label=\"Rank of each tool by version, rank 1 on top\">",
-        vw.min(600.0)
+        "<svg viewBox=\"0 0 {vw:.0} {vh:.0}\" style=\"--w:{vw:.0}px\" role=img aria-label=\"Rank of each tool by version, rank 1 on top\">"
     );
     for r in 0..k {
         let y = g.top + row * r as f64;
@@ -390,9 +389,11 @@ fn rank_chart(h: &History, order: &[String]) -> String {
         }
         if let Some((i, x, y)) = last {
             let e = entry(&h.snapshots[i], tool);
+            // the rank rides on the label: the `#n` axis scrolls out of sight on a phone
+            let rank = place(&h.snapshots[i], tool).map_or(0, |p| p + 1);
             let _ = write!(
                 s,
-                "<text class=lbl x=\"{:.1}\" y=\"{:.1}\" font-weight=700 font-size=\"14\">{}</text>",
+                "<text class=lbl x=\"{:.1}\" y=\"{:.1}\" font-weight=700 font-size=\"14\">#{rank} {}</text>",
                 x + 16.0,
                 y + 1.0,
                 esc(&clip(tool, 18))
@@ -436,8 +437,7 @@ fn value_chart(h: &History, order: &[String]) -> String {
     let (top_v, step) = nice_axis(max);
     let y_of = |v: f64| g.top + ph - ph * v / top_v;
     let mut s = format!(
-        "<svg viewBox=\"0 0 {vw:.0} {vh:.0}\" style=\"min-width:{:.0}px\" role=img aria-label=\"Mean GED of each tool by version, lower is better\">",
-        vw.min(600.0)
+        "<svg viewBox=\"0 0 {vw:.0} {vh:.0}\" style=\"--w:{vw:.0}px\" role=img aria-label=\"Mean GED of each tool by version, lower is better\">"
     );
     let mut v = 0.0;
     while v <= top_v + step / 2.0 {
@@ -456,7 +456,7 @@ fn value_chart(h: &History, order: &[String]) -> String {
     }
     breaks(&mut s, h, &g, g.top - 14.0, g.top + ph + 8.0);
     let broken = scorer_breaks(h);
-    let mut ends: Vec<(usize, f64, f64)> = Vec::new(); // (tool index, x, y)
+    let mut ends: Vec<(usize, f64, f64, f64)> = Vec::new(); // (tool index, x, y, value)
     for (ci, tool) in order.iter().enumerate() {
         let color = series_var(ci);
         let _ = write!(s, "<g class=tool><title>{}</title>", esc(tool));
@@ -481,7 +481,7 @@ fn value_chart(h: &History, order: &[String]) -> String {
                 Some(v) => {
                     let (x, y) = (g.x(i), y_of(v));
                     run.push((x, y));
-                    last = Some((x, y));
+                    last = Some((x, y, v));
                     let _ = write!(
                         s,
                         "<circle cx=\"{x:.1}\" cy=\"{y:.1}\" r=\"4.5\" fill=\"{color}\" stroke=\"var(--surface)\" stroke-width=\"2\"><title>{}</title></circle>",
@@ -497,18 +497,20 @@ fn value_chart(h: &History, order: &[String]) -> String {
         }
         flush(&mut s, &mut run);
         s += "</g>";
-        if let Some((x, y)) = last {
-            ends.push((ci, x, y));
+        if let Some((x, y, v)) = last {
+            ends.push((ci, x, y, v));
         }
     }
     let ys = spread(&ends.iter().map(|e| e.2).collect::<Vec<_>>(), 16.0);
-    for ((ci, x, _), y) in ends.iter().zip(ys) {
+    for ((ci, x, _, v), y) in ends.iter().zip(ys) {
+        // the value rides on the label: the axis scrolls out of sight on a phone
         let _ = write!(
             s,
-            "<text class=lbl x=\"{:.1}\" y=\"{:.1}\" font-size=\"13\" font-weight=600>{}</text>",
+            "<text class=lbl x=\"{:.1}\" y=\"{:.1}\" font-size=\"13\" font-weight=600>{} {}</text>",
             x + 14.0,
             y + 4.0,
-            esc(&clip(&order[*ci], 20))
+            esc(&clip(&order[*ci], 16)),
+            f2(*v)
         );
     }
     x_axis(&mut s, h, &g, g.top + ph + 36.0);
@@ -577,7 +579,7 @@ fn latest_moves(h: &History) -> String {
         };
         let _ = write!(
             rows,
-            "<tr><td><b>{}</b></td><td class={rank_class}>{}</td><td>{}</td><td class=mono>{}</td></tr>",
+            "<tr><td><b>{}</b></td><td class={rank_class} data-l=rank>{}</td><td data-l=\"mean GED\">{}</td><td class=mono data-l=version>{}</td></tr>",
             esc(&e.tool),
             esc(&rank_cell),
             ged_cell,
@@ -585,7 +587,7 @@ fn latest_moves(h: &History) -> String {
         );
     }
     format!(
-        "<div class=table-wrap><table><thead><tr><th>Tool</th><th>Rank</th><th>Mean GED</th><th>Version</th></tr></thead><tbody>{rows}</tbody></table></div>\
+        "<div class=table-wrap><table class=stk><thead><tr><th>Tool</th><th>Rank</th><th>Mean GED</th><th>Version</th></tr></thead><tbody>{rows}</tbody></table></div>\
          <p class=sub>{} → {}{}</p>",
         esc(&a.label),
         esc(&b.label),
@@ -594,7 +596,9 @@ fn latest_moves(h: &History) -> String {
 }
 
 fn table(h: &History, order: &[String]) -> String {
-    let mut o = String::from("<div class=table-wrap><table><thead><tr><th>Tool</th>");
+    let mut o = String::from(
+        "<div class=\"table-wrap hscroll\"><table class=snap><thead><tr><th>Tool</th>",
+    );
     for s in &h.snapshots {
         let _ = write!(o, "<th class=num>{}</th>", esc(&clip(&s.label, 16)));
     }
@@ -659,8 +663,8 @@ pub fn render(h: &History, title: &str) -> String {
          <p class=sub>One line per tool, one column per snapshot; a crossing is one tool overtaking another. \
          A hollow dot: its order against a neighbour is within the 95% interval, not proven. \
          Hover a tool to isolate its line; hover a dot for its version.</p>\
-         <p class=\"sub scrollhint\">Swipe sideways to see every version.</p>\
-         <div style=\"overflow-x:auto\">{}</div>{}</section>",
+         <p class=\"sub scrollhint\">Opens at the latest version; swipe right for older ones.</p>\
+         <div class=hscroll>{}</div>{}</section>",
         rank_chart(h, &order),
         legend(&order)
     );
@@ -668,7 +672,8 @@ pub fn render(h: &History, title: &str) -> String {
         b,
         "<section class=\"card hist\"><h2>Mean GED by version</h2>\
          <p class=sub>Lower is better. One axis; a line breaks where the scorer changed, because a value is only comparable under one scorer.</p>\
-         <div style=\"overflow-x:auto\">{}</div></section>",
+         <p class=\"sub scrollhint\">Opens at the latest version; swipe right for older ones.</p>\
+         <div class=hscroll>{}</div></section>",
         value_chart(h, &order)
     );
     let _ = write!(
@@ -679,7 +684,8 @@ pub fn render(h: &History, title: &str) -> String {
     let _ = write!(
         b,
         "<section class=card><h2>All snapshots</h2><p class=sub>Rank · mean GED. <code>~</code>: order not proven. \
-         Hover a cell for the tool's version.</p>{}</section>",
+         Hover a cell for the tool's version.</p>\
+         <p class=\"sub scrollhint\">Opens at the latest version; the tool names stay in view.</p>{}</section>",
         table(h, &order)
     );
     let scorers: Vec<String> = {
@@ -831,6 +837,31 @@ mod tests {
         // the latest change: a is up from 2 to 1, and the values are not compared across scorers
         assert!(html.contains("▲ 2 → 1"), "{html}");
         assert!(html.contains("not comparable"), "{html}");
+    }
+
+    #[test]
+    fn the_page_reads_on_a_phone_without_the_axes_or_a_wide_table() {
+        let h = history();
+        let html = render(&h, "t");
+        // each chart keeps its own width as a variable, so a phone can draw it at full size
+        assert_eq!(html.matches("style=\"--w:").count(), 2, "{html}");
+        assert!(!html.contains("style=\"min-width"), "no fixed width inline");
+        // both charts open at the latest version, with a hint
+        assert_eq!(html.matches("<div class=hscroll>").count(), 2);
+        assert!(html.matches("Opens at the latest version").count() >= 3);
+        // the axes scroll out of sight, so the end labels carry the rank and the value:
+        // tool a ends at #1 with mean GED 2.00 in v3
+        assert!(html.contains(">#1 a</text>"), "{html}");
+        assert!(html.contains(">a 2.00</text>"), "{html}");
+        // the latest change stacks on a phone: every cell names itself
+        let latest =
+            &html[html.find("<h2>Latest change").unwrap()..html.find("<h2>All snapshots").unwrap()];
+        assert!(latest.contains("<table class=stk>"));
+        for l in ["data-l=rank", "data-l=\"mean GED\"", "data-l=version"] {
+            assert!(latest.contains(l), "{l}");
+        }
+        // the snapshot table keeps its tool column in view and starts at the latest column
+        assert!(html.contains("<div class=\"table-wrap hscroll\"><table class=snap>"));
     }
 
     #[test]
