@@ -643,6 +643,70 @@ enum SampleCmd {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Draw the rotating sample (L3) of a period: the pinned rule again, with
+    /// the period in both hashes, kept apart from the samples named by
+    /// --disjoint-from (no binary of theirs, no function of theirs in any
+    /// build). Tool-blind; the same period gives the same file. A check for
+    /// fitting the pinned sample, never published.
+    Rotate {
+        corpus: PathBuf,
+        /// the corpus manifest (corpus/m1/manifest.jsonl.gz)
+        #[arg(long)]
+        manifest: PathBuf,
+        #[arg(long)]
+        revision: String,
+        /// `duplicates-<arch>.json`, one per architecture
+        #[arg(long, num_args = 1.., required = true)]
+        duplicates: Vec<PathBuf>,
+        /// the period whose draw this is, like 2026-W51
+        #[arg(long)]
+        period: String,
+        /// samples to keep apart from: the pinned sample at least, and the
+        /// earlier rotating samples if you want them avoided too
+        #[arg(long, num_args = 1.., required = true)]
+        disjoint_from: Vec<PathBuf>,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Draw the holdout (L4): the same draw with a secret salt in place of a
+    /// period, so nobody without the salt can say what is in it. Writes the
+    /// holdout file (keep it private) and its public commitment: the hash of
+    /// the salt and of the file, which say later that the set was fixed
+    /// before the check and tell nothing of what it holds. Never tune against
+    /// it: `sample run` takes it only with --release-check.
+    Holdout {
+        corpus: PathBuf,
+        #[arg(long)]
+        manifest: PathBuf,
+        #[arg(long)]
+        revision: String,
+        #[arg(long, num_args = 1.., required = true)]
+        duplicates: Vec<PathBuf>,
+        /// a file holding the salt (at least 32 bytes; `openssl rand -hex 32`)
+        #[arg(long)]
+        salt_file: PathBuf,
+        /// the pinned sample and every rotating sample drawn so far
+        #[arg(long, num_args = 1.., required = true)]
+        disjoint_from: Vec<PathBuf>,
+        /// the holdout file (private)
+        #[arg(long)]
+        out: PathBuf,
+        /// the public commitment (JSON)
+        #[arg(long)]
+        commitment: PathBuf,
+    },
+    /// Check a holdout file against its public commitment: that it is the
+    /// file committed to and, with --salt-file, that the salt is too.
+    HoldoutCheck {
+        holdout: PathBuf,
+        #[arg(long)]
+        commitment: PathBuf,
+        #[arg(long)]
+        salt_file: Option<PathBuf>,
+    },
+    /// What two sample files share, by binary and by function. Fails when
+    /// they share any: a rotating sample and the pinned one must not.
+    Overlap { a: PathBuf, b: PathBuf },
     /// Derive a smaller, tool-blind tier from the pinned sample file (rule
     /// `micro-v1`: 8 builds, ~80 rows) for the inner loop of a developer. The
     /// result is a sample file every `sample` command accepts; its ranking is a
@@ -696,6 +760,10 @@ enum SampleCmd {
         binary_timeout_s: u64,
         #[arg(long, default_value_t = 300)]
         function_timeout_s: u64,
+        /// run a holdout (L4): a release check by its owner, never part of
+        /// development. Without it a holdout file is refused.
+        #[arg(long)]
+        release_check: bool,
         /// downloaded `eval-*` artifacts of an earlier sweep: other tools'
         /// outputs are rescored from them, not run again
         #[arg(long, num_args = 1..)]
@@ -1241,6 +1309,20 @@ fn check_adapter_command(adapter: &[String]) -> Result<()> {
         anyhow::bail!("{a} is a FreshBench option: write it before --adapter");
     }
     Ok(())
+}
+
+/// (file name, text) of each path: what a derived sample names to stay apart from.
+fn named_files(paths: &[PathBuf]) -> Result<Vec<(String, String)>> {
+    paths
+        .iter()
+        .map(|p| {
+            let name = p.file_name().map_or_else(
+                || p.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            Ok((name, read(p)?))
+        })
+        .collect()
 }
 
 fn read(p: &PathBuf) -> Result<String> {
@@ -3022,9 +3104,13 @@ fn sample_report(
     for (n, b) in &files {
         std::fs::write(out.join(n), b)?;
     }
+    let mut marker = serde_json::json!({"sample": true, "label": s.label()});
+    if s.header.derivation.as_ref().is_some_and(|d| d.is_holdout()) {
+        marker["holdout"] = true.into();
+    }
     std::fs::write(
         work.join(freshbench::sample::MARKER),
-        serde_json::to_vec_pretty(&serde_json::json!({"sample": true, "label": s.label()}))?,
+        serde_json::to_vec_pretty(&marker)?,
     )?;
     let sm = freshbench::report::summarize(&table, 2000);
     println!("{}", meta.title);
@@ -3247,6 +3333,133 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
             std::fs::write(&out, s.render()?)?;
             eprintln!("{} ({} binaries)", s.label(), s.header.binaries);
         }
+        SampleCmd::Rotate {
+            corpus,
+            manifest,
+            revision,
+            duplicates,
+            period,
+            disjoint_from,
+            out,
+        } => {
+            let audits: Vec<freshbench::clones::Report> = duplicates
+                .iter()
+                .map(|p| Ok(serde_json::from_str(&read(p)?)?))
+                .collect::<Result<_>>()?;
+            let texts = named_files(&disjoint_from)?;
+            let others: Vec<(&str, &str)> = texts
+                .iter()
+                .map(|(n, t)| (n.as_str(), t.as_str()))
+                .collect();
+            let s = freshbench::sample_rotation::rotate(
+                &sample::Inputs {
+                    root: &corpus,
+                    manifest: Some(&manifest),
+                    revision: &revision,
+                    clone_audits: &audits,
+                },
+                &period,
+                &others,
+            )?;
+            std::fs::write(&out, s.render()?)?;
+            eprintln!("{} ({} binaries)", s.label(), s.header.binaries);
+            if let Some(d) = &s.header.derivation {
+                if !d.builds_left_out.is_empty() {
+                    eprintln!(
+                        "left out, every eligible binary being taken: {}",
+                        d.builds_left_out.join(", ")
+                    );
+                }
+            }
+        }
+        SampleCmd::Holdout {
+            corpus,
+            manifest,
+            revision,
+            duplicates,
+            salt_file,
+            disjoint_from,
+            out,
+            commitment,
+        } => {
+            let audits: Vec<freshbench::clones::Report> = duplicates
+                .iter()
+                .map(|p| Ok(serde_json::from_str(&read(p)?)?))
+                .collect::<Result<_>>()?;
+            let salt = freshbench::sample_rotation::read_salt(&salt_file)?;
+            let texts = named_files(&disjoint_from)?;
+            let others: Vec<(&str, &str)> = texts
+                .iter()
+                .map(|(n, t)| (n.as_str(), t.as_str()))
+                .collect();
+            let s = freshbench::sample_rotation::holdout(
+                &sample::Inputs {
+                    root: &corpus,
+                    manifest: Some(&manifest),
+                    revision: &revision,
+                    clone_audits: &audits,
+                },
+                &salt,
+                &others,
+            )?;
+            let text = s.render()?;
+            let c = freshbench::sample_rotation::commitment_of(&s, &text)?;
+            std::fs::write(&out, &text)?;
+            std::fs::write(&commitment, serde_json::to_vec_pretty(&c)?)?;
+            eprintln!(
+                "{} ({} binaries). Keep {} private; {} is the public commitment.",
+                s.label(),
+                s.header.binaries,
+                out.display(),
+                commitment.display()
+            );
+        }
+        SampleCmd::HoldoutCheck {
+            holdout,
+            commitment,
+            salt_file,
+        } => {
+            let salt = salt_file
+                .as_deref()
+                .map(freshbench::sample_rotation::read_salt)
+                .transpose()?;
+            freshbench::sample_rotation::verify(
+                &read(&holdout)?,
+                &read(&commitment)?,
+                salt.as_deref(),
+            )?;
+            eprintln!(
+                "{} is the holdout {} commits to{}",
+                holdout.display(),
+                commitment.display(),
+                if salt.is_some() {
+                    ", and the salt is its salt"
+                } else {
+                    ""
+                }
+            );
+        }
+        SampleCmd::Overlap { a, b } => {
+            let (sa, sb) = (Sample::read(&a)?, Sample::read(&b)?);
+            let o = freshbench::sample_rotation::overlap(&sa, &sb);
+            println!(
+                "{} binaries and {} functions in both",
+                o.binaries.len(),
+                o.functions.len()
+            );
+            for (build, project, binary) in o.binaries.iter().take(20) {
+                println!("  binary {build} {project}/{binary}");
+            }
+            for (project, source, name) in o.functions.iter().take(20) {
+                println!("  function {project}/{source}:{name}");
+            }
+            anyhow::ensure!(
+                o.is_disjoint(),
+                "{} and {} are not disjoint",
+                a.display(),
+                b.display()
+            );
+        }
         SampleCmd::Subset {
             from,
             tier,
@@ -3299,11 +3512,28 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
             jobs,
             binary_timeout_s,
             function_timeout_s,
+            release_check,
             others,
             adapter,
         } => {
             let s = Sample::read(&sample)?;
             eprintln!("{}", s.label());
+            let holdout = s.header.derivation.as_ref().is_some_and(|d| d.is_holdout());
+            anyhow::ensure!(
+                !holdout || release_check,
+                "{} is a holdout: it is never tuned against, and a run of it is a release check by its owner (--release-check). docs/sample-set.md, \"The rotating sample and the holdout\"",
+                sample.display()
+            );
+            if holdout {
+                // marked before anything is written, so a half-finished run is marked too
+                std::fs::create_dir_all(&work)?;
+                std::fs::write(
+                    work.join(freshbench::sample::MARKER),
+                    serde_json::to_vec_pretty(
+                        &serde_json::json!({"sample": true, "holdout": true}),
+                    )?,
+                )?;
+            }
             let root = work.join("root");
             sample::prepare(&corpus, &s, &root)?;
             // the normal decompile command, on the sample root
@@ -3371,6 +3601,15 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
                 "{} is a {} tier, a smoke signal for local runs; the sample section of the site is built from the pinned sample set",
                 sample.display(),
                 s.header.tier.as_ref().map_or("", |t| t.rule.as_str())
+            );
+            anyhow::ensure!(
+                s.header.derivation.is_none(),
+                "{} is a {}: the sample section of the site is built from the pinned sample set",
+                sample.display(),
+                s.header
+                    .derivation
+                    .as_ref()
+                    .map_or(String::new(), |d| d.what())
             );
             let info: sample::SiteInfo = serde_json::from_str(&read(&info)?)?;
             let others: BTreeMap<String, sample::Imported> =
