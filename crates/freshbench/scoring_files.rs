@@ -178,6 +178,8 @@ pub const NON_SCORING: &[&str] = &[
     // the RE tracks (run status, function starts, cost), base against head, and the dashboard's Tracks page
     "re_track_delta.rs",
     "re_track_view.rs",
+    // readability of the printed C (goto, nesting, size, temporaries, casts), base against head: diagnostics, never a score
+    "readability.rs",
     "history.rs",
     "viewkit.rs",
     // D5 static verifier, own definition id

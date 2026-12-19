@@ -77,6 +77,7 @@ pub mod quality_view;
 pub mod r5;
 pub mod re_track_delta;
 pub mod re_track_view;
+pub mod readability;
 pub mod recompile;
 pub mod recovery;
 pub mod report;
