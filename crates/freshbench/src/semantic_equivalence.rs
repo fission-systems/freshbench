@@ -73,7 +73,15 @@ enum Value {
 #[derive(Clone, Copy, Debug)]
 enum Step {
     Move(Register, Value),
+    /// `dst = dst <op> value`; `<` and `>` are the logical shifts left and
+    /// right by an immediate already reduced to 0..=31, as the CPU does
     Bin(char, Register, Value),
+    /// `neg dst`
+    Neg(Register),
+    /// `not dst`
+    Not(Register),
+    /// three-operand `imul dst, src, imm`
+    Mul3(Register, Register, u32),
     Lea(Register, Option<Register>, Option<Register>, u32, u32),
     Ret,
 }
@@ -137,6 +145,25 @@ fn decode(bytes: &[u8]) -> Option<Vec<Step>> {
                     i.memory_displacement64() as u32,
                 )
             }
+            Code::Neg_rm32 => Step::Neg(dst),
+            Code::Not_rm32 => Step::Not(dst),
+            Code::Inc_rm32 => Step::Bin('+', dst, Value::Imm(1)),
+            Code::Dec_rm32 => Step::Bin('-', dst, Value::Imm(1)),
+            Code::Shl_rm32_imm8 => Step::Bin('<', dst, Value::Imm(u32::from(i.immediate8()) & 31)),
+            Code::Shr_rm32_imm8 => Step::Bin('>', dst, Value::Imm(u32::from(i.immediate8()) & 31)),
+            Code::Shl_rm32_1 => Step::Bin('<', dst, Value::Imm(1)),
+            Code::Shr_rm32_1 => Step::Bin('>', dst, Value::Imm(1)),
+            Code::Imul_r32_rm32_imm8 | Code::Imul_r32_rm32_imm32 => {
+                let imm = match i.op2_kind() {
+                    OpKind::Immediate8to32 => i.immediate8to32() as u32,
+                    OpKind::Immediate32 => i.immediate32(),
+                    _ => return None,
+                };
+                match operand(&i)? {
+                    Value::Reg(src) => Step::Mul3(dst, src, imm),
+                    Value::Imm(_) => return None,
+                }
+            }
             _ => {
                 let op = match code {
                     Code::Add_rm32_r32
@@ -184,6 +211,129 @@ fn operand(i: &Instruction) -> Option<Value> {
     }
 }
 
+const ALL: u32 = u32::MAX;
+
+/// Modular 32-bit result of `a <op> b`, for folding two constants. Written
+/// apart from [`replay`], which is the independent check of everything here.
+fn apply(op: char, a: u32, b: u32) -> u32 {
+    match op {
+        '+' => a.wrapping_add(b),
+        '-' => a.wrapping_sub(b),
+        '*' => a.wrapping_mul(b),
+        '&' => a & b,
+        '|' => a | b,
+        '^' => a ^ b,
+        '<' => a << (b & 31),
+        _ => a >> (b & 31),
+    }
+}
+
+/// `e` as `rest <op> constant` when it is a node of that operator with one
+/// constant operand.
+fn split_const(e: &Expr, op: char) -> Option<(Expr, u32)> {
+    let Expr::Binary(o, p, q) = e else {
+        return None;
+    };
+    if *o != op {
+        return None;
+    }
+    match (&**p, &**q) {
+        (Expr::Constant(_), Expr::Constant(_)) => None,
+        (Expr::Constant(c), r) | (r, Expr::Constant(c)) => Some((r.clone(), *c)),
+        _ => None,
+    }
+}
+
+/// `a <op> b` in a normal form: constants folded and gathered, the identity
+/// and absorbing elements of the operator removed, `x - x`, `x ^ x`, `x & x`
+/// and `x | x` reduced, a subtraction of a constant an addition of its
+/// negative, and two shifts the same way by a constant one shift. Every rule
+/// is an identity of arithmetic modulo 2^32 (`replay` checks them against a
+/// concrete interpreter in the tests), so equal normal forms still prove
+/// agreement; a pair of equal functions it does not reduce to one form stays
+/// unknown. None when the expression budget is spent or a shift is not by a
+/// constant.
+fn fold(op: char, mut a: Expr, mut b: Expr) -> Option<Expr> {
+    use Expr::Constant as C;
+    if let (C(x), C(y)) = (&a, &b) {
+        return Some(C(apply(op, *x, *y)));
+    }
+    if matches!(op, '+' | '*' | '&' | '|' | '^') && matches!(a, C(_)) {
+        std::mem::swap(&mut a, &mut b);
+    }
+    let is = |e: &Expr, v: u32| *e == C(v);
+    match op {
+        '+' => {
+            if is(&b, 0) {
+                return Some(a);
+            }
+            if let C(c) = b {
+                if let Some((rest, d)) = split_const(&a, '+') {
+                    return fold('+', rest, C(c.wrapping_add(d)));
+                }
+            }
+        }
+        '-' => {
+            if a == b {
+                return Some(C(0));
+            }
+            if let C(c) = b {
+                return fold('+', a, C(c.wrapping_neg()));
+            }
+        }
+        '*' => {
+            if is(&b, 0) {
+                return Some(C(0));
+            }
+            if is(&b, 1) {
+                return Some(a);
+            }
+            if let C(c) = b {
+                if let Some((rest, d)) = split_const(&a, '*') {
+                    return fold('*', rest, C(c.wrapping_mul(d)));
+                }
+            }
+        }
+        '&' | '|' | '^' => {
+            if a == b {
+                return Some(if op == '^' { C(0) } else { a });
+            }
+            let (absorbing, identity) = if op == '&' { (0, ALL) } else { (ALL, 0) };
+            if op != '^' && is(&b, absorbing) {
+                return Some(C(absorbing));
+            }
+            if is(&b, identity) {
+                return Some(a);
+            }
+            if let C(c) = b {
+                if let Some((rest, d)) = split_const(&a, op) {
+                    return fold(op, rest, C(apply(op, c, d)));
+                }
+            }
+        }
+        '<' | '>' => {
+            let C(c) = b else {
+                return None;
+            };
+            if c == 0 {
+                return Some(a);
+            }
+            if is(&a, 0) {
+                return Some(C(0));
+            }
+            if let Some((rest, d)) = split_const(&a, op) {
+                return if c + d >= 32 {
+                    Some(C(0))
+                } else {
+                    fold(op, rest, C(c + d))
+                };
+            }
+        }
+        _ => return None,
+    }
+    Expr::binary(op, a, b)
+}
+
 fn symbolic(steps: &[Step], arity: usize) -> Option<Expr> {
     if arity > ARGS.len() {
         return None;
@@ -203,9 +353,15 @@ fn symbolic(steps: &[Step], arity: usize) -> Option<Expr> {
             Step::Ret => return regs.remove(&Register::EAX),
             Step::Move(dst, v) => (dst, value(v, &regs)?),
             Step::Bin('^' | '-', dst, Value::Reg(src)) if dst == src => (dst, Expr::Constant(0)),
-            Step::Bin(op, dst, v) => (
+            Step::Bin(op, dst, v) => (dst, fold(op, regs.get(&dst)?.clone(), value(v, &regs)?)?),
+            Step::Neg(dst) => (dst, fold('-', Expr::Constant(0), regs.get(&dst)?.clone())?),
+            Step::Not(dst) => (
                 dst,
-                Expr::binary(op, regs.get(&dst)?.clone(), value(v, &regs)?)?,
+                fold('^', regs.get(&dst)?.clone(), Expr::Constant(ALL))?,
+            ),
+            Step::Mul3(dst, src, imm) => (
+                dst,
+                fold('*', regs.get(&src)?.clone(), Expr::Constant(imm))?,
             ),
             Step::Lea(dst, base, index, scale, disp) => {
                 let mut sum = if let Some(b) = base {
@@ -216,16 +372,16 @@ fn symbolic(steps: &[Step], arity: usize) -> Option<Expr> {
                 if let Some(i) = index {
                     let mut ix = regs.get(&i)?.clone();
                     if scale != 1 {
-                        ix = Expr::binary('*', ix, Expr::Constant(scale))?;
+                        ix = fold('*', ix, Expr::Constant(scale))?;
                     }
                     sum = Some(if let Some(b) = sum {
-                        Expr::binary('+', b, ix)?
+                        fold('+', b, ix)?
                     } else {
                         ix
                     });
                 }
                 let out = match sum {
-                    Some(s) if disp != 0 => Expr::binary('+', s, Expr::Constant(disp))?,
+                    Some(s) if disp != 0 => fold('+', s, Expr::Constant(disp))?,
                     Some(s) => s,
                     None => Expr::Constant(disp),
                 };
@@ -262,10 +418,15 @@ fn replay(steps: &[Step], inputs: &[u32]) -> Option<u32> {
                         '&' => a & b,
                         '|' => a | b,
                         '^' => a ^ b,
+                        '<' => a << (b & 31),
+                        '>' => a >> (b & 31),
                         _ => return None,
                     },
                 )
             }
+            Step::Neg(dst) => (dst, 0u32.wrapping_sub(*regs.get(&dst)?)),
+            Step::Not(dst) => (dst, !*regs.get(&dst)?),
+            Step::Mul3(dst, src, imm) => (dst, regs.get(&src)?.wrapping_mul(imm)),
             Step::Lea(dst, b, i, s, d) => {
                 let base = match b {
                     Some(r) => *regs.get(&r)?,
@@ -671,10 +832,258 @@ mod tests {
         let d = decode(&[0x89, 0xf8, 0x01, 0xf0, 0xc3]).unwrap();
         assert_eq!(compare_steps(&c, &d, 2).0, "equivalent");
         assert_eq!(replay(&c, &[u32::MAX, 2]), Some(1));
-        // add 0: equivalent but not proved by the normal form.
+        // add 0 is removed by the normal form
         let e = decode(&[0x89, 0xf8, 0x83, 0xc0, 0x00, 0xc3]).unwrap();
         let f = decode(&[0x89, 0xf8, 0xc3]).unwrap();
-        assert_eq!(compare_steps(&e, &f, 1).0, "unknown");
+        assert_eq!(compare_steps(&e, &f, 1).0, "equivalent");
+        // x*2 and x+x are equal for every input but not one normal form:
+        // unknown, and no witness exists for it
+        let g = decode(&[0x89, 0xf8, 0x01, 0xc0, 0xc3]).unwrap(); // mov eax,edi; add eax,eax
+        let h = decode(&[0x6b, 0xc7, 0x02, 0xc3]).unwrap(); // imul eax,edi,2
+        let (status, witness) = compare_steps(&g, &h, 1);
+        assert_eq!(status, "unknown");
+        assert!(witness.is_none());
+    }
+
+    /// The value of an expression for concrete inputs, written only here: the
+    /// second, independent path the normal form is checked against.
+    fn eval(e: &Expr, inputs: &[u32]) -> u32 {
+        match e {
+            Expr::Input(i) => inputs[usize::from(*i)],
+            Expr::Constant(c) => *c,
+            Expr::Binary(op, a, b) => {
+                let (x, y) = (eval(a, inputs), eval(b, inputs));
+                match op {
+                    '+' => x.wrapping_add(y),
+                    '-' => x.wrapping_sub(y),
+                    '*' => x.wrapping_mul(y),
+                    '&' => x & y,
+                    '|' => x | y,
+                    '^' => x ^ y,
+                    '<' => x.wrapping_shl(y),
+                    '>' => x.wrapping_shr(y),
+                    _ => panic!("{op}"),
+                }
+            }
+        }
+    }
+
+    fn rand(seed: &mut u32) -> u32 {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 17;
+        *seed ^= *seed << 5;
+        *seed
+    }
+
+    #[test]
+    fn the_normal_form_agrees_with_the_concrete_interpreter() {
+        // Random straight-line programs over three registers, every operator
+        // and the constants the rules treat specially. A rule that is not an
+        // identity of arithmetic modulo 2^32 shows up as a program on which the
+        // folded expression and the replay return different values.
+        let regs = [Register::EAX, Register::ECX, Register::EDX];
+        let consts = [0, 1, 2, 3, 31, 32, 0x7fff_ffff, 0x8000_0000, ALL, ALL - 1];
+        let mut seed = 0x9e37_79b9;
+        let mut checked = 0;
+        for _ in 0..4000 {
+            let mut steps = vec![
+                Step::Move(Register::EAX, Value::Reg(Register::EDI)),
+                Step::Move(Register::ECX, Value::Reg(Register::ESI)),
+                Step::Move(
+                    Register::EDX,
+                    Value::Imm(consts[rand(&mut seed) as usize % 10]),
+                ),
+            ];
+            for _ in 0..(2 + rand(&mut seed) % 7) {
+                let dst = regs[rand(&mut seed) as usize % 3];
+                let src = regs[rand(&mut seed) as usize % 3];
+                let k = consts[rand(&mut seed) as usize % 10];
+                let operand = if rand(&mut seed).is_multiple_of(2) {
+                    Value::Reg(src)
+                } else {
+                    Value::Imm(k)
+                };
+                steps.push(match rand(&mut seed) % 11 {
+                    0 => Step::Bin('+', dst, operand),
+                    1 => Step::Bin('-', dst, operand),
+                    2 => Step::Bin('*', dst, operand),
+                    3 => Step::Bin('&', dst, operand),
+                    4 => Step::Bin('|', dst, operand),
+                    5 => Step::Bin('^', dst, operand),
+                    6 => Step::Bin('<', dst, Value::Imm(k & 31)),
+                    7 => Step::Bin('>', dst, Value::Imm(k & 31)),
+                    8 => Step::Neg(dst),
+                    9 => Step::Not(dst),
+                    _ => Step::Mul3(dst, src, k),
+                });
+            }
+            steps.push(Step::Move(
+                Register::EAX,
+                Value::Reg(regs[rand(&mut seed) as usize % 3]),
+            ));
+            steps.push(Step::Ret);
+            let Some(e) = symbolic(&steps, 2) else {
+                continue;
+            };
+            for _ in 0..24 {
+                let v = [rand(&mut seed), rand(&mut seed)];
+                let v = match rand(&mut seed) % 4 {
+                    0 => [consts[rand(&mut seed) as usize % 10], v[1]],
+                    1 => [v[0], consts[rand(&mut seed) as usize % 10]],
+                    _ => v,
+                };
+                assert_eq!(Some(eval(&e, &v)), replay(&steps, &v), "{steps:?} {v:?}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 50_000, "{checked}");
+    }
+
+    #[test]
+    fn neg_not_inc_dec_shifts_and_imul_with_an_immediate_are_decoded_from_known_bytes() {
+        // every case: mov eax,edi; <insn>; ret, the instruction bytes from the
+        // Intel manual's opcode tables
+        let case = |insn: &[u8]| {
+            let mut b = vec![0x89, 0xf8];
+            b.extend_from_slice(insn);
+            b.push(0xc3);
+            decode(&b).unwrap_or_else(|| panic!("{insn:x?}"))
+        };
+        let x = 0x8000_00f1u32;
+        for (insn, want) in [
+            (&[0xf7, 0xd8][..], 0u32.wrapping_sub(x)), // neg eax
+            (&[0xf7, 0xd0], !x),                       // not eax
+            (&[0xff, 0xc0], x.wrapping_add(1)),        // inc eax
+            (&[0xff, 0xc8], x.wrapping_sub(1)),        // dec eax
+            (&[0xc1, 0xe0, 0x03], x << 3),             // shl eax,3
+            (&[0xc1, 0xe8, 0x03], x >> 3),             // shr eax,3
+            (&[0xd1, 0xe0], x << 1),                   // shl eax,1
+            (&[0xd1, 0xe8], x >> 1),                   // shr eax,1
+            (&[0xc1, 0xe0, 0x20], x),                  // shl eax,32: the count is masked to 0
+            (&[0x6b, 0xc0, 0xfd], x.wrapping_mul(0xffff_fffd)), // imul eax,eax,-3
+            (
+                &[0x69, 0xc0, 0x10, 0x27, 0x00, 0x00],
+                x.wrapping_mul(10_000),
+            ), // imul eax,eax,10000
+        ] {
+            let steps = case(insn);
+            assert_eq!(replay(&steps, &[x]), Some(want), "{insn:x?}");
+            let e = symbolic(&steps, 1).unwrap();
+            assert_eq!(eval(&e, &[x]), want, "{insn:x?}");
+        }
+        // three-operand imul reads another register: imul eax,esi,7
+        let three = decode(&[0x6b, 0xc6, 0x07, 0xc3]).unwrap();
+        assert_eq!(replay(&three, &[1, 6]), Some(42));
+        // SAR, SAL (/6), a shift by CL and a shift of memory stay unsupported
+        for bytes in [
+            &[0xc1, 0xf8, 0x03, 0xc3][..],
+            &[0xd1, 0xf8, 0xc3],
+            &[0xd3, 0xe0, 0xc3],
+            &[0xc1, 0x27, 0x03, 0xc3],
+            &[0xf7, 0x1f, 0xc3],
+        ] {
+            assert!(decode(bytes).is_none(), "{bytes:x?}");
+        }
+    }
+
+    #[test]
+    fn code_that_the_compiler_writes_two_ways_is_proved_one_function() {
+        let d = |b: &[u8]| decode(b).unwrap();
+        let same = |a: &[u8], b: &[u8], arity| compare_steps(&d(a), &d(b), arity).0;
+        // negate: neg eax  |  xor eax,eax; sub eax,edi
+        assert_eq!(
+            same(
+                &[0x89, 0xf8, 0xf7, 0xd8, 0xc3],
+                &[0x31, 0xc0, 0x29, 0xf8, 0xc3],
+                1
+            ),
+            "equivalent"
+        );
+        // complement: not eax  |  xor eax,-1
+        assert_eq!(
+            same(
+                &[0x89, 0xf8, 0xf7, 0xd0, 0xc3],
+                &[0x89, 0xf8, 0x83, 0xf0, 0xff, 0xc3],
+                1
+            ),
+            "equivalent"
+        );
+        // inc eax  |  add eax,1  |  sub eax,-1
+        let inc = [0x89, 0xf8, 0xff, 0xc0, 0xc3];
+        assert_eq!(
+            same(&inc, &[0x89, 0xf8, 0x83, 0xc0, 0x01, 0xc3], 1),
+            "equivalent"
+        );
+        assert_eq!(
+            same(&inc, &[0x89, 0xf8, 0x83, 0xe8, 0xff, 0xc3], 1),
+            "equivalent"
+        );
+        // two increments  |  add 2   (constants gather)
+        assert_eq!(
+            same(
+                &[0x89, 0xf8, 0xff, 0xc0, 0xff, 0xc0, 0xc3],
+                &[0x89, 0xf8, 0x83, 0xc0, 0x02, 0xc3],
+                1
+            ),
+            "equivalent"
+        );
+        // x+3-3 is x
+        assert_eq!(
+            same(
+                &[0x89, 0xf8, 0x83, 0xc0, 0x03, 0x83, 0xe8, 0x03, 0xc3],
+                &[0x89, 0xf8, 0xc3],
+                1
+            ),
+            "equivalent"
+        );
+        // shl 2; shl 3  |  shl 5   and  shl 16; shl 16  |  0
+        assert_eq!(
+            same(
+                &[0x89, 0xf8, 0xc1, 0xe0, 0x02, 0xc1, 0xe0, 0x03, 0xc3],
+                &[0x89, 0xf8, 0xc1, 0xe0, 0x05, 0xc3],
+                1
+            ),
+            "equivalent"
+        );
+        assert_eq!(
+            same(
+                &[0x89, 0xf8, 0xc1, 0xe8, 0x10, 0xc1, 0xe8, 0x10, 0xc3],
+                &[0x31, 0xc0, 0xc3],
+                1
+            ),
+            "equivalent"
+        );
+        // x & x, x | x, x ^ x: and eax,edi twice  |  mov eax,edi
+        assert_eq!(
+            same(&[0x89, 0xf8, 0x21, 0xf8, 0xc3], &[0x89, 0xf8, 0xc3], 1),
+            "equivalent"
+        );
+        // the other direction: a shift left is not a shift right, and a witness shows it
+        let (status, w) = compare_steps(
+            &d(&[0x89, 0xf8, 0xc1, 0xe0, 0x03, 0xc3]),
+            &d(&[0x89, 0xf8, 0xc1, 0xe8, 0x03, 0xc3]),
+            1,
+        );
+        assert_eq!(status, "different");
+        assert!(w.is_some());
+        // neg is not not: -x and !x differ by one for every x
+        assert_eq!(
+            same(
+                &[0x89, 0xf8, 0xf7, 0xd8, 0xc3],
+                &[0x89, 0xf8, 0xf7, 0xd0, 0xc3],
+                1
+            ),
+            "different"
+        );
+        // shl 1 and add eax,eax are equal everywhere and the normal form does not know it
+        assert_eq!(
+            same(
+                &[0x89, 0xf8, 0xd1, 0xe0, 0xc3],
+                &[0x89, 0xf8, 0x01, 0xc0, 0xc3],
+                1
+            ),
+            "unknown"
+        );
     }
 
     #[test]

@@ -168,7 +168,7 @@ fn a_bad_manifest_is_refused_and_nothing_is_written() {
         (
             "a pair with neither pilot",
             serde_json::json!({"format": "freshbench-diagnostics-pairs/1", "pairs": [{"id": "a"}]}),
-            "neither",
+            "none of data_flow, type_layout and semantic",
         ),
     ] {
         let o = run(&write(m), &out);
@@ -311,4 +311,126 @@ fn a_delta_of_another_tool_is_refused_and_nothing_is_written() {
     assert!(!o.status.success());
     assert!(String::from_utf8_lossy(&o.stderr).contains("shows one tool"));
     assert!(!dev.exists());
+}
+
+/// An unstripped ELF with DWARF holding an unsigned `sub` and a signed
+/// function, compiled by the system GCC (never executed). None where there is
+/// no such compiler.
+fn elf(dir: &Path) -> Option<PathBuf> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        || !Path::new("/usr/bin/gcc").is_file()
+    {
+        return None;
+    }
+    let c = dir.join("orig.c");
+    std::fs::write(
+        &c,
+        "unsigned int sub(unsigned int a,unsigned int b){return a-b;} \
+         int signed_f(int a){return a;} int main(void){return 0;}",
+    )
+    .unwrap();
+    let elf = dir.join("orig");
+    let ok = Command::new("/usr/bin/gcc")
+        .args(["-g", "-O2", "-std=c11"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&elf)
+        .status()
+        .unwrap()
+        .success();
+    ok.then_some(elf)
+}
+
+#[test]
+fn the_static_equivalence_track_counts_counterexamples_and_never_calls_unknown_a_pass() {
+    let d = tempfile::tempdir().unwrap();
+    if elf(d.path()).is_none() {
+        return;
+    }
+    let right = file(
+        d.path(),
+        "right.c",
+        "unsigned int g(unsigned int x,unsigned int y){return x-y;}",
+    );
+    let wrong = file(
+        d.path(),
+        "wrong.c",
+        "unsigned int g(unsigned int x,unsigned int y){return y-x;}",
+    );
+    let pair = |id: &str, function: &str, base: Option<&str>, head: Option<&str>| {
+        serde_json::json!({"id": id, "semantic": {
+            "binary": "orig", "function": function, "base": base, "head": head}})
+    };
+    let m = serde_json::json!({
+        "format": "freshbench-diagnostics-pairs/1",
+        "pairs": [
+            pair("fixed", "sub", Some(wrong), Some(right)),
+            pair("broke", "sub", Some(right), Some(wrong)),
+            pair("lost", "sub", Some(right), None),
+            pair("gained", "sub", None, Some(right)),
+            pair("same", "sub", Some(right), Some(right)),
+            pair("outside", "signed_f", Some(right), Some(right)),
+        ],
+    });
+    let p = d.path().join("pairs.json");
+    std::fs::write(&p, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
+    let out = d.path().join("out");
+    let o = run(&p, &out);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let delta = read(&out.join("diagnostics-delta.json"));
+    let t = &delta["semantic"];
+    assert!(t["definition"]
+        .as_str()
+        .unwrap()
+        .starts_with("d5-sysv-u32-v1+"));
+    assert_eq!(
+        (t["compared"].as_u64(), t["not_applicable"].as_u64()),
+        (Some(5), Some(1))
+    );
+    let e = &t["metrics"]["equivalence"];
+    let n = |k: &str| e[k].as_u64().unwrap();
+    // broke is the one regression; lost is a proof that is gone, unproven and
+    // not wrong; fixed and gained are better; same did not move
+    assert_eq!(
+        (
+            n("regressed"),
+            n("uncertain"),
+            n("improved"),
+            n("unchanged")
+        ),
+        (1, 1, 2, 1)
+    );
+    // what the verifier decided on each side, unknown in the denominator
+    let b = &t["outcomes"]["base"];
+    let h = &t["outcomes"]["head"];
+    assert_eq!(
+        (
+            b["equivalent"].as_u64(),
+            b["different"].as_u64(),
+            b["unknown"].as_u64()
+        ),
+        (Some(3), Some(1), Some(1))
+    );
+    assert_eq!(
+        (
+            h["equivalent"].as_u64(),
+            h["different"].as_u64(),
+            h["unknown"].as_u64()
+        ),
+        (Some(3), Some(1), Some(1))
+    );
+    // the worst pair is the one that gained a counterexample, and it carries it
+    let first = &t["pairs"][0];
+    assert_eq!(first["id"], "broke");
+    assert!(first["head"]["detail"]
+        .as_str()
+        .unwrap()
+        .contains("the original returns"));
+    let h = std::fs::read_to_string(out.join("diagnostics.html")).unwrap();
+    assert!(h.contains("Static semantic equivalence (D5)"), "{h}");
+    assert!(h.contains("Counterexample rate"), "{h}");
+    assert!(h.contains("1 of 5 (20.0%)"), "{h}");
+    assert!(h.contains("counterexample: inputs"), "{h}");
+    assert!(h.contains("equivalent → unknown"), "{h}");
+    assert!(!h.contains("<script") && !h.contains("https://"));
 }
