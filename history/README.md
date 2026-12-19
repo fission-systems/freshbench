@@ -24,7 +24,7 @@ tool"). Runs before `49567125672` are not all-tools runs (docs/sample-set.md, "N
 section"). The three snapshots share one scorer and one set of tool versions, so the ranks and
 values do not move between them; the chart shows movement once a run differs.
 
-To append a run (the artifact is retained for 90 days; `gh run download <run> -n sample-site`):
+To append a run (the artifact is retained for 90 days; `gh run download <run> -n sample-site --dir sample-site`):
 
 ```bash
 freshbench history add history/m1-sample.history.json sample-site/results.json \

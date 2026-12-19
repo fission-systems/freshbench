@@ -13,6 +13,7 @@ fn committed() -> history::History {
 #[test]
 fn the_committed_history_reads_and_every_ranked_tool_has_a_mean_ged() {
     let h = committed();
+    assert!(h.sample, "the committed history must be marked as a sample");
     assert!(h.snapshots.len() >= 3, "{} snapshots", h.snapshots.len());
     let mut labels: Vec<&str> = h.snapshots.iter().map(|s| s.label.as_str()).collect();
     labels.sort_unstable();
