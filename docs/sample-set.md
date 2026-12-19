@@ -407,7 +407,7 @@ direction is always in words and glyphs, never in colour alone.
   | `functions.html` | every function that moved, worst first, with a chip per metric and a `mixed` mark where one metric regressed and another improved; a link to its inspector page when rows were given |
   | `builds.html` | where the change landed: two maps (architecture and compiler down, optimisation level across), one of the functions proven worse or better, one of the mean GED, and the table behind them |
   | `diff.html` | the gate page above |
-  | `diagnostics.html` | the data-flow (D1) and declared-type-layout (D2) pilots, base against head, fact by fact (with `--diagnostics`) |
+  | `diagnostics.html` | the data-flow (D1), declared-type-layout (D2) and static-equivalence (D5) pilots, base against head (with `--diagnostics`) |
   | `commits.html` | each metric of one tool commit by commit, and what each commit made worse and better (with `--commits`) |
   | `history.html` | rank and mean GED by version (with `--history`) |
 
@@ -474,8 +474,9 @@ direction is always in words and glyphs, never in colour alone.
   once, a log holds one tool, and a refused input leaves the log as it was. The log is marked as a sample
   result and never enters a leaderboard.
 
-  **Data flow and type layout, base against head.** The D1 ([docs/d1-data-flow-pilot.md](d1-data-flow-pilot.md))
-  and D2 ([docs/d2-type-layout-pilot.md](d2-type-layout-pilot.md)) pilots compare one explicitly supplied pair. The
+  **Data flow, type layout and static equivalence, base against head.** The D1 ([docs/d1-data-flow-pilot.md](d1-data-flow-pilot.md))
+  , D2 ([docs/d2-type-layout-pilot.md](d2-type-layout-pilot.md)) and D5
+  ([docs/d5-semantic-equivalence-pilot.md](d5-semantic-equivalence-pilot.md)) pilots compare one explicitly supplied pair. The
   dev loop wants the same question over many functions, base against head, so `freshbench dev diagnostics`
   runs the pilots' own `compare` on the base output and on the head output of every pair a manifest lists:
 
@@ -486,7 +487,9 @@ direction is always in words and glyphs, never in colour alone.
       "data_flow":   {"source": "client_manage.c", "base": "base/client_manage.c", "head": "head/client_manage.c"},
       "type_layout": {"binary": "openbox.elf", "entry": 4096,
                       "base": {"output": "base/c.c", "evidence": "base/c.json"},
-                      "head": {"output": "head/c.c", "evidence": "head/c.json"}}}]}
+                      "head": {"output": "head/c.c", "evidence": "head/c.json"}},
+      "semantic":    {"binary": "openbox.elf", "function": "client_manage_hash",
+                      "base": "base/hash.c", "head": "head/hash.c"}}]}
   ```
 
   ```bash
@@ -506,6 +509,21 @@ direction is always in words and glyphs, never in colour alone.
   result of the tool. This adds no score to a pilot, no ranking and no row format, and it is never combined
   with a CFG, type or recovery metric. The delta is marked as a sample result. `--diagnostics` refuses a delta
   whose manifest named another tool.
+
+  **Static equivalence (D5).** A `semantic` entry names an unstripped ELF, a function of it and the output of
+  the base and of the head; the verifier compiles each output exactly as printed and compares it with the
+  original machine code (`--gcc` is the manifest's `gcc`, default `/usr/bin/gcc`; nothing is executed). Its
+  answer is `equivalent`, `different` (a counterexample, with the inputs and both return values, replayed by a
+  second interpreter) or `unknown`; a function outside its closed fragment is `not_applicable` and in no
+  verdict. One metric, `equivalence`, per pair: a function that gains a counterexample **regressed** whatever
+  it was before; one that loses a proof without gaining a counterexample is **unproven** (a lost proof is not
+  a fault found); a counterexample that goes away with no proof in its place claims nothing; a proof or a
+  counterexample that was not there before is an improvement or a regression the other way. The track also
+  keeps what the verifier decided on each side as counts: equivalent, different and unknown, the
+  **counterexample rate** (different of all eligible pairs) and the share decided at all. Unknown stays in
+  every denominator and is never counted as either answer, so a tool does not look better by producing code
+  the verifier cannot read. These are diagnostics: not a score, not a ranking, and never summed with a
+  structural metric (a decompilation can be structurally far from the source and right, or close and wrong).
 
   **RE tracks, base against head.** What a tool does under the decompiler (`docs/rfc-re-tool-tracks.md`) is
   shown for one run on the leaderboard; a developer asks whether a change made it crash on a binary it used to

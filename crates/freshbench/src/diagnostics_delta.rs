@@ -62,6 +62,27 @@ pub struct Pair {
     pub data_flow: Option<DataFlowPair>,
     #[serde(default)]
     pub type_layout: Option<LayoutPair>,
+    #[serde(default)]
+    pub semantic: Option<SemanticPair>,
+}
+
+/// D5: one function of an unstripped ELF (its DWARF says the signature) and the
+/// output of the base and of the head, compiled exactly as printed with `gcc`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SemanticPair {
+    pub binary: PathBuf,
+    pub function: String,
+    /// the C++ rules of the verifier (a C++ function of the same machine-state model)
+    #[serde(default)]
+    pub cpp: bool,
+    /// an absolute path; the default is `/usr/bin/gcc`
+    #[serde(default)]
+    pub gcc: Option<PathBuf>,
+    #[serde(default)]
+    pub base: Option<PathBuf>,
+    #[serde(default)]
+    pub head: Option<PathBuf>,
 }
 
 /// D1: one isolated source definition and the output of the base and the head
@@ -132,6 +153,9 @@ pub struct Side {
     /// D2: the declared total size agrees
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_match: Option<bool>,
+    /// D5: the counterexample, in words (the inputs and what each side returned)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -162,8 +186,46 @@ pub struct Track {
     pub errors: usize,
     /// metric -> row counts of its verdicts
     pub metrics: BTreeMap<String, Counts>,
+    /// D5 only: what the verifier decided for every pair it judged, on each side
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcomes: Option<Outcomes>,
     /// pairs with a metric that did not stay unchanged, worst first
     pub pairs: Vec<PairDelta>,
+}
+
+/// What the D5 verifier decided over the pairs it judged. `unknown` is every
+/// pair that was eligible and not decided (no output, an output that does not
+/// compile or is outside the fragment, a proof the normal form could not make):
+/// it stays in every denominator and is never counted as either answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decided {
+    pub equivalent: usize,
+    pub different: usize,
+    pub unknown: usize,
+}
+
+impl Decided {
+    /// pairs the verifier could have decided
+    pub fn eligible(&self) -> usize {
+        self.equivalent + self.different + self.unknown
+    }
+    /// pairs with an answer, either one
+    pub fn decided(&self) -> usize {
+        self.equivalent + self.different
+    }
+    fn add(&mut self, status: &str) {
+        match status {
+            "equivalent" => self.equivalent += 1,
+            "different" => self.different += 1,
+            _ => self.unknown += 1,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outcomes {
+    pub base: Decided,
+    pub head: Decided,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -177,6 +239,8 @@ pub struct DiagnosticsDelta {
     pub data_flow: Option<Track>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub type_layout: Option<Track>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic: Option<Track>,
 }
 
 // ---- judging ---------------------------------------------------------------
@@ -256,6 +320,29 @@ pub fn judge(b: &Side, h: &Side) -> BTreeMap<String, V> {
     m
 }
 
+/// What became of one function's D5 answer. A counterexample is the one proof
+/// of a fault there is, so a function that gains one regressed whatever it was
+/// before; one that loses a proof of agreement without gaining a counterexample
+/// is unproven, not wrong; and a counterexample that goes away without a proof
+/// in its place claims nothing.
+pub fn semantic_verdict(b: &str, h: &str) -> V {
+    match (b, h) {
+        (x, y) if x == y => V::Unchanged,
+        ("equivalent" | "unknown", "different") => V::Regressed,
+        ("different" | "unknown", "equivalent") => V::Improved,
+        ("equivalent", "unknown") => V::Uncertain,
+        _ => V::Unmeasured,
+    }
+}
+
+/// The verdicts of one D5 pair: one metric, the answer itself.
+pub fn judge_semantic(b: &Side, h: &Side) -> BTreeMap<String, V> {
+    BTreeMap::from([(
+        "equivalence".to_string(),
+        semantic_verdict(&b.status, &h.status),
+    )])
+}
+
 // ---- running the pilots -----------------------------------------------------
 
 fn tally(c: &crate::data_flow::Counts) -> Tally {
@@ -282,6 +369,7 @@ fn data_flow_side(source: &str, output: Option<&str>) -> (Side, String) {
             output_sha256: r.output_sha256,
             tallies,
             size_match: None,
+            detail: None,
         },
         r.definition,
     )
@@ -312,6 +400,37 @@ fn layout_side(
             output_sha256: r.code_sha256,
             tallies,
             size_match: r.total_size_match,
+            detail: None,
+        },
+        r.definition,
+    ))
+}
+
+fn semantic_side(
+    binary: &[u8],
+    function: &str,
+    output: Option<&str>,
+    gcc: &Path,
+    cpp: bool,
+) -> Result<(Side, String)> {
+    let r = if cpp {
+        crate::semantic_equivalence::verify_cpp(binary, function, output, gcc)?
+    } else {
+        crate::semantic_equivalence::verify(binary, function, output, gcc)?
+    };
+    Ok((
+        Side {
+            status: r.status.to_string(),
+            reason: r.reason.map(str::to_string),
+            output_sha256: r.output_sha256,
+            tallies: BTreeMap::new(),
+            size_match: None,
+            detail: r.witness.map(|w| {
+                format!(
+                    "inputs {:?}: the original returns {}, the output {}",
+                    w.inputs, w.original_return, w.recompiled_return
+                )
+            }),
         },
         r.definition,
     ))
@@ -336,10 +455,26 @@ fn read_bytes(dir: &Path, p: &Option<PathBuf>) -> Result<Option<Vec<u8>>> {
 }
 
 fn finish_pair(id: &str, base: Side, head: Side, error: Option<String>) -> PairDelta {
+    let all = judge(&base, &head);
+    package(id, base, head, error, all)
+}
+
+fn finish_semantic(id: &str, base: Side, head: Side, error: Option<String>) -> PairDelta {
+    let all = judge_semantic(&base, &head);
+    package(id, base, head, error, all)
+}
+
+fn package(
+    id: &str,
+    base: Side,
+    head: Side,
+    error: Option<String>,
+    all: BTreeMap<String, V>,
+) -> PairDelta {
     // what a pair "did" is what was decided: a metric with no claim (nothing
     // observed to take a precision of) is counted in the metric's row of the
     // table and is not a verdict of the pair
-    let metrics: BTreeMap<String, V> = judge(&base, &head)
+    let metrics: BTreeMap<String, V> = all
         .into_iter()
         .filter(|(_, v)| matches!(v, V::Regressed | V::Improved | V::Uncertain))
         .collect();
@@ -405,8 +540,8 @@ pub fn compute(manifest: &Path) -> Result<DiagnosticsDelta> {
         );
         ensure!(ids.insert(p.id.as_str()), "pair {} is there twice", p.id);
         ensure!(
-            p.data_flow.is_some() || p.type_layout.is_some(),
-            "pair {} has neither data_flow nor type_layout",
+            p.data_flow.is_some() || p.type_layout.is_some() || p.semantic.is_some(),
+            "pair {} has none of data_flow, type_layout and semantic",
             p.id
         );
     }
@@ -415,6 +550,9 @@ pub fn compute(manifest: &Path) -> Result<DiagnosticsDelta> {
     let (mut flow_def, mut flow_na) = (String::new(), 0usize);
     let mut layout: Vec<(PairDelta, BTreeMap<String, V>)> = Vec::new();
     let (mut layout_def, mut layout_na) = (String::new(), 0usize);
+    let mut sem: Vec<(PairDelta, BTreeMap<String, V>)> = Vec::new();
+    let (mut sem_def, mut sem_na) = (String::new(), 0usize);
+    let mut outcomes = Outcomes::default();
     let mut binaries: BTreeMap<PathBuf, Vec<u8>> = BTreeMap::new();
 
     for p in &m.pairs {
@@ -479,11 +617,74 @@ pub fn compute(manifest: &Path) -> Result<DiagnosticsDelta> {
                         output_sha256: None,
                         tallies: BTreeMap::new(),
                         size_match: None,
+                        detail: None,
                     };
                     let mut pd = finish_pair(&p.id, empty.clone(), empty, Some(why));
                     pd.verdict = V::Unmeasured;
                     let all = BTreeMap::from([("evidence".to_string(), V::Unmeasured)]);
                     layout.push((pd, all));
+                }
+            }
+        }
+        if let Some(d) = &p.semantic {
+            let path = dir.join(&d.binary);
+            if !binaries.contains_key(&path) {
+                let bytes = std::fs::read(&path)
+                    .with_context(|| format!("pair {}: read {}", p.id, path.display()))?;
+                binaries.insert(path.clone(), bytes);
+            }
+            let data = &binaries[&path];
+            let gcc = d
+                .gcc
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("/usr/bin/gcc"));
+            let side = |o: &Option<PathBuf>| -> Result<Result<(Side, String)>> {
+                let out = read_text(dir, o)?;
+                Ok(semantic_side(
+                    data,
+                    &d.function,
+                    out.as_deref(),
+                    &gcc,
+                    d.cpp,
+                ))
+            };
+            let (b, h) = (
+                side(&d.base).with_context(|| format!("pair {}", p.id))?,
+                side(&d.head).with_context(|| format!("pair {}", p.id))?,
+            );
+            match (b, h) {
+                (Ok((b, def)), Ok((h, _))) => {
+                    sem_def = def;
+                    if b.status == "not_applicable" {
+                        sem_na += 1;
+                    } else {
+                        outcomes.base.add(&b.status);
+                        outcomes.head.add(&h.status);
+                        let pd = finish_semantic(&p.id, b, h, None);
+                        let all = judge_semantic(&pd.base, &pd.head);
+                        sem.push((pd, all));
+                    }
+                }
+                (b, h) => {
+                    // the verifier could not run (no compiler, an unreadable ELF)
+                    let why = [b.err(), h.err()]
+                        .into_iter()
+                        .flatten()
+                        .map(|e| format!("{e:#}"))
+                        .next()
+                        .unwrap_or_default();
+                    let empty = Side {
+                        status: "not_measured".into(),
+                        reason: Some("pilot_error".into()),
+                        output_sha256: None,
+                        tallies: BTreeMap::new(),
+                        size_match: None,
+                        detail: None,
+                    };
+                    let mut pd = finish_semantic(&p.id, empty.clone(), empty, Some(why));
+                    pd.verdict = V::Unmeasured;
+                    let all = BTreeMap::from([("equivalence".to_string(), V::Unmeasured)]);
+                    sem.push((pd, all));
                 }
             }
         }
@@ -497,8 +698,12 @@ pub fn compute(manifest: &Path) -> Result<DiagnosticsDelta> {
         tool: m.tool,
         data_flow: track(flow_def, flow, flow_na),
         type_layout: track(layout_def, layout, layout_na),
+        semantic: track(sem_def, sem, sem_na).map(|mut t| {
+            t.outcomes = Some(outcomes);
+            t
+        }),
     };
-    if delta.data_flow.is_none() && delta.type_layout.is_none() {
+    if delta.data_flow.is_none() && delta.type_layout.is_none() && delta.semantic.is_none() {
         bail!("no pair could be judged");
     }
     Ok(delta)
@@ -606,6 +811,7 @@ mod tests {
                 ("operator_subexpressions".to_string(), ops),
             ]),
             size_match: None,
+            detail: None,
         };
         let b = side(t(1, 0, 1), t(2, 0, 0));
         let h = side(t(2, 0, 0), t(1, 0, 1));
@@ -644,11 +850,46 @@ mod tests {
             output_sha256: None,
             tallies: BTreeMap::from([("layout_fields".to_string(), t(2, 0, 0))]),
             size_match: Some(ok),
+            detail: None,
         };
         let m = judge(&side(true), &side(false));
         assert_eq!(m["total_size"], V::Regressed);
         assert_eq!(m["layout_fields.recall"], V::Unchanged);
         assert_eq!(judge(&side(false), &side(true))["total_size"], V::Improved);
+    }
+
+    #[test]
+    fn a_counterexample_is_the_one_proof_of_a_fault_and_a_lost_proof_is_only_unproven() {
+        let v = semantic_verdict;
+        assert_eq!(v("equivalent", "different"), V::Regressed);
+        assert_eq!(v("unknown", "different"), V::Regressed);
+        assert_eq!(v("different", "equivalent"), V::Improved);
+        assert_eq!(v("unknown", "equivalent"), V::Improved);
+        // a proof that is gone is not a fault found
+        assert_eq!(v("equivalent", "unknown"), V::Uncertain);
+        // a counterexample that is gone proved nothing in its place
+        assert_eq!(v("different", "unknown"), V::Unmeasured);
+        for s in ["equivalent", "different", "unknown"] {
+            assert_eq!(v(s, s), V::Unchanged);
+        }
+        // anything else is not a claim
+        assert_eq!(v("equivalent", "not_measured"), V::Unmeasured);
+    }
+
+    #[test]
+    fn the_shares_keep_unknown_in_the_denominator() {
+        let mut d = Decided::default();
+        for s in [
+            "equivalent",
+            "equivalent",
+            "different",
+            "unknown",
+            "compile_failed",
+        ] {
+            d.add(s);
+        }
+        assert_eq!((d.equivalent, d.different, d.unknown), (2, 1, 2));
+        assert_eq!((d.eligible(), d.decided()), (5, 3));
     }
 
     #[test]
