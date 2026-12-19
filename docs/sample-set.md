@@ -35,16 +35,18 @@ sample until it has its own text.
 ## Sample tiers
 
 One sample is too slow for the inner loop (26 minutes for a tool of Fission's speed, [above](#cost-of-one-run))
-and too small to be trusted alone. Tiers say which measurement answers which question. Only L1 and L2
-exist today; the others are the plan, and a tier that is not a file here is not claimed anywhere.
+and too small to be trusted alone. Tiers say which measurement answers which question. L1 and L2 are
+committed files. L3 and L4 are drawn on demand by [the commands below](#the-rotating-sample-and-the-holdout):
+no draw is committed, and the holdout is its owner's, so a tier whose file you cannot see is not claimed
+anywhere.
 
 | tier | what | size (M1) | answers | exists |
 |------|------|-----------|---------|--------|
 | L0 | unit tests and fixtures | seconds | does it build, does it still parse | yes (`cargo test`) |
 | L1 | **micro** `corpus/m1/sample-micro.jsonl` | 78 rows, 8 builds | did my last change break something visible | yes |
 | L2 | the pinned sample `corpus/m1/sample.jsonl` | 910 rows, 48 builds | may this go into a pull request | yes |
-| L3 | rotating sample | per period | am I fitting L2 | not yet |
-| L4 | holdout | kept out of reach | release check, never tuned against | not yet |
+| L3 | **rotating** `sample rotate --period …` | as L2, apart from it | am I fitting L2 | the command (a draw per period) |
+| L4 | **holdout** `sample holdout` | as L2, kept private | release check, never tuned against | the command (the owner's draw) |
 | L5 | the full corpus | the leaderboard | publication | yes (the official run) |
 
 The micro tier is **derived from L2 by rule `micro-v1`**, never chosen by hand and never from a tool's
@@ -72,8 +74,68 @@ What a micro run is and is not:
 * It is **never published**: it carries the sample marker like any sample run, and `sample site`
   refuses a tier file. The tool-CI gate runs on L2; a gate that must hold is not run on L1.
 * A tool must not be tuned to L1, nor to L2 alone. Overfitting to a public sample is the risk the
-  rotating (L3) and holdout (L4) tiers are for; until they exist, treat an L2 gain that no other
-  measurement confirms as unproven.
+  rotating (L3) and holdout (L4) tiers are for: treat an L2 gain that the period's rotating sample does
+  not show as unproven.
+
+## The rotating sample and the holdout
+
+L2 is public and fixed, so a tool can be fitted to it without anyone meaning to. Two more draws from the
+same corpus ask whether it was. Neither reads a tool's output or score: both are the pinned rule
+(`m1-sample-v1`: one binary per build, the size-band quotas, sha256 order) with something added to the hash,
+so they are as tool-blind as L2, use the same scorer and truth, and every `sample` command takes them.
+Both are sample results: marked, never published, and `sample site` and `sample subset` refuse them.
+
+**Rotating (L3).** The period is part of both hashes, so each period is a new draw and the same period is
+the same bytes. It is kept apart from the samples it names: no binary of theirs is chosen and no function
+(project, source file, name) of theirs is kept in any build, so a function the pinned sample tuned on is not
+in it even compiled another way. A build whose eligible binaries are all taken is left out and named in the
+header; a draw with nothing left is an error, not an empty file.
+
+```bash
+freshbench sample rotate data/m1 --manifest corpus/m1/manifest.jsonl.gz --revision <dataset revision> \
+  --duplicates corpus/m1/duplicates-*.json --period 2026-W51 \
+  --disjoint-from corpus/m1/sample.jsonl --out rotating-2026-W51.jsonl
+freshbench sample overlap corpus/m1/sample.jsonl rotating-2026-W51.jsonl   # fails if they share anything
+freshbench sample run data/m1 --sample rotating-2026-W51.jsonl --work rot-run --tool mytool ...
+```
+
+Run the period's draw next to L2 and compare the two the same way: a gain on L2 that is not on the draw is
+fitting. Name every earlier rotating sample you want avoided too (`--disjoint-from a b c`).
+
+**Holdout (L4).** The same draw with a secret salt where the period is, so nobody without the salt can say
+what it holds, and it is kept out of every tuning loop. The holdout file stays with its owner. What is
+published is a *commitment*: a domain-separated hash of the salt and the hash of the file, which says
+afterwards that the set a release was checked against was fixed beforehand and not edited to fit a result,
+and says nothing of what is in it.
+
+```bash
+freshbench sample holdout data/m1 --manifest corpus/m1/manifest.jsonl.gz --revision <dataset revision> \
+  --duplicates corpus/m1/duplicates-*.json --salt-file salt.txt \
+  --disjoint-from corpus/m1/sample.jsonl rotating-*.jsonl \
+  --out holdout.jsonl --commitment holdout-commitment.json     # holdout.jsonl stays private
+freshbench sample holdout-check holdout.jsonl --commitment holdout-commitment.json [--salt-file salt.txt]
+freshbench sample run data/m1 --sample holdout.jsonl --release-check --work hold-run --tool mytool ...
+```
+
+The salt is at least 32 bytes (`openssl rand -hex 32`), is read from a file and never from the command line,
+and is not in the holdout file. Policy, which the commands enforce where they can:
+
+* **A holdout run is a release check by its owner.** `sample run` refuses the file without
+  `--release-check`, and marks the run directory (`SAMPLE.json` with `"holdout": true`) before it writes
+  anything else.
+* **No per-function view of a holdout run.** `sample diff`, `dev log add` and `dev report` read their rows
+  through one reader that refuses a rows file under a marked run directory: what moved, function by function,
+  is the list of what to tune. `sample baseline` and `sample check` (a distance for every function) refuse
+  it too. Read the holdout's aggregate (`sample report`) and nothing finer: the report of a holdout run
+  leaves out the per-tool `gaps-*` pages and files, which name the functions a tool is worst at, and a
+  report keeps the run's mark whichever sample file it is made with.
+* **The guard is for accidents, not for a determined copy.** A marker is a file; the protection of the
+  holdout is that its list is not shared. Do not hand the file, a per-function result or the salt to the
+  people who tune the tool.
+* **It rotates by being redrawn, not by being reused.** A holdout whose functions have been looked at is a
+  tuning set. Draw a new one (new salt, naming every sample so far) and commit to it before the next release.
+* **Not in this tooling:** a committed draw, a scheduled job that rotates the period, and a holdout
+  workflow. The corpus's own owner decides where the file and the salt are kept.
 
 ## Cost of one run
 

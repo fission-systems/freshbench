@@ -145,6 +145,11 @@ pub struct Header {
     /// (`sample_tier`), absent in the sample set itself
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tier: Option<crate::sample_tier::Tier>,
+    /// set when this file is a rotating sample or a holdout
+    /// (`sample_rotation`): drawn from the corpus with a salt, and kept
+    /// disjoint from the samples it names. Absent in the sample set itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub derivation: Option<crate::sample_rotation::Derivation>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -224,6 +229,7 @@ impl Sample {
         let h = &self.header;
         let rule = Rule::named(&h.rule)?;
         crate::sample_tier::check_shape(h)?;
+        crate::sample_rotation::check_shape(h)?;
         anyhow::ensure!(
             h.corpus == rule.corpus,
             "sample rule {} is defined for corpus {}, not {}",
@@ -269,6 +275,15 @@ impl Sample {
     }
 
     pub fn label(&self) -> String {
+        if let Some(d) = &self.header.derivation {
+            return format!(
+                "{} of the sample set, {} rows, {} distinct functions \u{2014} {}",
+                d.what(),
+                self.header.rows,
+                self.header.distinct_functions,
+                d.caveat()
+            );
+        }
         if let Some(t) = &self.header.tier {
             return format!(
                 "{} tier of the sample set, {} rows, {} distinct functions \u{2014} a smoke signal, not the leaderboard",
@@ -285,7 +300,7 @@ impl Sample {
 }
 
 impl SampleRow {
-    fn identity(&self) -> (String, String, String) {
+    pub fn identity(&self) -> (String, String, String) {
         (
             self.project.clone(),
             self.source.clone(),
@@ -329,8 +344,46 @@ pub fn clone_copies(reports: &[Report]) -> Result<BTreeMap<String, HashSet<Ident
     Ok(out)
 }
 
-/// Pick one (project, binary) per build. Pure function of the pool.
-fn choose_binaries(us: &[Unit], rule: Rule) -> Result<BTreeMap<String, (String, String)>> {
+/// A binary: (build, project, binary name).
+pub type BinaryId = (String, String, String);
+
+/// What makes a derived sample (rotating, holdout) differ from the pinned one.
+/// The default is the pinned rule, byte for byte.
+#[derive(Clone, Debug, Default)]
+pub struct Selection {
+    /// `rotating/<period>` or `holdout/<salt>`: put after the rule's name in
+    /// both hashes, so another salt is another, equally tool-blind draw
+    pub salt: Option<String>,
+    /// binaries another sample took: never chosen
+    pub exclude_binaries: BTreeSet<BinaryId>,
+    /// functions (project, source, name) another sample has, in any build:
+    /// never kept
+    pub exclude_functions: BTreeSet<Identity>,
+}
+
+impl Selection {
+    /// The prefix of both hashes.
+    fn prefix(&self, rule: Rule) -> String {
+        match &self.salt {
+            Some(s) => format!("{}/{s}", rule.name),
+            None => rule.name.to_string(),
+        }
+    }
+
+    /// A derived draw may leave a build without a binary (the others are
+    /// taken); the pinned sample must not.
+    fn derived(&self) -> bool {
+        self.salt.is_some() || !self.exclude_binaries.is_empty()
+    }
+}
+
+/// build -> (project, binary)
+type Chosen = BTreeMap<String, (String, String)>;
+
+/// Pick one (project, binary) per build, and the builds left without one (only
+/// a derived draw may leave one). Pure function of the pool.
+fn choose_binaries(us: &[Unit], rule: Rule, sel: &Selection) -> Result<(Chosen, Vec<String>)> {
+    let prefix = sel.prefix(rule);
     let mut pairs: Vec<(String, String, String, String)> = Vec::new();
     let mut builds = BTreeSet::new();
     for u in us {
@@ -339,15 +392,36 @@ fn choose_binaries(us: &[Unit], rule: Rule) -> Result<BTreeMap<String, (String, 
             .targets
             .binaries
             .iter()
-            .map(|(n, b)| (b.functions.len(), n))
+            .map(|(n, b)| {
+                // Functions another sample already holds do not count: a
+                // binary they emptied would otherwise be chosen and give no
+                // rows. Nothing is excluded in the pinned selection, so its
+                // count (and so its choice) is the plain function count.
+                let left = b
+                    .functions
+                    .iter()
+                    .filter(|f| {
+                        !sel.exclude_functions.contains(&(
+                            u.targets.project.clone(),
+                            f.source.clone(),
+                            f.name.clone(),
+                        ))
+                    })
+                    .count();
+                (left, n)
+            })
             .filter(|(c, _)| *c >= MIN_BINARY_FUNCTIONS)
+            .filter(|(_, n)| {
+                !sel.exclude_binaries.contains(&(
+                    u.build.clone(),
+                    u.targets.project.clone(),
+                    (*n).clone(),
+                ))
+            })
             .min_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
         if let Some((_, bin)) = best {
             pairs.push((
-                h(format!(
-                    "{}/unit/{}/{}",
-                    rule.name, u.build, u.targets.project
-                )),
+                h(format!("{prefix}/unit/{}/{}", u.build, u.targets.project)),
                 u.build.clone(),
                 u.targets.project.clone(),
                 bin.clone(),
@@ -364,13 +438,22 @@ fn choose_binaries(us: &[Unit], rule: Rule) -> Result<BTreeMap<String, (String, 
         *used.entry(project.clone()).or_default() += 1;
         chosen.insert(build, (project, bin));
     }
+    let mut left_out = Vec::new();
     for b in &builds {
+        if chosen.contains_key(b) {
+            continue;
+        }
         anyhow::ensure!(
-            chosen.contains_key(b),
+            sel.derived(),
             "no eligible binary left for build {b} (cap {PROJECT_CAP} per project)"
         );
+        left_out.push(b.clone());
     }
-    Ok(chosen)
+    anyhow::ensure!(
+        !chosen.is_empty(),
+        "no eligible binary is left in any build after leaving out the binaries of the other samples"
+    );
+    Ok((chosen, left_out))
 }
 
 /// Source CFG node count of every function of `binary`, by (translation unit
@@ -443,6 +526,11 @@ pub struct Inputs<'a> {
 }
 
 pub fn generate(inp: &Inputs) -> Result<Sample> {
+    Ok(generate_with(inp, &Selection::default())?.0)
+}
+
+/// [`generate`] with a [`Selection`], and the builds a derived draw left out.
+pub fn generate_with(inp: &Inputs, sel: &Selection) -> Result<(Sample, Vec<String>)> {
     let mut manifest_sha = String::new();
     if let Some(m) = inp.manifest {
         let entries = crate::manifest::read(m)?;
@@ -474,12 +562,13 @@ pub fn generate(inp: &Inputs) -> Result<Sample> {
     let us = units(inp.root)?;
     anyhow::ensure!(!us.is_empty(), "no truth under {}", inp.root.display());
     let rule = Rule::of_languages(us.iter().map(|u| u.targets.language), "the corpus builds")?;
-    let chosen = choose_binaries(&us, rule)?;
+    let (picked, left_out) = choose_binaries(&us, rule, sel)?;
+    let prefix = sel.prefix(rule);
     let by_unit: BTreeMap<(&str, &str), &Unit> = us
         .iter()
         .map(|u| ((u.build.as_str(), u.targets.project.as_str()), u))
         .collect();
-    let work: Vec<(&String, &(String, String))> = chosen.iter().collect();
+    let work: Vec<(&String, &(String, String))> = picked.iter().collect();
     let pool = crate::dataset::big_stack_pool()?;
     use rayon::prelude::*;
     let per: Vec<Result<(Vec<SampleRow>, usize)>> = pool.install(|| {
@@ -500,12 +589,19 @@ pub fn generate(inp: &Inputs) -> Result<Sample> {
                     }) {
                         continue;
                     }
+                    if sel.exclude_functions.contains(&(
+                        pb.project.clone(),
+                        f.source.clone(),
+                        f.name.clone(),
+                    )) {
+                        continue;
+                    }
                     let label = crate::bands::band(Some(*n));
                     let bi = BANDS.iter().position(|b| b.0 == label).unwrap_or(0);
                     bands[bi].push((
                         h(format!(
-                            "{}/function/{build}/{}/{}/{}",
-                            rule.name, pb.project, f.source, f.name
+                            "{prefix}/function/{build}/{}/{}/{}",
+                            pb.project, f.source, f.name
                         )),
                         SampleRow {
                             project: pb.project.clone(),
@@ -531,11 +627,26 @@ pub fn generate(inp: &Inputs) -> Result<Sample> {
     });
     let mut rows = Vec::new();
     let mut unbanded = 0;
-    for p in per {
+    let mut chosen: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let mut left_out = left_out;
+    for ((build, pick), p) in work.iter().zip(per) {
         let (r, u) = p?;
+        // A derived draw may come up empty (its functions all unbanded, copies
+        // or held by another sample): the build is left out, as when it has no
+        // eligible binary. The pinned sample never does, and `validate` says so.
+        if r.is_empty() && sel.derived() {
+            left_out.push((*build).clone());
+            continue;
+        }
+        chosen.insert((*build).clone(), (*pick).clone());
         rows.extend(r);
         unbanded += u;
     }
+    left_out.sort();
+    anyhow::ensure!(
+        !chosen.is_empty() || !sel.derived(),
+        "no function is left in any chosen binary after leaving out the other samples"
+    );
     rows.sort_by_key(|r| r.key());
     let ids: BTreeSet<_> = rows.iter().map(|r| r.identity()).collect();
     let after: BTreeSet<_> = ids
@@ -566,10 +677,11 @@ pub fn generate(inp: &Inputs) -> Result<Sample> {
         distinct_functions_after_clone_dedup: after.len(),
         unbanded_functions: unbanded,
         tier: None,
+        derivation: None,
     };
     let s = Sample { header, rows };
     s.validate()?;
-    Ok(s)
+    Ok((s, left_out))
 }
 
 /// Corpus-relative files a sample run needs. Without `root`, the truth,
@@ -4884,5 +4996,276 @@ mod tests {
             &SiteExtras::default()
         )
         .is_err());
+    }
+
+    // ---- rotating sample and holdout (sample_rotation) -----------------------
+
+    use crate::sample_rotation as rot;
+
+    /// 4 builds x 3 projects, two eligible binaries each: the pinned draw takes
+    /// the larger, a derived draw has the other to take.
+    fn two_binaries(dir: &Path) {
+        corpus_of(
+            dir,
+            &[
+                ("x86_64", "gcc-O0"),
+                ("x86_64", "clang-O2"),
+                ("aarch64", "gcc-O0"),
+                ("aarch64", "clang-O2"),
+            ],
+            &["a__a", "b__b", "c__c"],
+            &[("big", 90), ("big2", 80), ("tiny", 0)],
+        );
+    }
+
+    fn inputs(dir: &Path) -> Inputs<'_> {
+        Inputs {
+            root: dir,
+            manifest: None,
+            revision: "rev",
+            clone_audits: &[],
+        }
+    }
+
+    fn salt(c: char) -> String {
+        c.to_string().repeat(rot::MIN_SALT_BYTES)
+    }
+
+    #[test]
+    fn a_rotating_sample_is_apart_from_the_pinned_one_by_binary_and_by_function() {
+        let d = tempfile::tempdir().unwrap();
+        two_binaries(d.path());
+        let pinned = gen(d.path());
+        let text = pinned.render().unwrap();
+        let r = rot::rotate(&inputs(d.path()), "2026-W51", &[("sample.jsonl", &text)]).unwrap();
+        assert!(!r.rows.is_empty());
+        let o = rot::overlap(&r, &pinned);
+        assert!(o.binaries.is_empty(), "{:?}", o.binaries);
+        assert!(o.functions.is_empty(), "{:?}", o.functions);
+        let der = r.header.derivation.as_ref().unwrap();
+        assert_eq!(der.kind, "rotating");
+        assert_eq!(der.period.as_deref(), Some("2026-W51"));
+        assert_eq!(der.disjoint_from[0].name, "sample.jsonl");
+        assert_eq!(der.disjoint_from[0].sha256, sha256_bytes(text.as_bytes()));
+        assert!(der.builds_left_out.is_empty());
+        // the pinned rule and corpus: the scorer and the truth are the pinned sample's
+        assert_eq!(r.header.rule, pinned.header.rule);
+        // a build's binary is a (project, binary): another project's counts
+        assert_eq!(r.header.builds, pinned.header.builds);
+        assert!(r.label().contains("rotating sample (2026-W51)"));
+        // a sample file like the other: it parses back as itself
+        assert_eq!(Sample::parse(&r.render().unwrap()).unwrap(), r);
+    }
+
+    #[test]
+    fn every_period_is_its_own_reproducible_draw() {
+        let d = tempfile::tempdir().unwrap();
+        // three binaries a build can give, so a draw has a choice
+        corpus_of(
+            d.path(),
+            &[("x86_64", "gcc-O0"), ("aarch64", "gcc-O0")],
+            &["a__a", "b__b", "c__c", "d__d", "e__e"],
+            &[("big", 90), ("m1", 80), ("m2", 79), ("m3", 78), ("m4", 77)],
+        );
+        let pinned = gen(d.path()).render().unwrap();
+        let go = |p: &str| {
+            rot::rotate(&inputs(d.path()), p, &[("sample.jsonl", &pinned)])
+                .unwrap()
+                .render()
+                .unwrap()
+        };
+        assert_eq!(go("p1"), go("p1"), "same period, same bytes");
+        let periods = ["p1", "p2", "p3", "p4", "p5", "p6"];
+        let draws: BTreeSet<String> = periods.iter().map(|p| go(p)).collect();
+        assert!(draws.len() > 1, "periods draw differently");
+    }
+
+    #[test]
+    fn a_draw_with_nothing_left_to_take_is_an_error_not_an_empty_sample() {
+        let d = tempfile::tempdir().unwrap();
+        // one eligible binary per build, and the pinned draw has it
+        corpus_of(
+            d.path(),
+            &[("x86_64", "gcc-O0"), ("aarch64", "gcc-O0")],
+            &["a__a"],
+            &[("big", 70), ("tiny", 0)],
+        );
+        let pinned = gen(d.path()).render().unwrap();
+        let e = rot::rotate(&inputs(d.path()), "p", &[("sample.jsonl", &pinned)]).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("no eligible binary is left"),
+            "{e:#}"
+        );
+        // and the pinned rule itself still refuses a build it cannot fill
+        assert!(rot::rotate(&inputs(d.path()), "p", &[]).is_err());
+    }
+
+    #[test]
+    fn a_binary_whose_functions_are_all_held_elsewhere_is_not_chosen() {
+        let d = tempfile::tempdir().unwrap();
+        // eight builds, so a project's binary is the first of some build by
+        // its hash: the project whose functions are all held must never be it
+        corpus_of(
+            d.path(),
+            &[
+                ("x86_64", "gcc-O0"),
+                ("x86_64", "gcc-O2"),
+                ("x86_64", "clang-O0"),
+                ("x86_64", "clang-O2"),
+                ("aarch64", "gcc-O0"),
+                ("aarch64", "gcc-O2"),
+                ("aarch64", "clang-O0"),
+                ("aarch64", "clang-O2"),
+            ],
+            &["a__a", "b__b", "c__c", "d__d"],
+            &[("big", 90)],
+        );
+        let held: BTreeSet<Identity> = (0..100)
+            .map(|i| ("a__a".to_string(), "main.c".to_string(), format!("f{i}")))
+            .collect();
+        let sel = Selection {
+            salt: Some("rotating/p".into()),
+            exclude_functions: held,
+            ..Selection::default()
+        };
+        let (s, left_out) = generate_with(&inputs(d.path()), &sel).unwrap();
+        assert!(s.rows.iter().all(|r| r.project != "a__a"));
+        // three projects with functions left can fill all eight builds (cap
+        // three each): no build is given up for a binary with nothing in it
+        assert!(left_out.is_empty(), "{left_out:?}");
+        assert_eq!(s.header.builds, 8);
+        assert_eq!(s.header.binaries, 8);
+    }
+
+    #[test]
+    fn a_build_whose_binaries_are_taken_is_left_out_and_said_so() {
+        let d = tempfile::tempdir().unwrap();
+        // one build has two eligible binaries, the other only one
+        corpus_of(
+            d.path(),
+            &[("x86_64", "gcc-O0")],
+            &["a__a"],
+            &[("big", 90), ("big2", 80)],
+        );
+        corpus_of(
+            d.path(),
+            &[("aarch64", "gcc-O0")],
+            &["a__a"],
+            &[("big", 90)],
+        );
+        let pinned = gen(d.path()).render().unwrap();
+        let r = rot::rotate(&inputs(d.path()), "p", &[("sample.jsonl", &pinned)]).unwrap();
+        assert_eq!(r.header.builds, 1);
+        assert_eq!(
+            r.header.derivation.as_ref().unwrap().builds_left_out,
+            ["aarch64-gcc-O0"]
+        );
+    }
+
+    #[test]
+    fn a_holdout_is_apart_from_every_sample_named_and_is_committed_to_by_a_hash() {
+        let d = tempfile::tempdir().unwrap();
+        corpus_of(
+            d.path(),
+            &[("x86_64", "gcc-O0"), ("aarch64", "gcc-O0")],
+            &["a__a", "b__b", "c__c", "d__d", "e__e", "f__f", "g__g"],
+            &[("big", 90), ("m1", 80), ("m2", 79), ("m3", 78)],
+        );
+        let pinned = gen(d.path());
+        let pinned_text = pinned.render().unwrap();
+        let rotating =
+            rot::rotate(&inputs(d.path()), "p1", &[("sample.jsonl", &pinned_text)]).unwrap();
+        let rotating_text = rotating.render().unwrap();
+        let s = salt('k');
+        let h = rot::holdout(
+            &inputs(d.path()),
+            &s,
+            &[
+                ("sample.jsonl", &pinned_text),
+                ("rotating.jsonl", &rotating_text),
+            ],
+        )
+        .unwrap();
+        assert!(rot::overlap(&h, &pinned).is_disjoint());
+        assert!(rot::overlap(&h, &rotating).is_disjoint());
+        let der = h.header.derivation.as_ref().unwrap();
+        assert_eq!(der.commitment.as_deref(), Some(rot::commit_to(&s).as_str()));
+        assert_eq!(der.disjoint_from.len(), 2);
+        // the file does not hold the salt
+        let text = h.render().unwrap();
+        assert!(!text.contains(&s));
+        // another salt is another draw
+        let other = rot::holdout(
+            &inputs(d.path()),
+            &salt('z'),
+            &[
+                ("sample.jsonl", &pinned_text),
+                ("rotating.jsonl", &rotating_text),
+            ],
+        )
+        .unwrap();
+        assert_ne!(other.render().unwrap(), text);
+        // the commitment is checked against the file, and with the salt, against the salt
+        let c = serde_json::to_string(&rot::commitment_of(&h, &text).unwrap()).unwrap();
+        rot::verify(&text, &c, None).unwrap();
+        rot::verify(&text, &c, Some(&s)).unwrap();
+        assert!(
+            rot::verify(&text, &c, Some(&salt('z'))).is_err(),
+            "wrong salt"
+        );
+        let edited = text.replace("\"rows\":", "\"rows\" :");
+        assert!(
+            rot::verify(&edited, &c, None).is_err(),
+            "an edited file is not the committed one"
+        );
+    }
+
+    #[test]
+    fn a_short_salt_and_a_draw_with_nothing_to_avoid_are_refused() {
+        let d = tempfile::tempdir().unwrap();
+        two_binaries(d.path());
+        let pinned = gen(d.path()).render().unwrap();
+        assert!(rot::holdout(&inputs(d.path()), "short", &[("s", &pinned)]).is_err());
+        assert!(rot::holdout(&inputs(d.path()), &salt('k'), &[]).is_err());
+        assert!(rot::rotate(&inputs(d.path()), "bad period", &[("s", &pinned)]).is_err());
+    }
+
+    #[test]
+    fn a_sample_of_another_corpus_revision_is_not_one_to_stay_apart_from() {
+        let d = tempfile::tempdir().unwrap();
+        two_binaries(d.path());
+        let mut pinned = gen(d.path());
+        pinned.header.corpus_revision = "another".into();
+        let text = pinned.render().unwrap();
+        let e = rot::rotate(&inputs(d.path()), "p", &[("sample.jsonl", &text)]).unwrap_err();
+        assert!(format!("{e:#}").contains("corpus revision"), "{e:#}");
+    }
+
+    #[test]
+    fn a_derived_header_that_contradicts_itself_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        two_binaries(d.path());
+        let pinned = gen(d.path());
+        let text = pinned.render().unwrap();
+        let r = rot::rotate(&inputs(d.path()), "p", &[("sample.jsonl", &text)]).unwrap();
+        let reparse = |f: &dyn Fn(&mut Sample)| {
+            let mut x = r.clone();
+            f(&mut x);
+            Sample::parse(&x.render().unwrap())
+        };
+        assert!(reparse(&|_| {}).is_ok());
+        assert!(reparse(&|x| x.header.derivation.as_mut().unwrap().kind = "other".into()).is_err());
+        assert!(reparse(&|x| x.header.derivation.as_mut().unwrap().period = None).is_err());
+        assert!(
+            reparse(&|x| x.header.derivation.as_mut().unwrap().commitment = Some("c".into()))
+                .is_err()
+        );
+        assert!(reparse(&|x| x.header.derivation.as_mut().unwrap().disjoint_from.clear()).is_err());
+        // a tier of a rotating sample is a tier of nothing the pinned set has
+        let e = crate::sample_tier::micro(&r, &r.render().unwrap()).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("rotating sample or a holdout"),
+            "{e:#}"
+        );
     }
 }

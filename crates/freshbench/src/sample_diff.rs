@@ -248,6 +248,9 @@ fn short(h: Option<&str>) -> String {
 
 /// Read a rows file (JSON lines, `.gz` allowed).
 pub fn read_rows(path: &Path) -> Result<Vec<Row>> {
+    // every per-function view (`sample diff`, `dev log add`, `dev report`)
+    // reads its rows here: the rows of a holdout run are not one of them
+    crate::sample_rotation::refuse_holdout_run(path, "a per-function view")?;
     let mut v = Vec::new();
     for (i, l) in crate::rows::open_lines(path)?.lines().enumerate() {
         let l = l.with_context(|| format!("read {}", path.display()))?;

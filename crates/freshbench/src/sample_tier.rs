@@ -6,8 +6,8 @@
 //! | L0    | unit tests and fixtures               | seconds        | every save |
 //! | L1    | **micro** (this module)               | ~80 rows       | every change |
 //! | L2    | the pinned sample (`sample.jsonl`)    | 910 rows       | before a PR |
-//! | L3    | rotating sample (not yet implemented) | per period     | catches overfitting to L2 |
-//! | L4    | holdout (never used to tune)          | kept private   | release check only |
+//! | L3    | rotating sample (`sample_rotation`)   | per period     | catches overfitting to L2 |
+//! | L4    | holdout (`sample_rotation`, private)  | kept private   | release check only |
 //! | L5    | the full corpus                       | the leaderboard| publication |
 //!
 //! Rule `micro-v1` (derived from the sample file, never from a tool):
@@ -74,6 +74,11 @@ pub fn micro(parent: &Sample, parent_text: &str) -> Result<Sample> {
     ensure!(
         parent.header.tier.is_none(),
         "{} is already a tier; derive from the pinned sample",
+        parent.header.rule
+    );
+    ensure!(
+        parent.header.derivation.is_none(),
+        "{} is a rotating sample or a holdout; the micro tier is derived from the pinned sample",
         parent.header.rule
     );
     let rule = &parent.header.rule;

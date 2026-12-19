@@ -149,6 +149,8 @@ pub const NON_SCORING: &[&str] = &[
     "sample_diff.rs",
     // smaller, tool-blind subsets derived from the pinned sample (micro tier)
     "sample_tier.rs",
+    // the rotating sample (L3) and the holdout (L4): sample files kept apart from the pinned one
+    "sample_rotation.rs",
     // the per-metric, per-function vector of a sample diff; reads rows only
     "metric_delta.rs",
     // is a base/head comparison evidence (provenance of the two sides); reads two small files
