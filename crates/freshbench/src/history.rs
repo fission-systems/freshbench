@@ -102,6 +102,14 @@ fn str_of<'a>(v: &'a serde_json::Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(|x| x.as_str())
 }
 
+/// A number a sample page writes either bare or as the interval it prints
+/// (`{"est": .., "lo": .., "hi": ..}`: the real `mean_ged` and `perfect_rate`).
+/// Only the estimate is kept, which is the value the page shows.
+fn number(v: Option<&serde_json::Value>) -> Option<f64> {
+    let v = v?;
+    v.as_f64().or_else(|| v.get("est").and_then(|x| x.as_f64()))
+}
+
 /// The snapshot a sample `results.json` holds. Refuses what is not a sample
 /// result (the official `results.json` has another meaning) and a tool list
 /// without a published rank.
@@ -135,8 +143,8 @@ pub fn snapshot_of(
                 .get("rank_overlaps")
                 .and_then(|b| b.as_bool())
                 .unwrap_or(false),
-            mean_ged: t.get("mean_ged").and_then(|x| x.as_f64()),
-            perfect_rate: t.get("perfect_rate").and_then(|x| x.as_f64()),
+            mean_ged: number(t.get("mean_ged")),
+            perfect_rate: number(t.get("perfect_rate")),
             rows: t.get("rows").and_then(|x| x.as_u64()).unwrap_or(0),
             scored: t.get("scored").and_then(|x| x.as_u64()).unwrap_or(0),
         });
@@ -797,6 +805,37 @@ mod tests {
             [("a", 1), ("z", 2)],
             "the rescored tool has no rank, so no row"
         );
+    }
+
+    #[test]
+    fn the_mean_ged_of_a_real_page_is_an_interval_and_its_estimate_is_kept() {
+        // the shape `sample site` writes: `mean_ged` and `perfect_rate` are `{est, lo, hi}`
+        let r = serde_json::json!({
+            "sample": true, "scorer": "s", "rows": 904, "left_out_rows": 0,
+            "tools": [
+                {"tool": "a", "version": "a 1", "kind": "rerun", "rank": 1, "rank_overlaps": true,
+                 "mean_ged": {"est": 45.5, "lo": 38.8, "hi": 52.9},
+                 "perfect_rate": {"est": 0.25, "lo": 0.2, "hi": 0.3}, "rows": 904, "scored": 796},
+                {"tool": "b", "version": "b 1", "kind": "rerun", "rank": 2, "rank_overlaps": false,
+                 "mean_ged": 60.0, "rows": 904, "scored": 800},
+                {"tool": "c", "version": "c 1", "kind": "rerun", "rank": 3, "rank_overlaps": false,
+                 "mean_ged": {"lo": 1.0}, "rows": 904, "scored": 800}
+            ]
+        });
+        let s = snapshot_of(&r, "v1", None).unwrap();
+        let ged: Vec<_> = s.tools.iter().map(|e| e.mean_ged).collect();
+        assert_eq!(
+            ged,
+            [Some(45.5), Some(60.0), None],
+            "an interval without an estimate is no value"
+        );
+        assert_eq!(s.tools[0].perfect_rate, Some(0.25));
+        // and the chart has lines, not "No tool has a mean GED"
+        let mut h = History::default();
+        add(&mut h, s).unwrap();
+        let html = render(&h, "t");
+        assert!(!html.contains("No tool has a mean GED"), "{html}");
+        assert!(html.contains("a 45.50"), "{html}");
     }
 
     #[test]
