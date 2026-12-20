@@ -134,8 +134,31 @@ and is not in the holdout file. Policy, which the commands enforce where they ca
   people who tune the tool.
 * **It rotates by being redrawn, not by being reused.** A holdout whose functions have been looked at is a
   tuning set. Draw a new one (new salt, naming every sample so far) and commit to it before the next release.
-* **Not in this tooling:** a committed draw, a scheduled job that rotates the period, and a holdout
-  workflow. The corpus's own owner decides where the file and the salt are kept.
+* **Not in this tooling:** a holdout workflow. The corpus's own owner decides where the file and the salt are
+  kept.
+
+### The weekly draw in CI
+
+`.github/workflows/rotating-sample.yml` draws the rotating sample of a period without anyone running the
+commands above: every Monday for the ISO week (`2026-W51`), or on manual dispatch for a week or a month you
+name (`2026-12`). It runs `ci/rotating_sample.sh`, which
+
+1. fetches the corpus's truth files and source files (about 3.4 GB; no binary) at the pinned dataset revision
+   and checks every one against `corpus/m1/manifest.jsonl.gz`, a file already on disk included;
+2. draws the period **twice** and fails unless the two files are the same bytes, which is what "the same period
+   is the same draw" means;
+3. runs `sample overlap` against every sample it was kept apart from and fails on any shared binary or function.
+
+A new period is kept apart from the pinned sample and from every file under `corpus/m1/rotating/`. A period
+whose draw is **already committed** there is drawn again with the exclusions its own header records (each named
+file must be in the checkout with the recorded sha256) and must give the committed bytes, so a later draw never
+changes an earlier one. The data directory must hold no truth file the manifest does not list: the draw walks
+every directory under `truth/`. **To make a draw count for later periods, commit it there** (`corpus/m1/rotating/2026-W51.jsonl`,
+taken from the `rotating-sample` artifact; the file's sha256 is in the run summary): nothing is committed
+automatically. The artifact is `rotating-<period>.jsonl` and `summary.md` (rows, binaries, builds left out,
+sha256), kept 90 days. No tool is run and no score is read, so a draw costs a download and under a minute of
+CPU. Run a tool on it as above (`sample run … --sample rotating-<period>.jsonl`) and compare it with the
+pinned sample. It is a sample file: never published, refused by `sample site`.
 
 ## Cost of one run
 
