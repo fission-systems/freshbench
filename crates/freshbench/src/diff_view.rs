@@ -300,6 +300,44 @@ fn section(d: &Diff, v: Verdict, title: &str, class: &str, open: bool, keep: usi
 
 /// The metric vector: one row per metric, the verdicts of its rows side by side
 /// (no sum across metrics: a gain on one never offsets a loss on another).
+/// The gated metrics (`--gate-metrics`), one row each, with the word and the glyph
+/// of the result. Empty when none is gated.
+fn gates_card(d: &Diff) -> String {
+    if d.metric_gates.is_empty() {
+        return String::new();
+    }
+    let mut o = String::from(
+        "<section class=card><h2>Metric gates</h2><p class=sub>Each gated metric is judged alone: it may regress on \
+         at most the number of rows shown, and an improvement on another metric does not offset it.</p>\
+         <div class=table-wrap><table class=stk><thead><tr><th>Metric</th><th class=num>Regressed</th><th class=num>Compared</th>\
+         <th class=num>Allowed</th><th>Result</th></tr></thead><tbody>",
+    );
+    for g in &d.metric_gates {
+        let (class, word) = if g.compared == 0 {
+            (
+                "bad",
+                "✕ failed: no row was compared, so the gate could not judge",
+            )
+        } else if g.passed {
+            ("good", "✓ passed")
+        } else {
+            ("bad", "✕ failed")
+        };
+        let _ = write!(
+            o,
+            "<tr><td><code>{}</code></td><td class=num data-l=regressed>{}</td><td class=num data-l=compared>{}</td>\
+             <td class=num data-l=allowed>{}</td>\
+             <td data-l=result><span class=\"pill {class}\" style=\"white-space:normal\">{word}</span></td></tr>",
+            esc(&g.metric),
+            g.regressed,
+            g.compared,
+            g.max
+        );
+    }
+    o += "</tbody></table></div></section>";
+    o
+}
+
 fn metric_table(m: &crate::metric_delta::MetricDelta) -> String {
     let mut o = String::from(
         "<section class=card><h2>Metric by metric</h2><p class=sub>Rows per verdict for each metric. \
@@ -439,6 +477,7 @@ pub fn render(d: &Diff, keep: usize) -> String {
         histogram(d)
     );
 
+    b += &gates_card(d);
     if let Some(delta) = &d.delta {
         b += &metric_table(delta);
     }

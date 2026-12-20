@@ -67,6 +67,9 @@ inputs:
   ged-tolerance:
     description: "Head only: a GED worsening that the bounds prove but that is at most this large is not a regression (0: every proven worsening is one). A perfect score lost is never tolerated."
     default: "0"
+  gate-metrics:
+    description: "Head only: comma-separated metrics of metric-delta.json to gate one by one, `name` (no row may regress on it) or `name=N` (at most N rows), for example `recovery.calls,types=2`. Each is judged alone: an improvement elsewhere does not offset it. Empty (default): only the row gate."
+    default: ""
   allow-identical:
     description: "Head only: base and head run the same binary on purpose (a test of the action): accepted, and still marked as not evidence."
     default: "false"
@@ -81,7 +84,7 @@ inputs:
     default: "${{ github.token }}"
 outputs:
   passed:
-    description: "Head only: true when no more rows regressed than allowed."
+    description: "Head only: true when no more rows regressed than allowed, no gated metric is over its limit, and the comparison is evidence (or accepted)."
     value: "${{ steps.diff.outputs.passed }}"
   regressed:
     description: "Head only: rows whose GED status or types-perfect flag got worse."
@@ -89,6 +92,9 @@ outputs:
   improved:
     description: "Head only: rows that got better and nowhere worse."
     value: "${{ steps.diff.outputs.improved }}"
+  gates-failed:
+    description: "Head only: the metrics named in gate-metrics that are over their limit (or compared no row), comma-separated; empty when none."
+    value: "${{ steps.diff.outputs.gates-failed }}"
   identical:
     description: "Head only: true when base and head ran a tool binary of the same sha256 with the same inputs."
     value: "${{ steps.diff.outputs.identical }}"
@@ -116,6 +122,7 @@ runs:
         FUNCTION_TIMEOUT_S: "${{ inputs.function-timeout-s }}"
         MAX_REGRESSIONS: "${{ inputs.max-regressions }}"
         GED_TOLERANCE: "${{ inputs.ged-tolerance }}"
+        GATE_METRICS: "${{ inputs.gate-metrics }}"
         ALLOW_IDENTICAL: "${{ inputs.allow-identical }}"
         ON_INCONCLUSIVE: "${{ inputs.on-inconclusive }}"
       run: |
@@ -133,6 +140,7 @@ runs:
           [[ "$n" =~ ^[0-9]{1,6}$ ]] || fail "not a number: $n"
         done
         [[ "$GED_TOLERANCE" =~ ^[0-9]{1,6}(\.[0-9]{1,3})?$ ]] || fail "ged-tolerance is a number: $GED_TOLERANCE"
+        [[ "$GATE_METRICS" =~ ^[A-Za-z0-9_.=,-]{0,200}$ ]] || fail "gate-metrics is a comma-separated list of name or name=N: $GATE_METRICS"
         case "$ALLOW_IDENTICAL" in true|false) ;; *) fail "allow-identical must be true or false";; esac
         case "$ON_INCONCLUSIVE" in fail|warn) ;; *) fail "on-inconclusive must be fail or warn";; esac
         # the publication gate's rule (validate_rows): an LLM-based tool is not measured
@@ -287,6 +295,7 @@ runs:
         VERSION: "${{ inputs.version }}"
         MAX_REGRESSIONS: "${{ inputs.max-regressions }}"
         GED_TOLERANCE: "${{ inputs.ged-tolerance }}"
+        GATE_METRICS: "${{ inputs.gate-metrics }}"
         ALLOW_IDENTICAL: "${{ inputs.allow-identical }}"
         ON_INCONCLUSIVE: "${{ inputs.on-inconclusive }}"
       run: |
@@ -298,6 +307,7 @@ runs:
         extra=(--base-provenance "$FB_CI/base/provenance.json" --head-provenance "$FB_CI/head/provenance.json")
         if [ "$ALLOW_IDENTICAL" = true ]; then extra+=(--allow-identical); fi
         if [ "$ON_INCONCLUSIVE" = warn ]; then extra+=(--accept-inconclusive); fi
+        if [ -n "$GATE_METRICS" ]; then extra+=(--gate-metrics "$GATE_METRICS"); fi
         set +e
         "$FB_CI/bin/freshbench" sample diff "$FB_CI/base/rows/$TOOL.jsonl" "$FB_CI/head/rows/$TOOL.jsonl" \
           --out "$FB_CI/diff" --max-regressions "$MAX_REGRESSIONS" \
@@ -325,6 +335,7 @@ runs:
           echo "reason=$reason"
           echo "passed=$(jq -r .passed "$FB_CI/diff/diff.json")"
           echo "regressed=$(jq -r .regressed "$FB_CI/diff/diff.json")"
+          echo "gates-failed=$(jq -r '[(.metric_gates // [])[] | select(.passed | not) | .metric] | join(",")' "$FB_CI/diff/diff.json")"
           echo "improved=$(jq -r .improved "$FB_CI/diff/diff.json")"
           echo "json=$FB_CI/diff/diff.json"
         } >> "$GITHUB_OUTPUT"
@@ -386,6 +397,7 @@ runs:
         RC: "${{ steps.diff.outputs.rc }}"
         REGRESSED: "${{ steps.diff.outputs.regressed }}"
         MAX_REGRESSIONS: "${{ inputs.max-regressions }}"
+        GATES_FAILED: "${{ steps.diff.outputs.gates-failed }}"
         REASON: "${{ steps.diff.outputs.reason }}"
       run: |
         case "$RC" in
@@ -394,6 +406,11 @@ runs:
             echo "::error::INCONCLUSIVE: this comparison is not evidence ($REASON). It does not pass; build the head into its own target directory, record the binary (tool-binary), or accept it on purpose (allow-identical, on-inconclusive: warn)"
             exit 1;;
           *)
-            echo "::error::$REGRESSED sample rows regressed (allowed: $MAX_REGRESSIONS)"
+            if [ "${REGRESSED:-0}" -gt "$MAX_REGRESSIONS" ]; then
+              echo "::error::$REGRESSED sample rows regressed (allowed: $MAX_REGRESSIONS)"
+            fi
+            if [ -n "$GATES_FAILED" ]; then
+              echo "::error::metric gates failed: $GATES_FAILED (each is judged alone; an improvement elsewhere does not offset it)"
+            fi
             exit 1;;
         esac
