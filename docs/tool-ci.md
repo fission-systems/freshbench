@@ -195,7 +195,8 @@ GED holds still passes. `gate-metrics` (`freshbench sample diff --gate-metrics`)
           gate-metrics: recovery.calls,recovery.members,types=2
 ```
 
-* `name` allows no row to regress on that metric; `name=N` allows N. The names are the ones the diff's
+* `name` allows no row to regress on that metric; `name=N` allows N. The value must be a number, and a name can be given once: the action refuses a
+  malformed list in its setup step, before anything is built. The names are the ones the diff's
   "Metric by metric" table prints (`ged`, `joern_ged`, `types`, `recovery.constants`, `recovery.strings`,
   `recovery.calls`, `recovery.call_args`, `recovery.members`, `recompile.exact`, `status.recompile`,
   `status.strict`). A regression is counted as the table counts it, by the same verdicts.
@@ -203,10 +204,11 @@ GED holds still passes. `gate-metrics` (`freshbench sample diff --gate-metrics`)
   `recovery.constants` do not offset two that regressed on `recovery.calls`, and nothing is summed into a
   score. A row regressing on a gated metric is a regression of that gate, and the row gate (`max-regressions`)
   is still applied beside it.
-* **A gate that cannot judge does not pass.** A metric on which no row was compared (a tool that records no
-  text score) fails its gate with that reason, and a name that is not a metric of the comparison is a refusal
+* **A gate that cannot judge does not pass.** A metric on which no row could be judged (a tool that records no
+  text score, or a status that no side measured: `not_measured` on both sides is no comparison) fails its gate
+  with that reason, and a name that is not a metric of the comparison is a refusal
   (exit 2), never a silent pass. An *unproven* or *not measured* row counts for neither side, as in the row gate.
-* The comment, `diff.md` and `diff.html` show a "Metric gates" table (regressed of compared, the limit, the
+* The comment, `diff.md` and `diff.html` show a "Metric gates" table (regressed of the rows judged, the limit, the
   result as a glyph and a word) and, for a failed gate, the functions that regressed on it (`diff.json` has
   `metric_gates`, absent when none is gated). The exit code is 1 and the job message names the metrics
   (`gates-failed`).

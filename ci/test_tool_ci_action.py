@@ -311,11 +311,17 @@ class ActionStepsTest(unittest.TestCase):
         self.assertNotIn("sample rows regressed", final.stdout)
 
     def test_a_malformed_gate_metrics_is_refused_before_anything_runs(self):
-        inputs = {"side": "base", "tool": "t", "fission-cli": str(self.bin_a), "version": "base",
-                  "gate-metrics": "recovery.calls; rm -rf /"}
-        setup = self.run_step("setup", inputs)
-        self.assertNotEqual(setup.returncode, 0)
-        self.assertIn("gate-metrics", setup.stdout)
+        # shell metacharacters, and values the shape allows but `sample diff` would refuse
+        # only after the tool was built and run
+        for bad, why in [("recovery.calls; rm -rf /", "gate-metrics"), ("ged=many", "gate-metrics"),
+                         ("ged,,types", "gate-metrics"), ("ged,", "gate-metrics"), ("=2", "gate-metrics"),
+                         ("types,types=1", "twice"), ("ged=1,ged", "twice")]:
+            with self.subTest(bad=bad):
+                inputs = {"side": "base", "tool": "t", "fission-cli": str(self.bin_a), "version": "base",
+                          "gate-metrics": bad}
+                setup = self.run_step("setup", inputs)
+                self.assertNotEqual(setup.returncode, 0)
+                self.assertIn(why, setup.stdout)
 
     def test_a_same_repository_pull_request_gets_a_comment(self):
         self.head(1)

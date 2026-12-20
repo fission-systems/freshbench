@@ -159,8 +159,9 @@ pub struct MetricGate {
     pub metric: String,
     /// the most rows that may regress on this metric
     pub max: usize,
-    /// rows with a verdict for this metric; 0 means the gate could not judge
-    pub compared: usize,
+    /// rows the gate could judge: a proven comparison on both sides (unproven and
+    /// not-measured rows are not); 0 means the gate could not judge
+    pub judged: usize,
     pub regressed: usize,
     pub passed: bool,
 }
@@ -257,7 +258,7 @@ impl Diff {
     /// `metric-delta.json` may regress on at most its own number of rows. A gate
     /// never reads another metric: a regression here is not offset by an
     /// improvement elsewhere, and no metric is summed into a score. A name that is
-    /// not a metric of this comparison is refused, and a gate that compared no
+    /// not a metric of this comparison is refused, and a gate that judged no
     /// row cannot pass: it would be a check that cannot fail.
     pub fn with_metric_gates(mut self, gates: &[(String, usize)]) -> Result<Self> {
         let delta = self
@@ -267,7 +268,9 @@ impl Diff {
         let lines = delta.lines();
         let mut out = Vec::new();
         for (name, max) in gates {
-            let Some((_, c)) = lines.iter().find(|(n, _)| n == name) else {
+            let (Some((_, c)), Some(judged)) =
+                (lines.iter().find(|(n, _)| n == name), delta.judged(name))
+            else {
                 anyhow::bail!(
                     "--gate-metrics: `{name}` is not a metric of this comparison; the metrics are {}",
                     lines
@@ -280,9 +283,9 @@ impl Diff {
             out.push(MetricGate {
                 metric: name.clone(),
                 max: *max,
-                compared: c.compared,
+                judged,
                 regressed: c.regressed,
-                passed: c.compared > 0 && c.regressed <= *max,
+                passed: judged > 0 && c.regressed <= *max,
             });
         }
         self.metric_gates = out;
@@ -811,8 +814,8 @@ fn gates_markdown(d: &Diff, keep: usize) -> String {
          is not offset by an improvement on another.\n\n| metric | regressed | allowed | |\n|---|---:|---:|---|\n",
     );
     for g in &d.metric_gates {
-        let word = if g.compared == 0 {
-            "✕ failed: no row was compared, so the gate could not judge"
+        let word = if g.judged == 0 {
+            "✕ failed: no row could be judged, so the gate could not pass"
         } else if g.passed {
             "✓ passed"
         } else {
@@ -823,7 +826,7 @@ fn gates_markdown(d: &Diff, keep: usize) -> String {
             "| `{}` | {} of {} | {} | {word} |",
             clean(&g.metric),
             g.regressed,
-            g.compared,
+            g.judged,
             g.max
         );
     }
@@ -837,7 +840,7 @@ fn gates_markdown(d: &Diff, keep: usize) -> String {
             let fns: Vec<_> = delta
                 .functions
                 .iter()
-                .filter(|f| f.metrics.get(&g.metric) == Some(&crate::metric_delta::V::Regressed))
+                .filter(|f| crate::metric_delta::MetricDelta::regressed_on(f, &g.metric))
                 .collect();
             let _ = writeln!(
                 o,
@@ -1707,7 +1710,7 @@ mod tests {
             [MetricGate {
                 metric: "recovery.calls".into(),
                 max: 0,
-                compared: 6,
+                judged: 6,
                 regressed: 2,
                 passed: false
             }],
@@ -1766,11 +1769,11 @@ mod tests {
             .with_metric_gates(&[("recovery.calls".into(), 5)])
             .unwrap();
         assert_eq!(
-            (g.metric_gates[0].compared, g.metric_gates[0].passed),
+            (g.metric_gates[0].judged, g.metric_gates[0].passed),
             (0, false)
         );
         assert!(!g.passed && g.exit_code() == 1);
-        assert!(render_markdown(&g, 50).contains("no row was compared"));
+        assert!(render_markdown(&g, 50).contains("no row could be judged"));
         // a name that is no metric of the comparison is refused, with the real ones listed
         let e = d
             .clone()
@@ -1790,6 +1793,68 @@ mod tests {
             .unwrap()
             .with_evidence(ev());
         assert!(!a.passed && a.metric_gates[0].passed);
+    }
+
+    /// `status.recompile` reads "unchanged" for a row that no side measured; counting it
+    /// would let a gate pass on a run that never recompiled anything.
+    #[test]
+    fn a_status_nobody_measured_is_no_row_the_gate_could_judge() {
+        let base = vec![imperfect("a"), imperfect("b"), imperfect("c")];
+        let g = diff(&base, &base, ("a", "b"), 0)
+            .unwrap()
+            .with_metric_gates(&[("status.recompile".into(), 0)])
+            .unwrap();
+        let line = g.delta.as_ref().unwrap().lines();
+        let compared = line
+            .iter()
+            .find(|l| l.0 == "status.recompile")
+            .unwrap()
+            .1
+            .compared;
+        assert_eq!(compared, 3, "the rows are paired: that is the trap");
+        assert_eq!(
+            (g.metric_gates[0].judged, g.metric_gates[0].passed),
+            (0, false)
+        );
+        assert!(!g.passed && g.exit_code() == 1);
+    }
+
+    /// A types regression is stored under its component (`types.perfect`, ...), so the
+    /// list behind a failed `types` gate must read the components, in the Markdown and
+    /// in the page, and a regression only a metric saw is not "no row moved".
+    #[test]
+    fn a_failed_gate_lists_its_functions_in_both_views() {
+        let base = vec![imperfect("a"), imperfect("b")];
+        let mut head = base.clone();
+        head[0] = row("a", "scored", Some(4.0), Some(false), "s");
+        let g = diff(&base, &head, ("a", "b"), 9)
+            .unwrap()
+            .with_metric_gates(&[("types".into(), 0)])
+            .unwrap();
+        assert!(!g.metric_gates[0].passed);
+        let md = render_markdown(&g, 50);
+        assert!(
+            md.contains("Regressed on `types` (1)") && md.contains("- `a`"),
+            "{md}"
+        );
+        let html = crate::diff_view::render(&g, 50);
+        assert!(
+            html.contains("Regressed on <code>types</code> (1)") && html.contains("<code>a</code>"),
+            "{html}"
+        );
+        // only recovery.calls moved: the GED sections are empty, the page must not say so
+        let (b2, h2) = calls_moved();
+        let r = diff(&b2, &h2, ("a", "b"), 0)
+            .unwrap()
+            .with_metric_gates(&[("recovery.calls".into(), 0)])
+            .unwrap();
+        let html = crate::diff_view::render(&r, 50);
+        assert!(
+            html.contains("Regressed on <code>recovery.calls</code> (2)")
+                && html.contains("<code>f0</code>")
+                && !html.contains("No row moved"),
+            "{html}"
+        );
     }
 
     #[test]

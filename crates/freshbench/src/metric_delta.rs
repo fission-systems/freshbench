@@ -250,6 +250,40 @@ impl MetricDelta {
     }
 }
 
+impl MetricDelta {
+    /// How many rows a gate on `name` could judge: the rows with a proven comparison.
+    /// Rows whose verdict is unproven or not measured judge nothing, and a status
+    /// that is not available on both sides (`not_measured` to `not_measured` reads
+    /// "unchanged") is no comparison either. `None` when `name` is no metric.
+    pub fn judged(&self, name: &str) -> Option<usize> {
+        let (_, c) = self.lines().into_iter().find(|(n, _)| n == name)?;
+        if let Some(status) = name.strip_prefix("status.") {
+            let measured = |s: &str| matches!(s, "pass" | "fail");
+            let d = self.status.get(status)?;
+            return Some(
+                d.transitions
+                    .iter()
+                    .filter(|(k, _)| {
+                        k.split_once("->")
+                            .is_some_and(|(b, h)| measured(b) && measured(h))
+                    })
+                    .map(|(_, n)| *n)
+                    .sum(),
+            );
+        }
+        Some(c.compared.saturating_sub(c.unmeasured + c.uncertain))
+    }
+
+    /// Whether `f` regressed on the metric `name`. A metric made of components
+    /// (`types`: params, locals, return, perfect) regresses when one of them did.
+    pub fn regressed_on(f: &FunctionDelta, name: &str) -> bool {
+        let sub = format!("{name}.");
+        f.metrics
+            .iter()
+            .any(|(k, v)| *v == V::Regressed && (k == name || k.starts_with(&sub)))
+    }
+}
+
 pub(crate) fn status_verdict(b: MetricStatus, h: MetricStatus) -> V {
     use MetricStatus::*;
     match (b, h) {
