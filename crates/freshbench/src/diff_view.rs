@@ -300,6 +300,85 @@ fn section(d: &Diff, v: Verdict, title: &str, class: &str, open: bool, keep: usi
 
 /// The metric vector: one row per metric, the verdicts of its rows side by side
 /// (no sum across metrics: a gain on one never offsets a loss on another).
+/// The gated metrics (`--gate-metrics`), one row each, with the word and the glyph
+/// of the result. Empty when none is gated.
+fn gates_card(d: &Diff, keep: usize) -> String {
+    if d.metric_gates.is_empty() {
+        return String::new();
+    }
+    let mut o = String::from(
+        "<section class=card><h2>Metric gates</h2><p class=sub>Each gated metric is judged alone: it may regress on \
+         at most the number of rows shown, and an improvement on another metric does not offset it.</p>\
+         <div class=table-wrap><table class=stk><thead><tr><th>Metric</th><th class=num>Regressed</th><th class=num>Judged</th>\
+         <th class=num>Allowed</th><th>Result</th></tr></thead><tbody>",
+    );
+    for g in &d.metric_gates {
+        let (class, word) = if g.judged == 0 {
+            (
+                "bad",
+                "✕ failed: no row could be judged, so the gate could not pass",
+            )
+        } else if g.passed {
+            ("good", "✓ passed")
+        } else {
+            ("bad", "✕ failed")
+        };
+        let _ = write!(
+            o,
+            "<tr><td><code>{}</code></td><td class=num data-l=regressed>{}</td><td class=num data-l=judged>{}</td>\
+             <td class=num data-l=allowed>{}</td>\
+             <td data-l=result><span class=\"pill {class}\" style=\"white-space:normal\">{word}</span></td></tr>",
+            esc(&g.metric),
+            g.regressed,
+            g.judged,
+            g.max
+        );
+    }
+    o += "</tbody></table></div>";
+    // the functions behind a failed gate: the GED sections below do not hold a
+    // regression that only the recovery or recompilation metrics saw
+    if let Some(delta) = &d.delta {
+        for g in d
+            .metric_gates
+            .iter()
+            .filter(|g| !g.passed && g.regressed > 0)
+        {
+            let fns: Vec<_> = delta
+                .functions
+                .iter()
+                .filter(|f| crate::metric_delta::MetricDelta::regressed_on(f, &g.metric))
+                .collect();
+            let _ = write!(
+                o,
+                "<details open><summary>Regressed on <code>{}</code> ({})</summary><ul>",
+                esc(&g.metric),
+                fns.len()
+            );
+            for f in fns.iter().take(keep) {
+                let _ = write!(
+                    o,
+                    "<li><code>{}</code> <span class=sub>{}/{} in {}</span></li>",
+                    esc(&f.function),
+                    esc(&f.project),
+                    esc(&f.binary),
+                    esc(&f.build)
+                );
+            }
+            o += "</ul>";
+            if fns.len() > keep {
+                let _ = write!(
+                    o,
+                    "<p class=sub>... and {} more in <code>metric-delta.json</code>.</p>",
+                    fns.len() - keep
+                );
+            }
+            o += "</details>";
+        }
+    }
+    o += "</section>";
+    o
+}
+
 fn metric_table(m: &crate::metric_delta::MetricDelta) -> String {
     let mut o = String::from(
         "<section class=card><h2>Metric by metric</h2><p class=sub>Rows per verdict for each metric. \
@@ -439,11 +518,13 @@ pub fn render(d: &Diff, keep: usize) -> String {
         histogram(d)
     );
 
+    b += &gates_card(d, keep);
     if let Some(delta) = &d.delta {
         b += &metric_table(delta);
     }
     b += "<section class=card><h2>Where to look</h2>";
-    let any = d.regressed + d.uncertain + d.improved + d.changed > 0;
+    let any = d.regressed + d.uncertain + d.improved + d.changed > 0
+        || d.metric_gates.iter().any(|g| !g.passed && g.regressed > 0);
     if !any {
         b += "<p class=empty>No row moved: base and head scored every row the same.</p>";
     }

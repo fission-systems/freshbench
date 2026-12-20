@@ -152,6 +152,44 @@ pub const GED_BUCKETS: [(&str, f64); 8] = [
     ("33+", f64::INFINITY),
 ];
 
+/// One gated metric (`--gate-metrics name[=N]`): the rows that regressed on it
+/// against the rows it may regress on. Judged on its own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MetricGate {
+    pub metric: String,
+    /// the most rows that may regress on this metric
+    pub max: usize,
+    /// rows the gate could judge: a proven comparison on both sides (unproven and
+    /// not-measured rows are not); 0 means the gate could not judge
+    pub judged: usize,
+    pub regressed: usize,
+    pub passed: bool,
+}
+
+/// `--gate-metrics` values: `name` (no row may regress) or `name=N`.
+pub fn parse_gates(specs: &[String]) -> Result<Vec<(String, usize)>> {
+    let mut v: Vec<(String, usize)> = Vec::new();
+    for spec in specs {
+        let spec = spec.trim();
+        let (name, max) = match spec.split_once('=') {
+            Some((n, m)) => (
+                n.trim(),
+                m.trim()
+                    .parse::<usize>()
+                    .with_context(|| format!("--gate-metrics `{spec}`: `{m}` is not a number"))?,
+            ),
+            None => (spec, 0),
+        };
+        anyhow::ensure!(!name.is_empty(), "--gate-metrics: an empty metric name");
+        anyhow::ensure!(
+            !v.iter().any(|(n, _)| n == name),
+            "--gate-metrics: `{name}` is given twice"
+        );
+        v.push((name.to_string(), max));
+    }
+    Ok(v)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Diff {
     pub format: String,
@@ -181,6 +219,9 @@ pub struct Diff {
     /// a proven GED move of at most this much is `changed`, not a regression
     #[serde(default)]
     pub ged_tolerance: f64,
+    /// the metrics gated one by one (`--gate-metrics`); empty when none was asked for
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub metric_gates: Vec<MetricGate>,
     pub passed: bool,
     /// every row that is not unchanged, regressed first, then by build and name
     pub rows: Vec<RowChange>,
@@ -195,18 +236,68 @@ impl Diff {
             .is_some_and(|e| e.comparison == Comparison::Inconclusive)
     }
 
+    /// A gated metric regressed on more rows than it is allowed (or could not be judged).
+    pub fn gates_failed(&self) -> bool {
+        self.metric_gates.iter().any(|g| !g.passed)
+    }
+
+    fn judge(&mut self) {
+        self.passed =
+            self.regressed <= self.max_regressions && !self.gates_failed() && !self.inconclusive();
+    }
+
     /// Attach the judgement of the two sides' provenance. An inconclusive
     /// comparison does not pass, whatever the rows say.
     pub fn with_evidence(mut self, e: Evidence) -> Self {
         self.evidence = Some(e);
-        self.passed = self.regressed <= self.max_regressions && !self.inconclusive();
+        self.judge();
         self
     }
 
-    /// The exit code of `sample diff`: 0 passed, 1 too many regressed rows (the
-    /// finding that matters most), 3 inconclusive (2 is a refusal).
+    /// Gate metrics one by one (`--gate-metrics`): each named metric of
+    /// `metric-delta.json` may regress on at most its own number of rows. A gate
+    /// never reads another metric: a regression here is not offset by an
+    /// improvement elsewhere, and no metric is summed into a score. A name that is
+    /// not a metric of this comparison is refused, and a gate that judged no
+    /// row cannot pass: it would be a check that cannot fail.
+    pub fn with_metric_gates(mut self, gates: &[(String, usize)]) -> Result<Self> {
+        let delta = self
+            .delta
+            .as_ref()
+            .context("no per-metric comparison to gate")?;
+        let lines = delta.lines();
+        let mut out = Vec::new();
+        for (name, max) in gates {
+            let (Some((_, c)), Some(judged)) =
+                (lines.iter().find(|(n, _)| n == name), delta.judged(name))
+            else {
+                anyhow::bail!(
+                    "--gate-metrics: `{name}` is not a metric of this comparison; the metrics are {}",
+                    lines
+                        .iter()
+                        .map(|(n, _)| format!("`{n}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            };
+            out.push(MetricGate {
+                metric: name.clone(),
+                max: *max,
+                judged,
+                regressed: c.regressed,
+                passed: judged > 0 && c.regressed <= *max,
+            });
+        }
+        self.metric_gates = out;
+        self.judge();
+        Ok(self)
+    }
+
+    /// The exit code of `sample diff`: 0 passed, 1 too many regressed rows or a gated
+    /// metric over its limit (the findings that matter most), 3 inconclusive (2 is a
+    /// refusal).
     pub fn exit_code(&self) -> u8 {
-        if self.regressed > self.max_regressions {
+        if self.regressed > self.max_regressions || self.gates_failed() {
             1
         } else if self.inconclusive() {
             3
@@ -687,6 +778,7 @@ pub fn diff_with(
         evidence: None,
         delta: Some(crate::metric_delta::compute(base, head)?),
         ged_tolerance,
+        metric_gates: Vec::new(),
         passed: regressed <= max_regressions,
         rows,
     })
@@ -709,6 +801,74 @@ fn types_cell(s: &RowSide) -> String {
         (Some(false), Some(t)) => t.clone(),
         _ => "-".to_string(),
     }
+}
+
+/// The gated metrics, each on its own line, and the functions that regressed on a
+/// failed one. Empty when no metric is gated.
+fn gates_markdown(d: &Diff, keep: usize) -> String {
+    if d.metric_gates.is_empty() {
+        return String::new();
+    }
+    let mut o = String::from(
+        "**Metric gates** (`--gate-metrics`): each metric is judged alone, so a regression on one \
+         is not offset by an improvement on another.\n\n| metric | regressed | allowed | |\n|---|---:|---:|---|\n",
+    );
+    for g in &d.metric_gates {
+        let word = if g.judged == 0 {
+            "✕ failed: no row could be judged, so the gate could not pass"
+        } else if g.passed {
+            "✓ passed"
+        } else {
+            "✕ failed"
+        };
+        let _ = writeln!(
+            o,
+            "| `{}` | {} of {} | {} | {word} |",
+            clean(&g.metric),
+            g.regressed,
+            g.judged,
+            g.max
+        );
+    }
+    o.push('\n');
+    if let Some(delta) = &d.delta {
+        for g in d
+            .metric_gates
+            .iter()
+            .filter(|g| !g.passed && g.regressed > 0)
+        {
+            let fns: Vec<_> = delta
+                .functions
+                .iter()
+                .filter(|f| crate::metric_delta::MetricDelta::regressed_on(f, &g.metric))
+                .collect();
+            let _ = writeln!(
+                o,
+                "<details open><summary>Regressed on `{}` ({})</summary>\n",
+                clean(&g.metric),
+                fns.len()
+            );
+            for f in fns.iter().take(keep) {
+                let _ = writeln!(
+                    o,
+                    "- `{}` `{}/{}` in `{}`",
+                    clean(&f.function),
+                    clean(&f.project),
+                    clean(&f.binary),
+                    clean(&f.build)
+                );
+            }
+            if fns.len() > keep {
+                let _ = writeln!(
+                    o,
+                    "\n... and {} more in `metric-delta.json`.",
+                    fns.len() - keep
+                );
+            }
+            let _ = writeln!(o, "\n</details>\n");
+        }
+    }
+    o
 }
 
 /// The comment / job summary. `keep` rows are listed per verdict; the rest are
@@ -810,6 +970,7 @@ pub fn render_markdown(d: &Diff, keep: usize) -> String {
             delta.summary.functions_mixed
         );
     }
+    o += &gates_markdown(d, keep);
     let _ = writeln!(
         o,
         "**{} regressed, {} improved, {} uncertain, {} changed otherwise, {} unchanged.** The \
@@ -1487,5 +1648,250 @@ mod tests {
         assert_eq!(j["format"], FORMAT);
         assert!(crate::sample::refuse_sample_input(&out).is_err());
         assert!(crate::sample::refuse_sample_input(d.path()).is_err());
+    }
+
+    /// A scored row (GED 4 on both sides in these tests) whose imported-call recovery
+    /// found `matched` of `truth` calls.
+    fn calls(f: &str, truth: u32, matched: u32) -> Row {
+        let mut r = imperfect(f);
+        let z = serde_json::json!({"truth": 0, "output": 0, "matched": 0});
+        r.text = Some(
+            serde_json::from_value(serde_json::json!({
+                "constants": z, "strings": z, "members": z, "call_args": z,
+                "calls": {"truth": truth, "output": matched, "matched": matched},
+            }))
+            .unwrap(),
+        );
+        r
+    }
+
+    /// Two functions lose calls and three gain them; the GED never moves.
+    fn calls_moved() -> (Vec<Row>, Vec<Row>) {
+        let names = ["f0", "f1", "f2", "f3", "f4", "f5"];
+        let base: Vec<Row> = names.iter().map(|n| calls(n, 6, 3)).collect();
+        let head: Vec<Row> = names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                calls(
+                    n,
+                    6,
+                    if i < 2 {
+                        1
+                    } else if i < 5 {
+                        5
+                    } else {
+                        3
+                    },
+                )
+            })
+            .collect();
+        (base, head)
+    }
+
+    #[test]
+    fn a_gated_metric_fails_on_its_own_and_an_improvement_elsewhere_does_not_offset_it() {
+        let (base, head) = calls_moved();
+        let d = diff(&base, &head, ("a", "b"), 0).unwrap();
+        assert!(
+            d.passed && d.exit_code() == 0,
+            "the GED gate sees nothing move"
+        );
+        let c = &d.delta.as_ref().unwrap().recovery["calls"].counts;
+        assert_eq!((c.regressed, c.improved), (2, 3));
+
+        let g = d
+            .clone()
+            .with_metric_gates(&[("recovery.calls".into(), 0)])
+            .unwrap();
+        assert!(!g.passed && g.exit_code() == 1);
+        assert_eq!(
+            g.metric_gates,
+            [MetricGate {
+                metric: "recovery.calls".into(),
+                max: 0,
+                judged: 6,
+                regressed: 2,
+                passed: false
+            }],
+            "three functions improved and the gate still fails"
+        );
+        let md = render_markdown(&g, 50);
+        assert!(md.contains(": FAILED"), "{md}");
+        assert!(
+            md.contains("| `recovery.calls` | 2 of 6 | 0 | ✕ failed |"),
+            "{md}"
+        );
+        assert!(md.contains("Regressed on `recovery.calls` (2)"), "{md}");
+        assert!(
+            md.contains("`f0`") && md.contains("`f1`") && !md.contains("- `f2`"),
+            "{md}"
+        );
+        let html = crate::diff_view::render(&g, 50);
+        assert!(
+            html.contains("Metric gates") && html.contains("✕ failed"),
+            "{html}"
+        );
+
+        // the limit is the metric's own: two rows may regress, then it passes
+        let ok = d
+            .clone()
+            .with_metric_gates(&[("recovery.calls".into(), 2)])
+            .unwrap();
+        assert!(ok.passed && ok.exit_code() == 0 && ok.metric_gates[0].passed);
+        assert!(render_markdown(&ok, 50).contains("✓ passed"));
+        // a gate does not loosen the row gate: a GED regression still fails it
+        let mut worse = head.clone();
+        worse[5] = perfect("f5");
+        let mut base2 = base.clone();
+        base2[5] = imperfect("f5");
+        let r = diff(&base2, &worse, ("a", "b"), 0).unwrap();
+        assert!(r.passed, "f5 improved");
+        let mut worse2 = head.clone();
+        worse2[5] = row("f5", "no_output", None, None, "s");
+        let r2 = diff(&base, &worse2, ("a", "b"), 0)
+            .unwrap()
+            .with_metric_gates(&[("recovery.calls".into(), 99)])
+            .unwrap();
+        assert!(
+            !r2.passed && r2.exit_code() == 1,
+            "the row gate is still on"
+        );
+    }
+
+    #[test]
+    fn a_gate_that_cannot_judge_or_names_no_metric_is_not_a_pass() {
+        // no row has a text score: nothing is compared, so the gate cannot pass
+        let base = vec![imperfect("a"), imperfect("b")];
+        let d = diff(&base, &base, ("a", "b"), 0).unwrap();
+        let g = d
+            .clone()
+            .with_metric_gates(&[("recovery.calls".into(), 5)])
+            .unwrap();
+        assert_eq!(
+            (g.metric_gates[0].judged, g.metric_gates[0].passed),
+            (0, false)
+        );
+        assert!(!g.passed && g.exit_code() == 1);
+        assert!(render_markdown(&g, 50).contains("no row could be judged"));
+        // a name that is no metric of the comparison is refused, with the real ones listed
+        let e = d
+            .clone()
+            .with_metric_gates(&[("recovery.nothing".into(), 0)])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("recovery.nothing") && e.contains("`recovery.calls`"),
+            "{e}"
+        );
+        // the inconclusive comparison keeps failing whichever is applied first
+        let (b2, h2) = calls_moved();
+        let ev = || ev("1", None, "2", None, false, false);
+        let a = diff(&b2, &h2, ("a", "b"), 0)
+            .unwrap()
+            .with_metric_gates(&[("recovery.calls".into(), 9)])
+            .unwrap()
+            .with_evidence(ev());
+        assert!(!a.passed && a.metric_gates[0].passed);
+    }
+
+    /// `status.recompile` reads "unchanged" for a row that no side measured; counting it
+    /// would let a gate pass on a run that never recompiled anything.
+    #[test]
+    fn a_status_nobody_measured_is_no_row_the_gate_could_judge() {
+        let base = vec![imperfect("a"), imperfect("b"), imperfect("c")];
+        let g = diff(&base, &base, ("a", "b"), 0)
+            .unwrap()
+            .with_metric_gates(&[("status.recompile".into(), 0)])
+            .unwrap();
+        let line = g.delta.as_ref().unwrap().lines();
+        let compared = line
+            .iter()
+            .find(|l| l.0 == "status.recompile")
+            .unwrap()
+            .1
+            .compared;
+        assert_eq!(compared, 3, "the rows are paired: that is the trap");
+        assert_eq!(
+            (g.metric_gates[0].judged, g.metric_gates[0].passed),
+            (0, false)
+        );
+        assert!(!g.passed && g.exit_code() == 1);
+    }
+
+    /// A types regression is stored under its component (`types.perfect`, ...), so the
+    /// list behind a failed `types` gate must read the components, in the Markdown and
+    /// in the page, and a regression only a metric saw is not "no row moved".
+    #[test]
+    fn a_failed_gate_lists_its_functions_in_both_views() {
+        let base = vec![imperfect("a"), imperfect("b")];
+        let mut head = base.clone();
+        head[0] = row("a", "scored", Some(4.0), Some(false), "s");
+        let g = diff(&base, &head, ("a", "b"), 9)
+            .unwrap()
+            .with_metric_gates(&[("types".into(), 0)])
+            .unwrap();
+        assert!(!g.metric_gates[0].passed);
+        let md = render_markdown(&g, 50);
+        assert!(
+            md.contains("Regressed on `types` (1)") && md.contains("- `a`"),
+            "{md}"
+        );
+        let html = crate::diff_view::render(&g, 50);
+        assert!(
+            html.contains("Regressed on <code>types</code> (1)") && html.contains("<code>a</code>"),
+            "{html}"
+        );
+        // only recovery.calls moved: the GED sections are empty, the page must not say so
+        let (b2, h2) = calls_moved();
+        let r = diff(&b2, &h2, ("a", "b"), 0)
+            .unwrap()
+            .with_metric_gates(&[("recovery.calls".into(), 0)])
+            .unwrap();
+        let html = crate::diff_view::render(&r, 50);
+        assert!(
+            html.contains("Regressed on <code>recovery.calls</code> (2)")
+                && html.contains("<code>f0</code>")
+                && !html.contains("No row moved"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn gate_specs_parse_as_name_or_name_equals_n_and_refuse_nonsense() {
+        let p = |v: &[&str]| parse_gates(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            p(&["recovery.calls", " types = 3 "]).unwrap(),
+            [("recovery.calls".to_string(), 0), ("types".to_string(), 3)]
+        );
+        assert!(p(&[]).unwrap().is_empty());
+        assert!(p(&["types=x"])
+            .unwrap_err()
+            .to_string()
+            .contains("not a number"));
+        assert!(p(&["types=-1"]).is_err());
+        assert!(p(&[""]).is_err());
+        assert!(p(&["types", "types=2"])
+            .unwrap_err()
+            .to_string()
+            .contains("twice"));
+    }
+
+    #[test]
+    fn diff_json_names_the_gates_only_when_there_are_some() {
+        let (base, head) = calls_moved();
+        let d = diff(&base, &head, ("a", "b"), 0).unwrap();
+        let plain = serde_json::to_value(&d).unwrap();
+        assert!(
+            plain.get("metric_gates").is_none(),
+            "an old diff.json is unchanged"
+        );
+        let g = d
+            .with_metric_gates(&[("recovery.calls".into(), 0)])
+            .unwrap();
+        let j = serde_json::to_value(&g).unwrap();
+        assert_eq!(j["metric_gates"][0]["metric"], "recovery.calls");
+        assert_eq!(j["metric_gates"][0]["regressed"], 2);
+        assert_eq!(j["passed"], false);
     }
 }

@@ -90,10 +90,11 @@ jobs:
 | `fingerprint` | files and directories the tool reads besides its binary, one per line; with `resource-root`, hashed and recorded (`inputs_sha256`) |
 | `on-inconclusive` (`fail`) | head only: `warn` accepts a comparison that is not evidence (marked as such) instead of failing the job |
 | `ged-tolerance` (0) | head only: a GED worsening proven by the bounds that is at most this large is *changed*, not a regression |
+| `gate-metrics` (empty) | head only: metrics of `metric-delta.json` to gate one by one, comma-separated `name` or `name=N` (at most N rows may regress on it; none by default), e.g. `recovery.calls,types=2`; see [Gating a metric](#gating-a-metric) |
 | `allow-identical` (false) | head only: base and head run one binary on purpose (a test of the action, as the dogfood is): a note instead of the warning |
 | `comment` (true), `github-token` (`github.token`) | head only: post or update one comment on the pull request |
 
-Outputs of the head call: `passed`, `regressed`, `improved`, `identical`, `inconclusive`, `diff-json`. The artifact
+Outputs of the head call: `passed`, `regressed`, `improved`, `gates-failed`, `identical`, `inconclusive`, `diff-json`. The artifact
 `freshbench-sample-diff-<tool>` (14 days) holds both sides' rows and provenance and `diff/`
 (`diff.json` with every changed row, `diff.md`, `diff.html`, and `comment.md`, what was posted).
 
@@ -182,7 +183,37 @@ gain against a loss (a function worse on one metric and better on another is cou
 `mixed`) and has no composite score. *Output churn* is the share of functions whose output changed;
 `moved_without_output_change` counts rows where a metric moved on a byte-identical output, which one scorer
 cannot do, so it points at a flaky tool or a timeout on one side. The gate itself is unchanged: it still
-reads GED status, types-perfect and the GED bounds.
+reads GED status, types-perfect and the GED bounds, unless a metric is gated (below).
+
+### Gating a metric
+
+By default only the row gate can fail the job, so a tool that loses constants, calls or members while its
+GED holds still passes. `gate-metrics` (`freshbench sample diff --gate-metrics`) names the metrics of
+`metric-delta.json` that must not get worse either:
+
+```yaml
+          gate-metrics: recovery.calls,recovery.members,types=2
+```
+
+* `name` allows no row to regress on that metric; `name=N` allows N. The value must be a number, and a name can be given once: the action refuses a
+  malformed list in its setup step, before anything is built. The names are the ones the diff's
+  "Metric by metric" table prints (`ged`, `joern_ged`, `types`, `recovery.constants`, `recovery.strings`,
+  `recovery.calls`, `recovery.call_args`, `recovery.members`, `recompile.exact`, `status.recompile`,
+  `status.strict`). A regression is counted as the table counts it, by the same verdicts.
+* **Each metric is judged alone.** It never reads another metric: ten functions that improved on
+  `recovery.constants` do not offset two that regressed on `recovery.calls`, and nothing is summed into a
+  score. A row regressing on a gated metric is a regression of that gate, and the row gate (`max-regressions`)
+  is still applied beside it.
+* **A gate that cannot judge does not pass.** A metric on which no row could be judged (a tool that records no
+  text score, or a status that no side measured: `not_measured` on both sides is no comparison) fails its gate
+  with that reason, and a name that is not a metric of the comparison is a refusal
+  (exit 2), never a silent pass. An *unproven* or *not measured* row counts for neither side, as in the row gate.
+* The comment, `diff.md` and `diff.html` show a "Metric gates" table (regressed of the rows judged, the limit, the
+  result as a glyph and a word) and, for a failed gate, the functions that regressed on it (`diff.json` has
+  `metric_gates`, absent when none is gated). The exit code is 1 and the job message names the metrics
+  (`gates-failed`).
+
+It is a way to hold a line you chose, not a ranking: the limits are yours and nothing is published.
 
 `diff.html` (in the artifact, next to `diff.md`) is the same facts as one page: the gate, mean GED and its
 p95 tail, rows split into regressed / unproven / improved / unchanged, the GED distribution of base against

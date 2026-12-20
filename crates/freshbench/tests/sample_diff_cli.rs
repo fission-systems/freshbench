@@ -279,3 +279,77 @@ fn the_diff_writes_the_metric_vector_beside_it() {
     let html = std::fs::read_to_string(d.path().join("o/diff.html")).unwrap();
     assert!(html.contains("Metric by metric"), "{html}");
 }
+
+/// A scored row (GED 4 on both sides) whose imported-call recovery found `matched`
+/// of 6 calls.
+fn call_row(f: &str, matched: u32) -> String {
+    let z = serde_json::json!({"truth": 0, "output": 0, "matched": 0});
+    serde_json::json!({
+        "project": "p", "arch": "x86_64", "compiler": "gcc", "config": "O2",
+        "binary": "b", "function": f, "tool": "t", "outcome": "scored", "scorer": "s",
+        "ged": {"value": 4.0, "exact": true, "source_nodes": 3, "source_edges": 2,
+                "output_nodes": 3, "output_edges": 2},
+        "text": {"constants": z, "strings": z, "members": z, "call_args": z,
+                 "calls": {"truth": 6, "output": matched, "matched": matched}},
+    })
+    .to_string()
+        + "\n"
+}
+
+fn call_rows(dir: &Path, name: &str, matched: &[u32]) -> std::path::PathBuf {
+    let p = dir.join(name);
+    std::fs::write(
+        &p,
+        matched
+            .iter()
+            .enumerate()
+            .map(|(i, m)| call_row(&format!("f{i}"), *m))
+            .collect::<String>(),
+    )
+    .unwrap();
+    p
+}
+
+#[test]
+fn gate_metrics_fails_one_metric_on_its_own_and_refuses_a_name_that_is_no_metric() {
+    let d = tempfile::tempdir().unwrap();
+    // f0 and f1 lose calls, f2..f4 gain them; the GED of every row stays 4
+    let base = call_rows(d.path(), "base.jsonl", &[3, 3, 3, 3, 3, 3]);
+    let head = call_rows(d.path(), "head.jsonl", &[1, 1, 5, 5, 5, 3]);
+    let out = d.path().join("o");
+
+    let (rc, md) = diff(&base, &head, &out, &[]);
+    assert_eq!(rc, 0, "no gate: nothing the row gate sees moved\n{md}");
+
+    let (rc, md) = diff(&base, &head, &out, &["--gate-metrics", "recovery.calls"]);
+    assert_eq!(rc, 1, "{md}");
+    assert!(
+        md.contains("| `recovery.calls` | 2 of 6 | 0 | ✕ failed |"),
+        "{md}"
+    );
+    let j: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(out.join("diff.json")).unwrap()).unwrap();
+    assert_eq!(j["passed"], false);
+    assert_eq!(j["metric_gates"][0]["regressed"], 2);
+    let html = std::fs::read_to_string(out.join("diff.html")).unwrap();
+    assert!(
+        html.contains("Metric gates") && html.contains("✕ failed"),
+        "{html}"
+    );
+
+    // each metric has its own limit, comma-separated: two rows may regress
+    let (rc, md) = diff(
+        &base,
+        &head,
+        &out,
+        &["--gate-metrics", "recovery.calls=2,ged"],
+    );
+    assert_eq!(rc, 0, "{md}");
+    assert!(md.contains("✓ passed"), "{md}");
+
+    // a name that is no metric of the comparison is a refusal (2), never a silent pass
+    let (rc, _) = diff(&base, &head, &out, &["--gate-metrics", "recovery.nothing"]);
+    assert_eq!(rc, 2);
+    let (rc, _) = diff(&base, &head, &out, &["--gate-metrics", "ged=many"]);
+    assert_eq!(rc, 2);
+}

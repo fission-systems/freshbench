@@ -377,6 +377,9 @@ direction is always in words and glyphs, never in colour alone.
   pass, mean GED and its p95 tail, the rows split into regressed / unproven / improved / unchanged, the
   GED distribution of base against head, and the regressed rows worst first. A GED is compared by its
   bounds (proven worse, proven better, or unproven), never as a bare number.
+  `--gate-metrics name[=N],...` additionally fails the check when a named metric of `metric-delta.json`
+  (for example `recovery.calls`) regressed on more rows than its own limit; each metric is judged alone, so
+  no improvement elsewhere offsets it, and a metric with no row it could judge fails ([tool CI](tool-ci.md#gating-a-metric)).
 * **Rank by version**, from `sample site` results:
 
   ```bash

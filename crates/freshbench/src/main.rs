@@ -863,6 +863,13 @@ enum SampleCmd {
         /// rows listed per verdict in diff.md (diff.json has all)
         #[arg(long, default_value_t = 50)]
         keep: usize,
+        /// gate metrics of metric-delta.json one by one (comma-separated `name` or
+        /// `name=N`: at most N rows may regress on it, none by default), for example
+        /// `recovery.calls,types=2`. Each is judged alone, so an improvement elsewhere
+        /// does not offset it; exit 1 when one is over its limit. A name that is not a
+        /// metric of the comparison is refused, and a metric with no row compared fails
+        #[arg(long, value_delimiter = ',')]
+        gate_metrics: Vec<String>,
     },
 }
 
@@ -3718,8 +3725,10 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
             base_label,
             head_label,
             keep,
+            gate_metrics,
         } => {
             use freshbench::sample_diff;
+            let gates = sample_diff::parse_gates(&gate_metrics)?;
             let (b, h) = (
                 sample_diff::read_rows(&base)?,
                 sample_diff::read_rows(&head)?,
@@ -3743,6 +3752,9 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
                     d.tool
                 );
                 d = d.with_evidence(ce::assess(bs, hs, allow_identical, accept_inconclusive));
+            }
+            if !gates.is_empty() {
+                d = d.with_metric_gates(&gates)?;
             }
             print!("{}", sample_diff::write(&d, keep, &out)?);
             match d.exit_code() {

@@ -128,7 +128,11 @@ case "$2" in
     printf '<!-- freshbench-sample-diff:t -->\n%b### stub diff\n' "$banner" > "$o/diff.md"
     if [ "$rc" = 0 ]; then p=true; n=0; else p=false; n=3; fi
     if [ "$rc" = 3 ]; then n=0; fi
-    echo "{\"passed\": $p, \"regressed\": $n, \"improved\": 0$ev}" > "$o/diff.json"
+    # a gated metric over its limit: no row regressed, the gate did
+    g=""
+    gm=$(arg --gate-metrics "$@")
+    if [ -n "$gm" ] && [ "$rc" = 1 ]; then n=0; g=", \"metric_gates\": [{\"metric\": \"$gm\", \"passed\": false}]"; fi
+    echo "{\"passed\": $p, \"regressed\": $n, \"improved\": 0$g$ev}" > "$o/diff.json"
     exit "$rc";;
 esac
 """
@@ -285,6 +289,39 @@ class ActionStepsTest(unittest.TestCase):
         self.head(0, **{"ged-tolerance": "2.5"})
         args = (self.log / "args-diff").read_text().split("\n")
         self.assertEqual(args[args.index("--ged-tolerance") + 1], "2.5")
+
+    def test_no_metric_is_gated_unless_asked_for(self):
+        self.head(0)
+        args = (self.log / "args-diff").read_text().split("\n")
+        self.assertNotIn("--gate-metrics", args)
+
+    def test_the_gated_metrics_reach_the_diff_as_one_argument(self):
+        self.head(0, **{"gate-metrics": "recovery.calls,types=2"})
+        args = (self.log / "args-diff").read_text().split("\n")
+        self.assertEqual(args[args.index("--gate-metrics") + 1], "recovery.calls,types=2")
+
+    def test_a_gated_metric_over_its_limit_fails_the_job_and_says_which(self):
+        diff, comment, final = self.head(1, **{"gate-metrics": "recovery.calls"})
+        self.ok(diff)
+        self.assertEqual(self.outputs["diff"]["gates-failed"], "recovery.calls")
+        self.assertEqual(self.outputs["diff"]["regressed"], "0")
+        self.ok(comment)
+        self.assertNotEqual(final.returncode, 0)
+        self.assertIn("metric gates failed: recovery.calls", final.stdout)
+        self.assertNotIn("sample rows regressed", final.stdout)
+
+    def test_a_malformed_gate_metrics_is_refused_before_anything_runs(self):
+        # shell metacharacters, and values the shape allows but `sample diff` would refuse
+        # only after the tool was built and run
+        for bad, why in [("recovery.calls; rm -rf /", "gate-metrics"), ("ged=many", "gate-metrics"),
+                         ("ged,,types", "gate-metrics"), ("ged,", "gate-metrics"), ("=2", "gate-metrics"),
+                         ("types,types=1", "twice"), ("ged=1,ged", "twice")]:
+            with self.subTest(bad=bad):
+                inputs = {"side": "base", "tool": "t", "fission-cli": str(self.bin_a), "version": "base",
+                          "gate-metrics": bad}
+                setup = self.run_step("setup", inputs)
+                self.assertNotEqual(setup.returncode, 0)
+                self.assertIn(why, setup.stdout)
 
     def test_a_same_repository_pull_request_gets_a_comment(self):
         self.head(1)
