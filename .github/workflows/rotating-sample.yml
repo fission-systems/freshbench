@@ -1,0 +1,49 @@
+name: rotating-sample
+# The rotating sample (L3) of one period: the pinned sample rule drawn again with the
+# period in both hashes, kept apart from the pinned sample and from every draw committed
+# under corpus/m1/rotating/ (docs/sample-set.md, "The rotating sample and the holdout").
+# A gain on the pinned sample that this draw does not show is fitting; the draw is how
+# anyone checks.
+# * Draw only: no decompiler is built or run, no score is read, and nothing is published or
+#   committed. The result is the `rotating-sample` artifact (the draw and its summary), a
+#   sample file that `sample site` refuses.
+# * Trusted triggers only: a weekly schedule (the default branch only) and manual dispatch on
+#   main. No pull_request(_target), and the only input is a period label that ci/rotating_sample.sh
+#   checks against a fixed shape; it names no code, ref or path.
+# * No secrets and a read-only token. The corpus files it reads (truth and sources, about
+#   3.4 GB) come from the pinned dataset revision and are checked against the pinned manifest.
+# * The holdout (L4) is not here: its salt is secret and its file stays with its owner.
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      period: { description: "week (2026-W51) or month (2026-12) to draw; empty = the current ISO week (UTC)", default: "" }
+permissions: {}
+concurrency: { group: rotating-sample, cancel-in-progress: false }
+jobs:
+  draw:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-release-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release --locked -p freshbench
+      - name: draw the period's sample
+        env:
+          PERIOD: "${{ inputs.period }}"
+        run: |
+          set -euo pipefail
+          mkdir -p rotating-out
+          ci/rotating_sample.sh target/release/freshbench "$PERIOD" rotating-out
+          cat rotating-out/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: rotating-sample, path: rotating-out, retention-days: 90, if-no-files-found: error }

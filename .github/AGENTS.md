@@ -51,6 +51,14 @@ say so and fix the cause.
   lockfile changes. It is not in `test.yml`, so a new advisory cannot turn unrelated pull requests red.
   An advisory in a scoring crate's closure is fixed by a reviewed update that changes the scorer id,
   never by an ignore entry added only to make the run green.
+- `rotating-sample.yml` draws the rotating sample (L3) of a period (`docs/sample-set.md`): a weekly schedule
+  and manual dispatch on `main`, read-only token, no secret. It builds `freshbench` and runs
+  `ci/rotating_sample.sh`, which fetches the corpus's truth and source files at the pinned revision, checks every
+  one against `corpus/m1/manifest.jsonl.gz`, draws the period twice (the bytes must be the same) and checks the
+  draw against each sample it was kept apart from (`sample overlap`). No decompiler runs, no score is read, and
+  nothing is published or committed: the draw is the `rotating-sample` artifact. It is the only scheduled workflow
+  that reads corpus files, which is why it only draws; never add a tool run to it. The holdout (L4) has no
+  workflow: its salt is secret and its file stays with its owner.
 - `free-model-draft.yml` runs when an issue is labelled `agent:free`. An OpenCode Zen free model drafts
   a documentation-only fix as a draft PR (`agent:free-draft`). `ci/free_model_draft.py` refuses any
   edit outside Markdown or under `crates/`, `ci/`, `corpus/`, `adapters/` and the other data
