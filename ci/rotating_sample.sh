@@ -6,18 +6,22 @@
 #
 # <period> is a week (2026-W51) or a month (2026-12); empty means the current ISO week
 # (UTC). The draw is `freshbench sample rotate`: the pinned rule again with the period in
-# both hashes, kept apart from the pinned sample and from every draw committed under
-# corpus/m1/rotating/ (the same period's own file excepted: a re-draw of a period is the
-# same bytes, not a different set). It reads no tool's output and no score.
+# both hashes. A new period is kept apart from the pinned sample and from every draw
+# committed under corpus/m1/rotating/. A period whose draw is already committed is drawn
+# again with the exclusions recorded in that file's header (each named file must be in
+# this checkout with the recorded sha256), and must give the committed bytes: a later draw
+# never changes an earlier one. It reads no tool's output and no score.
 #
 # The draw needs the truth files and the source files of the corpus (about 3.4 GB; the
 # binaries are not read). Pins, all from this checkout:
 #   * the dataset revision is corpus/m1/corpus.json's (`ci/corpora.py field m1 revision`),
 #     and the pinned sample's header must name the same revision and manifest;
 #   * every file fetched is checked against corpus/m1/manifest.jsonl.gz (sha256), and a
-#     file already in $ROTATING_DATA is checked again, not trusted.
+#     file already in $ROTATING_DATA is checked again, not trusted; the draw walks every
+#     directory under truth/, so a truth file the manifest does not list is refused.
 # Checks on the result, each of which fails the script:
-#   * the draw twice gives the same bytes (the rule is a function of the pins and the period);
+#   * the draw twice gives the same bytes (the rule is a function of the pins and the period),
+#     and, for a committed period, the committed bytes;
 #   * `sample overlap` finds nothing in common with any sample it was kept apart from.
 #
 # Writes <out-dir>/rotating-<period>.jsonl and <out-dir>/summary.md. The draw is a sample
@@ -50,8 +54,9 @@ have=$(gzip -dc "$MANIFEST" | sha256sum | cut -d' ' -f1)
 
 DATA=${ROTATING_DATA:-$(mktemp -d "${RUNNER_TEMP:-/tmp}/rotating-data.XXXXXX")}
 mkdir -p "$OUT" "$DATA"
-LIST=$(mktemp)
-trap 'rm -f "$LIST"' EXIT
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+LIST=$TMP/list
 
 # the files the draw reads: every truth file, and the sources the truth names
 gzip -dc "$MANIFEST" | jq -r 'select(.path | startswith("truth/") or startswith("sources/")) | .path' > "$LIST"
@@ -67,23 +72,41 @@ export -f fetch_one
 export DATA ROOT REV
 xargs -a "$LIST" -P 8 -n 1 bash -c 'fetch_one "$0"' || fail "a corpus file could not be fetched"
 
-gzip -dc "$MANIFEST" | jq -r 'select(.path | startswith("truth/") or startswith("sources/")) | "\(.sha256)  \(.path)"' > "$LIST.sums"
-(cd "$DATA" && sha256sum -c --quiet "$LIST.sums") || { rm -f "$LIST.sums"; fail "a fetched file differs from the pinned manifest"; }
-rm -f "$LIST.sums"
+gzip -dc "$MANIFEST" | jq -r 'select(.path | startswith("truth/") or startswith("sources/")) | "\(.sha256)  \(.path)"' > "$TMP/sums"
+(cd "$DATA" && sha256sum -c --quiet "$TMP/sums") || fail "a fetched file differs from the pinned manifest"
+# the draw finds builds by walking truth/: nothing there may be outside the manifest
+grep '^truth/' "$LIST" | LC_ALL=C sort > "$TMP/truth.want"
+(cd "$DATA" && find truth -type f | LC_ALL=C sort) > "$TMP/truth.have"
+cmp -s "$TMP/truth.want" "$TMP/truth.have" \
+  || fail "the data directory holds truth files the manifest does not list: $(LC_ALL=C comm -13 "$TMP/truth.want" "$TMP/truth.have" | head -3 | tr '\n' ' ')"
 echo "corpus files checked: $(wc -l < "$LIST")"
 
-# the samples this draw is kept apart from: the pinned one and every committed draw
-# of another period
-APART=("$SAMPLE")
-shopt -s nullglob
-for f in "$ROOT"/corpus/m1/rotating/*.jsonl; do
-  [ "$(basename "$f")" = "$PERIOD.jsonl" ] || APART+=("$f")
-done
-shopt -u nullglob
+# the samples this draw is kept apart from
+SAMPLE_NAME=$(basename "$SAMPLE")
+OWN="$ROOT/corpus/m1/rotating/$PERIOD.jsonl"
+APART=()
+if [ -f "$OWN" ]; then
+  # a committed period: the exclusions its header records, in its order, each as it was
+  head -1 "$OWN" | jq -e --arg p "$PERIOD" '.sample_set.derivation | .kind == "rotating" and .period == $p' >/dev/null \
+    || fail "$OWN is not the rotating draw of $PERIOD"
+  while read -r name sum; do
+    [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || fail "the committed draw of $PERIOD names a sample oddly: $name"
+    if [ "$name" = "$SAMPLE_NAME" ]; then f=$SAMPLE; else f="$ROOT/corpus/m1/rotating/$name"; fi
+    { [ -f "$f" ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$sum" ]; } \
+      || fail "the committed draw of $PERIOD was kept apart from $name, which is not in this checkout as it was then"
+    APART+=("$f")
+  done < <(head -1 "$OWN" | jq -r '.sample_set.derivation.disjoint_from[] | "\(.name) \(.sha256)"')
+  [ ${#APART[@]} -gt 0 ] || fail "the committed draw of $PERIOD records no sample it was kept apart from"
+else
+  # a new period: the pinned sample and every committed draw
+  APART=("$SAMPLE")
+  shopt -s nullglob
+  APART+=("$ROOT"/corpus/m1/rotating/*.jsonl)
+  shopt -u nullglob
+fi
 
 DRAW="$OUT/rotating-$PERIOD.jsonl"
-again=$(mktemp)
-trap 'rm -f "$LIST" "$again"' EXIT
+again=$TMP/again
 draw() {
   "$FB" sample rotate "$DATA" --manifest "$MANIFEST" --revision "$REV" \
     --duplicates "$ROOT"/corpus/m1/duplicates-*.json --period "$PERIOD" \
@@ -92,6 +115,9 @@ draw() {
 draw "$DRAW"
 draw "$again"
 cmp -s "$DRAW" "$again" || fail "the draw of $PERIOD is not the same bytes twice"
+if [ -f "$OWN" ]; then
+  cmp -s "$DRAW" "$OWN" || fail "the draw of $PERIOD is not the committed bytes of corpus/m1/rotating/$PERIOD.jsonl"
+fi
 
 for f in "${APART[@]}"; do
   "$FB" sample overlap "$f" "$DRAW" || fail "the draw of $PERIOD shares binaries or functions with $(basename "$f")"
@@ -109,6 +135,7 @@ n() { jq -r "$1" <<<"$head"; }
   echo "| distinct functions | $(n .sample_set.distinct_functions) |"
   echo "| builds left out (every eligible binary taken) | $(n '.sample_set.derivation.builds_left_out | length') |"
   echo "| kept apart from | ${#APART[@]} sample file(s) |"
+  [ ! -f "$OWN" ] || echo "| committed draw | reproduced byte for byte |"
   echo "| sha256 | \`$(sha256sum "$DRAW" | cut -d' ' -f1)\` |"
   echo
   echo "Corpus revision \`${REV:0:12}\`; the same period gives the same bytes (drawn twice and compared), and"

@@ -149,8 +149,11 @@ name (`2026-12`). It runs `ci/rotating_sample.sh`, which
    is the same draw" means;
 3. runs `sample overlap` against every sample it was kept apart from and fails on any shared binary or function.
 
-It keeps the draw apart from the pinned sample and from every file under `corpus/m1/rotating/` except the
-period's own. **To make a draw count for later periods, commit it there** (`corpus/m1/rotating/2026-W51.jsonl`,
+A new period is kept apart from the pinned sample and from every file under `corpus/m1/rotating/`. A period
+whose draw is **already committed** there is drawn again with the exclusions its own header records (each named
+file must be in the checkout with the recorded sha256) and must give the committed bytes, so a later draw never
+changes an earlier one. The data directory must hold no truth file the manifest does not list: the draw walks
+every directory under `truth/`. **To make a draw count for later periods, commit it there** (`corpus/m1/rotating/2026-W51.jsonl`,
 taken from the `rotating-sample` artifact; the file's sha256 is in the run summary): nothing is committed
 automatically. The artifact is `rotating-<period>.jsonl` and `summary.md` (rows, binaries, builds left out,
 sha256), kept 90 days. No tool is run and no score is read, so a draw costs a download and under a minute of

@@ -42,19 +42,28 @@ if [ -n "${STUB_CURL_CORRUPT:-}" ]; then echo corrupt > "$out"; else cp "$FIXTUR
 """
 
 STUB_FB = r"""#!/usr/bin/env bash
-# `sample rotate ... --period P ... --out F`: a draw that depends on P only (and on a counter
-# when STUB_NONDET is set); `sample overlap A B`: exits STUB_OVERLAP_RC
+# `sample rotate ... --period P --disjoint-from A B ... --out F`: a draw that depends on P and on
+# the files it is kept apart from only (and on a counter when STUB_NONDET is set), whose header
+# records the exclusions by name and sha256 as the real command does;
+# `sample overlap A B`: exits STUB_OVERLAP_RC
 echo "$*" >> "$STUB_LOG/freshbench"
 [ "$1 $2" = "sample overlap" ] && { echo "0 binaries and 0 functions in both"; exit "${STUB_OVERLAP_RC:-0}"; }
 [ "$1 $2" = "sample rotate" ] || exit 2
 shift 2
-period=; out=
+period=; out=; apart=()
 while [ $# -gt 0 ]; do
-  case "$1" in --period) period=$2; shift 2;; --out) out=$2; shift 2;; *) shift;; esac
+  case "$1" in
+    --period) period=$2; shift 2;;
+    --out) out=$2; shift 2;;
+    --disjoint-from) shift; while [ $# -gt 0 ] && [[ "$1" != --* ]]; do apart+=("$1"); shift; done;;
+    *) shift;;
+  esac
 done
 n=$(cat "$STUB_LOG/n" 2>/dev/null || echo 0); echo $((n + 1)) > "$STUB_LOG/n"
 extra=; [ -n "${STUB_NONDET:-}" ] && extra=$n
-printf '{"sample_set":{"rows":825,"binaries":48,"distinct_functions":709,"derivation":{"kind":"rotating","period":"%s","builds_left_out":["x"]}}}\n' "$period" > "$out"
+d=$(for f in "${apart[@]}"; do jq -cn --arg n "$(basename "$f")" --arg s "$(sha256sum "$f" | cut -d' ' -f1)" '{name:$n,sha256:$s}'; done | jq -cs .)
+jq -cn --arg p "$period" --argjson d "$d" \
+  '{sample_set:{rows:825,binaries:48,distinct_functions:709,derivation:{kind:"rotating",period:$p,disjoint_from:$d,builds_left_out:["x"]}}}' > "$out"
 echo "row $period $extra" >> "$out"
 """
 
@@ -147,19 +156,80 @@ class RotatingSampleTest(unittest.TestCase):
                 self.assertEqual(self.logged("curl"), [])
                 self.assertEqual(self.logged("freshbench"), [])
 
-    def test_a_committed_draw_of_another_period_is_kept_apart_from_but_not_the_periods_own(self):
+    def commit_draw(self, period, apart):
+        """A draw as an earlier run made it, committed under corpus/m1/rotating/."""
         rot = self.root / "corpus" / "m1" / "rotating"
-        rot.mkdir()
-        (rot / "2026-W50.jsonl").write_text("{}\n")
-        (rot / "2026-W51.jsonl").write_text("{}\n")
-        r = self.run_script("2026-W51")
+        rot.mkdir(exist_ok=True)
+        subprocess.run([str(self.bin / "freshbench"), "sample", "rotate", "--period", period,
+                        "--disjoint-from", *map(str, apart), "--out", str(rot / f"{period}.jsonl")],
+                       check=True, env=self.env, capture_output=True)
+        for f in self.log.iterdir():
+            f.unlink()
+        return rot / f"{period}.jsonl"
+
+    def sample(self):
+        return self.root / "corpus" / "m1" / "sample.jsonl"
+
+    def test_a_new_period_is_kept_apart_from_every_committed_draw(self):
+        w50 = self.commit_draw("2026-W50", [self.sample()])
+        w51 = self.commit_draw("2026-W51", [self.sample(), w50])
+        r = self.run_script("2026-W52")
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         first = self.rotate_args()[0]
-        self.assertIn("rotating/2026-W50.jsonl", first)
-        self.assertNotIn("rotating/2026-W51.jsonl", first)
+        self.assertIn(f"--disjoint-from {self.sample()} {w50} {w51}", first)
         # and the draw is checked against each of them
         overlaps = [l for l in self.logged("freshbench") if l.startswith("sample overlap")]
-        self.assertEqual(len(overlaps), 2, overlaps)
+        self.assertEqual(len(overlaps), 3, overlaps)
+
+    def test_a_committed_period_is_drawn_again_with_the_exclusions_it_recorded_not_later_ones(self):
+        w50 = self.commit_draw("2026-W50", [self.sample()])
+        self.commit_draw("2026-W51", [self.sample(), w50])
+        r = self.run_script("2026-W50")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        for args in self.rotate_args():
+            self.assertIn(f"--disjoint-from {self.sample()} --out", args)
+            self.assertNotIn("2026-W51.jsonl", args)
+        self.assertIn("reproduced byte for byte", (self.out / "summary.md").read_text())
+
+    def test_a_committed_period_keeps_the_order_of_the_exclusions_it_recorded(self):
+        w50 = self.commit_draw("2026-W50", [self.sample()])
+        self.commit_draw("2026-W51", [self.sample(), w50])
+        r = self.run_script("2026-W51")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn(f"--disjoint-from {self.sample()} {w50} --out", self.rotate_args()[0])
+
+    def test_a_draw_that_is_not_the_committed_bytes_fails(self):
+        w50 = self.commit_draw("2026-W50", [self.sample()])
+        w50.write_text(w50.read_text() + "row edited by hand\n")
+        r = self.run_script("2026-W50")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not the committed bytes", r.stdout + r.stderr)
+
+    def test_a_committed_period_whose_exclusion_is_not_in_the_checkout_as_it_was_fails(self):
+        self.commit_draw("2026-W50", [self.sample()])
+        self.sample().write_text(self.sample().read_text() + "{}\n")
+        r = self.run_script("2026-W50")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("was kept apart from sample.jsonl", r.stdout + r.stderr)
+        self.assertEqual(self.rotate_args(), [])
+
+    def test_a_committed_file_that_is_not_the_periods_draw_is_refused(self):
+        w50 = self.commit_draw("2026-W50", [self.sample()])
+        shutil.copy(w50, w50.with_name("2026-W49.jsonl"))
+        r = self.run_script("2026-W49")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("is not the rotating draw of 2026-W49", r.stdout + r.stderr)
+
+    def test_a_truth_file_the_manifest_does_not_list_is_refused_before_any_draw(self):
+        # the draw walks every directory under truth/, so a leftover one would change it
+        extra = self.tmp / "data" / "truth" / "other" / "targets.json"
+        extra.parent.mkdir(parents=True)
+        extra.write_text("{}")
+        r = self.run_script("2026-W51")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("truth files the manifest does not list", r.stdout + r.stderr)
+        self.assertIn("truth/other/targets.json", r.stdout + r.stderr)
+        self.assertEqual(self.rotate_args(), [])
 
     def test_a_fetched_file_that_differs_from_the_manifest_fails_before_any_draw(self):
         r = self.run_script("2026-W51", STUB_CURL_CORRUPT="1")
