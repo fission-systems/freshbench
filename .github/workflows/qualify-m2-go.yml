@@ -1,34 +1,42 @@
 name: qualify-m2-go
 # Qualification of the m2-go candidates (docs/rfc-m2-corpus.md 6.2 and 12; build/m2_qualify_go.py,
-# which reuses build/m2_qualify.py). One dispatch is one window: the next `count` candidates of
-# selection/m2-go/candidates.json, in hash order, without a final verdict in
+# which reuses build/m2_qualify.py). One dispatch is one window: the next `count` candidates of the
+# open snapshot selection/m2-go (audited against the rule), taken from each popularity band in turn,
+# in hash order within the band and inside its pinned prefix, without a final verdict in
 # selection/m2-go/qualification.jsonl. `decide` folds this run's attempts into that file and says
-# whether the corpus is complete (the first `projects` qualifiers in hash order), needs another
-# window, or is exhausted. Its qualification.jsonl replaces the committed one in a reviewed change
+# whether the corpus is complete (each band's first share of qualifiers), needs another window, or
+# is exhausted (a short band is reported, never filled from another). Its qualification.jsonl replaces the committed one in a reviewed change
 # before the next window; `plan` refuses to start while a finished run's results are not committed,
 # while selection/m2-go/rule.json is not "decided" (a verdict fixes the rule), and while the pinned
 # image's build_go cannot target arm64.
-#   screen: root commits (commits only), clone with submodules, the module gates, the project's
-#           licence files; then, in the pinned image and with the network (the only step that has
-#           one), `go mod vendor` and `go mod verify`, and the dependency gates on what was vendored;
-#           the vendored tree is kept for the builds
+#   screen: root commits (commits only, dates recorded), clone with submodules, the module gates,
+#           the project's licence files (osi-v1); then, in the pinned image and with the network (the
+#           only step that has one), `go mod vendor` and `go mod verify`, and the dependency gates on
+#           what was vendored (osi-v1 on every vendored module); the vendored tree is kept for the
+#           builds
 #   build:  one job per (candidate, arch) that passed the screen, on that tree; `build_go` with
 #           `-N -l` and with gc's defaults, offline and confined in the pinned image, the Nl count
 #           (`freshbench pilot count-go`), strip verification (as-built and no-pclntab)
 # An infrastructure failure is retried in a later window, at most rule.json's
 # max_infrastructure_attempts times; every attempt carries its run id.
-# Never run while a sweep runs: `plan` refuses when an evaluate or sweep run is active, and
-# sweep.yml refuses to start while this workflow runs. Manual only; nothing here publishes.
+# Never run while a sweep or another M2 qualification runs (CPP-5): the `qualify-m2` lock is every
+# qualify-m2-* workflow's, `plan` refuses when an evaluate, sweep or other qualify-m2-* run is
+# active, and sweep.yml refuses to start while any qualify-m2-* runs. Manual only; nothing here
+# publishes.
 on:
   workflow_dispatch:
     inputs:
       count: { description: "candidates in this window (1-128)", required: true, default: "100" }
       max_parallel: { description: "concurrent jobs (1-30)", default: "24" }
 permissions: { contents: read }
-concurrency: { group: qualify-m2-go, cancel-in-progress: false }
+# one lock for every qualify-m2-* workflow: the runners are shared, so two qualifications never run
+# at once (a second dispatch waits; ci/test_m2_qualify_open.py checks every qualify-m2-* takes it)
+concurrency: { group: qualify-m2, cancel-in-progress: false }
 env:
   RULE: selection/m2-go/rule.json
-  CANDIDATES: selection/m2-go/candidates.json
+  # the open snapshot's directory (build/m2_qualify.py's load_candidates; audited against the rule
+  # before any window)
+  SNAPSHOT: selection/m2-go
   PRIOR: selection/m2-go/qualification.jsonl
 jobs:
   plan:
@@ -61,6 +69,15 @@ jobs:
               if [ "$n" != 0 ]; then echo "$wf has $n $st run(s): no qualification during a sweep (CPP-5, M2-D15)" >&2; exit 1; fi
             done
           done
+          # the shared lock serialises the qualify-m2-* workflows; any other run in progress stops this
+          # one too, this workflow's own included: a run dispatched from a ref whose workflow predates
+          # the lock holds another concurrency group and may still be building
+          for f in .github/workflows/qualify-m2-*.yml; do
+            wf=$(basename "$f")
+            n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$wf" --status in_progress --json databaseId \
+              -q "[.[] | select(.databaseId != $GITHUB_RUN_ID)] | length")
+            if [ "$n" != 0 ]; then echo "$wf has $n run(s) in progress: one M2 qualification at a time" >&2; exit 1; fi
+          done
           # every finished run that left a `qualification` artifact must be in the committed file
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/qualify-m2-go.yml/runs?status=completed&per_page=100" \
             --jq '.workflow_runs[].id' > runs.txt
@@ -70,7 +87,7 @@ jobs:
           done < runs.txt | jq -s . > runs.json
           prior=(); if [ -f "$PRIOR" ]; then prior=(--prior "$PRIOR"); fi
           python3 build/m2_qualify_go.py stale "$( [ -f "$PRIOR" ] && echo "$PRIOR" || echo - )" runs.json
-          w=$(FB_IMAGE="$BUILD_IMAGE_LANG" python3 build/m2_qualify_go.py plan "$RULE" "$CANDIDATES" "$COUNT" "${prior[@]}")
+          w=$(FB_IMAGE="$BUILD_IMAGE_LANG" python3 build/m2_qualify_go.py plan "$RULE" "$SNAPSHOT" "$COUNT" "${prior[@]}")
           {
             echo "window=$w"
             echo "arches=$(jq -c .arches "$RULE")"
@@ -80,9 +97,10 @@ jobs:
   screen:
     needs: plan
     runs-on: ubuntu-24.04
-    # rule.json budget_s.screen (45 min) plus three image pulls of at most budget_s.pull (8 min) each,
-    # checkout and upload; ci/test_m2_qualify_go.py checks the sum fits
-    timeout-minutes: 90
+    # the effective screen budget (large_repository_budgets.budget_s.screen, 90 min, M2-D23) plus three
+    # image pulls of at most budget_s.pull (8 min) each, checkout and upload: 124.5 min;
+    # ci/test_m2_qualify_go.py checks the sum fits
+    timeout-minutes: 130
     permissions: { contents: read, packages: read }
     strategy:
       fail-fast: false
@@ -103,7 +121,7 @@ jobs:
           INDEX: ${{ matrix.cand.index }}
           FB_IMAGE: ${{ needs.plan.outputs.image }}
         run: |
-          python3 build/m2_qualify_go.py screen "$RULE" "$CANDIDATES" "$INDEX" "$RUNNER_TEMP/screen" "$RUNNER_TEMP/tree" "$RUNNER_TEMP/license"
+          python3 build/m2_qualify_go.py screen "$RULE" "$SNAPSHOT" "$INDEX" "$RUNNER_TEMP/screen" "$RUNNER_TEMP/tree" "$RUNNER_TEMP/license"
           cat "$RUNNER_TEMP/screen/screen.json"
       - name: registry logout
         if: always()
@@ -165,9 +183,10 @@ jobs:
     needs: [plan, gather, freshbench]
     if: ${{ !cancelled() && needs.gather.result == 'success' && needs.freshbench.result == 'success' && needs.gather.outputs.passed != '[]' }}
     runs-on: ubuntu-24.04
-    # rule.json budget_s: 2 builds x 27 min + 1 count x 15 min + 2 strips x 10 min + pack 10 min
-    # + 30 min (setup, image pull) = 129 min; ci/test_m2_qualify_go.py checks the sum fits
-    timeout-minutes: 150
+    # the effective budgets (large_repository_budgets.budget_s, M2-D23): 2 builds x 77 min + 1 count
+    # x 15 min + 2 strips x 10 min + pack 10 min + 30 min (setup, image pull) = 229 min, inside a
+    # hosted job's 6 hours; ci/test_m2_qualify_go.py checks the sum fits
+    timeout-minutes: 235
     permissions: { contents: read, packages: read }
     strategy:
       fail-fast: false
@@ -215,7 +234,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
           FB_IMAGE: ${{ needs.plan.outputs.image }}
         run: |
-          python3 build/m2_qualify_go.py build "$RULE" "$CANDIDATES" "$INDEX" "$ARCH" "$RUNNER_TEMP/q" \
+          python3 build/m2_qualify_go.py build "$RULE" "$SNAPSHOT" "$INDEX" "$ARCH" "$RUNNER_TEMP/q" \
             "$RUNNER_TEMP/tree/src.tar.gz" "$RUNNER_TEMP/screen/screen.json"
           cat "$RUNNER_TEMP/q/verdict.json"
       - name: pack
@@ -267,12 +286,12 @@ jobs:
           set -euo pipefail
           printf '%s' "$WINDOW" > "$RUNNER_TEMP/window.json"
           prior=(); if [ -f "$PRIOR" ]; then prior=(--prior "$PRIOR"); fi
-          python3 build/m2_qualify_go.py decide "$RULE" "$CANDIDATES" "$RUNNER_TEMP/v" --out "$RUNNER_TEMP/q" \
+          python3 build/m2_qualify_go.py decide "$RULE" "$SNAPSHOT" "$RUNNER_TEMP/v" --out "$RUNNER_TEMP/q" \
             --window "$RUNNER_TEMP/window.json" "${prior[@]}"
           {
             echo "## m2-go qualification"
             echo '```json'
-            jq '{state, want, next_start, last_index, shortfall, verdicts, results, unfinished, run_id, qualifiers: (.qualifiers | length)}' "$RUNNER_TEMP/q/decision.json"
+            jq '{state, want, next_start, last_index, shortfall, short_bands, bands, verdicts, results, unfinished, run_id, qualifiers: (.qualifiers | length)}' "$RUNNER_TEMP/q/decision.json"
             echo '```'
             echo "Commit qualification.jsonl as selection/m2-go/qualification.jsonl before the next window."
           } >> "$GITHUB_STEP_SUMMARY"

@@ -2,8 +2,11 @@
 
 Everything runs offline: the repositories are local git repositories served over file://, and the
 image (vendoring, builds, strip) and freshbench are stub programs. What build/m2_qualify.py does
-itself (root commits, clone, the licence classifier, the snapshot, decide) is ci/test_m2_qualify.py's
-and ci/test_m2_license.py's; this file tests what the Go qualifier adds and how it uses them.
+itself (root commits, clone, the licence gates, the open snapshot, the band walk of plan and decide,
+`dependency_licenses`) is ci/test_m2_qualify.py's, ci/test_m2_qualify_open.py's and
+ci/test_m2_license_osi.py's; this file tests what the Go qualifier adds and how it uses them: the open
+rule of 2026-12-21 (no cutoff, osi-v1 for the project and for every vendored module, the budgets of
+`effective_rule`, the snapshot read through `load_candidates`).
 """
 import importlib.util
 import json
@@ -22,20 +25,21 @@ RULE_PATH = ROOT / "selection" / "m2-go" / "rule.json"
 RULE = json.loads(RULE_PATH.read_text())
 
 
-def pre_scope(rule):
-    """The rule with the window values the owner's candidate-scope decisions of 2026-12-21 superseded
-    (kept in the rule under `superseded`). The qualification code does not read the open rule yet (no
-    cutoff keys, licence gate osi-v1, the compressed snapshot, the band-aware plan: the follow-ups in
-    corpus/m2-go/README.md), so its screen is exercised with these values."""
+def cutoff_rule(rule):
+    """The rule without popularity strata and with the creation and root-commit cutoffs the owner's
+    candidate-scope decisions of 2026-12-21 superseded (kept under `superseded`): the screen still
+    applies a cutoff a rule names, as build/m2_qualify.py's does."""
     old = rule["superseded"]["values"]
     r = json.loads(json.dumps(rule))
+    del r["popularity_strata"]
     r["candidates"]["created_on_or_after"] = old["candidates.created_on_or_after"]
-    r["candidates"]["licenses"] = {v.lower(): v for v in old["candidates.licenses"]}
     r["root_commit_on_or_after"] = old["root_commit_on_or_after"]
+    r["status"] = "decided"
     return r
 
 
 FIX = ROOT / "ci" / "fixtures" / "m2_licenses"
+SNAPSHOT = ROOT / "selection" / "m2-go"
 WORKFLOW = ROOT / ".github" / "workflows" / "qualify-m2-go.yml"
 
 
@@ -50,6 +54,10 @@ sys.path.insert(0, str(ROOT / "build"))
 mg = load(ROOT / "build" / "m2_qualify_go.py", "m2_qualify_go")
 mq = mg.mq
 en = load(ROOT / "selection" / "enumerate_created.py", "enumerate_created")
+tqo = load(ROOT / "ci" / "test_m2_qualify_open.py", "go_test_m2_qualify_open")  # open snapshot fixture
+tos = tqo.tos  # licence texts
+GPL3 = tos.GPL3  # whole GPL-3.0 text: OSI, copyleft
+SSPL = "Server Side Public License\nVERSION 1, OCTOBER 16, 2018\n"  # not OSI-approved
 
 GIT_ID = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
           "-c", "init.defaultBranch=main"]
@@ -61,8 +69,8 @@ OLD_IMAGE = next(iter(mg.PRE_ARM64_IMAGES))
 
 
 def decided(**kw):
-    """The rule, decided, with the superseded window values the code still reads (pre_scope)."""
-    r = pre_scope(RULE)
+    """The open rule, decided, with its effective budgets (what `rule_and_candidates` gives a step)."""
+    r = mq.effective_rule(mq.check_rule(json.loads(json.dumps(RULE))))
     r["status"] = "decided"
     r.update(kw)
     return r
@@ -95,7 +103,7 @@ def make_repo(base, name, files, date="2026-02-01T00:00:00+00:00"):
 
 def cand(index, name, commit, created="2026-01-15T00:00:00Z", lic="MIT"):
     return {"index": index, "full_name": f"owner/{name}", "hash": f"{index:064x}", "license": lic,
-            "stars": 100, "created_at": created, "commit": commit}
+            "stars": 100, "created_at": created, "commit": commit, "band": "50-499", "band_index": index}
 
 
 def project(**extra):
@@ -136,6 +144,9 @@ if a[0] == "env" and any(x.startswith("GOPROXY=") for x in a):  # the vendoring 
     if n is not None:
         c = int(open(n).read() or 0) + 1 if os.path.exists(n) else 1
         open(n, "w").write(str(c))
+    if os.environ.get("FAKE_VENDOR_SLEEP"):
+        import time
+        time.sleep(float(os.environ["FAKE_VENDOR_SLEEP"]))
     fail = os.environ.get("FAKE_VENDOR_FAIL")
     if fail:
         sys.stderr.write(fail)
@@ -270,6 +281,18 @@ class RuleTest(unittest.TestCase):
                     "license_gate", "popularity_strata.pin_prefix", "strata", "large_repository_budgets"):
             self.assertIn(key, RULE["open_decisions"])
 
+    def test_the_rule_is_the_shared_drivers_open_rule(self):
+        # #289: the shared driver checks the rule and gives its effective budgets (M2-D23)
+        self.assertTrue(mq.is_open(RULE))
+        self.assertEqual(mq.m2_license_osi.gate(RULE), "osi-v1")
+        mq.check_rule(RULE)
+        self.assertEqual(mq.effective_rule(RULE)["budget_s"], RULE["large_repository_budgets"]["budget_s"])
+        # the old dependency check's switch is gone (osi-v1's dependency_licenses replaces it), kept as
+        # a superseded value
+        self.assertNotIn("dependency_license_gate", RULE)
+        self.assertEqual(RULE["superseded"]["values"]["dependency_license_gate"], "m2_license")
+        self.assertNotIn("m2_license.scan", (ROOT / "build" / "m2_qualify_go.py").read_text())
+
     def test_the_image_pinned_before_build_go_could_target_arm64_is_refused_for_aarch64(self):
         with mock_env(FB_IMAGE=OLD_IMAGE):
             with self.assertRaises(SystemExit) as e:
@@ -293,7 +316,7 @@ class RuleTest(unittest.TestCase):
     def test_the_jobs_fit_their_timeouts(self):
         import yaml
         wf = yaml.safe_load(WORKFLOW.read_text())
-        b = RULE["budget_s"]
+        b = mq.effective_rule(RULE)["budget_s"]  # the large-repository budgets (M2-D23) when the rule has them
         n = len(RULE["configs"])
         build = (n * (b["build"] + 120) + len(RULE["count_configs"]) * b["count"] + n * b["strip"] + b["pack"]
                  + b["build_job_overhead"])
@@ -301,6 +324,10 @@ class RuleTest(unittest.TestCase):
         self.assertLessEqual(wf["jobs"]["build"]["timeout-minutes"], 360)
         screen = b["screen"] + 3 * (b["pull"] + 10) + 600
         self.assertLessEqual(screen, wf["jobs"]["screen"]["timeout-minutes"] * 60)
+        for job in wf["jobs"].values():  # a hosted job is cancelled after 6 hours
+            self.assertLessEqual(job.get("timeout-minutes", 360), 360)
+        # the shared check of every qualify-m2-* workflow (it reads build/m2_qualify.py's steps only)
+        self.assertEqual(tqo.timeout_problems(WORKFLOW.name, RULE, wf), [])
 
 
 class SnapshotTest(unittest.TestCase):
@@ -381,7 +408,7 @@ class ModuleGateTest(unittest.TestCase):
 
 
 class VendoredModulesTest(unittest.TestCase):
-    def test_modules_txt_and_licence_ownership(self):
+    def test_modules_txt(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "vendor").mkdir()
             (Path(d) / "vendor" / "modules.txt").write_text(
@@ -396,11 +423,8 @@ class VendoredModulesTest(unittest.TestCase):
                 mg.vendored_modules(d)
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(mg.vendored_modules(d), [])
-        self.assertTrue(mg.module_licence("vendor/a.org/x/LICENSE", "a.org/x"))
-        self.assertTrue(mg.module_licence("vendor/a.org/x/LICENSES/MIT.txt", "a.org/x"))
-        self.assertFalse(mg.module_licence("vendor/a.org/x/v2/LICENSE", "a.org/x"))
-        self.assertFalse(mg.module_licence("vendor/a.org/xy/LICENSE", "a.org/x"))
-        self.assertFalse(mg.module_licence("vendor/a.org/LICENSE", "a.org/x"))
+        # which module owns a licence file is m2_qualify dependency_texts' (the deepest module
+        # directory): ScreenTest.test_a_nested_modules_licence_is_never_its_parents
 
 
 # ---- screen: vendoring and the dependency gate ------------------------------------------------
@@ -427,6 +451,13 @@ class ScreenTest(Case):
         # a vendored module no package uses (nothing in modules.txt under it) is not gated
         self.assertEqual((v["vendored_modules"], v["vendor_attempts"], v["license_files"]), (1, 1, ["LICENSE"]))
         self.assertEqual(v["vendored_license_files"], 1)
+        # osi-v1 on the project (license_record) and on every vendored module (dependency_license_record)
+        self.assertEqual(v["license_record"]["copyleft"], [])
+        dep = v["dependency_license_record"]
+        self.assertEqual(sorted(dep["dependencies"]), ["a.org/x@v1.0.0"])
+        self.assertEqual(dep["dependencies"]["a.org/x@v1.0.0"]["dir"], "vendor/a.org/x")
+        self.assertEqual(dep["dependencies"]["a.org/x@v1.0.0"]["files"], ["vendor/a.org/x/LICENSE"])
+        self.assertEqual((dep["copyleft"], dep["copyleft_dependencies"]), ([], []))
         for k in ("go_mod_sha256", "go_sum_sha256", "modules_txt_sha256"):
             self.assertRegex(v[k], r"^[0-9a-f]{64}$")
         self.assertTrue((self.out / "ok" / "vendor" / "a.org" / "x" / "LICENSE").is_file())
@@ -456,22 +487,58 @@ class ScreenTest(Case):
                          "go_version_unsupported")
         self.assertEqual(self.screen("lib", project(**{"cmd/p/main.go": "package p\n"}))["result"], "no_main")
         self.assertEqual(self.screen("bare", project(LICENSE=None))["result"], "no_license_text")
-        gpl = "GNU GENERAL PUBLIC LICENSE Version 3\n"
-        self.assertEqual(self.screen("gpl", project(**{"third_party/COPYING": gpl}))["result"], "license_scan_failed")
+        v = self.screen("sspl", project(**{"third_party/LICENSE": SSPL}))
+        self.assertEqual((v["result"], v["why"]), ("license_scan_failed", ["third_party/LICENSE:not_osi-SSPL"]))
+        self.assertIn("license_record", v)
+        self.assertEqual(self.calls(), [])
+
+    def test_osi_v1_on_the_project_copyleft_passes_and_is_recorded(self):
+        v = self.screen("gpl", project(**{"third_party/COPYING": GPL3}), lic="GPL-3.0")
+        self.assertEqual(v["result"], "screened", v)
+        self.assertEqual(v["license_record"]["copyleft"], ["GPL-3.0-only", "GPL-3.0-or-later"])
+
+    def test_no_cutoff_under_the_open_rule_but_the_dates_are_recorded(self):
+        old = make_repo(self.base, "old", project(), date="2010-06-01T00:00:00+00:00")
+        v = mg.screen(decided(), cand(0, "old", old, created="2010-05-01T00:00:00Z"), str(self.out / "old"),
+                      str(self.work / "old"))
+        self.assertEqual(v["result"], "screened", v)
+        self.assertEqual((v["repo_created_at"], v["root_commit_at"]), ("2010-05-01T00:00:00Z", "2010-06-01T00:00:00Z"))
+        self.assertEqual((v["band"], v["band_index"]), ("50-499", 0))
+
+    def test_a_cutoff_the_rule_names_still_applies(self):
         old = make_repo(self.base, "old", project(), date="2025-06-01T00:00:00+00:00")
-        v = mg.screen(decided(), cand(0, "old", old), str(self.out / "old"), str(self.work / "old"))
+        v = mg.screen(cutoff_rule(RULE), cand(0, "old", old), str(self.out / "old"), str(self.work / "old"))
         self.assertEqual(v["result"], "root_commit_before_cutoff")
+        v = mg.screen(cutoff_rule(RULE), cand(0, "e", "c" * 40, created="2025-12-31T23:59:59Z"), "", "")
+        self.assertEqual(v["result"], "created_before_cutoff")
         self.assertEqual(self.calls(), [])
 
     def test_the_rechecks_and_a_sha256_repository_are_final_verdicts(self):
         v = mg.screen(decided(), cand(0, "s", "e" * 64), str(self.out / "s"), str(self.work / "s"))
         self.assertEqual((v["result"], mq.kind(v["result"])), ("unsupported_object_format", "candidate"))
-        self.assertEqual(mg.screen(decided(), cand(0, "g", "c" * 40, lic="GPL-3.0"), "", "")["result"],
-                         "license_not_permissive")
+        self.assertEqual(mg.screen(decided(), cand(0, "g", "c" * 40, lic="CC0-1.0"), "", "")["result"],
+                         "license_not_osi")
         self.assertEqual(mg.screen(decided(), cand(0, "n", None), "", "")["result"], "no_head")
-        self.assertEqual(mg.screen(decided(), cand(0, "e", "c" * 40, created="2025-12-31T23:59:59Z"), "", "")["result"],
-                         "created_before_cutoff")
         self.assertEqual(self.calls(), [])
+
+    def test_a_candidate_over_its_screen_budget_gets_a_verdict(self):
+        # M2-D23: under the open rule, a fetch or the vendoring that runs out of the screen budget is
+        # the candidate's `budget_exceeded`, with the stage; a failure inside the budget stays
+        # infrastructure
+        make_repo(self.base, "slow", project())
+        v = mg.screen(decided(budget_s={**decided()["budget_s"], "screen": 0}), cand(0, "slow", "f" * 40),
+                      str(self.out / "slow"), str(self.work / "slow"))
+        self.assertEqual((v["result"], mq.kind(v["result"]), v["budget"], v["stage"]),
+                         ("budget_exceeded", "candidate", "screen", "root_fetch"))
+        v = mg.screen(decided(), cand(0, "slow", "f" * 40), str(self.out / "slow2"), str(self.work / "slow2"))
+        self.assertEqual(v["result"], "root_fetch_failed")
+        os.environ["FAKE_VENDOR_SLEEP"] = "30"
+        v = self.screen("vslow", project(), rule=decided(budget_s={**decided()["budget_s"], "screen": 4}))
+        self.assertEqual((v["result"], v["budget"], v["stage"]), ("budget_exceeded", "screen", "vendor"))
+        # without strata (the superseded scope) the same is the infrastructure failure it was
+        v = self.screen("vslow-r", project(), rule=cutoff_rule(RULE) | {"budget_s": {**RULE["budget_s"], "screen": 4}},
+                        created="2026-02-01T00:00:00Z")
+        self.assertEqual((v["result"], mq.kind(v["result"])), ("vendor_fetch_failed", "infrastructure"))
 
     def test_a_failed_pull_is_infrastructure(self):
         os.environ["FAKE_PULL_FAIL"] = "1"
@@ -506,24 +573,50 @@ class ScreenTest(Case):
             counter.unlink()
 
     def test_the_dependency_gates(self):
-        gpl = "GNU GENERAL PUBLIC LICENSE Version 3\n"
-        for mods, want in (
-                ([mod("a.org/x"), mod("r.org/y", replace="../y")], "dependency_replaced"),
-                ([mod("a.org/x"), mod("r.org/y", replace="s.org/y v1.2.0")], "dependency_replaced"),
-                ([mod("a.org/x"), mod("n.org/y", licence=None)], "dependency_license_missing"),
-                ([mod("a.org/x"), mod("g.org/y", licence=gpl)], "dependency_license_failed"),
-                ([mod("a.org/x", packages=0, licence=gpl)], "dependency_license_failed"),  # every vendored file
-                ([mod("a.org/x"), mod("b.org/y")], "screened")):
+        # mq.dependency_licenses(rule, src, deps, within="vendor"): osi-v1 on every licence file of
+        # every vendored module, a licence text per module, and nothing under vendor/ outside them
+        for mods, want, why in (
+                ([mod("a.org/x"), mod("r.org/y", replace="../y")], "dependency_replaced", None),
+                ([mod("a.org/x"), mod("r.org/y", replace="s.org/y v1.2.0")], "dependency_replaced", None),
+                ([mod("a.org/x"), mod("n.org/y", licence=None)], "dependency_license_missing", ["n.org/y@v1.0.0"]),
+                ([mod("a.org/x"), mod("s.org/y", licence=SSPL)], "dependency_license_failed",
+                 ["s.org/y@v1.0.0:vendor/s.org/y/LICENSE:not_osi-SSPL"]),
+                # a licence file under vendor/ of no module a package comes from fails too
+                ([mod("a.org/x"), mod("u.org/y", packages=0)], "dependency_license_failed",
+                 ["vendor/u.org/y/LICENSE:outside_every_dependency"]),
+                ([mod("a.org/x"), mod("b.org/y")], "screened", None)):
             os.environ["FAKE_MODULES"] = json.dumps(mods)
             name = f"dep{len(self.calls())}"
             v = self.screen(name, project())
             self.assertEqual(v["result"], want, (mods[-1], v))
             self.assertEqual(mq.kind(v["result"]), "pass" if want == "screened" else "candidate")
+            if why is not None:
+                self.assertEqual(v["why"], why)
+            if want.startswith("dependency_license"):
+                self.assertIn("dependency_license_record", v)
 
-    def test_an_unknown_dependency_gate_stops(self):
-        os.environ["FAKE_MODULES"] = json.dumps([mod("a.org/x")])
-        with self.assertRaises(SystemExit):
-            self.screen("gate", project(), rule=decided(dependency_license_gate="pilot"))
+    def test_a_copyleft_module_passes_and_is_recorded_for_m2_d24(self):
+        os.environ["FAKE_MODULES"] = json.dumps([mod("a.org/x"), mod("g.org/y", licence=GPL3)])
+        v = self.screen("copyleft", project())
+        self.assertEqual(v["result"], "screened", v)
+        dep = v["dependency_license_record"]
+        self.assertEqual((dep["copyleft"], dep["copyleft_dependencies"]),
+                         (["GPL-3.0-only", "GPL-3.0-or-later"], ["g.org/y@v1.0.0"]))
+
+    def test_a_nested_modules_licence_is_never_its_parents(self):
+        parent = {**mod("a.org/x", licence=None), "files": {"x.go": "package x\n", "v2/LICENSE": MIT}}
+        os.environ["FAKE_MODULES"] = json.dumps([parent, mod("a.org/x/v2", version="v2.0.0", licence=None)])
+        v = self.screen("nested", project())
+        self.assertEqual((v["result"], v["why"]), ("dependency_license_missing", ["a.org/x@v1.0.0"]), v)
+
+    def test_a_rule_without_osi_v1_stops_before_the_network(self):
+        rule = decided()
+        rule["candidates"] = {**rule["candidates"], "licenses": {"mit": "MIT"}}
+        del rule["license_gate"]
+        with self.assertRaises(SystemExit) as e:
+            self.screen("gate", project(), rule=rule)
+        self.assertIn("osi-v1", str(e.exception))
+        self.assertEqual(self.calls(), [])
 
 
 # ---- build ------------------------------------------------------------------------------------
@@ -645,26 +738,64 @@ class DecideTest(unittest.TestCase):
             rec = mq.fold(decided(), rec, 0, a, None, cands)
         self.assertEqual((rec["result"], rec["final"], len(rec["attempts"])), ("infrastructure_failed_twice", True, 2))
 
-    def test_plan_through_the_go_driver(self):
+    def test_plan_and_decide_through_the_go_driver_walk_the_bands_of_the_audited_snapshot(self):
+        # an open snapshot of ci/test_m2_qualify_open.py's universe, under its rule with Go's keys
+        rule = {**json.loads(json.dumps(tqo.RULE)), **{k: RULE[k] for k in (
+            "corpus", "goarch", "compilers", "configs", "count_configs", "go_release", "goproxy", "vendor_attempts")}}
+        rule["arches"] = ["x86_64", "aarch64"]
         with tempfile.TemporaryDirectory() as d:
-            c = {"repos": [cand(i, f"p{i}", "c" * 40) for i in range(3)]}
-            (Path(d) / "c.json").write_text(json.dumps(c))
-            (Path(d) / "r.json").write_text(json.dumps(decided(projects=2)))
-            (Path(d) / "p.json").write_text(json.dumps(RULE))
+            d = Path(d)
+            tqo.write_snapshot(d / "snap", rule)
+            cands = mq.load_candidates(str(d / "snap"), rule)
+            (d / "r.json").write_text(json.dumps({**rule, "status": "decided"}))
+            (d / "p.json").write_text(json.dumps({**rule, "status": "proposed"}))
             drv = [sys.executable, str(ROOT / "build" / "m2_qualify_go.py")]
-            env = dict(os.environ, FB_IMAGE=IMAGE)
-            p = subprocess.run(drv + ["plan", str(Path(d) / "r.json"), str(Path(d) / "c.json"), "2"],
-                               capture_output=True, text=True, env=env)
+            env = dict(os.environ, FB_IMAGE=IMAGE, GITHUB_RUN_ID="7")
+
+            def run(*a, **kw):
+                return subprocess.run(drv + [str(x) for x in a], capture_output=True, text=True, env=kw.get("env", env))
+
+            p = run("plan", d / "r.json", d / "snap", 4)
             self.assertEqual(p.returncode, 0, p.stderr)
-            self.assertEqual([w["index"] for w in json.loads(p.stdout)], [0, 1])
-            p = subprocess.run(drv + ["plan", str(Path(d) / "p.json"), str(Path(d) / "c.json"), "2"],
-                               capture_output=True, text=True, env=env)
+            w = json.loads(p.stdout)
+            self.assertEqual([x["band"] for x in w], ["50-499", "500-4999", ">=5000", "50-499"])
+            # the header alone is the same snapshot
+            self.assertEqual(run("plan", d / "r.json", d / "snap" / "candidates.json", 4).stdout, p.stdout)
+            p2 = run("plan", d / "p.json", d / "snap", 4)
+            self.assertNotEqual(p2.returncode, 0)
+            self.assertIn("proposed", p2.stderr)
+            p2 = run("plan", d / "r.json", d / "snap", 4, env=dict(env, FB_IMAGE=OLD_IMAGE))
+            self.assertNotEqual(p2.returncode, 0)
+            self.assertIn("FB_GO_ARCH", p2.stderr)
+            # a snapshot that is not the rule's is refused (load_candidates audits it)
+            (d / "o.json").write_text(json.dumps({**rule, "status": "decided", "corpus": "m2-other"}))
+            self.assertNotEqual(run("plan", d / "o.json", d / "snap", 4).returncode, 0)
+            # a plain candidate list is not an open snapshot
+            (d / "c.json").write_text(json.dumps({"repos": [cand(0, "p0", "c" * 40)]}))
+            p2 = run("plan", d / "r.json", d / "c.json", 4)
+            self.assertNotEqual(p2.returncode, 0)
+            self.assertIn("not an open snapshot", p2.stderr)
+            # decide: the band of every record, through m2_qualify's band walk
+            (d / "w.json").write_text(p.stdout)
+            for x in w[:2]:
+                c = cands["repos"][x["index"]]
+                (d / "v" / f"screen-{c['index']}").mkdir(parents=True)
+                (d / "v" / f"screen-{c['index']}" / "screen.json").write_text(
+                    json.dumps({**mq.base_record(c), "result": "no_root_go_mod", "run": {"run_id": "7"}}))
+            p = run("decide", d / "r.json", d / "snap", d / "v", "--out", d / "o", "--window", d / "w.json")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            dec = json.loads((d / "o" / "decision.json").read_text())
+            self.assertEqual((dec["state"], len(dec["unfinished"])), ("needs_more", 2))
+            self.assertIn("bands", dec)
+            lines = [json.loads(l) for l in (d / "o" / "qualification.jsonl").read_text().splitlines()]
+            self.assertTrue(all("band" in l and "band_index" in l for l in lines))
+            # screen refuses a candidate outside its band's pinned prefix before anything runs
+            out = [r for r in cands["repos"] if "commit" not in r]
+            self.assertTrue(out)
+            p = run("screen", d / "r.json", d / "snap", out[0]["index"], d / "s")
             self.assertNotEqual(p.returncode, 0)
-            self.assertIn("proposed", p.stderr)
-            p = subprocess.run(drv + ["plan", str(Path(d) / "r.json"), str(Path(d) / "c.json"), "2"],
-                               capture_output=True, text=True, env=dict(os.environ, FB_IMAGE=OLD_IMAGE))
-            self.assertNotEqual(p.returncode, 0)
-            self.assertIn("FB_GO_ARCH", p.stderr)
+            self.assertIn("pinned prefix", p.stderr)
+            self.assertFalse((d / "s" / "screen.json").exists())
 
 
 # ---- the workflows ----------------------------------------------------------------------------
@@ -675,12 +806,15 @@ class WorkflowTest(unittest.TestCase):
         text = WORKFLOW.read_text()
         wf = yaml.safe_load(text)
         self.assertEqual(list(wf[True]), ["workflow_dispatch"])
-        self.assertEqual(wf["concurrency"]["group"], "qualify-m2-go")
-        self.assertEqual(wf["env"], {"RULE": "selection/m2-go/rule.json",
-                                     "CANDIDATES": "selection/m2-go/candidates.json",
+        # the one qualify-m2 lock (ci/test_m2_qualify_open.py WorkflowLockTest checks its plan guard)
+        self.assertEqual(wf["concurrency"], {"group": "qualify-m2", "cancel-in-progress": False})
+        self.assertEqual(wf["env"], {"RULE": "selection/m2-go/rule.json", "SNAPSHOT": "selection/m2-go",
                                      "PRIOR": "selection/m2-go/qualification.jsonl"})
+        self.assertNotIn("CANDIDATES", text)
         for cmd in ("stale", "plan", "screen", "passed", "build", "decide"):
             self.assertIn(f"python3 build/m2_qualify_go.py {cmd}", text)
+        for cmd in ("plan", "screen", "build", "decide"):
+            self.assertRegex(text, rf'build/m2_qualify_go\.py {cmd} "\$RULE" "\$SNAPSHOT"')
         self.assertNotIn("build/m2_qualify.py ", text)
         self.assertNotIn("m2-cpp", text)
         self.assertNotIn("rust", text.lower())
@@ -693,9 +827,11 @@ class WorkflowTest(unittest.TestCase):
         self.assertLess(steps.index("screen"), steps.index("registry logout"))
 
     def test_a_sweep_refuses_to_start_during_go_qualification(self):
+        # sweep.yml's guard globs every qualify-m2-*.yml, this one included (no per-language step)
         sweep = (ROOT / ".github" / "workflows" / "sweep.yml").read_text()
-        self.assertIn("--workflow qualify-m2-go.yml", sweep)
-        self.assertIn("--workflow qualify-m2-cpp.yml", sweep)
+        self.assertIn("for f in .github/workflows/qualify-m2-*.yml; do", sweep)
+        self.assertTrue(WORKFLOW.match("qualify-m2-*.yml"))
+        self.assertNotIn("--workflow qualify-m2-go.yml", sweep)
 
     def test_the_language_image_is_smoked_for_go(self):
         text = (ROOT / ".github" / "workflows" / "image-lang.yml").read_text()

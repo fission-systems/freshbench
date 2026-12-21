@@ -89,7 +89,8 @@ candidate cutoff, the evidence for the cutoff decision; regenerate it, never edi
 `selection/m2-go/` is `m2-go`'s, the same way: `rule.json` (status `proposed` until the owner decides;
 `build/m2_qualify_go.py plan` refuses a window under any other status, so no verdict is made under an
 undecided rule), the snapshot from `enumerate_created.py`, and the windowed `qualify-m2-go.yml`, which
-reuses `build/m2_qualify.py`'s fold, walk and infrastructure cap.
+reuses `build/m2_qualify.py`'s rule and snapshot checks, band walk, fold and infrastructure cap, and
+its `dependency_licenses` (osi-v1) for the vendored modules.
 
 ### The licence gate of an M2 rule
 

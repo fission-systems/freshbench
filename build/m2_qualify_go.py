@@ -1,23 +1,33 @@
 #!/usr/bin/env python3
 """Qualification of the candidates of the M2 Go corpus `m2-go` (docs/rfc-m2-corpus.md 6.2, 12).
 
-The rule is `selection/m2-go/rule.json`; the ordered, pinned candidates are
-`selection/m2-go/candidates.json` (selection/enumerate_created.py). The steps and their arguments
-are `build/m2_qualify.py`'s, each one job of `.github/workflows/qualify-m2-go.yml`:
+The rule is `selection/m2-go/rule.json`, an open rule (the candidate scope of 2026-12-21: popularity
+strata, no cutoff, `license_gate` osi-v1); <candidates> is the snapshot directory `selection/m2-go`
+(or its header `candidates.json`), read with build/m2_qualify.py's `load_candidates`, which refuses it
+unless `audit_open` finds it to be the rule's. Every step that reads the rule takes it through
+`rule_and_candidates` (`check_rule`, then `effective_rule`: M2-D23's large-repository budgets in
+place of `budget_s`). The steps and their arguments are `build/m2_qualify.py`'s, each one job of
+`.github/workflows/qualify-m2-go.yml`:
 
   plan   <rule> <candidates> <count> [--prior q.jsonl]
-         as m2_qualify, and refused while the rule's `status` is not "decided" (a verdict fixes the
-         rule) or while FB_IMAGE is an image whose `build_go` cannot target arm64.
+         as m2_qualify (per popularity band, inside each band's pinned prefix), and refused while the
+         rule's `status` is not "decided" (a verdict fixes the rule) or while FB_IMAGE is an image
+         whose `build_go` cannot target arm64.
   stale  <q.jsonl or -> <runs.json>           as m2_qualify
   screen <rule> <candidates> <index> <out> <tree-dir> [<licence-dir>]
-         no build: the rule re-checks, the root commits (CPP-2's fetch), the clone at the pin with
+         no build: the rule re-checks (the licence among the rule's, a cutoff only when the rule names
+         one), the root commits (CPP-2's fetch; their dates recorded), the clone at the pin with
          submodules, the module gates (a root `go.mod` whose `go` line the pinned Go can build, a
-         `package main`), the licence files of the project's own tree (build/m2_license.py, as
-         CPP-7), then the only step with a network: `go mod vendor` and `go mod verify` in the pinned
-         image, and the dependency gates on what was vendored (no replaced module, a licence text in
-         every vendored module, every vendored licence file through build/m2_license.py). Writes
-         <out>/screen.json; every licence file, the vendored modules' too, goes to <licence-dir>; a
-         candidate that passes leaves the vendored tree in <tree-dir>/src.tar.gz.
+         `package main`), the licence files of the project's own tree (the rule's gate,
+         build/m2_license_osi.py `check`, as m2_qualify's screen), then the only step with a network:
+         `go mod vendor` and `go mod verify` in the pinned image, and the dependency gates on what was
+         vendored (no replaced module; then m2_qualify `dependency_licenses` with `within="vendor"`:
+         osi-v1 on every licence file of every vendored module a package of the build comes from, a
+         licence text per module, and no licence file under vendor/ outside them). A fetch, clone or
+         vendoring that uses up the screen budget of an open rule is the candidate's
+         `budget_exceeded` (M2-D23). Writes <out>/screen.json; every licence file, the vendored
+         modules' too, goes to <licence-dir>; a candidate that passes leaves the vendored tree in
+         <tree-dir>/src.tar.gz.
   passed <screen-dir>                          as m2_qualify
   build  <rule> <candidates> <index> <arch> <out> <tree.tar.gz> <screen.json>
          the builds (`gc` with `-N -l` and with its defaults) of one architecture in the pinned image
@@ -25,15 +35,17 @@ are `build/m2_qualify.py`'s, each one job of `.github/workflows/qualify-m2-go.ym
          `freshbench pilot count-go` (the selection `prepare-go` runs), then the pinned llvm-strip
          (`fb_postbuild --go`: as-built and no-pclntab) and its verification. Writes <out>/verdict.json.
   decide <rule> <candidates> <verdict-dir> --out <dir> --window <window.json> [--prior q.jsonl]
-         as m2_qualify (the same fold, the same walk in hash order, the same infrastructure cap).
+         as m2_qualify (the same fold, the same walk of each band in hash order, the same
+         infrastructure cap).
   smoke  <rule> <project-dir>
          the image check of image-lang.yml for Go: a tiny module through every configuration on every
          architecture with the same confined `docker run`, the architecture check and the strip.
 
-build/m2_qualify.py is imported, not changed: git, the root-commit fetch, the clone, the confined
-`docker run`, the no-follow snapshot and the decide machinery are its own. What is Go's is here. The
-infrastructure results this adds (`vendor_fetch_failed`, `image_mismatch`) join m2_qualify's
-INFRASTRUCTURE for this process, so they are retried and capped like its own.
+build/m2_qualify.py is imported, not changed: the rule and snapshot checks, git, the root-commit
+fetch, the clone, the licence gates (`dependency_licenses` for the vendored modules), the confined
+`docker run`, the no-follow snapshot and the plan and decide machinery are its own. What is Go's is
+here. The infrastructure results this adds (`vendor_fetch_failed`, `image_mismatch`) join
+m2_qualify's INFRASTRUCTURE for this process, so they are retried and capped like its own.
 
 Execution. On the runner nothing the candidate built is executed. `go mod vendor` and `go mod
 verify` run no code of the candidate's (`go generate` is never run). In the build container
@@ -46,7 +58,7 @@ import json, os, re, shutil, struct, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import m2_license  # noqa: E402
+import m2_license_osi  # noqa: E402
 import m2_qualify as mq  # noqa: E402
 
 GO_INFRA = {"vendor_fetch_failed", "image_mismatch"}
@@ -217,41 +229,25 @@ def vendored_modules(src):
     return [tuple(m) for m in mods]
 
 
-def module_licence(rel, module):
-    """True when the licence file `rel` is the vendored `module`'s own: in its directory, or in a
-    licence directory there (`LICENSES/`), never in a nested module's (`<module>/v2/LICENSE`)."""
-    prefix = f"vendor/{module}/"
-    if not rel.startswith(prefix):
-        return False
-    parts = rel[len(prefix):].split("/")
-    return all(p.lower() in m2_license.LICENSE_DIRS for p in parts[:-1])
-
-
-def dependency_gate(rule, src, texts):
+def dependency_gate(rule, src):
     """The vendored modules a build can link (those with a package in vendor/modules.txt): none may
-    be replaced (`prepare-go` refuses a replaced compiled dependency), each needs a licence text in
-    its own vendor directory, and every licence file under vendor/ must pass build/m2_license.py
-    like the project's own. Returns (result or None, record)."""
+    be replaced (`prepare-go` refuses a replaced compiled dependency); then the osi-v1 gate of
+    m2_qualify `dependency_licenses` on them, each module `<path>@<version>` owning its directory
+    `vendor/<path>` (a nested module's licence is never its parent's), with `within="vendor"`: a
+    licence file under vendor/ that is no such module's fails too. Returns (result or None,
+    problems, record)."""
     try:
         mods = [m for m in vendored_modules(src) if m[3]]
     except ValueError as e:
-        return "vendor_failed", {"why": str(e)[-500:]}
+        return "vendor_failed", str(e)[-500:], {}
     rec = {"vendored_modules": len(mods)}
     replaced = sorted(f"{m}@{v} => {r}" for m, v, r, _ in mods if r)
     if replaced:
-        return "dependency_replaced", {**rec, "why": replaced[:20]}
-    missing = []
-    for m, v, _, _ in mods:
-        if not [t for t in texts if module_licence(t, m) and m2_license.counts_as_license(src, t)]:
-            missing.append(f"{m}@{v}")
-    if missing:
-        return "dependency_license_missing", {**rec, "why": sorted(missing)[:20]}
-    if rule["dependency_license_gate"] != "m2_license":
-        raise SystemExit(f"unknown dependency_license_gate {rule['dependency_license_gate']!r}")
-    bad = m2_license.scan(src, texts, set(rule["candidates"]["licenses"].values()))
-    if bad:
-        return "dependency_license_failed", {**rec, "why": bad[:20]}
-    return None, rec
+        return "dependency_replaced", replaced[:20], rec
+    deps = {f"{m}@{v}": f"vendor/{m}" for m, v, _, _ in mods}
+    result, bad, record = mq.dependency_licenses(rule, src, deps, within="vendor")
+    rec["dependency_license_record"] = record
+    return result, bad[:20], rec
 
 
 # ---- screen -----------------------------------------------------------------------------------
@@ -264,24 +260,42 @@ def copy_licences(src, texts, lic_dir):
 
 
 def screen(rule, c, lic_dir, work, tree_dir=None):
-    """The first failure is the verdict."""
+    """m2_qualify's screen with Go's gates; the first failure is the verdict."""
     v = mq.base_record(c)
+    if m2_license_osi.gate(rule) != "osi-v1":  # the vendored modules' gate is osi-v1's alone
+        raise SystemExit(f"{rule.get('corpus')}: the Go screen needs license_gate osi-v1, not "
+                         f"{m2_license_osi.gate(rule)}")
+    cut = rule["candidates"].get("created_on_or_after")  # an open rule has no cutoff (RFC 8.0)
+    root_cut = rule.get("root_commit_on_or_after")
     if c["license"] not in rule["candidates"]["licenses"].values():
-        return {**v, "result": "license_not_permissive"}
+        return {**v, "result": "license_not_osi"}
     if not c["commit"]:
         return {**v, "result": "no_head"}
-    if mq.utc(c["created_at"]) < mq.utc(rule["candidates"]["created_on_or_after"]):
+    if cut is not None and mq.utc(c["created_at"]) < mq.utc(cut):
         return {**v, "result": "created_before_cutoff"}
     if not SHA1.fullmatch(c["commit"]):
         # a SHA-256 repository: m2_qualify's fetch and clone are SHA-1 only. Deterministic, so a
         # final verdict of its own, never an infrastructure retry
         return {**v, "result": "unsupported_object_format"}
     deadline = mq.Deadline(rule["budget_s"]["screen"])
+
+    def over_budget(stage, why):
+        """M2-D23, as m2_qualify's screen: an open rule's candidate that used up the screen budget
+        gets a verdict; a failure inside the budget stays what it was."""
+        if mq.is_open(rule) and deadline.expired():
+            return {**v, "result": "budget_exceeded", "budget": "screen", "stage": stage, "why": str(why)[-500:]}
+        return None
+
     try:
         flt, roots = mq.fetch_roots(c["full_name"], c["commit"], work, deadline)
     except (RuntimeError, subprocess.TimeoutExpired) as e:
-        return {**v, "result": "root_fetch_failed", "why": str(e)[-500:]}
-    ok, first = mq.root_verdict(roots, rule["root_commit_on_or_after"])
+        return over_budget("root_fetch", e) or {**v, "result": "root_fetch_failed", "why": str(e)[-500:]}
+    if root_cut is None:  # recorded as metadata, never a gate
+        if not roots:
+            return {**v, "result": "root_fetch_failed", "why": f"no root commit reachable from {c['commit']}"}
+        ok, first = True, mq.earliest_root(roots)
+    else:
+        ok, first = mq.root_verdict(roots, root_cut)
     v.update(root_commits=[r for r, _ in roots], root_commit_dates=[d for _, d in roots],
              root_commit_at=first, root_fetch_filter=flt)
     if not ok:
@@ -289,7 +303,7 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     src = os.path.join(work, "src")
     ok, subs, why = mq.clone(c["full_name"], c["commit"], src, deadline)
     if not ok:
-        return {**v, "result": "clone_failed", "why": why}
+        return over_budget("clone", why) or {**v, "result": "clone_failed", "why": why}
     v["submodules"] = subs
     res, rec = module_gates(rule, src)
     v.update(rec)
@@ -304,11 +318,13 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     texts = mq.license_texts(src)
     v["license_files"] = texts
     copy_licences(src, texts, lic_dir)
-    bad = m2_license.scan(src, texts, set(rule["candidates"]["licenses"].values()))
-    if bad:
-        return {**v, "result": "license_scan_failed", "why": bad[:20]}
-    if not [t for t in texts if m2_license.counts_as_license(src, t)]:
-        return {**v, "result": "no_license_text"}
+    res, bad, record = m2_license_osi.check(rule, src, texts)
+    if record is not None:  # the SPDX expressions found and the copyleft ids (source to ship)
+        v["license_record"] = record
+    if res == "license_scan_failed":
+        return {**v, "result": res, "why": bad[:20]}
+    if res:
+        return {**v, "result": res}
     image = os.environ.get("FB_IMAGE", "")
     if not mq.DIGEST_IMAGE.match(image):
         raise SystemExit(f"FB_IMAGE must be pinned by digest, not {image!r}")
@@ -317,14 +333,15 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     res, rec = vendor(rule, image, src, deadline)
     v.update(rec)
     if res:
-        return {**v, "result": res}
+        return (over_budget("vendor", rec.get("why", "")) if res == "vendor_fetch_failed" else None) \
+            or {**v, "result": res}
     vtexts = [t for t in mq.license_texts(src) if t.startswith("vendor/")]
     v["vendored_license_files"] = len(vtexts)
     copy_licences(src, vtexts, lic_dir)
-    res, rec = dependency_gate(rule, src, vtexts)
+    res, bad, rec = dependency_gate(rule, src)
     v.update(rec)
     if res:
-        return {**v, "result": res}
+        return {**v, "result": res, "why": bad}
     for rel in ("go.mod", "go.sum", "vendor/modules.txt"):
         if mq.regular(os.path.join(src, rel)):
             v[f"{os.path.basename(rel).replace('.', '_')}_sha256"] = mq.sha256_file(os.path.join(src, rel))
@@ -550,7 +567,7 @@ def main(argv):
         plan_allowed(mq.load(argv[1]))
         return mq.main(argv)
     if cmd == "screen":
-        rule, cands, i, out = mq.load(argv[1]), mq.load(argv[2]), int(argv[3]), argv[4]
+        (rule, cands), i, out = mq.rule_and_candidates(argv[1], argv[2]), int(argv[3]), argv[4]
         tree_dir = argv[5] if len(argv) > 5 else None
         lic_dir = argv[6] if len(argv) > 6 else os.path.join(out, "license")
         c = mq.candidate(cands, i)
@@ -559,7 +576,7 @@ def main(argv):
         mq.write_json(os.path.join(out, "screen.json"), v)
         print(json.dumps({"index": i, "result": v["result"]}))
     elif cmd == "build":
-        rule, cands, i, arch, out = mq.load(argv[1]), mq.load(argv[2]), int(argv[3]), argv[4], argv[5]
+        (rule, cands), i, arch, out = mq.rule_and_candidates(argv[1], argv[2]), int(argv[3]), argv[4], argv[5]
         tree, screen_json = argv[6], argv[7]
         c = mq.candidate(cands, i)
         s = mq.read_record(screen_json, dict) or {}
@@ -569,7 +586,7 @@ def main(argv):
         mq.write_json(os.path.join(out, "verdict.json"), v)
         print(json.dumps({"index": i, "arch": arch, "result": v["result"]}))
     elif cmd == "smoke":
-        probs = smoke(mq.load(argv[1]), argv[2])
+        probs = smoke(mq.effective_rule(mq.check_rule(mq.load(argv[1]))), argv[2])
         for p in probs:
             print(p)
         if probs:

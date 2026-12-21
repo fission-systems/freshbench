@@ -136,7 +136,7 @@ configurations. That fails closed, and closures are not rows.
 is listed under `open_decisions` with its RFC decision, docs/rfc-m2-corpus.md 6.2 and 12). It
 replaces the earlier proposal (first 20 qualifiers of the first 200 candidates, 40-600 eligible Nl
 functions, x86-64 only, `decide.py`): the candidates are `selection/m2-go/candidates.json`,
-qualified in hash order by `.github/workflows/qualify-m2-go.yml` and `build/m2_qualify_go.py`,
+qualified in hash order within each popularity band by `.github/workflows/qualify-m2-go.yml` and `build/m2_qualify_go.py`,
 which refuses to plan a window until the rule is decided. See `corpus/m2-go/README.md`. Its Nl gate
 counts with `freshbench pilot count-go`, the selection `prepare-go` runs on one build (the same
 code, `go_prepare::select_binary`), so the minimum is a minimum on what preparation selects from.
