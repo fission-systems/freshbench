@@ -43,7 +43,7 @@ class StringTable(unittest.TestCase):
         template = (i18n.ROOT / "site-bootstrap" / "index.template.html").read_text()
         used = set(re.findall(r"\{\{([a-z_]+)\}\}", template))
         nav_keys = {"sample_link", "tracks_link", "in_english", "population", "all_rows", "deduplicated", "speed",
-                    "language", "corpus_switcher", "card_sample_link", "card_sample_none"}
+                    "language", "corpus_switcher", "card_sample_link", "card_sample_none", "retired_notice"}
         self.assertEqual(used | nav_keys, set(TABLE["en"]) - {"language"} | nav_keys)
 
 

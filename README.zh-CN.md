@@ -25,9 +25,12 @@ FreshBench 是一个静态反编译器基准。它衡量反编译器的输出与
 DecBench 中的函数按指纹排除，这降低了工具见过某个函数的可能性，但不能证明它没见过。FreshBench
 有自己的真值（ground truth）和指标，用 Rust 编写，位于 [`crates/freshbench`](crates/freshbench/)。
 
-> **状态（2026-12-09）**： 评分器、CFG 构建器、GED、类型和重编译指标、`gaps` 以及清单都已实现并
-> 经过测试。M1 语料库已发布（[`corpus/m1`](corpus/m1/README.md)）并已冻结：不再对它进行 sweep，
-> 也不发布 M1 排行榜。工作转向 M2 语料库，从 `m2-cpp` 开始（[`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)）。
+> **状态（2026-12-21）**： 评分器、CFG 构建器、GED、类型和重编译指标、`gaps` 以及清单都已实现并
+> 经过测试。M1 语料库已发布（[`corpus/m1`](corpus/m1/README.md)）并已退役：它于 2026-12-09 冻结
+> （不再 sweep，不发布 M1 排行榜），自 2026-12-21 起其样本集和排名也已从网站撤下
+> （[`corpus/retired.json`](corpus/retired.json)）。其数据保留在固定的 Hugging Face 修订版本，用于溯源。
+> 在某个 M2 语料库冻结并通过资格验证之前，网站没有公开排名。工作转向 M2 语料库，从 `m2-cpp` 开始
+> （[`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)）。
 
 ## 目录
 
@@ -241,7 +244,7 @@ GED 只看图的形状。一个打印了错误常量、错误参数或凭空捏�
 
 | 里程碑 | 语言 | 架构 | 编译器 | 优化级别 | 状态 |
 |---|---|---|---|---|---|
-| **M1** | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | 已发布（[`corpus/m1`](corpus/m1/README.md)）；已冻结，不再 sweep，无排行榜（2026-12-09） |
+| **M1** | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | 已发布（[`corpus/m1`](corpus/m1/README.md)）；已冻结，不再 sweep，无排行榜（2026-12-09）；已退役，也无样本版块（2026-12-21） |
 | M2 | C++、C、Rust、Go、Zig：每种语言一个语料库（从 `m2-cpp` 开始） | x86-64、AArch64（C：全部四种） | 按语言 | 按语言 | 在 [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md) 中提出；C++ 已于 2026-12-04 决定，其他语言尚未决定 |
 | 之后 | C、C++ | + PE/PDB | + MSVC, MinGW-w64 | | 计划作为语言语料库之后的独立维度 |
 
@@ -249,7 +252,8 @@ GED 只看图的形状。一个打印了错误常量、错误参数或凭空捏�
 [`docs/rfc-multilang-corpus.md`](docs/rfc-multilang-corpus.md) 中决定（2026-12-03 通过，其 D4 除外）。
 M2 语料库在 [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md) 中提出：每种语言一个冻结的语料库，
 从 C++ 开始。M1 保持冻结：其数据不变，但不再对它进行 sweep，也不发布 M1 排行榜（所有者决定，
-2026-12-09）。为此进行的原始试点构建（[`corpus/pilot-cpp`](corpus/pilot-cpp/README.md)、
+2026-12-09）。自 2026-12-21 起 M1 已退役：其样本集也不再发布，其数据保留在固定的修订版本，用于溯源
+（所有者决定）。为此进行的原始试点构建（[`corpus/pilot-cpp`](corpus/pilot-cpp/README.md)、
 [`corpus/pilot-rust`](corpus/pilot-rust/README.md)、[`corpus/pilot-go`](corpus/pilot-go/README.md)）
 尚未发布，也不是里程碑。
 
@@ -278,7 +282,9 @@ M1 包含 20 个项目、285,875 条记录（每个构建中的函数）以及 7
 GitHub Pages 工作流（[pages](../../actions/workflows/pages.yml)）为每个冻结的语料库各构建一个公开
 排行榜，依据是 [`ci/leaderboard_runs.json`](ci/leaderboard_runs.json) 中为该语料库列出的已完成
 `evaluate` 运行；该文件按语料库 id 各存一个列表（`{"m1": [...], "m2-cpp": [...]}`）。M1（`m1`）
-仍在站点根目录，其他语料库位于 `/<id>/`，页面之间有语料库切换链接。语料库从不合并：每个语料库都有
+占用站点根目录，其他语料库位于 `/<id>/`，页面之间有语料库切换链接。列在
+[`corpus/retired.json`](corpus/retired.json) 中的语料库什么都不发布：它的列表必须为空，部署会撤下它的
+排名，它的样本版块也不发布。M1 自 2026-12-21 起已退役，因此在某个 M2 语料库发布之前网站没有排名。语料库从不合并：每个语料库都有
 自己的表、发布检查、去重视图和记录数。向 `main` 推送且修改了该文件时，会重新构建并部署排行榜。
 手动触发时可以为一个语料库提供其他运行 ID。对每个语料库，工作流只下载它固定的目标清单，校验其
 SHA-256 摘要，并检查至少有两个已登记的非 LLM 工具对该语料库的每个目标都有记录。显式的失败记录或
@@ -320,7 +326,7 @@ qualify-arch 运行、架构、编译器与优化级别、总体规模、页面�
 检查中。
 
 把 `deploy` 设为 false 手动触发时，只会生成供检查的 `leaderboard-preview` 工件。落地页在 `main`
-上的 `site-bootstrap/` 目录发生变化时从该目录部署；它只包含语料库统计，不含排名。
+上的 `site-bootstrap/` 目录发生变化时从该目录部署；它包含语料库统计和每个已退役语料库的一条说明，不含排名。
 
 ## 样本集
 
@@ -330,6 +336,8 @@ M1 的一次全量评测大约需要 20 小时。样本集是 M1 中一个固定
 ranking”；基于全量运行输出重新评分的工具条件不同，不参与排名，仅列出；排行榜的发布检查会拒绝样本结果
 （`ci/leaderboard_gate.py`），而且一个工具在样本上的数字很难说明它在 M1 上的数字。它的运行开销、其他工具的重新评分、它在网站上的版块，
 以及可选的回归检查，见 [`docs/sample-set.md`](docs/sample-set.md)。
+M1 已退役（2026-12-21）：其样本版块不再发布（样本发布检查会拒绝已退役语料库的样本），
+`rotating-sample.yml` 也不再抽取它的轮换样本。样本文件和下面的命令仍然可用。
 
 * **构成**。[`corpus/m1/sample.jsonl`](corpus/m1/sample.jsonl)：48 个二进制文件中的 910 条记录
   （786 个不同函数，去掉重命名克隆副本后为 784 个），M1 的 48 个构建（4 种架构 x 2 种编译器 x

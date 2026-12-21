@@ -1,13 +1,29 @@
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 
-from ci.sample_publish import main, problems, tool_policy
+from ci import corpora
+from ci.sample_publish import corpus_problems, main, problems, tool_policy
 from ci.sample_tools import default
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY = json.loads((ROOT / "ci" / "tools.json").read_text())
+M1 = corpora.load("m1", check_manifest=False)
+# what the header of a section of the committed M1 sample (corpus/m1/sample.jsonl) names
+HEADER = {"rule": "m1-sample-v1", "corpus": "M1", "corpus_revision": M1["revision"],
+          "manifest_sha256": M1["manifest_sha256"]}
+
+
+def live_corpora(dest):
+    """A corpus directory at `dest` holding M1's committed metadata and no
+    retired.json: the corpus directory as it was while M1 still published."""
+    dest = Path(dest)
+    (dest / "m1").mkdir(parents=True)
+    for name in ["corpus.json", *M1["dedup"]]:
+        shutil.copy(ROOT / "corpus" / "m1" / name, dest / "m1" / name)
+    return dest
 
 
 def section(registry=REGISTRY, evaluated=None, **overrides):
@@ -35,6 +51,7 @@ def section(registry=REGISTRY, evaluated=None, **overrides):
             "missing": missing,
             "excluded": excluded,
         },
+        "header": dict(HEADER),
     }
     out.update(overrides)
     return out
@@ -120,13 +137,52 @@ class PublicationGate(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             reg = Path(t) / "tools.json"
             reg.write_text(json.dumps(REGISTRY))
+            live = live_corpora(Path(t) / "corpus")
             good = Path(t) / "good.json"
             good.write_text(json.dumps(section()))
-            self.assertEqual(main(["sample_publish.py", "check", str(good), "--registry", str(reg)]), 0)
+            self.assertEqual(main(["sample_publish.py", "check", str(good), "--registry", str(reg),
+                                   "--corpora", str(live)]), 0)
             required, _ = tool_policy(REGISTRY)
             bad = Path(t) / "bad.json"
             bad.write_text(json.dumps(section(evaluated=required[:-1])))
-            self.assertEqual(main(["sample_publish.py", "check", str(bad), "--registry", str(reg)]), 1)
+            self.assertEqual(main(["sample_publish.py", "check", str(bad), "--registry", str(reg),
+                                   "--corpora", str(live)]), 1)
+            # the committed corpus directory: M1 is retired, so its complete sample is preview-only
+            self.assertEqual(main(["sample_publish.py", "check", str(good), "--registry", str(reg)]), 1)
+
+
+class SampleCorpus(unittest.TestCase):
+    """A section is published only for a corpus that still publishes: the one its
+    sample header names (manifest sha256 and revision), not retired."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.live = live_corpora(Path(self.tmp.name) / "corpus")
+
+    def test_a_section_of_a_corpus_that_publishes_passes(self):
+        self.assertEqual(corpus_problems(section(), self.live), [])
+
+    def test_a_section_of_a_retired_corpus_is_refused(self):
+        (self.live / "retired.json").write_text(json.dumps(
+            {"m1": {"since": "2026-12-21", "decision": "retired in a test"}}))
+        why = corpus_problems(section(), self.live)
+        self.assertEqual(len(why), 1)
+        self.assertIn("corpus m1, retired since 2026-12-21", why[0])
+
+    def test_the_committed_m1_sample_is_retired(self):
+        # owner decision 2026-12-21: no M1 sample section is published any more
+        why = corpus_problems(section())
+        self.assertTrue(any("corpus m1, retired since 2026-12-21" in w for w in why), why)
+
+    def test_a_section_whose_corpus_cannot_be_told_is_refused(self):
+        no_header = section()
+        del no_header["header"]
+        self.assertIn("no sample header", corpus_problems(no_header, self.live)[0])
+        other = section(header=dict(HEADER, manifest_sha256="0" * 64))
+        self.assertIn("the manifest of no corpus here", corpus_problems(other, self.live)[0])
+        moved = section(header=dict(HEADER, corpus_revision="f" * 40))
+        self.assertIn(f"corpus m1 pins {M1['revision']}", corpus_problems(moved, self.live)[0])
 
 
 if __name__ == "__main__":
