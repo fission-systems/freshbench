@@ -9,6 +9,13 @@ regression gate.
 **Its ranking is the sample's, never M1's.** The page ranks the tools run on the sample as the
 leaderboard does; nothing of it enters the leaderboard.
 
+**M1 is retired (owner decision, 2026-12-21).** Its sample section (`m1-sample-v1`) is no longer on
+the site, and the weekly draw of its rotating sample has stopped; see [On the site](#on-the-site) and
+[The weekly draw in CI](#the-weekly-draw-in-ci). The sample file, its rule and every local command on
+this page still work, and M1's data stays at its pinned Hugging Face revision for provenance. A corpus
+is retired by listing it in `corpus/retired.json` (`ci/corpora.py` `retired`); its `corpus.json` is
+never edited.
+
 ## Rules per corpus
 
 The rule is chosen by the language of the corpus truth (`sample::Rule::for_language`), never by a
@@ -141,7 +148,10 @@ and is not in the holdout file. Policy, which the commands enforce where they ca
 
 `.github/workflows/rotating-sample.yml` draws the rotating sample of a period without anyone running the
 commands above: every Monday for the ISO week (`2026-W51`), or on manual dispatch for a week or a month you
-name (`2026-12`). It runs `ci/rotating_sample.sh`, which
+name (`2026-12`), **while M1 is not retired**. Its first job reads `corpus/retired.json`
+(`ci/corpora.py retired m1`); M1 is retired since 2026-12-21, so the schedule and a dispatch now end
+there and draw nothing, and the draws committed under `corpus/m1/rotating/` stay as they are. While the
+corpus is not retired, it runs `ci/rotating_sample.sh`, which
 
 1. fetches the corpus's truth files and source files (about 3.4 GB; no binary) at the pinned dataset revision
    and checks every one against `corpus/m1/manifest.jsonl.gz`, a file already on disk included;
@@ -201,7 +211,11 @@ only in being started through its built-in path instead of an adapter.
   tools are excluded), and `ci/sample_publish.py` checks it against `ci/tools.json` together with
   `left_out_rows == 0` before `sample-site` is uploaded or fetched for a deploy. A partial tool
   set, an extra tool outside the default set, missing sample rows or a missing record stays in
-  `sample-preview`; `publish` then fails rather than uploading a public section.
+  `sample-preview`; `publish` then fails rather than uploading a public section. So does a sample
+  of a retired corpus (`corpus/retired.json`; the gate tells the corpus by the sample header's
+  manifest sha256 and revision): M1 is retired since 2026-12-21, so a run of this workflow on the
+  M1 sample is a preview only, and a dispatch with `publish` fails in its first step, before any
+  tool runs.
 * **rev.ng is not in the default list** (`"sample": false`, owner decision 2026-12-16). In run
   49590212445 its job was cancelled at the 350-minute job limit (17:42 to 23:32 UTC) while every
   other tool had finished, the longest (angr) in about 2 h 15 min; in run 49577895159 it was still
@@ -302,6 +316,15 @@ below). Locally: `freshbench sample site sample-run --info info.json --out DIR`.
 
 ## On the site
 
+**Since 2026-12-21 no sample section is published.** The only sample section was M1's, and M1 is
+retired (`corpus/retired.json`): the publication gate refuses a section of a retired corpus, so
+`ci/fetch_sample_section.py` copies nothing and every `pages.yml` deploy, the landing-page bootstrap
+included, leaves `/sample/` out. The landing page shows a notice in its place (`ci/assemble_landing.py`,
+string `retired_notice` in `site-bootstrap/i18n.json`, every site language): M1 is retired, its data
+stays at its pinned Hugging Face revision for provenance, and the M2 tables appear when their corpora
+are frozen and qualified. The live site changes at the next `pages.yml` deploy. What follows is how a
+section of a corpus that is not retired gets there.
+
 The page is published at `/sample/` (linked from the site's navigation as "Sample set"). It is
 never part of the leaderboard: no row of it is in the official table, its
 ranking, its Pareto chart or the dedup view, and `freshbench report` refuses sample data (a
@@ -316,7 +339,7 @@ ranking, its Pareto chart or the dedup view, and `freshbench report` refuses sam
   `site/sample/` (`ci/fetch_sample_section.py`: workflow file, branch, event and head repository
   are checked, the artifact must be exactly `index.html`, `results.json`, `SAMPLE.json` and their
   two translations, with or without `about.html`, `summary.html` and `summary.md` in every
-  language, and its `results.json` must pass the same publication gate), because a Pages
+  language, and its `results.json` must pass the same publication gate, the corpus check included), because a Pages
   deploy replaces the whole site. `sample.yml` itself never deploys and never dispatches
   `pages.yml`: the section appears with the next deploy. While no official leaderboard has been
   deployed, that is a landing-page-only dispatch of `pages.yml` (`evaluate_runs=[]`, `deploy=true`).
