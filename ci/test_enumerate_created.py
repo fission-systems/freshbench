@@ -185,6 +185,29 @@ class OpenEnumerationTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 en.extend(d, "50-499", 8, lookup, "2027-01-02T00:00:00Z")
 
+    def test_audit_finds_every_departure_from_the_rule(self):
+        _, (final, excluded, log, counts, bands) = self.run_build()
+        head = {"corpus": RULE["corpus"], "window": RULE["candidates"], "popularity_strata": RULE["popularity_strata"],
+                "counts": counts, "bands": bands}
+        with tempfile.TemporaryDirectory() as d:
+            en.write_open(d, head, final, excluded, log)
+            self.assertEqual(en.audit_open(RULE, d, M1), [])
+            en.extend(d, ">=5000", 9, lookup, "2027-01-01T00:00:00Z")
+            self.assertEqual(en.audit_open(RULE, d, M1), [])  # an extension is part of the snapshot
+            # rows rewritten with a consistent header are still checked against the rule
+            rows = json.loads(json.dumps(final))
+            rows[0]["band_index"] += 1
+            rows[1]["stars"] = 10
+            rows[2].pop("commit", None) if rows[2]["band_index"] < 5 else rows[2].update(commit="1" * 40)
+            en.write_open(d, head, rows, excluded, log)
+            bad = en.audit_open(RULE, d, M1)
+            self.assertTrue(any(rows[0]["full_name"] in b and "band" in b for b in bad), bad)
+            self.assertTrue(any(rows[1]["full_name"] in b and "stars:10" in b for b in bad), bad)
+            self.assertTrue(any(rows[2]["full_name"] in b and "pinned" in b for b in bad), bad)
+            other = json.loads(json.dumps(RULE))
+            other["candidates"]["max_size_kb"] = 204800
+            self.assertIn("the header's window is not the rule's candidates", en.audit_open(other, d, M1))
+
     def test_the_strata_are_checked_fail_closed(self):
         def bad(change):
             r = json.loads(json.dumps(RULE))
