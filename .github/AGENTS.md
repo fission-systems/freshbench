@@ -46,6 +46,12 @@ say so and fix the cause.
   publishes nothing, confines its build containers as `qualify-arch` does. A binary whose plain
   link does not strip to M1's sha256, or whose relocation copy is not its load image, is refused,
   never substituted.
+- `qualify-d1.yml` qualifies the dynamic track's corpus `d1` under `selection/d1/rule.json`
+  (`ci/dynamic/README.md`): one job per (host, arch, compiler) on `ubuntu-24.04` and
+  `ubuntu-24.04-arm` runs M1 programs in the dynamic sandbox (the only workflow that executes corpus
+  binaries, and only there), and `decide` gives every candidate of the rule a verdict. Manual,
+  read-only on the dataset, publishes and commits nothing; the image is built from the pinned inputs
+  on each host and never pushed. Its results never enter a static table.
 - `probe.yml` is a diagnostic. It is not a benchmark result.
 - `audit.yml` checks Cargo.lock against the RustSec advisory database (cargo-deny) weekly and when the
   lockfile changes. It is not in `test.yml`, so a new advisory cannot turn unrelated pull requests red.

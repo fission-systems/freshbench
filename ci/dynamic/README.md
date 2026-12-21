@@ -10,23 +10,32 @@ reads anything it writes.
 | `Dockerfile`, `build_image.sh` | the image: qemu-user built from source with plugins, the plugin, the guest sysroots, GDB and LLDB. Every input is pinned in `ci/pins.env` (`DYN_*`): the base image by digest, every Debian package by version from one snapshot, QEMU by the SHA-256 of its release tarball. |
 | `qemu/*.patch` | FreshBench's patches to QEMU; each one says why. `getrandom-seed.patch` answers a guest `getrandom(2)` from `-seed` instead of the host; `tsc-guest-count.patch` makes x86's time stamp counter count the guest's reads instead of host cycles. |
 | `plugin/shadow.c` | the truth: a read-only TCG plugin that keeps a shadow call stack and writes the record. |
-| `run.py` | one run in the sandbox, with or without a debugger. |
+| `run.py` | one run in the sandbox: a count run, the reference run, or a run with a debugger. |
+| `qualify.py` | the qualification of the corpus `d1` under `selection/d1/rule.json` (below); `.github/workflows/qualify-d1.yml` runs it on both hosts. |
 
 ## Build and run
 
 ```bash
 ci/dynamic/build_image.sh freshbench-dyn:dev
-# the debugger-free reference run, then one run per debugger
+# the stops (RFC 4.4): a count run with a stop at every function start, then the choice
+ci/dynamic/run.py --image freshbench-dyn:dev --binary B --arch x86_64 --count \
+    --stops "$(freshbench dynamic starts --twin B.unstripped)" --budget 2000000000 --out out/count
+freshbench dynamic stops --count out/count/truth.rec --twin B.unstripped --binary B --n 8
+# the debugger-free reference run, then one run per debugger, with those stops
 ci/dynamic/run.py --image freshbench-dyn:dev --binary B --arch x86_64 \
-    --stops 0x401250,0x401240 --budget 50000000 --out out/ref
+    --stops 0x401250@1,0x401250@5,0x401240@1 --budget 2000000000 --out out/ref
 ci/dynamic/run.py --image freshbench-dyn:dev --binary B --arch x86_64 \
-    --stops 0x401250,0x401240 --budget 50000000 --tool gdb --out out/gdb
+    --stops 0x401250@1,0x401250@5,0x401240@1 --budget 2000000000 --tool gdb --out out/gdb
 freshbench dynamic b1 --reference out/ref/truth.rec --run out/gdb/truth.rec \
     --tool out/gdb/tool/tool.jsonl --twin B.unstripped
 ```
 
 `B` is the stripped file the debugger sees; the stops are virtual addresses of `B`'s ELF
-file, chosen before any tool runs (RFC 4.4). `--twin` is the unstripped file of the same
+file, chosen before any tool runs (RFC 4.4). `0xV@K` stops at activation K of the
+address only, `0xV` at every activation. A debugger skips the other activations with its
+own ignore count and reports its own count of the breakpoint's activations (`"hit"`),
+which is compared with the plugin's. The program gets a read-only copy of `B` (files from
+the corpus store carry no mode) and of each `--input` file, under `/w/in/`. `--twin` is the unstripped file of the same
 build: its symbol table gives `main` (where a backtrace is cut) and its DWARF call sites
 are the static truth the shadow stack is audited against (below). `run.py` and
 `freshbench dynamic` refuse to start while `FRESHBENCH_SENTRY`, `FISSION_SENTRY` or `SENTRY_DSN` is set.
@@ -51,7 +60,7 @@ are the static truth the shadow stack is audited against (below). `run.py` and
 ## The record
 
 One event per line; `plugin/shadow.c` documents the format (`V freshbench-shadow 1`).
-`S` is a stop with the shadow stack, `K` a return the shadow stack did not predict
+`S` is a stop with the shadow stack, `H` a count run's activations of one stop address, `K` a return the shadow stack did not predict
 (every later stop is a truth conflict), `N` a workload that is not measured (threads, a
 signal handler, network, an unpinned time source, an exhausted budget), `G` a record that
 cannot be trusted, `C` the return address of a call in the program, `X` the module map,
@@ -80,5 +89,24 @@ with a program frame below it is a truth conflict.
   the shadow stack cannot predict: the stops after it are truth conflicts.
 * B3 (step and `finish`) is not driven yet: a `finish` can be cut short by another stop's
   breakpoint and needs its own design.
-* A workload enters the corpus `d1` only after runs on two host architectures give
-  identical normalised truth (`AGENTS.md`); that gate and the corpus come later.
+* Two of 84 LLDB runs of the probe on x86_64 stopped right after attaching, at the
+  dynamic loader's entry, with a breakpoint reason although no FreshBench breakpoint is
+  there. The driver ends such a run as an error (every stop `unknown`); it does not
+  continue past it. The cause is not known.
+
+## Qualification of `d1`
+
+A workload enters the corpus `d1` only after runs on two host architectures give
+identical normalised truth (`AGENTS.md`). `selection/d1/rule.json` is the rule, fixed
+before any run: every M1 stripped binary that is a program, as built (D11), with the
+rule's argv and inputs (none in the first wave), budget and N. No workload is picked by
+hand. `qualify.py run` is one host's half for one (arch, compiler): for each candidate in
+the rule's hash order, a count run, the stops, and the reference run, each held to the
+gate (exit 0, measured, under the budget); `qualify.py decide` admits a workload when every
+host of the rule measured it, chose the same stops and wrote the same normalised truth in
+both runs (`freshbench dynamic same-truth`), and gives every candidate of the rule a
+verdict, an infrastructure verdict for a job that left nothing. `--limit K` is a local
+trial and is never decided. `qualify-d1.yml` (manual) runs both halves on
+`ubuntu-24.04` and `ubuntu-24.04-arm` and leaves `qualification.jsonl` and
+`workloads.jsonl` as an artifact; the corpus `d1` is written from them in a reviewed
+change.

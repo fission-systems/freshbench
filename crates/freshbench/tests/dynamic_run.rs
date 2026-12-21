@@ -6,14 +6,16 @@
 //! `llvm-dwarfdump`): 0x4003ed, 0x4003f2, 0x4003f9, 0x400402 (all in `main`,
 //! [0x4003e0, 0x40040d)), 0x40057d, 0x4005aa, 0x4005b4, 0x4005d0 and 0x4005d7.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::Command;
 
 use freshbench::dynamic::{Frame, NotMeasured, Quality, StopStatus, Workload};
 use freshbench::dynamic_run::{
-    parse_record, parse_tool, score_b1_run, static_truth, StaticTruth, ToolEnd,
+    parse_record, parse_tool, score_b1_run, select_stops, static_truth, truth_difference,
+    StaticTruth, ToolEnd,
 };
+use sha2::{Digest, Sha256};
 
 /// A complete x86_64 record: the program at 0x400000, libc above it, two stops.
 const RUN: &str = "\
@@ -336,4 +338,243 @@ fn the_cli_refuses_to_run_with_telemetry_on() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+/// A count run (`count=on`): no stops, each stop address's activations.
+const COUNT: &str = "\
+V freshbench-shadow 1
+A x86_64
+I 7fff0000
+H 400500 5
+H 400520 0
+H 400530 1
+H 400540 2
+X prog 400000 404000
+E 98377 0
+";
+
+#[test]
+fn a_count_record_has_each_stop_addresss_activations() {
+    let r = parse_record(COUNT).unwrap();
+    assert!(r.stops.is_empty());
+    let want: BTreeMap<u64, u32> = [(0x400500, 5), (0x400520, 0), (0x400530, 1), (0x400540, 2)]
+        .into_iter()
+        .collect();
+    assert_eq!(r.hits, want);
+    // an address counted twice is no count
+    let twice = COUNT.replace("H 400530 1\n", "H 400530 1\nH 400530 1\n");
+    assert!(parse_record(&twice).is_err());
+}
+
+#[test]
+fn stops_are_the_first_n_entered_functions_in_the_pinned_order() {
+    let sha = "a8265e10ede6cc2b316ed1646e03221493b7029246d7cbddff6cf77975f55a70";
+    let starts = [0x400500u64, 0x400520, 0x400530, 0x400540, 0x400570];
+    let hits = parse_record(COUNT).unwrap().hits;
+    // RFC 4.4: the order is SHA-256 of the binary's sha256 and the start in hex
+    let mut order = starts.to_vec();
+    order.sort_by_key(|a| Sha256::digest(format!("{sha} 0x{a:x}")).to_vec());
+    let entered: Vec<u64> = order
+        .iter()
+        .copied()
+        .filter(|a| hits.get(a).copied().unwrap_or(0) > 0)
+        .collect();
+    let mut want = Vec::new();
+    for &a in &entered[..2] {
+        let h = hits[&a];
+        want.push((a, 1));
+        if h.div_ceil(2) > 1 {
+            want.push((a, h.div_ceil(2)));
+        }
+    }
+    assert_eq!(select_stops(sha, &starts, &hits, 2), want);
+    // a function the count run did not count or never entered is never kept
+    assert!(select_stops(sha, &starts, &hits, 10)
+        .iter()
+        .all(|(a, _)| *a != 0x400520 && *a != 0x400570));
+    // h = 5 stops at activations 1 and 3; h = 2 and h = 1 only at the first
+    let all = select_stops(sha, &starts, &hits, 10);
+    let of = |a: u64| -> Vec<u32> { all.iter().filter(|s| s.0 == a).map(|s| s.1).collect() };
+    assert_eq!(of(0x400500), vec![1, 3]);
+    assert_eq!(of(0x400540), vec![1]);
+    assert_eq!(of(0x400530), vec![1]);
+}
+
+#[test]
+fn two_hosts_agree_when_only_absolute_addresses_differ() {
+    let a = parse_record(RUN).unwrap();
+    // the same run on another host: the stack and the modules elsewhere
+    let moved = RUN
+        .replace("I 7fff0000", "I 7ffa0000")
+        .replace(" 7ffeff00 ", " 7ff9ff00 ")
+        .replace(" 7ffefe00 ", " 7ff9fe00 ")
+        .replace("7f0000123", "7e0000123")
+        .replace(
+            "X libc.so.6 7f0000000 7f0200000",
+            "X libc.so.6 7e0000000 7e0200000",
+        );
+    let b = parse_record(&moved).unwrap();
+    assert_eq!(truth_difference(&a, &b), None);
+
+    let longer = parse_record(&RUN.replace("E 98377 0", "E 98378 0")).unwrap();
+    assert!(truth_difference(&a, &longer)
+        .unwrap()
+        .contains("instructions"));
+    let other_stack = parse_record(&RUN.replace(",4005d7,", ",4005d0,")).unwrap();
+    assert!(truth_difference(&a, &other_stack)
+        .unwrap()
+        .contains("stop 2"));
+    let fewer_calls = parse_record(&RUN.replace("C 4005d7\n", "")).unwrap();
+    assert!(truth_difference(&a, &fewer_calls)
+        .unwrap()
+        .contains("calls"));
+    let counted = parse_record(COUNT).unwrap();
+    let recounted = parse_record(&COUNT.replace("H 400500 5", "H 400500 6")).unwrap();
+    assert!(truth_difference(&counted, &recounted)
+        .unwrap()
+        .contains("activations"));
+}
+
+#[test]
+fn a_debugger_may_report_its_own_activation_count() {
+    let map = parse_record(RUN).unwrap().map;
+    let skipped = "{\"pc\": \"0x4005c0\", \"hit\": 1, \"frames\": [\"0x4005c0\"]}\n\
+                   {\"pc\": \"0x4005c0\", \"hit\": 3, \"frames\": [\"0x4005c0\"]}\n\
+                   {\"end\": \"exited\"}\n";
+    let t = parse_tool(skipped, &map).unwrap();
+    assert_eq!(
+        t.stops.iter().map(|s| s.key.hit).collect::<Vec<_>>(),
+        vec![1, 3]
+    );
+    // a count that does not grow is no activation count
+    let back = skipped.replace("\"hit\": 3", "\"hit\": 1");
+    assert!(parse_tool(&back, &map).is_err());
+    let zero = skipped.replace("\"hit\": 1,", "\"hit\": 0,");
+    assert!(parse_tool(&zero, &map).is_err());
+}
+
+fn freshbench(args: &[&std::ffi::OsStr]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_freshbench"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn the_cli_lists_the_twins_function_starts() {
+    // the boundary track's truth: sized function symbols in code (the crt
+    // helpers have size 0 and no DWARF)
+    let twin = fixture("re_truth/gcc-x86_64.plain.elf");
+    let out = freshbench(&[
+        "dynamic".as_ref(),
+        "starts".as_ref(),
+        "--twin".as_ref(),
+        twin.as_os_str(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let starts = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        starts.trim(),
+        "0x4003e0,0x400500,0x400520,0x400530,0x400540,0x400570,0x4005c0"
+    );
+}
+
+#[test]
+fn the_cli_selects_stops_from_a_count_run() {
+    let d = scratch("stops");
+    let twin = fixture("re_truth/gcc-x86_64.plain.elf");
+    // every start of the twin counted: main and _start once, checked never
+    let full = COUNT.replace(
+        "H 400500 5\n",
+        "H 4003e0 1\nH 400500 5\nH 400570 0\nH 4005c0 1\n",
+    );
+    std::fs::write(d.join("count.rec"), &full).unwrap();
+    std::fs::write(d.join("partial.rec"), COUNT).unwrap();
+    let run = |n: &str| {
+        freshbench(&[
+            "dynamic".as_ref(),
+            "stops".as_ref(),
+            "--count".as_ref(),
+            d.join("count.rec").as_os_str(),
+            "--twin".as_ref(),
+            twin.as_os_str(),
+            "--binary".as_ref(),
+            twin.as_os_str(),
+            "--n".as_ref(),
+            n.as_ref(),
+        ])
+    };
+    let out = run("10");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let sha = freshbench::manifest::sha256_bytes(&std::fs::read(&twin).unwrap());
+    assert_eq!(v["binary_sha256"], sha);
+    assert_eq!(v["functions_entered"], 5);
+    let stops: Vec<String> = v["stops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s.as_str().unwrap().to_string())
+        .collect();
+    let hits = parse_record(&full).unwrap().hits;
+    let starts = [
+        0x4003e0u64,
+        0x400500,
+        0x400520,
+        0x400530,
+        0x400540,
+        0x400570,
+        0x4005c0,
+    ];
+    let want: Vec<String> = select_stops(&sha, &starts, &hits, 10)
+        .into_iter()
+        .map(|(a, k)| format!("0x{a:x}@{k}"))
+        .collect();
+    assert_eq!(stops, want);
+    // fewer entered functions than asked for is said, not padded
+    assert_eq!(v["functions_asked"], 10);
+    // a count run that did not count every start chooses nothing
+    std::fs::copy(d.join("partial.rec"), d.join("count.rec")).unwrap();
+    let out = run("10");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("0x4003e0"));
+}
+
+#[test]
+fn the_cli_compares_two_hosts_truth() {
+    let d = scratch("same");
+    std::fs::write(d.join("a.rec"), RUN).unwrap();
+    std::fs::write(
+        d.join("b.rec"),
+        RUN.replace("I 7fff0000", "I 7ffa0000")
+            .replace(" 7ffeff00 ", " 7ff9ff00 ")
+            .replace(" 7ffefe00 ", " 7ff9fe00 "),
+    )
+    .unwrap();
+    std::fs::write(d.join("c.rec"), RUN.replace("E 98377 0", "E 98378 0")).unwrap();
+    let same = |x: &str| {
+        freshbench(&[
+            "dynamic".as_ref(),
+            "same-truth".as_ref(),
+            d.join("a.rec").as_os_str(),
+            d.join(x).as_os_str(),
+        ])
+    };
+    let out = same("b.rec");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = same("c.rec");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("instructions"));
 }

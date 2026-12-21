@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
 """Run one dynamic-track workload in the sandbox (docs/rfc-dynamic-analysis.md 4.2-4.6).
 
-    run.py --image IMG --binary B --arch ARCH --stops 0xV,... --budget N --out DIR
-           [--tool gdb|lldb] [--wall-timeout S] [-- ARGV...]
+    run.py --image IMG --binary B --arch ARCH --stops 0xV[@K],... --budget N --out DIR
+           [--tool gdb|lldb | --count] [--input FILE ...] [--wall-timeout S] [-- ARGV...]
 
 Three containers from the image built by ci/dynamic/build_image.sh:
 
+A stop `0xV` stops at every activation of that address, `0xV@K` at activation K only
+(RFC 4.4 picks the first and the middle one). A count run (--count) stops nowhere: the
+record says how often each stop address ran, and `freshbench dynamic stops` chooses the
+workload's stops from it.
+
 * the program: qemu-user with FreshBench's shadow-stack plugin runs `B`, as an
   unprivileged user, with no network, no capabilities, no privilege gain, a read-only
-  root, a small private /tmp, PID and memory limits, `B` read-only, an empty pinned
+  root, a small private /tmp (its working directory), PID and memory limits, its own
+  read-only copy of `B` at /w and of each --input file at /w/in/, an empty pinned
   environment, stdin from /dev/null, a pinned CPU model and a pinned seed for
   AT_RANDOM and getrandom(2). With --tool it waits on a gdbstub on its own loopback.
 * the debugger (--tool only): the driver adapters/<tool>/dyn, sharing only the
@@ -32,6 +38,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -99,6 +106,8 @@ def qemu_command(a, sysroot, qtarget, cpu, name, interp):
     if interp:
         plugin.append(f"interp={sysroot}{interp}")
     plugin += [f"stop={s}" for s in a.stops.split(",") if s]
+    if getattr(a, "count", False):
+        plugin.append("count=on")
     plugin.append(f"budget={a.budget}")
     plugin.append("getrandom=seeded")  # the image's QEMU answers getrandom from -seed
     cmd = ["env", "-i", *GUEST_ENV, f"/opt/qemu/bin/qemu-{qtarget}", "-one-insn-per-tb",
@@ -106,6 +115,34 @@ def qemu_command(a, sysroot, qtarget, cpu, name, interp):
     if a.tool:
         cmd += ["-g", str(PORT)]
     return cmd + ["-plugin", ",".join(plugin), f"/w/{name}", *a.argv]
+
+
+def stage(binary, inputs, dest):
+    """Copy the program and its inputs into `dest`, which the program's container mounts
+    read-only at /w: files from the corpus store carry no mode, and the program never
+    sees the caller's files. Returns each input's sha256 by name."""
+    names = [os.path.basename(p) for p in inputs]
+    if len(set(names)) != len(names):
+        raise SystemExit("two inputs have the same name")
+    os.makedirs(os.path.join(dest, "in"))
+    prog = os.path.join(dest, os.path.basename(binary))
+    shutil.copyfile(binary, prog)
+    os.chmod(prog, 0o555)
+    sums = {}
+    for p, n in zip(inputs, names):
+        shutil.copyfile(p, os.path.join(dest, "in", n))
+        os.chmod(os.path.join(dest, "in", n), 0o444)
+        with open(p, "rb") as f:
+            sums[n] = hashlib.sha256(f.read()).hexdigest()
+    os.chmod(os.path.join(dest, "in"), 0o555)
+    return sums
+
+
+def unstage(dest):
+    if os.path.isdir(dest):
+        for root, dirs, _ in os.walk(dest):
+            os.chmod(root, 0o755)
+        shutil.rmtree(dest)
 
 
 def docker(*args, check=True, capture=True, timeout=None):
@@ -139,18 +176,27 @@ def main(argv=None):
     ap.add_argument("--budget", type=int, required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--tool", choices=["gdb", "lldb"])
+    ap.add_argument("--count", action="store_true",
+                    help="a count run: no stop, each stop address's activations")
+    ap.add_argument("--input", action="append", default=[],
+                    help="a file the program reads, at /w/in/NAME (repeatable)")
     ap.add_argument("--wall-timeout", type=int, default=600)
     ap.add_argument("argv", nargs="*")
     a = ap.parse_args(argv)
     refuse_telemetry()
     if a.budget <= 0:
         raise SystemExit("--budget must be positive")
+    if a.count and a.tool:
+        raise SystemExit("--count is a debugger-free run; it takes no --tool")
     qtarget, sysroot, cpu = ARCHES[a.arch]
     binary = os.path.abspath(a.binary)
     name = os.path.basename(binary)
     interp = elf_interp(binary)
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
+    staged = os.path.join(out, "stage")
+    unstage(staged)
+    inputs = stage(binary, a.input, staged)
     tool_out = os.path.join(out, "tool")
     if a.tool:
         os.makedirs(tool_out, exist_ok=True)
@@ -161,6 +207,7 @@ def main(argv=None):
            "manifest": docker("run", "--rm", *SANDBOX, a.image, "cat", "/opt/qemu/manifest.txt").stdout,
            "binary": name, "binary_sha256": hashlib.sha256(open(binary, "rb").read()).hexdigest(),
            "arch": a.arch, "stops": a.stops, "budget": a.budget, "argv": a.argv, "tool": a.tool,
+           "count": a.count, "inputs": inputs,
            "cpu": cpu, "seed": SEED, "guest_env": GUEST_ENV}
     t0 = time.monotonic()
     reading = record = None
@@ -182,7 +229,7 @@ def main(argv=None):
             raise RuntimeError("the reader made no FIFO")
         docker("run", "-d", "--name", prog, *SANDBOX, *LOGS, "--pids-limit", "64", "--memory", "2g",
                "--memory-swap", "2g", "--read-only", "--tmpfs", "/tmp:rw,size=64m,mode=1777",
-               "--user", NOBODY, "-w", "/tmp", "-v", f"{vol}:/p", "-v", f"{binary}:/w/{name}:ro",
+               "--user", NOBODY, "-w", "/tmp", "-v", f"{vol}:/p", "-v", f"{staged}:/w:ro",
                a.image, *qemu_command(a, sysroot, qtarget, cpu, name, interp))
         if a.tool:
             docker("run", "-d", "--name", dbg, *LOGS, "--network", f"container:{prog}",
@@ -190,7 +237,7 @@ def main(argv=None):
                    "--security-opt", "no-new-privileges", "--pids-limit", "256", "--memory", "4g",
                    "--read-only", "--tmpfs", "/tmp:rw,size=256m,mode=1777",
                    "--user", f"{os.getuid()}:{os.getgid()}",
-                   "-e", "HOME=/tmp", "-v", f"{binary}:/w/{name}:ro",
+                   "-e", "HOME=/tmp", "-v", f"{staged}:/w:ro",
                    "-v", f"{repo}/adapters:/fb/adapters:ro", "-v", f"{tool_out}:/o",
                    a.image, "python3", f"/fb/adapters/{a.tool}/dyn", "--port", str(PORT),
                    "--binary", f"/w/{name}", "--sysroot", sysroot, "--stops", a.stops,
@@ -215,6 +262,7 @@ def main(argv=None):
         for c in (dbg, prog, reader):
             docker("rm", "-f", c, check=False)
         docker("volume", "rm", "-f", vol, check=False)
+        unstage(staged)
     with open(os.path.join(out, "run.json"), "w") as f:
         json.dump(run, f, indent=1, sort_keys=True)
     return 0

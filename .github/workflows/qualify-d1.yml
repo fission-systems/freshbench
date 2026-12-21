@@ -1,0 +1,115 @@
+name: qualify-d1
+# Qualification of the d1 candidates (docs/rfc-dynamic-analysis.md 4.1 and 4.4) under
+# selection/d1/rule.json: every M1 stripped program, run with the rule's argv and inputs in the
+# dynamic sandbox (ci/dynamic/run.py) on both hosts of the rule, ubuntu-24.04 (x86_64) and
+# ubuntu-24.04-arm. One job per (host, arch, compiler) runs ci/dynamic/qualify.py: a count run,
+# the stops (RFC 4.4) and the reference run of every candidate. `decide` admits a workload only
+# when both hosts measured it and wrote the same normalised truth, and gives every candidate of
+# the rule a verdict (a job that left nothing is an infrastructure verdict, never a gap).
+# The instrument image is built on each host from the pinned inputs (ci/pins.env DYN_*) and
+# cached by their hash; nothing is pushed. The M1 binaries are fetched read only and checked
+# against the manifest. Manual only; nothing is published or committed: `qualification` is an
+# artifact, and the d1 corpus is written from it in a reviewed change.
+on:
+  workflow_dispatch:
+    inputs:
+      jobs: { description: "workloads in flight per job (1-4)", default: "3" }
+permissions: { contents: read }
+concurrency: { group: qualify-d1, cancel-in-progress: false }
+env:
+  RULE: selection/d1/rule.json
+jobs:
+  image:
+    strategy:
+      matrix: { host: [ubuntu-24.04, ubuntu-24.04-arm] }
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - id: k
+        run: echo "key=d1-image-${{ matrix.host }}-${{ hashFiles('ci/dynamic/Dockerfile', 'ci/dynamic/build_image.sh', 'ci/dynamic/plugin/**', 'ci/dynamic/qemu/**', 'ci/pins.env') }}" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: "${{ runner.temp }}/image", key: "${{ steps.k.outputs.key }}" }
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          bash ci/dynamic/build_image.sh freshbench-dyn:qualify
+          mkdir -p "$RUNNER_TEMP/image"
+          docker save freshbench-dyn:qualify | zstd -T0 -q -o "$RUNNER_TEMP/image/image.tar.zst"
+  freshbench:
+    strategy:
+      matrix: { host: [ubuntu-24.04, ubuntu-24.04-arm] }
+    runs-on: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - run: cargo build --release --locked -p freshbench
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "d1-freshbench-${{ matrix.host }}", path: target/release/freshbench, retention-days: 7 }
+  shard:
+    needs: [image, freshbench]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        host: [ubuntu-24.04, ubuntu-24.04-arm]
+        arch: [x86_64, i686, aarch64, armv7]
+        compiler: [gcc, clang]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - id: k
+        run: echo "key=d1-image-${{ matrix.host }}-${{ hashFiles('ci/dynamic/Dockerfile', 'ci/dynamic/build_image.sh', 'ci/dynamic/plugin/**', 'ci/dynamic/qemu/**', 'ci/pins.env') }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: "${{ runner.temp }}/image", key: "${{ steps.k.outputs.key }}", fail-on-cache-miss: true }
+      - run: zstd -dc "$RUNNER_TEMP/image/image.tar.zst" | docker load
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: "d1-freshbench-${{ matrix.host }}", path: "${{ runner.temp }}/fb" }
+      - name: qualify this host's half (fetch read only, run sandboxed)
+        env:
+          D1_HOST: ${{ matrix.host }}
+          D1_ARCH: ${{ matrix.arch }}
+          D1_COMPILER: ${{ matrix.compiler }}
+          D1_JOBS: ${{ inputs.jobs }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$D1_JOBS" =~ ^[1-4]$ ]]; then echo "jobs must be 1-4" >&2; exit 1; fi
+          chmod +x "$RUNNER_TEMP/fb/freshbench"
+          python3 ci/dynamic/qualify.py run --rule "$RULE" --arch "$D1_ARCH" --compiler "$D1_COMPILER" \
+            --host "$D1_HOST" --image freshbench-dyn:qualify --freshbench "$RUNNER_TEMP/fb/freshbench" \
+            --data "$RUNNER_TEMP/data" --out "$RUNNER_TEMP/out" --jobs "$D1_JOBS" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: "d1-${{ matrix.host }}-${{ matrix.arch }}-${{ matrix.compiler }}"
+          # the host's verdicts and the records of every program it ran; not the binaries
+          path: |
+            ${{ runner.temp }}/out/host.jsonl
+            ${{ runner.temp }}/out/*/*/truth.rec
+            ${{ runner.temp }}/out/*/*/run.json
+          retention-days: 90
+  decide:
+    needs: [freshbench, shard]
+    # also after failed shards (their candidates get an infrastructure verdict)
+    if: ${{ !cancelled() && needs.freshbench.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: d1-freshbench-ubuntu-24.04, path: "${{ runner.temp }}/fb" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "d1-ubuntu-*", path: "${{ runner.temp }}/hosts" }
+      - name: decide
+        run: |
+          set -euo pipefail
+          chmod +x "$RUNNER_TEMP/fb/freshbench"
+          dirs=()
+          for d in "$RUNNER_TEMP"/hosts/*/; do [ -f "$d/host.jsonl" ] && dirs+=("$d"); done
+          if [ "${#dirs[@]}" = 0 ]; then echo "no shard left a result" >&2; exit 1; fi
+          python3 ci/dynamic/qualify.py decide --rule "$RULE" --freshbench "$RUNNER_TEMP/fb/freshbench" \
+            --out "$RUNNER_TEMP/qualification" "${dirs[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: qualification, path: "${{ runner.temp }}/qualification", retention-days: 90 }

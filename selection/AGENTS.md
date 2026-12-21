@@ -57,6 +57,17 @@ CPP-8, decided 2026-12-04):
   order, whichever job finished first; candidates are never skipped (a job that did not finish has
   no verdict and is in the next window) and never added by hand.
 
+## Dynamic corpus `d1`
+
+`selection/d1/rule.json` is the rule of the dynamic track's corpus (docs/rfc-dynamic-analysis.md 4.1,
+4.4): every M1 stripped binary that is a program, as built, with the rule's argv and inputs, budget and
+N, in the order `sha256("freshbench-d1/" + stripped sha256)`. It is fixed before any run; a change is a
+new rule and a new qualification, never an edit after a verdict exists. `ci/dynamic/qualify.py`
+(`qualify-d1.yml`) tries every candidate and gives each a verdict; a workload qualifies only when both
+hosts of the rule measured it and agree on its normalised truth. Never add, drop or reorder a workload
+by hand, and never choose argv or inputs per program after seeing a run: a workload that needs them
+comes from a rule that fixes them for every candidate it covers.
+
 ## Commands
 
 Regenerating candidates requires the GitHub API (`gh`) and network access; do it only when

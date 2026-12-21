@@ -48,6 +48,10 @@ pub struct Record {
     /// return addresses (program offsets) of the calls in the program the run
     /// executed, sorted
     pub calls: Vec<u64>,
+    /// a count run's (`count=on`) activations of each stop address, keyed by
+    /// the address as the stop was given (a virtual address of the program's
+    /// ELF file)
+    pub hits: BTreeMap<u64, u32>,
 }
 
 /// What the program's unstripped twin says, independently of any run: `main`
@@ -165,6 +169,7 @@ pub fn parse_record(text: &str) -> Result<Record> {
     let mut workload = Workload::Measured;
     let mut modules = Vec::new();
     let mut raw_calls = Vec::new();
+    let mut hits = BTreeMap::new();
     let mut end = None;
     for (n, line) in lines {
         let at = || format!("record line {}", n + 1);
@@ -210,6 +215,13 @@ pub fn parse_record(text: &str) -> Result<Record> {
             }
             ("G", 2 | 3) => bail!("the record cannot be trusted: {}", f[1]),
             ("C", 2) => raw_calls.push(hex(f[1]).with_context(at)?),
+            ("H", 3) => {
+                let a = hex(f[1]).with_context(at)?;
+                let h: u32 = f[2].parse().with_context(at)?;
+                if hits.insert(a, h).is_some() {
+                    bail!("{}: the stop address {a:x} is counted twice", at());
+                }
+            }
             ("X", 4) => modules.push(Module {
                 name: f[1].to_string(),
                 start: hex(f[2]).with_context(at)?,
@@ -276,6 +288,7 @@ pub fn parse_record(text: &str) -> Result<Record> {
         workload,
         icount,
         calls,
+        hits,
     })
 }
 
@@ -302,6 +315,7 @@ pub struct ToolAnswers {
 #[serde(deny_unknown_fields)]
 struct ToolLine {
     pc: Option<String>,
+    hit: Option<u32>,
     frames: Option<Vec<String>>,
     end: Option<String>,
     detail: Option<String>,
@@ -313,8 +327,10 @@ fn hex0x(s: &str) -> Result<u64> {
         .ok_or_else(|| anyhow!("not a 0x address: {s:?}"))?)
 }
 
-/// Read one driver's JSON lines. A stop's hit is its rank among the driver's
-/// stops at the same PC, in the order the debugger stopped.
+/// Read one driver's JSON lines. A stop's hit is the debugger's own
+/// activation count when the driver reports one (`"hit"`: it skipped
+/// activations), else its rank among the driver's stops at the same PC, in
+/// the order the debugger stopped.
 pub fn parse_tool(text: &str, map: &ModuleMap) -> Result<ToolAnswers> {
     let mut hits: BTreeMap<u64, u32> = BTreeMap::new();
     let mut stops = Vec::new();
@@ -334,7 +350,15 @@ pub fn parse_tool(text: &str, map: &ModuleMap) -> Result<ToolAnswers> {
                     .collect::<Result<Vec<_>>>()
                     .with_context(at)?;
                 let hit = hits.entry(pc).or_insert(0);
-                *hit += 1;
+                match l.hit {
+                    Some(h) if h <= *hit => bail!(
+                        "{}: activation {h} at 0x{pc:x} after activation {}",
+                        at(),
+                        *hit
+                    ),
+                    Some(h) => *hit = h,
+                    None => *hit += 1,
+                }
                 stops.push(normalize_b1(map, pc, *hit, &frames)?);
             }
             (None, None, Some(e)) if e == "exited" => end = ToolEnd::Exited,
@@ -473,4 +497,147 @@ pub fn b1_files(
         calls_without_static_truth,
         report,
     })
+}
+
+/// The program's function starts (virtual addresses of its ELF file), from
+/// the unstripped twin: the boundary track's truth
+/// ([`crate::boundaries::truth`]), so a stop is a function the static
+/// benchmark also scores.
+pub fn function_starts(twin: &[u8]) -> Result<Vec<u64>> {
+    Ok(crate::boundaries::truth(twin)?
+        .into_iter()
+        .map(|f| f.start)
+        .collect())
+}
+
+/// RFC 4.4: the stops of a workload, chosen from the corpus and the
+/// reference trace only. The function starts are ordered by SHA-256 of
+/// `"<binary sha256> 0x<start>"`; the first `n` that the count run entered
+/// are kept, each with its first activation and activation `ceil(h / 2)`
+/// (once when that is the first). Returns `(start, activation)` in that order.
+pub fn select_stops(
+    binary_sha256: &str,
+    starts: &[u64],
+    hits: &BTreeMap<u64, u32>,
+    n: usize,
+) -> Vec<(u64, u32)> {
+    use sha2::{Digest, Sha256};
+    let mut order: Vec<(Vec<u8>, u64)> = starts
+        .iter()
+        .map(|&a| {
+            (
+                Sha256::digest(format!("{binary_sha256} 0x{a:x}")).to_vec(),
+                a,
+            )
+        })
+        .collect();
+    order.sort();
+    order.dedup();
+    let mut out = Vec::new();
+    for (_, a) in order
+        .into_iter()
+        .filter(|(_, a)| hits.get(a).copied().unwrap_or(0) > 0)
+        .take(n)
+    {
+        out.push((a, 1));
+        let mid = hits[&a].div_ceil(2);
+        if mid > 1 {
+            out.push((a, mid));
+        }
+    }
+    out
+}
+
+/// What `freshbench dynamic stops` prints.
+#[derive(Debug, Serialize)]
+pub struct StopSelection {
+    pub binary_sha256: String,
+    /// N, pinned per workload (D9)
+    pub functions_asked: usize,
+    /// how many functions were kept: fewer than asked when the run entered
+    /// fewer
+    pub functions_entered: usize,
+    /// `0x<virtual address>@<activation>`, in the pinned order
+    pub stops: Vec<String>,
+}
+
+/// Choose a workload's stops from its count run, the unstripped twin and
+/// the executed (stripped) binary.
+pub fn stops_files(
+    count: &std::path::Path,
+    twin: &std::path::Path,
+    binary: &std::path::Path,
+    n: usize,
+) -> Result<StopSelection> {
+    let rec = parse_record(
+        &std::fs::read_to_string(count).with_context(|| format!("reading {}", count.display()))?,
+    )
+    .context("the count run's record")?;
+    if rec.workload != Workload::Measured {
+        bail!(
+            "the count run did not measure the workload: {:?}",
+            rec.workload
+        );
+    }
+    let starts = function_starts(
+        &std::fs::read(twin).with_context(|| format!("reading {}", twin.display()))?,
+    )
+    .context("the program's unstripped twin")?;
+    if let Some(a) = starts.iter().find(|a| !rec.hits.contains_key(a)) {
+        bail!("the count run did not count the function start 0x{a:x}");
+    }
+    let sha = crate::manifest::sha256_file(binary)?;
+    let stops = select_stops(&sha, &starts, &rec.hits, n);
+    let functions_entered = stops.iter().filter(|s| s.1 == 1).count();
+    Ok(StopSelection {
+        binary_sha256: sha,
+        functions_asked: n,
+        functions_entered,
+        stops: stops
+            .into_iter()
+            .map(|(a, k)| format!("0x{a:x}@{k}"))
+            .collect(),
+    })
+}
+
+/// The first difference between two runs' normalised truth, or `None` when
+/// they agree (the qualification gate's two-host check, RFC 4.1). Absolute
+/// addresses (the initial SP, module placement) are not truth; everything
+/// normalised is compared, the instruction count included.
+pub fn truth_difference(a: &Record, b: &Record) -> Option<String> {
+    if a.arch != b.arch || a.program != b.program {
+        return Some(format!(
+            "the program: {} ({}) and {} ({})",
+            a.program, a.arch, b.program, b.arch
+        ));
+    }
+    if a.workload != b.workload {
+        return Some(format!(
+            "the workload status: {:?} and {:?}",
+            a.workload, b.workload
+        ));
+    }
+    if a.icount != b.icount {
+        return Some(format!("guest instructions: {} and {}", a.icount, b.icount));
+    }
+    if a.stops.len() != b.stops.len() {
+        return Some(format!(
+            "{} stops and {} stops",
+            a.stops.len(),
+            b.stops.len()
+        ));
+    }
+    if let Some(i) = (0..a.stops.len()).find(|&i| a.stops[i] != b.stops[i]) {
+        return Some(format!("stop {} differs", i + 1));
+    }
+    if a.calls != b.calls {
+        return Some("the executed calls differ".into());
+    }
+    if a.hits.keys().ne(b.hits.keys()) {
+        return Some("the counted stop addresses differ".into());
+    }
+    if let Some((x, _)) = a.hits.iter().find(|(x, h)| b.hits.get(x) != Some(h)) {
+        return Some(format!("the activations of 0x{x:x} differ"));
+    }
+    None
 }
