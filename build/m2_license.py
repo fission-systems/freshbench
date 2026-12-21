@@ -202,6 +202,9 @@ TITLES = {
     "BSL-1.0": {"boost software license 1.0", "bsl-1.0"},
     "Unlicense": {"the unlicense", "unlicense", "the unlicense (unlicense)"},
 }
+# the same titles in the British spelling ("The MIT Licence"): a title names the text that follows,
+# which must still be the canonical text (the m2-cpp audit found "The MIT Licence." failing MIT)
+TITLES = {k: v | {t.replace("license", "licence") for t in v} for k, v in TITLES.items()}
 
 
 # a name, a copyright line or a holder line never holds these: a rider in a name is a sentence

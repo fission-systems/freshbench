@@ -134,6 +134,16 @@ class ClassifyTest(unittest.TestCase):
         # a missing final full stop
         self.assertEqual(named(TEXT["MIT"].rstrip().rstrip(".")), "MIT")
 
+    def test_a_title_in_the_british_spelling_is_a_title(self):
+        # the m2-cpp audit found "The MIT Licence." failing seven MIT texts in r1
+        mit = TEXT["MIT"].split("\n\n", 1)[1]
+        self.assertEqual(named("The MIT Licence.\n\n" + mit), "MIT")
+        bsd = TEXT["BSD-3-Clause"].split("\n\n", 1)[1]
+        self.assertEqual(named("BSD 3-Clause Licence\n\n" + bsd), "BSD-3-Clause")
+        # a title still names only its own text
+        self.assertIsNone(named("The MIT Licence.\n\n" + bsd))
+        self.assertIsNone(named("The Licence.\n\n" + mit))
+
     def test_extra_operative_text_fails(self):
         cases = {
             "BUSL naming Apache-2.0 as its change licence": BUSL,
