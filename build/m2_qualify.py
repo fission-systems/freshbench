@@ -13,7 +13,9 @@ The rule is `selection/<corpus>/rule.json`; the ordered, pinned candidates are
          no attempt of the committed file: its results were never committed.
   screen <rule> <candidates> <index> <out> <tree-dir> [<licence-dir>]
          no image: the root-commit check (CPP-2), a clone at the pin with submodules, a `main`,
-         the repository licence and the fail-closed licence gate (CPP-7, build/m2_license.py).
+         the repository licence and the fail-closed licence gate the rule names (`license_gate`:
+         absent or `cpp7`, CPP-7, build/m2_license.py; `osi-v1`, build/m2_license_osi.py, which
+         also records the SPDX expressions and copyleft ids in `license_record`).
          Writes <out>/screen.json, copies every licence file to <licence-dir> (a separate artifact;
          default <out>/license) and, when the candidate passes, the checked-out tree to
          <tree-dir>/src.tar.gz for the build jobs.
@@ -34,9 +36,10 @@ The rule is `selection/<corpus>/rule.json`; the ordered, pinned candidates are
          architecture with the same confined `docker run`, `.rela.text` and strip verification.
 
 What a rule may change (each key absent means the C++ behaviour above; m2-c sets them, RFC 6.1):
-  license_gate         "permissive" (CPP-7, m2_license.scan) or "osi" (M1's rule: the repository's
-                       licence is one of the rule's OSI ids, and every licence file is open source,
-                       fail closed, m2_license.scan_osi; copyleft passes and is recorded)
+  license_gate         "cpp7" (CPP-7, m2_license.scan; the default) or "osi-v1" (the repository's
+                       licence is one of the rule's OSI ids, and every licence file is whole OSI
+                       texts of the pinned SPDX list, fail closed, build/m2_license_osi.py; copyleft
+                       passes and is recorded in `license_record`)
   require_main         false: no `main` gate (M1 had none; a library's shared objects are binaries)
   main_extensions      the source extensions the `main` gate reads
   count                "pilot" (`freshbench pilot count`, C++) or "prepare" (`freshbench prepare
@@ -67,6 +70,7 @@ import datetime, hashlib, json, os, re, shutil, stat, struct, subprocess, sys, t
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import m2_license  # noqa: E402
+import m2_license_osi  # noqa: E402
 
 DIGEST_IMAGE = re.compile(r"^[a-z0-9.-]+(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}$")
 # results that are not the candidate's: retried, at most max_infrastructure_attempts times
@@ -348,11 +352,9 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     """CPP-2's root-commit check, then CPP-4 items 1-3 and CPP-7. The first failure is the verdict."""
     v = base_record(c)
     cut = rule["candidates"]["created_on_or_after"]
-    gate = rule.get("license_gate", "permissive")  # "osi": M1's rule (m2-c, RFC 6.1)
-    if gate not in ("permissive", "osi"):
-        raise SystemExit(f"unknown license_gate {gate!r}")
+    gate = m2_license_osi.gate(rule)  # "cpp7" (CPP-7, m2-cpp r1) or "osi-v1" (build/m2_license_osi.py)
     if c["license"] not in rule["candidates"]["licenses"].values():
-        return {**v, "result": "license_not_osi" if gate == "osi" else "license_not_permissive"}
+        return {**v, "result": "license_not_permissive" if gate == "cpp7" else "license_not_osi"}
     if not c["commit"]:
         return {**v, "result": "no_head"}
     if utc(c["created_at"]) < utc(cut):
@@ -380,14 +382,13 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
         dst = os.path.join(lic_dir, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copyfile(os.path.join(src, rel), dst, follow_symlinks=False)
-    if gate == "osi":
-        bad, v["license_families"] = m2_license.scan_osi(src, texts, set(rule["candidates"]["licenses"].values()))
-    else:
-        bad = m2_license.scan(src, texts, set(rule["candidates"]["licenses"].values()))
-    if bad:
-        return {**v, "result": "license_scan_failed", "why": bad[:20]}
-    if not [t for t in texts if m2_license.counts_as_license(src, t)]:
-        return {**v, "result": "no_license_text"}
+    result, bad, record = m2_license_osi.check(rule, src, texts)
+    if record is not None:  # osi-v1: the SPDX expressions found and the copyleft ids (source to ship)
+        v["license_record"] = record
+    if result == "license_scan_failed":
+        return {**v, "result": result, "why": bad[:20]}
+    if result:
+        return {**v, "result": result}
     if tree_dir:
         v["tree_sha256"] = pack_tree(src, os.path.join(tree_dir, "src.tar.gz"))
     return {**v, "result": "screened"}
@@ -916,7 +917,7 @@ def fold(rule, prior, index, attempt, screen_rec, cands):
     rec["attempts"] = list(rec.get("attempts", [])) + [attempt]
     if screen_rec:
         for k in ("root_commits", "root_commit_dates", "root_commit_at", "root_fetch_filter", "submodules",
-                  "license_files", "license_families", "why", "tree_sha256"):
+                  "license_files", "license_record", "why", "tree_sha256"):
             if k in screen_rec:
                 rec[k] = screen_rec[k]
     infra = sum(1 for a in rec["attempts"] if a["kind"] == "infrastructure")

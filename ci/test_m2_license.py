@@ -298,6 +298,16 @@ class RiderTest(unittest.TestCase):
         self.assertEqual(named(own + bsd.replace("the copyright holder nor", "Example Org nor")), "BSD-3-Clause")
         self.assertIsNone(named(own + bsd.replace("the copyright holder nor", "Example Org, Resale Disallowed nor")))
 
+    def test_a_wrapped_holder_list_names_each_holder(self):
+        # #280 review: a list continued on the next line is a list too, so a name slot may take one
+        # of its names
+        bsd = TEXT["BSD-3-Clause"].split("\n\n", 1)[1]
+        own = "Copyright 2026 Acme,\nJane Doe, John Roe\n\n"
+        for name in ("Jane Doe", "John Roe", "Acme"):
+            with self.subTest(name):
+                self.assertEqual(named(own + bsd.replace("the copyright holder nor", f"{name} nor")), "BSD-3-Clause")
+        self.assertIsNone(named(own + bsd.replace("the copyright holder nor", "Jane Doe, Resale Disallowed nor")))
+
     def test_a_copyright_line_is_at_most_160_characters(self):
         body = TEXT["MIT"].split("\n\n", 1)[1]
         holder = "The " + "Example " * 19 + "Foundation"
