@@ -57,6 +57,11 @@ CPP-8, decided 2026-12-04):
   order, whichever job finished first; candidates are never skipped (a job that did not finish has
   no verdict and is in the next window) and never added by hand.
 
+`selection/m2-zig/` holds the proposed rule (`"status": "proposed"`; its `open_decisions` are the
+owner's) and the candidate snapshot of `m2-zig`, made by the same `enumerate_created.py`. `supply.json`
+and `zon-census.json` are measured evidence for the open decisions; no script reads them and neither is
+a verdict. `qualify-m2-zig.yml` refuses to start until the rule is decided.
+
 ## Dynamic corpus `d1`
 
 `selection/d1/rule.json` is the rule of the dynamic track's corpus (docs/rfc-dynamic-analysis.md 4.1,
