@@ -1,4 +1,4 @@
-# RFC: M2, multi-language corpora (C++, C, Go, Rust, Zig)
+# RFC: M2, multi-language corpora (C++, C, Go, Rust, Zig, Swift)
 
 Status:
 
@@ -20,22 +20,50 @@ Status:
   leaderboard is published; the sweeps the gate refused (#124, #133, #138) are not rerun. No M1
   leaderboard was ever published (`ci/leaderboard_runs.json` lists no M1 run). The C table waits
   for `m2-c` (M2-D12, [section 2](#2-the-request-and-what-m2-is)).
-* **Everything else is proposed, not decided.** That covers C, Go, Rust, Zig and the remaining
-  shared items in [section 12](#12-decisions-shared-and-for-the-other-languages).
+* **Owner decisions of 2026-12-21** (asked with four options each; the owner's choices quoted):
+  * **M1 fully retired** ("M1 은 완전폐지", then "대시보드까지 내리기"). In addition to the
+    2026-12-09 freeze, the M1 sample-set dashboard and ranking (`m1-sample-v1`) come down from
+    the site, and no new work uses M1. Until an M2 corpus is published the site carries no
+    ranking. M1's data stays for provenance: `corpus/m1/`, its manifest, truth, sample set and the
+    Hugging Face revision are still not edited or deleted. The dynamic corpus `d1`
+    ([`rfc-dynamic-analysis.md`](rfc-dynamic-analysis.md)), whose workloads were M1 programs, moves
+    to an M2 corpus once one is frozen.
+  * **Six languages: C, C++, Go, Rust, Zig and Swift** ("M2에다가 C, C++, Rust, Go, zig, Swift").
+    Swift is new in this revision; its design is a separate RFC, `docs/rfc-m2-swift.md`, and the
+    owner chose to go to a corpus without a pilot ("바로 코퍼스로"), so its qualification gate
+    measures what a pilot would have.
+  * **All workstreams in parallel** ("전 언어 병렬"): one selection and qualification change per
+    language, opened together. This decides M2-D11 and supersedes the order of section 13, step 6.
+    For Zig it replaces the pilot of M2-D1 (b): `m2-zig` is a corpus workstream whose qualification
+    gate records the pilot's measurements per candidate (6.5).
+  * **`m2-cpp` shortfall** ("원인 조사 후 규칙 개정"). After thirteen qualification windows, 9 of
+    915 candidates tried qualify against the 30 of CPP-1 (measured,
+    `selection/m2-cpp/qualification.jsonl`: `license_scan_failed` 320, `no_main` 235,
+    `build_failed` 207, `infrastructure_failed_twice` 96, `root_commit_before_cutoff` 30,
+    `qualifies` 9, other 18). The licence-scan and infrastructure failures are audited first; a
+    new rule `m2-cpp-r2`, a new corpus id, is fixed from the audit's findings before any r2
+    verdict exists. `m2-cpp`'s verdicts are not edited.
+* **Everything else is proposed, not decided.** That covers the per-language rules of C, Go, Rust,
+  Zig and Swift and the remaining shared items in
+  [section 12](#12-decisions-shared-and-for-the-other-languages).
 * **Implemented since revision 2, each in its own PR:** the `m2-cpp` enumeration, rule and
   qualification pipeline (#121), the corpus dimension of [section 9](#9-publication-path-for-a-corpus-other-than-m1)
   (#122), the multi-range hot/cold index and the C++ row cap (#123, M2-D18, CPP-4) and the RE-truth
   builder (#126). [Section 13](#13-implementation-order) marks what is done.
-* **Nothing has been dispatched for M2:** no image, no qualification window, no build, no sweep,
-  no Azure VM and no Hugging Face upload. This change touches no scoring code, scorer id, corpus
-  manifest, workflow or published number.
+* **Dispatched for M2 so far** (revision 4, measured): the language build image (`image-lang.yml`,
+  pinned in `ci/pins.env`) and thirteen `m2-cpp` qualification windows. No build of a corpus, no
+  sweep, no Azure VM and no Hugging Face upload. This change touches no scoring code, scorer id,
+  corpus manifest, workflow or published number.
 
-This is revision 3. Revision 2 followed the review of revision 1 (`fdd6da0`), and every review
+This is revision 4. Revision 2 followed the review of revision 1 (`fdd6da0`), and every review
 point was checked against the repository or the data before the text changed. Revision 3 records
-the owner's M1 decision of 2026-12-09 and what landed on `main` since revision 2.
+the owner's M1 decision of 2026-12-09 and what landed on `main` since revision 2. Revision 4
+records the owner's decisions of 2026-12-21 (M1 retired, Swift added, all workstreams in
+parallel, the `m2-cpp` audit and `m2-cpp-r2`).
 [Section 14](#14-changes-after-review) lists the changes. Facts are as of 2026-12-04 unless a
 paragraph says otherwise; at that date `origin/main` is at `11e2e73`, and #113, #116 and #117 are
-merged. Revision 3's facts are as of 2026-12-09, `origin/main` at `8d8d1aa`.
+merged. Revision 3's facts are as of 2026-12-09, `origin/main` at `8d8d1aa`. Revision 4's are
+as of 2026-12-21, `origin/main` at `d0a1149`.
 
 Marks used in this RFC:
 
@@ -52,7 +80,7 @@ the page. Other Zig facts come from the GitHub API and crates.io metadata.
 Decision numbers borrowed from other RFCs keep a prefix. `#96-D4` is decision D4 of
 [`rfc-multilang-corpus.md`](rfc-multilang-corpus.md), and `#95-D2` is decision D2 of
 [`rfc-re-tool-tracks.md`](rfc-re-tool-tracks.md). This RFC's own decisions are `CPP-n` (C++,
-decided) and `M2-Dn` (not decided).
+decided) and `M2-Dn` (not decided unless the item says so).
 
 ## Contents
 
@@ -76,7 +104,7 @@ decided) and `M2-Dn` (not decided).
 ## 1. Summary
 
 * **What M2 is.** "M2" is an umbrella name for one frozen corpus per language: `m2-cpp` first,
-  then `m2-c`, `m2-go`, `m2-rust` and `m2-zig`. Each corpus is selected under this RFC's shared
+  then `m2-c`, `m2-go`, `m2-rust`, `m2-zig` and `m2-swift`. Each corpus is selected under this RFC's shared
   rules and has its own:
   * selection rule, build matrix, truth and scorer id;
   * table and corpus key;
@@ -115,7 +143,8 @@ decided) and `M2-Dn` (not decided).
   * Each row records a first-appearance date as metadata.
   * The root-commit date needs a new fetch step, because today's clones are `--depth 1`.
   * The first-appearance date needs full history, which costs more (section 8).
-* **Zig should be a pilot first** (M2-D1). A source reference built with tree-sitter-zig is
+* **Zig should be a pilot first** (M2-D1; superseded on 2026-12-21: Zig is a corpus workstream whose
+  qualification gate records the pilot's measurements, see the status). A source reference built with tree-sitter-zig is
   plausible, but three things are unmeasured:
   * The grammar's last release predates Zig 0.14-0.17.
   * Comptime control flow needs an ineligibility rule.
@@ -539,7 +568,7 @@ Status: proposed, not decided. Shared with C++:
 
 See section 5.
 
-### 6.5 Zig (new; pilot first, M2-D1)
+### 6.5 Zig (new; pilot first, M2-D1; superseded 2026-12-21, see M2-D1)
 
 Nothing was built or run.
 
@@ -642,6 +671,18 @@ inserts is out.
 * There is no runtime prologue.
 * Self-hosted Debug output may look unlike any C compiler's.
 * No registered tool declares support for Zig.
+
+### 6.6 Swift (new in revision 4)
+
+Added by the owner on 2026-12-21 and taken straight to a corpus, without a pilot. Its design is a
+separate RFC, `docs/rfc-m2-swift.md`, so this RFC's numbers and decisions are not reopened for it.
+What carries over from this RFC: the shared rules of section 3 (creation and root-commit window,
+permissive licences checked fail-closed, the hash order, no hand-picking), one corpus key and one
+dataset repository (`m2-swift`), no cross-language number (#96-D7), no recompile column at first
+publication (M2-D20) and tool qualification at the 50 % threshold (M2-D7). What is specific to
+Swift: FreshBench scores ELF binaries, so only projects that build on Linux with the swift.org
+toolchain can enter, and a FreshBench source reference, CFG and eligibility rules for Swift do not
+exist yet; both are in the Swift RFC.
 
 ## 7. Size
 
@@ -943,6 +984,12 @@ CPP-1 to CPP-9 are in section 5.
 
 *Recommend (b).*
 
+*Superseded 2026-12-21 by the owner's order "전 언어 병렬" (all languages in parallel; status).*
+Zig is a corpus workstream, (a). Because the pilot does not run, the `m2-zig` qualification gate
+records per candidate what (b) would have measured: whether the build mode and flags could be
+imposed, the backend, DWARF, relocations and the binaries found. Grammar coverage and the
+comptime-ineligible share are measured before truth is built, not before qualification.
+
 **M2-D2. What M2 is as an artifact.**
 * (a) One frozen corpus per language (`m2-<lang>`), with "M2" as the umbrella name.
 * (b) One M2, frozen once all languages exist.
@@ -1034,7 +1081,11 @@ window.
   Rust; the Zig pilot beside Go.
 * (b) C++, Go, Rust, and C last.
 
-*Recommend (a).* If M2-D4 stays open, Go moves ahead of C. Since 2026-12-09 this matters more:
+*Decided 2026-12-21: neither; all workstreams in parallel* (owner: "전 언어 병렬"; status). Each
+language's selection and qualification change is opened at the same time and proceeds at its own
+pace; no language waits for another.
+
+*Recommendation before the decision: (a).* If M2-D4 stays open, Go moves ahead of C. Since 2026-12-09 this matters more:
 M1 is no longer published, so until `m2-c` exists FreshBench has no C table, and C is the
 language every registered tool supports.
 
@@ -1135,6 +1186,16 @@ State at revision 3 (2026-12-09), checked on `main` at `8d8d1aa`:
 
 Since M1 is no longer swept (section 2), no M1 work stands in the way of these steps.
 
+State at revision 4 (2026-12-21), checked on `main` at `d0a1149`:
+
+| step | state |
+|---|---|
+| 2. `m2-cpp` | image built and pinned (`ci/pins.env`, `corpus/m2-cpp/toolchains.txt`); thirteen qualification windows run: 915 of 1,152 candidates tried, 9 qualify. Stopped for the audit and `m2-cpp-r2` (status) |
+| 3. Probes | replaced by per-candidate measurements in each language's qualification gate (M2-D1, superseded) |
+| 6. Other workstreams | C, Go, Rust, Zig and Swift started in parallel (M2-D11, decided), each in its own change |
+
+M1 retirement on the site (the `m1-sample-v1` dashboard and ranking) is its own change.
+
 1. **Corpus dimension** (section 9, items 1-4):
    * `corpus` in the run list;
    * the gate's population read from the corpus manifest;
@@ -1161,7 +1222,7 @@ Since M1 is no longer swept (section 2), no M1 work stands in the way of these s
 5. **Qualify tools, sweep, publish.** Tool qualification on `m2-cpp-sample-v1` at the 50 %
    threshold (M2-D7), then the first `m2-cpp` sweep. Publication follows with no recompile
    column (M2-D20).
-6. **The next workstreams**, in M2-D11's order. Each repeats steps 2, 4 and 5 with its own
+6. **The next workstreams**, in parallel (M2-D11, decided 2026-12-21). Each repeats steps 2, 4 and 5 with its own
    decisions.
 
 ## 14. Changes after review
@@ -1201,6 +1262,15 @@ Each point of the review of `fdd6da0` was verified before the text changed.
 * **Owner decisions of 2026-12-04:** the workstream model, C++ first, CPP-1 to CPP-9, then
   M2-D7, M2-D18 and M2-D20 ("권고대로", as recommended), and M2-D19 ("당분간 무료로 유지": free
   plan for now, one repository per corpus).
+
+**Revision 4 (2026-12-21).**
+
+* **Owner decisions of 2026-12-21** (status): M1 retired on the site as well; Swift added as a
+  sixth workstream with its own RFC; all workstreams in parallel (M2-D11 decided, M2-D1
+  superseded); the `m2-cpp` audit and `m2-cpp-r2`. Changed to match: the title, the status,
+  section 1, section 6.6 (new), M2-D1, M2-D11 and section 13.
+* **Status bullet "nothing has been dispatched"** was stale: the language image and thirteen
+  `m2-cpp` qualification windows ran after revision 3. It now says what ran.
 
 **Revision 3 (2026-12-09).**
 
