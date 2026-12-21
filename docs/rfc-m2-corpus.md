@@ -747,10 +747,12 @@ and `m2-swift`:
 * **Dates are still recorded.** `repo_created_at`, `root_commit_at` and, for selected projects,
   `first_seen_at` (8.2) are still recorded as metadata, at the same cost. No selection rule and no
   score reads them. They keep a split by date possible as a diagnostic.
-* **Contamination is worst for popular projects.** Well-known projects, which the owner wants in
-  scope, are the most likely to have been seen by any model or tuned against by any tool. The
-  popularity strata of M2-D22 make that visible instead of averaging it away. A report shows the
-  strata's rows next to the headline.
+* **Contamination is a hypothesis, not a measurement.** Nobody, FreshBench included, can show
+  which code a model was trained on or which projects a tool was tuned against. Well-known projects
+  are only the *likeliest* to have been seen. The popularity strata of M2-D22 make any difference
+  between bands visible instead of averaging it away. A difference between bands is not evidence of
+  contamination, because popular projects also differ in size, style and age. The report shows each
+  band's rows next to the headline and claims no cause.
 * **Fingerprint exclusion (8.3) still applies.** M1's and DecBench's sources remain excluded for
   C, and `selection/exclude.py` and M1's project list still apply. Being well known is not a
   reason to exclude a project; being in an earlier benchmark is.
@@ -1230,20 +1232,23 @@ the licence files, so a dual `MIT OR Apache-2.0` crate passes on its two texts, 
 *Recommendation before the decision: (b)*, for Rust only: the manifest's licence is the crate's
 declared fact.
 
-**M2-D22. Well-known projects without hand-picking: popularity strata.** *Proposed.* With no
+**M2-D22. Well-known projects without hand-picking: popularity strata.** *Decided 2026-12-21
+(owner: "M2-D22 인기 층 권고대로 진행해"): (b), with the bands below fixed in every open rule.*
+The owner added that contamination is only ever an estimate ("어차피 오염은 우리가 추정일뿐"),
+which section 8.0 now states. With no
 cutoff and no star cap, a single hash order over every candidate with 50 or more stars would
 mostly draw small projects. Measured on 2026-12-21: C has 769 repositories with more than 3,000
 stars, C++ 1,095, Go 1,533, Rust 980, Zig 20 and Swift 441. Each is a small share of its
 language's 50+ star pool, so a project of the target 30 would rarely be well known.
 * (a) One hash order over all candidates with 50+ stars.
-* (b) Popularity strata. The candidates are split by stars into bands fixed in the rule, such as
-  50-499, 500-4,999 and 5,000 or more. Each band gets an equal share of the project target,
+* (b) Popularity strata. The candidates are split by stars into bands fixed in the rule: 50-499,
+  500-4,999 and 5,000 or more (the bands the owner accepted). Each band gets an equal share of the project target,
   filled in hash order within the band. Short bands are reported and never filled from another
   band. This is the same mechanism as the size strata of `rfc-stratification.md`, and it stays
   one population with one headline.
 * (c) A list of well-known projects. **Not admissible**: it is hand-picking (`selection/AGENTS.md`).
 
-*Recommend (b).* Stars are recorded at enumeration time and pinned in the candidate snapshot, so
+*Recommendation before the decision: (b).* Stars are recorded at enumeration time and pinned in the candidate snapshot, so
 the band of a candidate never changes afterwards. Stars measure popularity, not quality or
 difficulty. The report says that, and shows each band's rows next to the headline.
 
@@ -1364,8 +1369,9 @@ Each point of the review of `fdd6da0` was verified before the text changed.
 
 * **Second set of owner decisions of 2026-12-21: the candidate scope.** There is no freshness
   cutoff and no star cap, every OSI-approved licence is admitted, and the size cap rises to about
-  2 GB with stratification. Changed to match: the status, section 8.0 (new), M2-D10 and M2-D21
-  (superseded), M2-D22 to M2-D24 (new) and section 13. The measured counts in M2-D22 and M2-D23
+  2 GB with stratification. M2-D22, the popularity strata, was decided the same day as
+  recommended. Changed to match: the status, section 8.0 (new), M2-D10 and M2-D21 (superseded),
+  M2-D22 to M2-D24 (new) and section 13. The measured counts in M2-D22 and M2-D23
   are GitHub search totals of 2026-12-21 (`language:<L> stars:>3000 fork:false archived:false`,
   with and without `size:>204800`).
 
