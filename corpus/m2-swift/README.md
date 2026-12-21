@@ -25,8 +25,8 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
   reads them. The window of SW-D1 (created on or after 2026-01-01, 50-3,000 stars) is superseded.
 * **Every OSI-approved licence, copyleft included, and `other`.** The repository's GitHub licence
   key only narrows the population (`candidates.licenses_from` in the rule names the sources); the
-  licence gate `osi-v1`, built in its own change, decides on the licence files. A repository with no
-  licence is not a candidate.
+  licence gate `osi-v1` (#286, `build/m2_license_osi.py`) decides on the licence files. A repository
+  with no licence is not a candidate.
 * **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets and output caps for large
   repositories are a paper estimate (`large_repository_budgets`, M2-D23), replaced by one measured
   build before the rule is fixed.
@@ -125,13 +125,13 @@ partial function), `.rela.text` entries and the Swift runtime's linkage.
 ## Before qualification: the open rule
 
 The qualification code predates the scope decision and does not read the open rule yet. Before the
-first window, and after `osi-v1` lands (branch `selection/m2-license-audit`):
+first window:
 
 * the screen (`build/m2_swift.py`, and `build/m2_qualify.py` where shared) must read a rule without
   `created_on_or_after` and `root_commit_on_or_after` as having no cutoff, still recording
   `root_commit_at`, and check the repository's licence against the rule's OSI list and `other`;
-* the licence gate must be `osi-v1`, for the package and for every dependency (SW-D8 becomes an
-  `osi-v1` question);
+* the package's licence gate is `osi-v1` (#286); whether every dependency is held to it is open
+  (SW-D8 becomes an `osi-v1` question);
 * `plan` and `decide` must read the compressed snapshot (`enumerate_created.load_open`) and walk the
   popularity bands: each band in hash order up to its share, only within its pinned prefix, with a
   short band reported and never filled from another band;
