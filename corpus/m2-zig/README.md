@@ -26,7 +26,7 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
   dates are still recorded as metadata; no selection rule and no score reads them.
 * **Every OSI-approved licence, copyleft included, and `other`.** The repository's GitHub licence
   key only narrows the population (`candidates.licenses_from` in the rule names the sources); the
-  licence gate `osi-v1`, built in its own change, decides on the licence files.
+  licence gate `osi-v1` (#286, `build/m2_license_osi.py`) decides on the licence files.
 * **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets for large repositories are a paper
   estimate (`large_repository_budgets`, M2-D23).
 * **Popularity strata (M2-D22, decided).** Bands of 50-499, 500-4,999 and 5,000 or more stars,
@@ -171,13 +171,13 @@ with their licence files.
 
 ## Before qualification: the open rule
 
-The qualification code predates the scope decision. Before the first window, and after `osi-v1`
-lands (branch `selection/m2-license-audit`):
+The qualification code predates the scope decision. Before the first window:
 
 * the screen of `build/m2_zig_qualify.py` (and `build/m2_qualify.py`, shared) must read a rule
   without `created_on_or_after` and `root_commit_on_or_after` as having no cutoff, still recording
   `root_commit_at`, and must check the licence against the rule's OSI list and `other`;
-* the licence gate must be `osi-v1`, for the project and for every fetched package (ZIG-8);
+* the project's licence gate is `osi-v1` (#286); whether every fetched package is held to it is
+  ZIG-8;
 * `plan` and `decide` must read the compressed snapshot (`enumerate_created.load_open`) and walk the
   popularity bands: each band in hash order up to its share, only within its pinned prefix, with a
   short band reported (the shared follow-up of the scope change).
