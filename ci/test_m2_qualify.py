@@ -148,6 +148,29 @@ class RootCommitTest(RepoCase):
                 mq.fetch_roots("owner/proto", head, str(self.work), self.deadline())
         self.assertIn("protocol.allow=never", mq.git_config())
 
+    def test_git_starts_no_background_maintenance(self):
+        # the m2-cpp audit: in r1, `git fetch` (git 2.56 on the runner) started a detached
+        # `git maintenance run --auto` that rewrote .git/modules/*/objects/pack while pack_tree
+        # read the tree, and two candidates crashed twice (FileNotFoundError on a .tmp-*-pack-*.rev)
+        sub_head = make_repo(self.base, "sub", {"lib.cpp": "int f() { return 1; }\n"})
+        head = make_repo(self.base, "withsub", {"main.cpp": MAIN, "LICENSE": MIT})
+        repo = self.base / "owner" / "withsub"
+        git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q",
+            "file://" + str(self.base / "owner" / "sub"), "lib/sub")
+        git(repo, "commit", "-q", "-m", "sub")
+        head = git(repo, "rev-parse", "HEAD")
+        trace = Path(self.tmp.name) / "trace.txt"
+        with mock_env(GIT_TRACE=str(trace)):
+            ok, subs, why = mq.clone("owner/withsub", head, str(self.work / "src"), self.deadline())
+            mq.fetch_roots("owner/withsub", head, str(self.work), self.deadline())
+        self.assertTrue(ok, why)
+        self.assertEqual(subs, ["lib/sub"])
+        self.assertTrue(sub_head)
+        commands = trace.read_text()
+        self.assertIn("fetch", commands)
+        background = re.findall(r"run_command: git (?:maintenance run|gc)[^\n]*", commands)
+        self.assertEqual(background, [])
+
 
 class ScreenTest(RepoCase):
     def screen(self, name, files, links=(), **kw):
@@ -892,6 +915,14 @@ class WorkflowTest(unittest.TestCase):
         qualify = next(s for s in self.jobs["build"]["steps"] if s.get("name") == "qualify")["run"]
         self.assertIn("src.tar.gz", qualify)
         self.assertIn("src-${{ matrix.index }}", self.text)
+
+    def test_the_licence_artifact_keeps_files_under_hidden_directories(self):
+        # the m2-cpp audit: r1's license-<i> artifacts lost the licence files the screen copied from
+        # dot-directories (.claude/, .github/, .circleci/): upload-artifact leaves hidden files out
+        # unless asked, and CPP-7 ships every licence file with the corpus
+        upload = next(s for s in self.jobs["screen"]["steps"]
+                      if str(s.get("with", {}).get("name", "")).startswith("license-"))
+        self.assertIs(upload["with"].get("include-hidden-files"), True)
 
     def test_a_sweep_refuses_to_start_during_qualification(self):
         sweep = (ROOT / ".github" / "workflows" / "sweep.yml").read_text()

@@ -49,6 +49,13 @@ change is a benchmark change.
   without `corpus`) is M1's. No corpus may have the id of a top-level entry of the site
   (`corpora.reserved_ids`, derived from `ci/site_i18n.py`: the language mirrors, `dedup`, `sample`,
   the landing and speed files): a corpus publishes at `/<id>/`.
+- **Retired corpora** (`corpus/retired.json`, `corpora.retired`; M1 since 2026-12-21, owner decision): a
+  retired corpus stays a corpus (loaded, listed, checked against old records, its files and data pinned) but
+  publishes nothing. `load_run_list` refuses runs of it, `corpus_pages.py plan` refuses a dispatch of it and
+  drops it from the last deploy's record, `sample_publish.py` refuses its sample section, the landing page
+  (`assemble_landing.py`) shows a notice for it, `sweep-collect.yml` never dispatches pages.yml for a sweep
+  of it, and `rotating-sample.yml` does not draw it. Retire a corpus
+  by a reviewed change of that file, never by editing its `corpus.json`, and never by deleting its data.
 - `ci/leaderboard_runs.json` lists, per corpus id, the `evaluate` run IDs its public ranking is
   built from (`{"m1": [...], "m2-cpp": [...]}`): each list is one table, so a table cannot mix
   corpora, and a run is in one list. A push to `main` that changes it publishes the rankings, so
@@ -159,6 +166,8 @@ change is a benchmark change.
   evaluated tools and exclusion reasons), `left_out_rows == 0` and the listed tools. A `tools` subset of
   `sample.yml` is preview-only; `sample-site` is uploaded and fetched only after this gate passes, and
   the Rust record (`sample::tool_set`, same registry rules and reason strings) must agree with it.
+  It also requires the section's corpus (told by the sample header's manifest sha256 and revision) to be
+  a corpus here that is not retired (`corpus_problems`).
   Never weaken the gate to publish a partial or subset sample.
 - **Collection volume**: `ci/collect_runs.sh` (gate and pages) fetches artifacts with `ci/fetch_artifacts.py`,
   which leaves out `records.jsonl.gz` (83% of an evaluate artifact; only the sample section reads it).

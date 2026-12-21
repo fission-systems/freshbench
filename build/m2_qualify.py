@@ -141,9 +141,14 @@ class Deadline:
 # ---- git, confined ----------------------------------------------------------------------------
 
 def git_config():
+    """One protocol, no symlinks, no credentials, and no automatic maintenance: `git fetch` starts
+    a detached `git maintenance run --auto`, which rewrote .git/modules/*/objects/pack while
+    pack_tree read the tree (the m2-cpp audit: two r1 candidates crashed twice on a vanished
+    .tmp-*-pack-*.rev). `-c` reaches every git that git starts (submodules included)."""
     proto = os.environ.get("FB_GIT_PROTOCOL", "https")
     return ["-c", "protocol.allow=never", "-c", f"protocol.{proto}.allow=always",
-            "-c", "core.symlinks=false", "-c", "credential.helper="]
+            "-c", "core.symlinks=false", "-c", "credential.helper=",
+            "-c", "maintenance.auto=false", "-c", "gc.auto=0"]
 
 
 def git(*args, cwd=None, timeout=600):

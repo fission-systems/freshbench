@@ -27,8 +27,10 @@ the event and the head repository are all checked), and the artifact is taken
 from the newest such run that has one. The artifact must be exactly the section's
 files and its `results.json` must pass the sample publication gate
 (`ci/sample_publish.py`): the complete default tool set and every sample row
-covered. If that artifact does not download or is not publishable, nothing is
-published: an older section is never substituted for a newer one that failed.
+covered, and of a corpus that still publishes (`corpus_problems`: a section of a
+retired corpus, such as M1's since 2026-12-21, is refused). If that artifact does
+not download or is not publishable, nothing is published: an older section is
+never substituted for a newer one that failed.
 
 Only runs of the workflow that runs every registered tool on the sample are
 accepted (run id FIRST_RUN or later). An earlier run ran Fission alone and
@@ -48,7 +50,8 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ci.sample_publish import problems  # noqa: E402
+from ci import corpora  # noqa: E402
+from ci.sample_publish import corpus_problems, problems  # noqa: E402
 
 WORKFLOW = ".github/workflows/sample.yml"
 ARTIFACT = "sample-site"
@@ -90,15 +93,22 @@ def valid_files(root):
                for layout in LAYOUTS)
 
 
-def valid_section(root, registry):
-    """The section's exact files and a publishable results.json."""
+def section_problems(root, registry, corpora_dir=corpora.CORPORA):
+    """Every reason the section at `root` is not published: not exactly its files,
+    or a results.json that is unreadable, not publishable, or of a corpus that
+    publishes no sample section (a retired one). Empty means it is published."""
     if not valid_files(root):
-        return False
+        return ["the artifact is not exactly the section's files"]
     try:
         results = json.loads((Path(root) / "results.json").read_text())
     except (OSError, ValueError):
-        return False
-    return not problems(results, registry)
+        return ["results.json cannot be read"]
+    return problems(results, registry) + corpus_problems(results, corpora_dir)
+
+
+def valid_section(root, registry, corpora_dir=corpora.CORPORA):
+    """The section's exact files and a publishable results.json of a corpus that publishes."""
+    return not section_problems(root, registry, corpora_dir)
 
 
 def load_registry():
@@ -128,7 +138,7 @@ def has_artifact(artifacts):
     return any(a.get("name") == ARTIFACT and not a.get("expired") for a in artifacts)
 
 
-def fetch(repo, out, get, download, first=FIRST_RUN, registry=None):
+def fetch(repo, out, get, download, first=FIRST_RUN, registry=None, corpora_dir=corpora.CORPORA):
     """Copy the section to `out`; the run id it came from, or None."""
     registry = load_registry() if registry is None else registry
     listing = get([f"repos/{repo}/actions/workflows/sample.yml/runs?branch=main&event=workflow_dispatch&status=success&per_page=30"])
@@ -140,9 +150,15 @@ def fetch(repo, out, get, download, first=FIRST_RUN, registry=None):
             continue  # a run without `publish`: look at the next one
         tmp = tempfile.mkdtemp()
         try:
-            if download(run["id"], repo, tmp) and valid_section(tmp, registry):
-                place(tmp, out)
-                return run["id"]
+            if not download(run["id"], repo, tmp):
+                print(f"the sample section of run {run['id']} did not download")
+                return None
+            why = section_problems(tmp, registry, corpora_dir)
+            if why:
+                print(f"the sample section of run {run['id']} is not published: " + "; ".join(why))
+                return None
+            place(tmp, out)
+            return run["id"]
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
         return None

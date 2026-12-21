@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The publication gate for the sample section (`sample-site`).
 
-    sample_publish.py check RESULTS.json --registry ci/tools.json
+    sample_publish.py check RESULTS.json --registry ci/tools.json [--corpora corpus]
 
 A published sample must be a complete run of the default decompilation tool
 set. The record lives in `results.json` under `tool_set`:
@@ -19,6 +19,11 @@ preview, but it is never the public section. Partial results (missing or extra
 tools, or missing rows for some sample binaries) are allowed only in the
 `sample-preview` artifact.
 
+The section must also be of a corpus that still publishes (`corpus_problems`):
+its sample header names the corpus by the sha256 of its manifest and its dataset
+revision, which must be those of a static corpus here (ci/corpora.py) that is not
+retired (corpus/retired.json). A retired corpus's sample is preview-only.
+
 The exit status is 0 only for a publishable section; 1 lists every reason it is
 preview-only; 2 is a usage error.
 """
@@ -26,6 +31,11 @@ import argparse
 import json
 import sys
 from pathlib import Path
+
+try:
+    from ci import corpora
+except ImportError:  # run as a script: ci/ is the script's directory
+    import corpora
 
 
 def tool_policy(registry):
@@ -107,6 +117,29 @@ def problems(results, registry):
     return out
 
 
+def corpus_problems(results, corpora_dir=corpora.CORPORA):
+    """Every reason the section's corpus does not publish a sample section: the
+    corpus its sample header names (manifest sha256 and revision) is not one here,
+    or is retired. Empty means it does."""
+    header = results.get("header") if isinstance(results, dict) else None
+    if not isinstance(header, dict):
+        return ["results.json has no sample header: the sample's corpus cannot be told"]
+    sha, rev = header.get("manifest_sha256"), header.get("corpus_revision")
+    metas = [corpora.load(c, corpora_dir, check_manifest=False) for c in corpora.available(corpora_dir)]
+    match = [m for m in metas if m["manifest_sha256"] == sha]
+    if not match:
+        return [f"the sample's corpus manifest {sha!r} is the manifest of no corpus here"]
+    meta = match[0]  # corpora.check_distinct: one manifest is one corpus
+    out = []
+    if rev != meta["revision"]:
+        out.append(f"the sample names revision {rev!r}, corpus {meta['id']} pins {meta['revision']}")
+    gone = corpora.retired(corpora_dir)
+    if meta["id"] in gone:
+        out.append(f"the sample is of corpus {meta['id']}, retired since {gone[meta['id']]['since']} "
+                   f"(corpus/{corpora.RETIRED}): a retired corpus publishes no sample section")
+    return out
+
+
 def validate(results, registry):
     """Raise ValueError with every reason unless `results` is publishable."""
     why = problems(results, registry)
@@ -119,6 +152,7 @@ def main(argv):
     ap.add_argument("action", choices=["check"])
     ap.add_argument("results")
     ap.add_argument("--registry", required=True)
+    ap.add_argument("--corpora", default=str(corpora.CORPORA), help="the corpus directory (default: corpus/)")
     a = ap.parse_args(argv[1:])
     try:
         results = json.loads(Path(a.results).read_text())
@@ -127,6 +161,10 @@ def main(argv):
         print(f"sample publication gate: cannot read input: {e}", file=sys.stderr)
         return 1
     why = problems(results, registry)
+    try:
+        why += corpus_problems(results, a.corpora)
+    except ValueError as e:
+        why.append(f"the corpora cannot be read: {e}")
     if why:
         print("sample publication refused (preview only):")
         for w in why:
