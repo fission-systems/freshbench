@@ -350,8 +350,6 @@ jobs:
           FB_MEMORY_MAX=14G ci/capped.sh true
           if [ -f "$RUNNER_TEMP/tool-env.txt" ]; then echo "memory cap 14G" >> "$RUNNER_TEMP/tool-env.txt"; fi
       - name: function boundaries
-        # --jobs already runs binaries in parallel; one borer call at a time each
-        env: { BORER_LIST_JOBS: "1" }
         run: |
           set -euo pipefail
           B="$RUNNER_TEMP/bins"; FB="$B/target/release/freshbench"

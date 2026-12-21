@@ -19,6 +19,15 @@ sites of the unstripped twin; addresses follow D8 (a), with host address randomi
 plugin's own instruction count; AArch64 runs on `cortex-a57`, without pointer authentication.
 The corpus `d1`, its two-host gate, a page and B3 are not built.
 
+Update (2026-12-21, later): the two-host gate is built (`ci/dynamic/qualify.py`,
+`.github/workflows/qualify-d1.yml`, the rule `selection/d1/rule.json`); the corpus `d1` is
+written from its first run. Stops follow 4.4 as `0xV@K` (the plugin records only the chosen
+activations; a count run gives `h`; `freshbench dynamic stops` orders the boundary track's
+function starts by SHA-256 of `"<binary sha256> 0x<start>"`). A survey of M1 found that most
+programs need arguments or inputs; the first wave's rule therefore runs every M1 program with
+no argument and no input, and D9's N is 8 and the budget 2,000,000,000 instructions for every
+workload. Workloads with arguments, inputs or a driver need their own rule.
+
 Related: [`rfc-debug-tracks.md`](rfc-debug-tracks.md), the companion RFC in a separate pull
 request, measures without executing anything the analyses a debugger relies on (unwind
 information and variable locations). This RFC measures the debuggers themselves, which requires

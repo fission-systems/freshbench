@@ -47,10 +47,15 @@ try:
     if load == lldb.LLDB_INVALID_ADDRESS:
         raise RuntimeError("LLDB reported no load address for the binary")
     bias = load - header.GetFileAddress()
-    stops = {bias + int(s, 16) for s in os.environ["FB_STOPS"].split(",") if s}
+    plan = dyn_driver.parse_stops(os.environ["FB_STOPS"])
     print("freshbench: load bias 0x%x" % bias)
-    for a in sorted(stops):
+    stops = {}
+    for v in sorted(plan):
+        a = bias + v
         bp = target.BreakpointCreateByAddress(a)
+        # LLDB skips the activations before the first stop itself
+        bp.SetIgnoreCount(plan[v][0] - 1 if plan[v] else 0)
+        stops[a] = (bp, plan[v])
         print("freshbench: breakpoint 0x%x -> %s" % (
             a, [hex(bp.GetLocationAtIndex(i).GetLoadAddress()) for i in range(bp.GetNumLocations())]))
     while True:
@@ -64,8 +69,18 @@ try:
         pc = th.GetFrameAtIndex(0).GetPC()
         if pc not in stops:
             raise RuntimeError("the program stopped at 0x%x, which is no stop" % pc)
+        bp, wanted = stops[pc]
+        hit = bp.GetHitCount()
+        if wanted is not None and hit not in wanted:
+            raise RuntimeError("the program stopped at activation %d of 0x%x, which is no stop"
+                               % (hit, pc))
         n = min(th.GetNumFrames(), dyn_driver.MAX_FRAMES)
-        w.stop(pc, [th.GetFrameAtIndex(i).GetPC() for i in range(n)])
+        w.stop(pc, [th.GetFrameAtIndex(i).GetPC() for i in range(n)], hit)
+        skip = dyn_driver.next_ignore(wanted, hit)
+        if skip is None:
+            bp.SetEnabled(False)
+        else:
+            bp.SetIgnoreCount(skip)
     w.end("exited")
 except Exception as e:
     w.end("error", "%s: %s" % (type(e).__name__, e))
@@ -79,7 +94,7 @@ def main():
         with open(script, "w") as f:
             f.write(INSIDE)
         env = dict(os.environ, FB_OUT=a.out, FB_PORT=str(a.port), FB_BINARY=a.binary,
-                   FB_SYSROOT=a.sysroot, FB_STOPS=",".join("%x" % s for s in a.stops),
+                   FB_SYSROOT=a.sysroot, FB_STOPS=a.stop_text,
                    FB_COMMON=os.path.dirname(os.path.abspath(dyn_driver.__file__)))
         r = subprocess.run([os.environ.get("LLDB_BIN", "lldb-23"), "--no-lldbinit", "-b",
                             "-o", "script exec(open(%r).read())" % script],

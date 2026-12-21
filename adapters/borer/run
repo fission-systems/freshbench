@@ -17,17 +17,19 @@ prototype in a `// signature:` comment and has no records. If borer reports
 entries at a load base, the constant offset that maps the most entries onto
 requested addresses is used.
 
-List mode (--list-functions): `borer functions <bin> "" <offset> 300`, paged,
-is borer's own function table (import thunks and exception funclets left out by
-borer itself); each row is `entry size blocks instrs callers callees src name`,
-where `size` is the code bytes the blocks hold, not the span. The end is read
-from `borer function <bin> <entry>`, whose `range: <start>..<end>` line gives
-the end of the highest decoded instruction (exclusive); null when that call
-fails. Entries are ELF virtual addresses (borer maps ELF sections at sh_addr).
+List mode (--list-functions): `borer functions <bin> "" <offset> 300
+--include-end`, paged, is borer's own function table (import thunks and
+exception funclets left out by borer itself); each row is `entry end size
+blocks instrs callers callees src name`. `end` is the exclusive end of the
+highest decoded instruction, the same as the `range: <start>..<end>` line of
+`borer function <bin> <entry>` (borer v0.3.6, borer#35); `size` is the code
+bytes the blocks hold, not the span. A page without the `end` column in its
+header is an error, never a list without ends; an end borer does not give
+(`-`) is null. Entries are ELF virtual addresses (borer maps ELF sections at
+sh_addr).
 """
 import argparse
 import collections
-import concurrent.futures
 import json
 import os
 import re
@@ -138,15 +140,15 @@ def best_delta(entries, targets):
 
 
 SHOWING = re.compile(r"^# showing (\d+) of (\d+) ")
-ROW = re.compile(r"^(0x[0-9a-fA-F]+) \d+ \d+ \d+ \d+ \d+ \S+ ")
-RANGE = re.compile(r"^range:\s+0x[0-9a-fA-F]+\.\.(0x[0-9a-fA-F]+)", re.M)
+COLUMNS = "# entry end size blocks instrs callers callees src name"
+ROW = re.compile(r"^(0x[0-9a-fA-F]+) (0x[0-9a-fA-F]+|-) \d+ \d+ \d+ \d+ \d+ \S+ ")
 PAGE = 300  # the most rows `borer functions` gives at once
 
 
 def list_functions():
-    entries, offset, total = [], 0, None
+    ends, offset, total = {}, 0, None
     while total is None or offset < total:
-        p = subprocess.run([borer, "functions", a.binary, "", str(offset), str(PAGE)],
+        p = subprocess.run([borer, "functions", a.binary, "", str(offset), str(PAGE), "--include-end"],
                            capture_output=True, text=True, env=ENV)
         if p.returncode != 0:
             sys.stderr.write(f"borer functions exited {p.returncode} {ended(p.returncode)}: {p.stderr[-500:]}\n")
@@ -156,21 +158,16 @@ def list_functions():
         if m is None:
             sys.stderr.write(f"borer functions: no '# showing' header in {p.stdout[:300]!r}\n")
             return 1
+        if COLUMNS not in lines:
+            sys.stderr.write(f"borer functions: no '{COLUMNS}' header (an end column) in {p.stdout[:300]!r}\n")
+            return 1
         total = int(m.group(2))
-        page = [int(r.group(1), 16) for r in map(ROW.match, lines) if r]
+        page = [r for r in map(ROW.match, lines) if r]
         if not page:
             break
-        entries += page
+        for r in page:
+            ends[int(r.group(1), 16)] = None if r.group(2) == "-" else int(r.group(2), 16)
         offset += len(page)
-
-    def end_of(entry):
-        q = subprocess.run([borer, "function", a.binary, f"{entry:#x}"], capture_output=True, text=True, env=ENV)
-        r = RANGE.search(q.stdout) if q.returncode == 0 else None
-        return int(r.group(1), 16) if r else None
-
-    jobs = int(os.environ.get("BORER_LIST_JOBS") or os.cpu_count() or 1)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-        ends = dict(zip(entries, pool.map(end_of, entries)))
     with open(a.out, "w") as out:
         for start in sorted(ends):
             end = ends[start]

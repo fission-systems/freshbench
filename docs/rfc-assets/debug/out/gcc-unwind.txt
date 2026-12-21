@@ -1,0 +1,165 @@
+UnwindInformation {
+  UnwindIndexTable {
+    SectionIndex: 16
+    SectionName: .ARM.exidx
+    SectionOffset: 0xC9C
+    Entries [
+      Entry {
+        FunctionAddress: 0x10418
+        Model: Compact (Inline)
+        PersonalityIndex: 0
+        Opcodes [
+          0xB0      ; finish
+          0xB0      ; finish
+          0xB0      ; finish
+        ]
+      }
+      Entry {
+        FunctionAddress: 0x1042C
+        Model: CantUnwind
+      }
+      Entry {
+        FunctionAddress: 0x10500
+        Model: Compact (Inline)
+        PersonalityIndex: 0
+        Opcodes [
+          0xB0      ; finish
+          0xB0      ; finish
+          0xB0      ; finish
+        ]
+      }
+      Entry {
+        FunctionAddress: 0x10524
+        Model: Compact (Inline)
+        PersonalityIndex: 0
+        Opcodes [
+          0x84 0x00 ; pop {lr}
+          0xB0      ; finish
+        ]
+      }
+      Entry {
+        FunctionAddress: 0x10580
+        Model: Compact (Inline)
+        PersonalityIndex: 0
+        Opcodes [
+          0xB0      ; finish
+          0xB0      ; finish
+          0xB0      ; finish
+        ]
+      }
+      Entry {
+        FunctionAddress: 0x105B0
+        Model: Compact (Inline)
+        PersonalityIndex: 0
+        Opcodes [
+          0x03      ; vsp = vsp + 16
+          0xB0      ; finish
+          0xB0      ; finish
+        ]
+      }
+      Entry {
+        FunctionAddress: 0x105D0
+        Model: Compact (Inline)
+        PersonalityIndex: 0
+        Opcodes [
+          0x01      ; vsp = vsp + 8
+          0xB1 0x0F ; pop {r0, r1, r2, r3}
+        ]
+      }
+      Entry {
+        FunctionAddress: 0x10600
+        Model: Compact (Inline)
+        PersonalityIndex: 0
+        Opcodes [
+          0x97      ; vsp = r7
+          0x84 0x08 ; pop {r7, lr}
+        ]
+      }
+      Entry {
+        FunctionAddress: 0x1063C
+        Model: Compact (Inline)
+        PersonalityIndex: 0
+        Opcodes [
+          0x97      ; vsp = r7
+          0x84 0x0B ; pop {r4, r5, r7, lr}
+        ]
+      }
+      Entry {
+        FunctionAddress: 0x10694
+        Model: Compact (Inline)
+        PersonalityIndex: 0
+        Opcodes [
+          0xB0      ; finish
+          0xB0      ; finish
+          0xB0      ; finish
+        ]
+      }
+      Entry {
+        FunctionAddress: 0x1069C
+        ExceptionHandlingTable: .ARM.extab
+        TableEntryAddress: 0x10C90
+        Model: Compact
+        PersonalityIndex: 1
+        Opcodes [
+          0xB1 0x08 ; pop {r3}
+          0x84 0x00 ; pop {lr}
+          0xB0      ; finish
+          0xB0      ; finish
+        ]
+      }
+      Entry {
+        FunctionAddress: 0x106C4
+        Model: Compact (Inline)
+        PersonalityIndex: 0
+        Opcodes [
+          0xB1 0x08 ; pop {r3}
+          0xAF      ; pop {r4, r5, r6, r7, r8, r9, r10, fp, lr}
+        ]
+      }
+      Entry {
+        FunctionAddress: 0x10724
+        Model: Compact (Inline)
+        PersonalityIndex: 0
+        Opcodes [
+          0xAC      ; pop {r4, r5, r6, r7, r8, lr}
+          0xB0      ; finish
+          0xB0      ; finish
+        ]
+      }
+      Entry {
+        FunctionAddress: 0x10760
+        Model: Compact (Inline)
+        PersonalityIndex: 0
+        Opcodes [
+          0x27      ; vsp = vsp + 160
+          0xA8      ; pop {r4, lr}
+          0xB0      ; finish
+        ]
+      }
+      Entry {
+        FunctionAddress: 0x10794
+        Model: Compact (Inline)
+        PersonalityIndex: 0
+        Opcodes [
+          0x16      ; vsp = vsp + 92
+          0xAB      ; pop {r4, r5, r6, r7, lr}
+          0xB0      ; finish
+        ]
+      }
+      Entry {
+        FunctionAddress: 0x10868
+        Model: CantUnwind
+      }
+    ]
+  }
+}
+.eh_frame section at offset 0xd1c address 0x10d1c:
+  [0x10d1c] CIE length=0
+    version: 0
+    augmentation: 
+    code_alignment_factor: 0
+    data_alignment_factor: 0
+    return_address_register: 0
+
+    Program:
+

@@ -13,7 +13,13 @@
  *   unlink=on    remove PATH once opened (a FIFO the guest must not reach)
  *   exe=PATH     host path of the ELF file the guest runs (its module)
  *   interp=PATH  host path of its program interpreter
- *   stop=0xV     a stop, as a virtual address of exe's ELF file (repeatable)
+ *   stop=0xV     a stop at every activation of a virtual address of exe's
+ *                ELF file (repeatable)
+ *   stop=0xV@K   a stop at activation K (1 = the first) of that address only
+ *                (repeatable; with stop=0xV for the same address, every
+ *                activation stops)
+ *   count=on     a count run: no S lines; at the end an H line for each stop
+ *                address with its activations (RFC 4.4 chooses stops from it)
  *   budget=N     guest instruction budget; exhausting it is not_measured
  *   getrandom=seeded  the emulator answers getrandom(2) from -seed
  *                (ci/dynamic/qemu/getrandom-seed.patch); without it a
@@ -31,6 +37,8 @@
  *   G <reason>                 the record cannot be trusted (the guest
  *                              reached it, or the instrument failed); the
  *                              run ends
+ *   H <vaddr> <activations>    count=on: how often the stop address given
+ *                              as 0xV ran (each address once, sorted)
  *   C <ret>                    a call in the program executed with this
  *                              return address (each once, sorted): the
  *                              reader audits it against the program's
@@ -91,8 +99,16 @@ static int getrandom_seeded;
 static struct qemu_plugin_register *r_sp;
 
 static char *exe_path, *interp_path;
-static GArray *stop_vaddrs;   /* uint64: stops as exe virtual addresses */
-static GHashTable *stops;     /* absolute stop PC -> hit count */
+/* a stop address: its activations so far, and which of them stop */
+typedef struct {
+    uint64_t vaddr;
+    unsigned hits;
+    int all;
+    GHashTable *want;         /* activation numbers that stop */
+} Stop;
+static GHashTable *stop_args; /* exe virtual address -> Stop*, from stop= */
+static GHashTable *stops;     /* absolute stop PC -> Stop* */
+static int count_mode;
 
 static int pend_call, pend_ret;
 static uint64_t pend_fall, pend_retpc;
@@ -302,9 +318,12 @@ static void start(uint64_t sp)
     exe_start = bias + lo;
     exe_end = bias + hi;
     add_mod(exe_path, exe_start, exe_end);
-    for (guint i = 0; i < stop_vaddrs->len; i++) {
-        uint64_t a = bias + g_array_index(stop_vaddrs, uint64_t, i);
-        g_hash_table_insert(stops, (gpointer)(uintptr_t)a, GUINT_TO_POINTER(0));
+    GHashTableIter it;
+    gpointer v;
+    g_hash_table_iter_init(&it, stop_args);
+    while (g_hash_table_iter_next(&it, NULL, &v)) {
+        Stop *s = v;
+        g_hash_table_insert(stops, (gpointer)(uintptr_t)(bias + s->vaddr), s);
     }
     if (at_base && interp_path) {
         if (!file_extent(interp_path, &lo, &hi, &entry)) {
@@ -366,11 +385,13 @@ static void on_exec(unsigned int vcpu, void *ud)
     if (budget && icount > budget) {
         end_run("N", "budget_exhausted", NULL);
     }
-    gpointer hit;
-    if (g_hash_table_lookup_extended(stops, (gpointer)(uintptr_t)pc, NULL, &hit)) {
-        unsigned n = GPOINTER_TO_UINT(hit) + 1;
-        g_hash_table_insert(stops, (gpointer)(uintptr_t)pc, GUINT_TO_POINTER(n));
-        fprintf(out, "S %" PRIx64 " %u %" PRIx64 " %" PRIx64, pc, n, sp, pc);
+    Stop *s = g_hash_table_lookup(stops, (gpointer)(uintptr_t)pc);
+    if (s) {
+        s->hits++;
+    }
+    if (s && !count_mode &&
+        (s->all || g_hash_table_contains(s->want, GUINT_TO_POINTER(s->hits)))) {
+        fprintf(out, "S %" PRIx64 " %u %" PRIx64 " %" PRIx64, pc, s->hits, sp, pc);
         for (size_t i = depth; i-- > 0;) {
             fprintf(out, ",%" PRIx64, st[i].ret);
         }
@@ -685,6 +706,21 @@ static void finish(void)
         return;
     }
     finished = 1;
+    if (count_mode) {
+        guint ns = 0;
+        gpointer *sk = g_hash_table_get_keys_as_array(stop_args, &ns);
+        uint64_t *va = g_new(uint64_t, ns ? ns : 1);
+        for (guint i = 0; i < ns; i++) {
+            va[i] = (uint64_t)(uintptr_t)sk[i];
+        }
+        g_free(sk);
+        qsort(va, ns, sizeof *va, cmp_u64);
+        for (guint i = 0; i < ns; i++) {
+            Stop *s = g_hash_table_lookup(stop_args, (gpointer)(uintptr_t)va[i]);
+            fprintf(out, "H %" PRIx64 " %u\n", va[i], s->hits);
+        }
+        g_free(va);
+    }
     guint n = 0;
     gpointer *keys = g_hash_table_get_keys_as_array(calls, &n);
     uint64_t *rets = g_new(uint64_t, n ? n : 1);
@@ -751,7 +787,7 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id,
         fprintf(stderr, "shadow: unsupported target %s\n", t);
         return -1;
     }
-    stop_vaddrs = g_array_new(FALSE, FALSE, sizeof(uint64_t));
+    stop_args = g_hash_table_new(NULL, NULL);
     stops = g_hash_table_new(NULL, NULL);
     mods = g_ptr_array_new();
     fds = g_hash_table_new_full(NULL, NULL, NULL, g_free);
@@ -767,8 +803,35 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id,
         } else if (g_str_has_prefix(a, "interp=")) {
             interp_path = g_strdup(a + 7);
         } else if (g_str_has_prefix(a, "stop=")) {
-            uint64_t v = g_ascii_strtoull(a + 5, NULL, 0);
-            g_array_append_val(stop_vaddrs, v);
+            char *end = NULL;
+            uint64_t v = g_ascii_strtoull(a + 5, &end, 0);
+            unsigned k = 0;
+            if (end == a + 5 || (*end && *end != '@')) {
+                fprintf(stderr, "shadow: bad stop %s\n", a);
+                return -1;
+            }
+            if (*end == '@') {
+                char *kend = NULL;
+                k = (unsigned)g_ascii_strtoull(end + 1, &kend, 10);
+                if (k == 0 || kend == end + 1 || *kend) {
+                    fprintf(stderr, "shadow: bad activation in %s\n", a);
+                    return -1;
+                }
+            }
+            Stop *s = g_hash_table_lookup(stop_args, (gpointer)(uintptr_t)v);
+            if (!s) {
+                s = g_new0(Stop, 1);
+                s->vaddr = v;
+                s->want = g_hash_table_new(NULL, NULL);
+                g_hash_table_insert(stop_args, (gpointer)(uintptr_t)v, s);
+            }
+            if (k) {
+                g_hash_table_add(s->want, GUINT_TO_POINTER(k));
+            } else {
+                s->all = 1;
+            }
+        } else if (!strcmp(a, "count=on")) {
+            count_mode = 1;
         } else if (g_str_has_prefix(a, "budget=")) {
             budget = g_ascii_strtoull(a + 7, NULL, 0);
         } else if (!strcmp(a, "getrandom=seeded")) {
