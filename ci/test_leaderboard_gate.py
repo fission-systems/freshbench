@@ -885,7 +885,8 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
                              next(s for s in bound["steps"] if s.get("name") == name), name)
         step = next(s for s in bound["steps"] if s.get("name") == "function boundaries")
         ev_step = next(s for s in ev_run["steps"] if s.get("name") == "function boundaries")
-        self.assertEqual(step["env"], ev_step["env"])
+        # the same environment (none since borer lists ends in one call, borer#35)
+        self.assertEqual(step.get("env"), ev_step.get("env"))
         # one command per variant for every tool; Fission differs only in how it is started
         self.assertIn("for v in as-built no-unwind; do", step["run"])
         self.assertEqual(step["run"].count('boundaries "$RUNNER_TEMP/root" --jobs $J --deadline "$FB_DEADLINE" --variant $v --out "$o" --tool'), 2)

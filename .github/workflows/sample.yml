@@ -149,9 +149,9 @@ jobs:
           lock=adapters/b2r2/packages.lock.json
           echo "$B2R2_LOCK_SHA256  $lock" | sha256sum -c -
           grep -A3 '"B2R2.MiddleEnd.API": {' "$lock" | grep -q "\"resolved\": \"$B2R2_VERSION\""
-          grep -q "\"version\": \"$DOTNET10_SDK_VERSION\"" adapters/b2r2/global.json
-          ci/retry.sh curl -fsSL -o "$RUNNER_TEMP/dotnet-sdk.tgz" "$DOTNET10_SDK_URL"
-          echo "$DOTNET10_SDK_SHA512  $RUNNER_TEMP/dotnet-sdk.tgz" | sha512sum -c -
+          grep -q "\"version\": \"$DOTNET11_SDK_VERSION\"" adapters/b2r2/global.json
+          ci/retry.sh curl -fsSL -o "$RUNNER_TEMP/dotnet-sdk.tgz" "$DOTNET11_SDK_URL"
+          echo "$DOTNET11_SDK_SHA512  $RUNNER_TEMP/dotnet-sdk.tgz" | sha512sum -c -
           S="$RUNNER_TEMP/dotnet-sdk"; mkdir -p "$S" && tar -xzf "$RUNNER_TEMP/dotnet-sdk.tgz" -C "$S"
           export DOTNET_ROOT="$S" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 NUGET_PACKAGES="$RUNNER_TEMP/nuget"
           O="$PWD/b2r2-bin"
@@ -350,8 +350,6 @@ jobs:
           FB_MEMORY_MAX=14G ci/capped.sh true
           if [ -f "$RUNNER_TEMP/tool-env.txt" ]; then echo "memory cap 14G" >> "$RUNNER_TEMP/tool-env.txt"; fi
       - name: function boundaries
-        # --jobs already runs binaries in parallel; one borer call at a time each
-        env: { BORER_LIST_JOBS: "1" }
         run: |
           set -euo pipefail
           B="$RUNNER_TEMP/bins"; FB="$B/target/release/freshbench"
