@@ -1,0 +1,259 @@
+name: qualify-m2-zig
+# Qualification of the m2-zig candidates (selection/m2-zig/rule.json, PROPOSED: do not dispatch before
+# the owner decides the rule; build/m2_zig_qualify.py, which calls build/m2_qualify.py for everything
+# that is not Zig). One dispatch is one window: the next `count` candidates of
+# selection/m2-zig/candidates.json, in hash order, without a final verdict in
+# selection/m2-zig/qualification.jsonl. `decide` folds this run's attempts into that file and says
+# whether the corpus is complete (the first `projects` qualifiers in hash order), needs another window
+# (and where it starts), or is exhausted (the shortfall). Its qualification.jsonl replaces the committed
+# one in a reviewed change before the next window; `plan` refuses to start while a finished run's
+# results are not committed.
+#   toolchain: the rule's Zig tarball, size and sha256 checked, once per window
+#   screen:    no image; root commits, clone, build.zig, build.zig.zon's minimum_zig_version, main,
+#              the packages fetched with the pinned Zig (fetch only: no build script runs), the licence
+#              gate over the tree and every package; the screened tree, packages included, is kept
+#   build:     one job per (candidate, arch) that passed the screen, on that tree; every mode offline
+#              and confined in the pinned image (`zig build install -Dtarget -Doptimize`, nothing else
+#              imposed), the mode and target checked on every installed executable, the measurements
+#              (backend, DWARF, .rela.text, project functions), the strip verification
+# An infrastructure failure is retried in a later window, at most rule.json's
+# max_infrastructure_attempts times; every attempt carries its run id. `plan` refuses while a sweep or
+# an evaluation runs. max-parallel stays below the org's 40-job cap. Manual only; nothing here publishes.
+on:
+  workflow_dispatch:
+    inputs:
+      count: { description: "candidates in this window (1-128)", required: true, default: "100" }
+      max_parallel: { description: "concurrent jobs (1-30)", default: "24" }
+permissions: { contents: read }
+concurrency: { group: qualify-m2-zig, cancel-in-progress: false }
+env:
+  RULE: selection/m2-zig/rule.json
+  CANDIDATES: selection/m2-zig/candidates.json
+  PRIOR: selection/m2-zig/qualification.jsonl
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: { contents: read, actions: read }
+    outputs:
+      window: ${{ steps.p.outputs.window }}
+      arches: ${{ steps.p.outputs.arches }}
+      image: ${{ steps.p.outputs.image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - id: p
+        env:
+          COUNT: ${{ inputs.count }}
+          MAXP: ${{ inputs.max_parallel }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$COUNT" =~ ^[0-9]+$ ]] || [ "$COUNT" -lt 1 ] || [ "$COUNT" -gt 128 ]; then echo "count must be 1-128 (two arches: at most 256 build jobs)" >&2; exit 1; fi
+          if ! [[ "$MAXP" =~ ^[0-9]+$ ]] || [ "$MAXP" -lt 1 ] || [ "$MAXP" -gt 30 ]; then echo "max_parallel must be 1-30" >&2; exit 1; fi
+          if [ "$(jq -r .status "$RULE")" != "decided" ]; then
+            echo "$RULE is $(jq -r .status "$RULE"), not decided: the owner fixes the rule before any verdict" >&2; exit 1
+          fi
+          source ci/pins.env
+          if ! [[ "${BUILD_IMAGE_ZIG:-}" =~ ^ghcr\.io/fission-systems/freshbench-build-lang@sha256:[0-9a-f]{64}$ ]]; then
+            echo "BUILD_IMAGE_ZIG in ci/pins.env is not pinned by digest (run image-lang.yml, commit its digest)" >&2; exit 1
+          fi
+          for wf in sweep.yml evaluate.yml; do
+            for st in queued in_progress; do
+              n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$wf" --status "$st" --json databaseId -q length)
+              if [ "$n" != 0 ]; then echo "$wf has $n $st run(s): no qualification during a sweep" >&2; exit 1; fi
+            done
+          done
+          # every finished run that left a `qualification` artifact must be in the committed file
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/qualify-m2-zig.yml/runs?status=completed&per_page=100" \
+            --jq '.workflow_runs[].id' > runs.txt
+          while read -r id; do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts?name=qualification" --jq '.total_count')
+            jq -n --argjson id "$id" --argjson n "$n" '{id: $id, has_qualification: ($n > 0)}'
+          done < runs.txt | jq -s . > runs.json
+          prior=(); if [ -f "$PRIOR" ]; then prior=(--prior "$PRIOR"); fi
+          python3 build/m2_zig_qualify.py stale "$( [ -f "$PRIOR" ] && echo "$PRIOR" || echo - )" runs.json
+          w=$(python3 build/m2_zig_qualify.py plan "$RULE" "$CANDIDATES" "$COUNT" "${prior[@]}")
+          {
+            echo "window=$w"
+            echo "arches=$(jq -c .arches "$RULE")"
+            echo "image=$BUILD_IMAGE_ZIG"
+          } >> "$GITHUB_OUTPUT"
+          echo "window: $(jq -c '[.[].index]' <<< "$w")"
+  toolchain:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      # one download per window, not one per screen job; each screen job checks the sha256 again
+      - run: python3 build/m2_zig_qualify.py toolchain "$RULE" "$RUNNER_TEMP/zig"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: zig-toolchain, path: "${{ runner.temp }}/zig/zig.tar.xz", retention-days: 7, compression-level: 0 }
+  screen:
+    needs: [plan, toolchain]
+    runs-on: ubuntu-24.04
+    # rule.json budget_s.screen (45 min) plus checkout and upload
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.max_parallel) }}
+      matrix:
+        cand: ${{ fromJSON(needs.plan.outputs.window) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: zig-toolchain, path: "${{ runner.temp }}/zig-toolchain" }
+      - name: screen
+        env:
+          INDEX: ${{ matrix.cand.index }}
+        run: |
+          FB_ZIG_TARBALL="$RUNNER_TEMP/zig-toolchain/zig.tar.xz" \
+            python3 build/m2_zig_qualify.py screen "$RULE" "$CANDIDATES" "$INDEX" "$RUNNER_TEMP/screen" "$RUNNER_TEMP/tree" "$RUNNER_TEMP/license"
+          cat "$RUNNER_TEMP/screen/screen.json"
+      # screen-<i> holds screen.json alone: decide reads it at that fixed path and nothing else
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "screen-${{ matrix.cand.index }}", path: "${{ runner.temp }}/screen/screen.json", retention-days: 90 }
+      # the candidate's and its packages' licence files (they ship with the corpus), never read by decide
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: "license-${{ matrix.cand.index }}"
+          path: "${{ runner.temp }}/license"
+          retention-days: 90
+          if-no-files-found: ignore
+      # the screened tree with its fetched packages, for this run's build jobs only
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: "src-${{ matrix.cand.index }}"
+          path: "${{ runner.temp }}/tree"
+          retention-days: 7
+          if-no-files-found: ignore
+          compression-level: 0
+  gather:
+    needs: [plan, screen]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      passed: ${{ steps.g.outputs.passed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "screen-*", path: "${{ runner.temp }}/s" }
+      - id: g
+        run: |
+          set -euo pipefail
+          p=$(python3 build/m2_zig_qualify.py passed "$RUNNER_TEMP/s")
+          echo "passed=$p" >> "$GITHUB_OUTPUT"
+          echo "screened, to build: $p"
+  build:
+    needs: [plan, gather]
+    if: ${{ !cancelled() && needs.gather.result == 'success' && needs.gather.outputs.passed != '[]' }}
+    runs-on: ubuntu-24.04
+    # rule.json budget_s: 3 modes x (25 + 2) min + 3 measures x 15 min + 3 strips x 10 min + pack
+    # 10 min + 30 min (setup, image pull) = 196 min; ci/test_m2_zig.py checks the sum fits
+    timeout-minutes: 210
+    permissions: { contents: read, packages: read }
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.max_parallel) }}
+      matrix:
+        index: ${{ fromJSON(needs.gather.outputs.passed) }}
+        arch: ${{ fromJSON(needs.plan.outputs.arches) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: "screen-${{ matrix.index }}", path: "${{ runner.temp }}/screen" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: "src-${{ matrix.index }}", path: "${{ runner.temp }}/tree" }
+      # as qualify-m2-cpp.yml: the cleanup runs beside a bounded pull, three cut attempts fail the job
+      - name: image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+          FB_IMAGE: ${{ needs.plan.outputs.image }}
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc &
+          freeing=$!
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+          pulled=0
+          for attempt in 1 2 3; do
+            if timeout 480 docker pull -q "$FB_IMAGE"; then pulled=1; break; fi
+            echo "::warning::docker pull attempt $attempt failed or ran past 480 s"; sleep 10
+          done
+          docker logout ghcr.io
+          wait "$freeing"
+          df -h /
+          [ "$pulled" = 1 ]
+      - name: qualify
+        env:
+          INDEX: ${{ matrix.index }}
+          ARCH: ${{ matrix.arch }}
+          FB_IMAGE: ${{ needs.plan.outputs.image }}
+        run: |
+          python3 build/m2_zig_qualify.py build "$RULE" "$CANDIDATES" "$INDEX" "$ARCH" "$RUNNER_TEMP/q" \
+            "$RUNNER_TEMP/tree/src.tar.gz" "$RUNNER_TEMP/screen/screen.json"
+          cat "$RUNNER_TEMP/q/verdict.json"
+      - name: pack
+        if: always()
+        env:
+          INDEX: ${{ matrix.index }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          # only runner-written files: logs/ (outside every mount) and snap/ (copies made without
+          # following a link); builds/ is the candidate's /out and is never packed
+          d="$RUNNER_TEMP/q"
+          mkdir -p "$RUNNER_TEMP/v" "$RUNNER_TEMP/t"
+          cp "$d/verdict.json" "$RUNNER_TEMP/v/" 2>/dev/null || true
+          (cd "$d" && tar -czf "$RUNNER_TEMP/v/logs.tgz" logs snap/*/build.json snap/*/measure.json snap/*/postbuild.json 2>/dev/null || true)
+          # a qualifying (candidate, arch) keeps its snapshot for the corpus assembly
+          if [ -f "$d/verdict.json" ] && jq -e '.result == "qualifies"' "$d/verdict.json" > /dev/null; then
+            # shellcheck disable=SC2016  # $1 and $2 are the inner shell's arguments
+            timeout 600 sh -c 'tar -C "$1" -cf - snap | zstd -q -10 -T0 -o "$2"' pack "$d" "$RUNNER_TEMP/t/snap.tar.zst"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "build-${{ matrix.index }}-${{ matrix.arch }}", path: "${{ runner.temp }}/v", retention-days: 90 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: "tree-${{ matrix.index }}-${{ matrix.arch }}"
+          path: "${{ runner.temp }}/t"
+          retention-days: 90
+          if-no-files-found: ignore
+          compression-level: 0
+  decide:
+    needs: [plan, screen, gather, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "screen-*", path: "${{ runner.temp }}/v" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "build-*", path: "${{ runner.temp }}/v" }
+      - name: decide
+        env:
+          WINDOW: ${{ needs.plan.outputs.window }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$WINDOW" > "$RUNNER_TEMP/window.json"
+          prior=(); if [ -f "$PRIOR" ]; then prior=(--prior "$PRIOR"); fi
+          python3 build/m2_zig_qualify.py decide "$RULE" "$CANDIDATES" "$RUNNER_TEMP/v" --out "$RUNNER_TEMP/q" \
+            --window "$RUNNER_TEMP/window.json" "${prior[@]}"
+          {
+            echo "## m2-zig qualification"
+            echo '```json'
+            jq '{state, want, next_start, last_index, shortfall, verdicts, results, unfinished, run_id, qualifiers: (.qualifiers | length)}' "$RUNNER_TEMP/q/decision.json"
+            echo '```'
+            echo "Commit qualification.jsonl as selection/m2-zig/qualification.jsonl before the next window."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: qualification, path: "${{ runner.temp }}/q", retention-days: 90 }

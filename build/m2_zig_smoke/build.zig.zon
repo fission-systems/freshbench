@@ -1,0 +1,10 @@
+// The image check of image-lang.yml for m2-zig (build/m2_zig_qualify.py smoke): every mode on every
+// architecture, built the way the qualification builds a candidate.
+.{
+    .name = .m2_zig_smoke,
+    .version = "0.0.0",
+    .fingerprint = 0x63b5a0643912019e,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}
