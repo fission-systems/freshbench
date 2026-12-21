@@ -1,0 +1,400 @@
+{
+ "snapshot": "2026-12-21T10:09:12Z",
+ "api": "gh api -X GET search/repositories -f q=<query> -f per_page=100 -f page=<n> -f sort=stars -f order=desc",
+ "queries": [
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mit",
+   "total_count": 652,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 1,
+   "items": 100,
+   "total_count": 652,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 2,
+   "items": 100,
+   "total_count": 652,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 3,
+   "items": 100,
+   "total_count": 652,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 4,
+   "items": 100,
+   "total_count": 652,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 5,
+   "items": 100,
+   "total_count": 652,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 6,
+   "items": 100,
+   "total_count": 652,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 7,
+   "items": 52,
+   "total_count": 652,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "total_count": 145,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 1,
+   "items": 100,
+   "total_count": 145,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 2,
+   "items": 45,
+   "total_count": 145,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:bsd-2-clause",
+   "total_count": 9,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:bsd-2-clause",
+   "page": 1,
+   "items": 9,
+   "total_count": 9,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:bsd-3-clause",
+   "total_count": 27,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:bsd-3-clause",
+   "page": 1,
+   "items": 27,
+   "total_count": 27,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:bsd-3-clause-clear",
+   "total_count": 2,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:bsd-3-clause-clear",
+   "page": 1,
+   "items": 2,
+   "total_count": 2,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:0bsd",
+   "total_count": 3,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:0bsd",
+   "page": 1,
+   "items": 3,
+   "total_count": 3,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:gpl-2.0",
+   "total_count": 110,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:gpl-2.0",
+   "page": 1,
+   "items": 100,
+   "total_count": 110,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:gpl-2.0",
+   "page": 2,
+   "items": 10,
+   "total_count": 110,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:gpl-3.0",
+   "total_count": 444,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:gpl-3.0",
+   "page": 1,
+   "items": 100,
+   "total_count": 444,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:gpl-3.0",
+   "page": 2,
+   "items": 100,
+   "total_count": 444,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:gpl-3.0",
+   "page": 3,
+   "items": 100,
+   "total_count": 444,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:gpl-3.0",
+   "page": 4,
+   "items": 100,
+   "total_count": 444,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:gpl-3.0",
+   "page": 5,
+   "items": 44,
+   "total_count": 444,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:lgpl-2.1",
+   "total_count": 10,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:lgpl-2.1",
+   "page": 1,
+   "items": 10,
+   "total_count": 10,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:lgpl-3.0",
+   "total_count": 4,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:lgpl-3.0",
+   "page": 1,
+   "items": 4,
+   "total_count": 4,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:agpl-3.0",
+   "total_count": 58,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:agpl-3.0",
+   "page": 1,
+   "items": 58,
+   "total_count": 58,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mpl-2.0",
+   "total_count": 12,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mpl-2.0",
+   "page": 1,
+   "items": 12,
+   "total_count": 12,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:isc",
+   "total_count": 3,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:isc",
+   "page": 1,
+   "items": 3,
+   "total_count": 3,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:zlib",
+   "total_count": 8,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:zlib",
+   "page": 1,
+   "items": 8,
+   "total_count": 8,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:unlicense",
+   "total_count": 7,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:unlicense",
+   "page": 1,
+   "items": 7,
+   "total_count": 7,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:bsl-1.0",
+   "total_count": 1,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:bsl-1.0",
+   "page": 1,
+   "items": 1,
+   "total_count": 1,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:epl-2.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:epl-1.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:artistic-2.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mit-0",
+   "total_count": 1,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mit-0",
+   "page": 1,
+   "items": 1,
+   "total_count": 1,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:ncsa",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:upl-1.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:osl-3.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:ecl-2.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:ms-pl",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mulanpsl-2.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"C\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:eupl-1.2",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  }
+ ]
+}

@@ -1,0 +1,139 @@
+{
+ "corpus": "m2-cpp-r2",
+ "status": "proposed",
+ "proposed": "2026-12-21, from selection/m2-cpp/audit-2026-12-21.md; nothing in this file is decided. selection/m2-cpp-r2/README.md traces every difference from m2-cpp to an audit finding and lists the owner decisions D1-D6",
+ "supersedes": "m2-cpp (rule.json, decided 2026-12-04); m2-cpp's verdicts stay as they are",
+ "language": "C++",
+ "candidates": {
+  "github_language": "C++",
+  "licenses": {
+   "mit": "MIT",
+   "apache-2.0": "Apache-2.0",
+   "bsd-2-clause": "BSD-2-Clause",
+   "bsd-3-clause": "BSD-3-Clause",
+   "isc": "ISC",
+   "zlib": "Zlib",
+   "unlicense": "Unlicense",
+   "0bsd": "0BSD",
+   "bsl-1.0": "BSL-1.0",
+   "mit-0": "MIT-0"
+  },
+  "stars": [
+   50,
+   3000
+  ],
+  "max_size_kb": 204800,
+  "created_on_or_after": "2026-01-01T00:00:00Z",
+  "qualifiers": "fork:false archived:false template:false",
+  "exclude": [
+   "selection/exclude.py",
+   "selection/m1/m1.json"
+  ],
+  "order": "sha256(\"freshbench-v1/\" + full_name.lower())"
+ },
+ "candidate_pool": {
+  "from": "selection/m2-cpp/candidates.json",
+  "pins": "as committed: the 1,152 candidates, each at its pinned commit, in the same hash order",
+  "verdicts": "every candidate re-qualified with this rule's code; no m2-cpp verdict is carried over",
+  "decision": "D1"
+ },
+ "root_commit_on_or_after": "2026-01-01T00:00:00Z",
+ "projects": 30,
+ "if_pool_exhausted": {
+  "corpus": "every qualifier of the pool, in hash order, published with its count and marked as fewer than `projects`; no candidate added by hand",
+  "decision": "D6"
+ },
+ "arches": [
+  "x86_64",
+  "aarch64"
+ ],
+ "compilers": [
+  "gcc",
+  "clang"
+ ],
+ "configs": [
+  "O0",
+  "O2",
+  "Os"
+ ],
+ "o0_min_eligible_functions": 50,
+ "max_rows_per_project_build": 150,
+ "require_rela_text": true,
+ "sample_rule": "m2-cpp-sample-v1",
+ "code": {
+  "build/m2_license.py": "the commit at which this rule is decided; includes the audit's three gate fixes",
+  "build/m2_qualify.py": "the same commit; includes the screen's git configuration without automatic maintenance",
+  ".github/workflows/qualify-m2-cpp.yml": "the same commit, run with this rule's path; the licence artifact keeps files under dot-directories"
+ },
+ "license_gate": {
+  "allowed_project_licenses": [
+   "0BSD",
+   "Apache-2.0",
+   "BSD-2-Clause",
+   "BSD-3-Clause",
+   "BSL-1.0",
+   "ISC",
+   "MIT",
+   "MIT-0",
+   "Unlicense",
+   "Zlib"
+  ],
+  "fail_closed": true,
+  "added_templates": [
+   "Apache-2.0 WITH LLVM-exception",
+   "CC0-1.0",
+   "NCSA",
+   "curl",
+   "libpng-2.0",
+   "BSD-3-Clause-Clear",
+   "Unicode-3.0"
+  ],
+  "concatenated_canonical_texts": "a file that is a sequence of canonical texts, each matching a template, is classified as each of them; anything between or around them still fails",
+  "unchanged": [
+   "Apache-2.0 NOTICE prose",
+   "dual or choice statements",
+   "a title line before a canonical text",
+   "a holder with a parenthetical",
+   "Debian copyright (DEP-5)",
+   "RTF and HTML texts",
+   "public-domain prose",
+   "SIL OFL-1.1",
+   "Khronos summary notice"
+  ],
+  "decision": "D3"
+ },
+ "max_infrastructure_attempts": 2,
+ "infrastructure_retry_after_s": 86400,
+ "candidate_verdicts_added": {
+  "repository_unavailable": "the root fetch fails and GET /repos/{owner}/{repo} answers 404 on two attempts at least infrastructure_retry_after_s apart; the API answer is recorded with each attempt",
+  "submodule_unavailable": "the recursive clone fails on a submodule for a reason fixed by the pinned tree: no url in .gitmodules, a commit its remote does not have, a transport other than https, or a server without shallow fetch; recorded on the first attempt with git's message class"
+ },
+ "submodule_url_rewrite": {
+  "git@github.com:": "https://github.com/",
+  "ssh://git@github.com/": "https://github.com/",
+  "decision": "D2"
+ },
+ "build_failure_record": {
+  "verdict_field": "failure_class: one of no_build_system, configure_failed, compile_failed, link_failed, timeout, output_limit, no_binaries",
+  "artifact": "build.json of a failed build with each step's exit status and its stdout and stderr tails as build_project.py already bounds them; in the build artifact only, never in qualification.jsonl",
+  "decision": "D5"
+ },
+ "image": {
+  "BUILD_IMAGE_LANG": "unchanged from m2-cpp (ci/pins.env)",
+  "decision": "D4"
+ },
+ "budget_s": {
+  "screen": 2700,
+  "build": 1500,
+  "count": 900,
+  "strip": 600,
+  "build_job_overhead": 1800,
+  "pack": 600
+ },
+ "container": {
+  "memory": "12g",
+  "pids_limit": 4096
+ },
+ "max_build_output_bytes": 2147483648,
+ "max_build_output_files": 100000
+}
