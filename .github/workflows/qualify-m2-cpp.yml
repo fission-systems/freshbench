@@ -13,19 +13,24 @@ name: qualify-m2-cpp
 #           verification
 # An infrastructure failure is retried in a later window, at most rule.json's
 # max_infrastructure_attempts times; every attempt carries its run id.
-# Never run while a sweep runs (CPP-5): `plan` refuses when an evaluate or sweep run is active, and
-# sweep.yml refuses to start while this workflow runs. max-parallel stays below the org's 40-job
-# cap. Manual only; nothing here publishes.
+# Never run while a sweep or another M2 qualification runs (CPP-5): the `qualify-m2` lock is
+# every qualify-m2-* workflow's, `plan` refuses when an evaluate, sweep or other qualify-m2-* run
+# is active, and sweep.yml refuses to start while any qualify-m2-* runs. max-parallel stays below
+# the org's 40-job cap. Manual only; nothing here publishes.
 on:
   workflow_dispatch:
     inputs:
       count: { description: "candidates in this window (1-128)", required: true, default: "100" }
       max_parallel: { description: "concurrent jobs (1-30)", default: "24" }
 permissions: { contents: read }
-concurrency: { group: qualify-m2-cpp, cancel-in-progress: false }
+# one lock for every qualify-m2-* workflow: the runners are shared, so two qualifications never run
+# at once (a second dispatch waits; ci/test_m2_qualify_open.py checks every qualify-m2-* takes it)
+concurrency: { group: qualify-m2, cancel-in-progress: false }
 env:
   RULE: selection/m2-cpp/rule.json
-  CANDIDATES: selection/m2-cpp/candidates.json
+  # the snapshot directory: a cutoff rule's candidates.json, or an open rule's header and files
+  # (build/m2_qualify.py load_candidates; audited against the rule before any window)
+  SNAPSHOT: selection/m2-cpp
   PRIOR: selection/m2-cpp/qualification.jsonl
 jobs:
   plan:
@@ -58,6 +63,13 @@ jobs:
               if [ "$n" != 0 ]; then echo "$wf has $n $st run(s): no qualification during a sweep (CPP-5)" >&2; exit 1; fi
             done
           done
+          # the shared lock serialises the qualify-m2-* workflows; a run of another one in progress
+          # (one dispatched from a ref whose workflow predates the lock) stops this one too
+          for f in .github/workflows/qualify-m2-*.yml; do
+            wf=$(basename "$f"); [ "$wf" = qualify-m2-cpp.yml ] && continue
+            n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$wf" --status in_progress --json databaseId -q length)
+            if [ "$n" != 0 ]; then echo "$wf has $n run(s) in progress: one M2 qualification at a time" >&2; exit 1; fi
+          done
           # every finished run that left a `qualification` artifact must be in the committed file
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/qualify-m2-cpp.yml/runs?status=completed&per_page=100" \
             --jq '.workflow_runs[].id' > runs.txt
@@ -67,7 +79,7 @@ jobs:
           done < runs.txt | jq -s . > runs.json
           prior=(); if [ -f "$PRIOR" ]; then prior=(--prior "$PRIOR"); fi
           python3 build/m2_qualify.py stale "$( [ -f "$PRIOR" ] && echo "$PRIOR" || echo - )" runs.json
-          w=$(python3 build/m2_qualify.py plan "$RULE" "$CANDIDATES" "$COUNT" "${prior[@]}")
+          w=$(python3 build/m2_qualify.py plan "$RULE" "$SNAPSHOT" "$COUNT" "${prior[@]}")
           {
             echo "window=$w"
             echo "arches=$(jq -c .arches "$RULE")"
@@ -91,7 +103,7 @@ jobs:
         env:
           INDEX: ${{ matrix.cand.index }}
         run: |
-          python3 build/m2_qualify.py screen "$RULE" "$CANDIDATES" "$INDEX" "$RUNNER_TEMP/screen" "$RUNNER_TEMP/tree" "$RUNNER_TEMP/license"
+          python3 build/m2_qualify.py screen "$RULE" "$SNAPSHOT" "$INDEX" "$RUNNER_TEMP/screen" "$RUNNER_TEMP/tree" "$RUNNER_TEMP/license"
           cat "$RUNNER_TEMP/screen/screen.json"
       # screen-<i> holds screen.json alone: decide reads it at that fixed path and nothing else
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -202,7 +214,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
           FB_IMAGE: ${{ needs.plan.outputs.image }}
         run: |
-          python3 build/m2_qualify.py build "$RULE" "$CANDIDATES" "$INDEX" "$ARCH" "$RUNNER_TEMP/q" \
+          python3 build/m2_qualify.py build "$RULE" "$SNAPSHOT" "$INDEX" "$ARCH" "$RUNNER_TEMP/q" \
             "$RUNNER_TEMP/tree/src.tar.gz" "$RUNNER_TEMP/screen/screen.json"
           cat "$RUNNER_TEMP/q/verdict.json"
       - name: pack
@@ -254,12 +266,12 @@ jobs:
           set -euo pipefail
           printf '%s' "$WINDOW" > "$RUNNER_TEMP/window.json"
           prior=(); if [ -f "$PRIOR" ]; then prior=(--prior "$PRIOR"); fi
-          python3 build/m2_qualify.py decide "$RULE" "$CANDIDATES" "$RUNNER_TEMP/v" --out "$RUNNER_TEMP/q" \
+          python3 build/m2_qualify.py decide "$RULE" "$SNAPSHOT" "$RUNNER_TEMP/v" --out "$RUNNER_TEMP/q" \
             --window "$RUNNER_TEMP/window.json" "${prior[@]}"
           {
             echo "## m2-cpp qualification"
             echo '```json'
-            jq '{state, want, next_start, last_index, shortfall, verdicts, results, unfinished, run_id, qualifiers: (.qualifiers | length)}' "$RUNNER_TEMP/q/decision.json"
+            jq '{state, want, next_start, last_index, shortfall, short_bands, bands, verdicts, results, unfinished, run_id, qualifiers: (.qualifiers | length)}' "$RUNNER_TEMP/q/decision.json"
             echo '```'
             echo "Commit qualification.jsonl as selection/m2-cpp/qualification.jsonl before the next window."
           } >> "$GITHUB_STEP_SUMMARY"
