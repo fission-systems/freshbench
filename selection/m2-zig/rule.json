@@ -81,6 +81,8 @@
   "ZIG-3 modes": "debug, safe and fast; small is left out because its binaries carry no DWARF unless build.zig says otherwise (measured)",
   "ZIG-4 build control (M2-D13)": "(c): only -Dtarget and -Doptimize, which a build.zig declares itself through standardTargetOptions and standardOptimizeOption; no wrapper, no build.zig edit; backend and relocations are recorded, not imposed",
   "ZIG-5 relocations (M2-D9)": "not required: zig build has no flag that adds --emit-relocs; a build without .rela.text has R1-R3 not_measured, as Go",
-  "ZIG-6 size": "20 projects (M2-D3 a), at least 50 project-owned Zig functions in each debug build, at most 150 rows per project build"
+  "ZIG-6 size": "20 projects (M2-D3 a), at least 50 project-owned Zig functions in each debug build, at most 150 rows per project build",
+  "ZIG-7 image pin": "its own BUILD_IMAGE_ZIG digest in ci/pins.env (recommended), so committing the image for m2-zig never moves BUILD_IMAGE_LANG of the other corpora, versus moving BUILD_IMAGE_LANG",
+  "ZIG-8 package licences": "every package build.zig.zon fetches must carry a licence text the m2-cpp gate counts (dependency_license_missing; recommended, fail closed) versus the root project's licence only"
  }
 }
