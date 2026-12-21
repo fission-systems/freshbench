@@ -1,10 +1,10 @@
 """m2-c: what the C corpus adds to the M2 qualification (docs/rfc-m2-corpus.md 6.1;
 selection/m2-c/rule.json).
 
-The rule keys m2-c sets and C++ does not (`license_gate: osi-v1`, which the code today reads as
-`osi`; `require_main: false`, `count: prepare`, `exclude_fingerprints`, `relocation_sections`,
-`status: proposed`), the FB_C_RELOC_TRUTH switch of build/fbcc.py, ELF32 in build/fb_postbuild.py,
-the committed rule and candidate snapshot, and the workflows. Offline, with ci/test_m2_qualify.py's
+The rule keys m2-c sets and C++ does not (`license_gate: osi-v1`, `require_main: false`,
+`count: prepare`, `exclude_fingerprints`, `relocation_sections`, `status: proposed`), the
+FB_C_RELOC_TRUTH switch of build/fbcc.py, ELF32 in build/fb_postbuild.py, the committed rule and
+open candidate snapshot, and the workflows. Offline, with ci/test_m2_qualify.py's
 stubs (local git repositories over file://, a stub docker and a stub freshbench).
 """
 import contextlib
@@ -34,6 +34,7 @@ def load(path, name):
 
 tq = load(ROOT / "ci" / "test_m2_qualify.py", "m2c_test_m2_qualify")  # stubs and helpers
 mq, en, L = tq.mq, tq.en, tq.mq.m2_license
+O = tq.mq.m2_license_osi
 SEL = ROOT / "selection" / "m2-c"
 RULE = json.loads((SEL / "rule.json").read_text())
 
@@ -41,14 +42,14 @@ RULE = json.loads((SEL / "rule.json").read_text())
 def pre_scope(rule):
     """The rule with the window values the owner's candidate-scope decisions of 2026-12-21 superseded
     (kept in the rule under `superseded`). The qualification code does not read the open rule yet (no
-    cutoff keys, licence gate osi-v1, the compressed snapshot, the band-aware plan: the follow-ups in
-    corpus/m2-c/README.md), so its screen is exercised with these values."""
+    cutoff keys, the OSI keys and `other`, the compressed snapshot, the band-aware plan: the follow-ups
+    in corpus/m2-c/README.md), so its screen is exercised with these window values. The licence gate
+    is the rule's own, osi-v1 (#286)."""
     old = rule["superseded"]["values"]
     r = json.loads(json.dumps(rule))
     r["candidates"]["created_on_or_after"] = old["candidates.created_on_or_after"]
     r["candidates"]["licenses"] = {v.lower(): v for v in old["candidates.licenses"]}
     r["root_commit_on_or_after"] = old["root_commit_on_or_after"]
-    r["license_gate"] = old["license_gate"]
     return r
 
 
@@ -178,51 +179,67 @@ class SnapshotTest(unittest.TestCase):
 
 # ---- the licence gate under M1's OSI rule -------------------------------------------------------
 
-GPL3 = tq.GPL
+# whole canonical texts of the pinned SPDX list (osi-v1 matches texts, not names)
+GPL3 = O.DATA["licenses"]["GPL-3.0-only"]["template"]
+GPL3 = O.TOKEN.sub(lambda m: "2026 Example Author" if m.group("name") == "copyright" else (m.group("orig") or ""), GPL3)
+LGPL21 = O.TOKEN.sub(lambda m: m.group("orig") or "", O.DATA["licenses"]["LGPL-2.1-only"]["template"])
 SSPL = "Server Side Public License\nVERSION 1, OCTOBER 16, 2018\n"
 BUSL = "Business Source License 1.1\nLicensor: Example\n"
 NC = "This work is licensed under CC BY-NC-SA 4.0 (Attribution-NonCommercial-ShareAlike).\n"
-ARTISTIC = "The Artistic License 2.0\n\nCopyright (c) 2000-2006, The Perl Foundation.\n"
+ARTISTIC = O.TOKEN.sub(lambda m: m.group("orig") or "", O.DATA["licenses"]["Artistic-2.0"]["template"])
+GPL = ["GPL-3.0-only", "GPL-3.0-or-later"]
 PROPRIETARY = "Copyright 2026 Example Corp. All rights reserved. Do not redistribute.\n"
 
 
 class OsiGateTest(unittest.TestCase):
-    def scan(self, files, allowed=ALLOWED):
+    """m2-c's gate is osi-v1 (build/m2_license_osi.py, ci/test_m2_license_osi.py): whole OSI texts.
+    It replaced #278's `scan_osi`, which passed a file that named an open family."""
+
+    def scan(self, files):
         with tempfile.TemporaryDirectory() as d:
             for rel, text in files.items():
                 p = Path(d) / rel
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(text)
-            return L.scan_osi(d, sorted(files), allowed)
+            bad, rec = O.scan(d, sorted(files))
+            return bad, rec["ids"]
 
     def test_open_licences_pass_and_are_recorded(self):
         self.assertEqual(self.scan({"LICENSE": tq.MIT}), ([], ["MIT"]))
-        self.assertEqual(self.scan({"COPYING": GPL3, "deps/z/LICENSE": tq.MIT}), ([], ["GPL", "MIT"]))
-        self.assertEqual(self.scan({"COPYING.LIB": "GNU LESSER GENERAL PUBLIC LICENSE\nVersion 2.1\n"}),
-                         ([], ["LGPL"]))
+        self.assertEqual(self.scan({"COPYING": GPL3, "deps/z/LICENSE": tq.MIT}), ([], GPL + ["MIT"]))
+        self.assertEqual(self.scan({"COPYING.LIB": LGPL21}), ([], ["LGPL-2.1-only", "LGPL-2.1-or-later"]))
         self.assertEqual(self.scan({"LICENSE": ARTISTIC}), ([], ["Artistic-2.0"]))
         self.assertEqual(self.scan({"LICENSE": tq.MIT, "NOTICE": "Copyright 2026 Example.\n"}), ([], ["MIT"]))
 
     def test_closed_unknown_and_confusable_texts_fail(self):
         self.assertEqual(self.scan({"LICENSE": tq.MIT, "vendor/x/LICENSE": SSPL})[0],
-                         ["vendor/x/LICENSE:not_open-SSPL"])
-        self.assertEqual(self.scan({"LICENSE": BUSL})[0], ["LICENSE:not_open-BUSL"])
+                         ["vendor/x/LICENSE:not_osi-SSPL"])
+        self.assertEqual(self.scan({"LICENSE": BUSL})[0], ["LICENSE:not_osi-BUSL"])
         # a non-commercial rider fails even beside an open family
-        self.assertEqual(self.scan({"LICENSE": NC})[0], ["LICENSE:not_open-CC-NC"])
+        self.assertEqual(self.scan({"LICENSE": NC})[0], ["LICENSE:not_osi-CC-BY-SA,CC-NC"])
         self.assertEqual(self.scan({"LICENSE": GPL3 + "\nCommons Clause License Condition v1.0\n"})[0],
-                         ["LICENSE:not_open-Commons-Clause"])
+                         ["LICENSE:not_osi-Commons-Clause"])
         # fail closed: a text that is none of the known licences fails
         self.assertEqual(self.scan({"LICENSE": PROPRIETARY})[0], ["LICENSE:UNCLASSIFIED"])
         self.assertEqual(self.scan({"LICENSE": tq.MIT.replace("Permission", "P\u0435rmission")})[0], ["LICENSE:confusable_text"])
-        # an OSI id the rule does not allow is not admitted by name
-        self.assertEqual(self.scan({"LICENSE": ARTISTIC}, allowed=ALLOWED - {"Artistic-2.0"})[0],
-                         ["LICENSE:UNCLASSIFIED"])
+        # naming a licence is not its text (`scan_osi` passed this one-line file)
+        self.assertEqual(self.scan({"COPYING": tq.GPL})[0], ["COPYING:UNCLASSIFIED"])
+        # BSD-3-Clause-Clear is in M1's set and m2-c's `licenses`, but not OSI-approved in the
+        # pinned SPDX list: its text fails
+        clear = tq.MIT.split("\n", 1)[0] + "\n\n" + O.TOKEN.sub(lambda m: m.group("orig") or "", json.loads(
+            (ROOT / "build" / "m2_licenses" / "spdx-osi-v1.json").read_text())["licenses"]["BSD-3-Clause"]["template"]) \
+            + "\nNO EXPRESS OR IMPLIED LICENSES TO ANY PARTY'S PATENT RIGHTS ARE GRANTED BY THIS LICENSE.\n"
+        self.assertNotEqual(self.scan({"LICENSE": clear})[0], [])
+        self.assertNotIn("BSD-3-Clause-Clear", O.OSI)
 
     def test_the_cpp_gate_is_unchanged(self):
         with tempfile.TemporaryDirectory() as d:
-            (Path(d) / "COPYING").write_text(GPL3)
+            (Path(d) / "COPYING").write_text(tq.GPL)
             self.assertEqual(L.scan(d, ["COPYING"], set(CPP_RULE["candidates"]["licenses"].values())),
                              ["COPYING:nonpermissive-GPL"])
+            (Path(d) / "COPYING").write_text(GPL3)
+            self.assertEqual(L.scan(d, ["COPYING"], set(CPP_RULE["candidates"]["licenses"].values())),
+                             ["COPYING:nonpermissive-AGPL,GPL,LGPL"])
 
 
 class ScreenTest(tq.RepoCase):
@@ -234,7 +251,7 @@ class ScreenTest(tq.RepoCase):
     def test_a_copyleft_library_without_main_is_screened(self):
         v = self.screen("lib", {"src/lib.c": CFILE, "COPYING": GPL3}, lic="GPL-3.0")
         self.assertEqual(v["result"], "screened", v)
-        self.assertEqual((v["license_files"], v["license_families"]), (["COPYING"], ["GPL"]))
+        self.assertEqual((v["license_files"], v["license_record"]["copyleft"]), (["COPYING"], GPL))
         self.assertTrue(v["tree_sha256"])
         # the C++ rule's main gate is still there
         self.assertEqual(self.screen("lib2", {"src/lib.c": CFILE, "LICENSE": tq.MIT}, rule=CPP_RULE)["result"],
@@ -244,7 +261,7 @@ class ScreenTest(tq.RepoCase):
         self.assertEqual(self.screen("other", {"a.c": CFILE, "LICENSE": tq.MIT}, lic="NOASSERTION")["result"],
                          "license_not_osi")
         v = self.screen("sspl", {"a.c": CFILE, "LICENSE": tq.MIT, "third_party/db/LICENSE": SSPL})
-        self.assertEqual((v["result"], v["why"]), ("license_scan_failed", ["third_party/db/LICENSE:not_open-SSPL"]))
+        self.assertEqual((v["result"], v["why"]), ("license_scan_failed", ["third_party/db/LICENSE:not_osi-SSPL"]))
         self.assertEqual(self.screen("bare", {"a.c": CFILE})["result"], "no_license_text")
         self.assertEqual(self.screen("old", {"a.c": CFILE, "LICENSE": tq.MIT}, created="2025-10-02T23:59:59Z")["result"],
                          "created_before_cutoff")
@@ -372,8 +389,8 @@ class DecideTest(unittest.TestCase):
         a, _ = mq.attempt_of(RULE, c, 0, s, {k: v for k, v in ok.items() if k != "i686"}, run)
         self.assertEqual((a["result"], a["kind"]), ("unfinished", "infrastructure"))
         rec = mq.fold(RULE, None, 0, {"run_id": "7", "result": "screened", "kind": "pass"},
-                      {"result": "screened", "license_families": ["GPL"]}, c)
-        self.assertEqual(rec["license_families"], ["GPL"])
+                      {"result": "screened", "license_record": {"copyleft": GPL}}, c)
+        self.assertEqual(rec["license_record"], {"copyleft": GPL})
 
 
 # ---- the image scripts ---------------------------------------------------------------------------

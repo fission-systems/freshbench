@@ -11,7 +11,7 @@ on Hugging Face. M1 is untouched.
 | corpus id | `m2-c` (a rebuild is `m2-c-r2`, never an edit) |
 | rule | [`selection/m2-c/rule.json`](../../selection/m2-c/rule.json) (proposed) |
 | candidates | [`selection/m2-c/candidates.json`](../../selection/m2-c/candidates.json) (header) and `candidates.jsonl.gz`: 20,563 in three star bands, ordered; a prefix of each band pinned |
-| qualification | `.github/workflows/qualify-m2-c.yml`, `build/m2_qualify.py`, `build/m2_license.py` (`scan_osi`) |
+| qualification | `.github/workflows/qualify-m2-c.yml`, `build/m2_qualify.py`, `build/m2_license_osi.py` (`osi-v1`) |
 | build image | not built: `build/Dockerfile.c`, built by `.github/workflows/image-c.yml` and pinned as `BUILD_IMAGE_M2C` in `ci/pins.env`; `qualify-m2-c.yml` refuses to run without that digest |
 | dataset | `sjkim1127/freshbench-m2-c` (one dataset repository per corpus, M2-D19), at a revision this README will pin |
 
@@ -25,7 +25,7 @@ so its behaviour is unchanged:
 | rule key | m2-c | from |
 |---|---|---|
 | `candidates.licenses` | every GitHub licence key whose SPDX id is OSI-approved (38) and `other`: decided 2026-12-21; it replaces M1's 27 ids (BSD-3-Clause-Clear, in M1's set, is not OSI-approved) | owner, 2026-12-21 |
-| `license_gate: osi-v1` | the shared OSI gate version, built in its own change (branch `selection/m2-license-audit`). The code here still names it `osi` (`m2_license.scan_osi`: every licence file of the tree is open source, fail closed; copyleft passes and is recorded, `license_families`) | owner, 2026-12-21; RFC 6.1 |
+| `license_gate: osi-v1` | every licence file of the tree is whole OSI texts of the pinned SPDX list, fail closed (`build/m2_license_osi.py`, #286); copyleft passes and is recorded (`license_record`) | owner, 2026-12-21; RFC 6.1 ("GPL and LGPL binaries ship with their preprocessed sources") |
 | `require_main: false` | no `main` gate; a library's shared objects are binaries | M1 (`ci/qualify_arch.sh` has none) |
 | `count: prepare` | the O0 count is `freshbench prepare --count-only`, M1's precheck, with the candidate's submodules and `exclude_fingerprints` left out | M1 |
 | `exclude_fingerprints` | `overlap/decbench_token_fingerprints.json` | M1's precheck |
@@ -53,8 +53,8 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
   reads them. The proposed cutoff 2025-10-03 (M2-D10) and the 3,000-star cap are gone.
 * **Every OSI-approved licence, copyleft included, and `other`.** The repository's GitHub licence
   key only narrows the population (`candidates.licenses_from` in the rule names the sources); the
-  licence gate `osi-v1`, built in its own change, decides on the licence files. A repository with no
-  licence is not a candidate.
+  licence gate `osi-v1` (#286) decides on the licence files. A repository with no licence is not a
+  candidate.
 * **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets and output caps for large
   repositories are a paper estimate (`large_repository_budgets`, M2-D23), replaced by one measured
   build before the rule is fixed.
@@ -137,14 +137,14 @@ are decided; deciding them sets `"status"` and, for an item that changes the win
    **Recommend (a)**, as for C++. It changes code bytes against M1's flags, so m2-c's binaries are not
    M1's builds of the same source.
 6. **Licence gate.** Decided in scope on 2026-12-21: every OSI-approved licence, copyleft included,
-   through the shared gate version `osi-v1` (its own change). The OSI gate merged with #278
-   (`scan_osi`: every licence file of the tree, submodules and vendored directories, fail
-   closed; a file passes as one of the ten canonical permissive texts, as an attribution file, or by
-   naming an open-source family or OSI id; a family that is not open, such as SSPL, non-commercial
-   Creative Commons, BUSL, Commons Clause, Elastic or PolyForm, or an unknown text fails) is input to
-   `osi-v1`, not its definition. Naming a licence is a weaker test than a whole-text match (a GPL text
-   with an added restriction passes); the files ship with the corpus and are read again before
-   publication.
+   through `osi-v1` (`build/m2_license_osi.py`, #286): every licence file of the tree, submodules and
+   vendored directories, fail closed; a file passes when it is whole texts of OSI licences, headers
+   and exceptions of the SPDX License List pinned in `ci/pins.env`, with only copyright lines,
+   titles, licence statements and attribution lines around them; a family that is not OSI (SSPL,
+   CC-BY-SA, non-commercial Creative Commons, BUSL, Commons Clause, Elastic, PolyForm), an added
+   restriction or an unknown text fails. It replaced the first OSI gate (`scan_osi`, which passed a
+   file that named an open family). `BSD-3-Clause-Clear` is not OSI-approved in the pinned SPDX list
+   (#286 D-L2), so its GitHub key `bsd-3-clause-clear` is not in `candidates.licenses` either.
 7. **`main` gate.** (a) None, as M1. (b) A C source defining `main` (`require_main`,
    `main_extensions`). **Recommend (a)**: M1 had none, and its projects include libraries (`faragon/libsrt`, `amazon-ion/ion-c`).
 8. **Row cap.** 300 rows per (project, build), M1's selection. **Recommend 300.**
@@ -186,13 +186,11 @@ on every architecture.
 ## Before qualification: the open rule
 
 The qualification code predates the scope decision and does not read the open rule yet. Before the
-first window, and after `osi-v1` lands (branch `selection/m2-license-audit`):
+first window:
 
 * the screen (`build/m2_qualify.py`, shared) must read a rule without `created_on_or_after` and
   `root_commit_on_or_after` as having no cutoff, still recording `root_commit_at`, and check the
   repository's licence against the rule's OSI list and `other`;
-* the licence gate must be `osi-v1` (the code here accepts `permissive` and `osi` and refuses any
-  other name, so it fails closed today);
 * `plan` and `decide` must read the compressed snapshot (`enumerate_created.load_open`) and walk the
   popularity bands: each band in hash order up to its share, only within its pinned prefix, with a
   short band reported and never filled from another band;
@@ -202,14 +200,14 @@ Until then nothing is dispatched: the rule is proposed, and the workflow refuses
 
 ## Remaining steps
 
-1. The owner decides the items above, `osi-v1` lands, and the qualification code reads the open
-   rule (above); the rule's `status` changes in a reviewed commit.
+1. The owner decides the items above and the qualification code reads the open rule (above); the
+   rule's `status` changes in a reviewed commit.
 2. **Image.** Dispatch `image-c.yml` (its smoke builds `build/m2_smoke_c/` at O0 with both compilers
    on all four architectures, checks the relocation section and the strip, before the push); commit
    its digest as `BUILD_IMAGE_M2C` in `ci/pins.env` and its toolchain record here.
 3. **Qualification**, one `qualify-m2-c.yml` window at a time (at most 64 candidates: four
-   architectures, 256 build jobs), band by band within each band's pinned prefix; commit each window's `qualification.jsonl` to `selection/m2-c/`
-   before the next. It refuses to run beside a sweep, an evaluation or an `m2-cpp` qualification.
+   architectures, 256 build jobs), band by band within each band's pinned prefix; commit each
+   window's `qualification.jsonl` to `selection/m2-c/` before the next. It refuses to run beside a sweep, an evaluation or an `m2-cpp` qualification.
 4. Assembly, `prepare` (with the M1 fingerprint list), truth, the sample set `m2-c-sample-v1`, this
    directory's files and the upload, as `m2-cpp`'s steps 2-6. C keeps its recompile column (M2-D20
    applies to non-C corpora).

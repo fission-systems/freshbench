@@ -219,7 +219,7 @@
   "applies": "replaces budget_s and the output caps above when the rule is fixed; budgets bound runner time only and never enter a score; a project over a budget gets a verdict, never a silent drop; the row cap per (project, build) is unchanged"
  },
  "open_decisions": {
-  "license_gate": "osi-v1 (decided in scope: every OSI-approved licence, copyleft included). The gate version is built in its own change (branch selection/m2-license-audit); this rule cannot be fixed before it lands",
+  "license_gate": "osi-v1 (decided in scope: every OSI-approved licence, copyleft included), merged with #286: build/m2_license_osi.py on the pinned SPDX list build/m2_licenses/spdx-osi-v1.json. BSD-3-Clause-Clear is not OSI-approved in that list (#286 D-L2), so the GitHub key bsd-3-clause-clear is not a candidate licence",
   "popularity_strata.pin_prefix": "proposed 100 x the band's share. (a) 100 x, recommended: m2-cpp's observed yield was about 1 % (9 of 915), so a prefix of 100 x share holds about one share of qualifiers at that yield, and a shortfall is met by a recorded extension; (b) 30 x; (c) pin every candidate (one GraphQL request per 50 candidates)",
   "strata": "S1-S7 of docs/rfc-stratification.md (PR #281), proposed; size_bands are a paper estimate from M1",
   "strata.reserve with popularity_strata": "proposed: the size reserve applies within each popularity band, floor(20 % of the band's share) places, so it never moves a place between popularity bands; docs/rfc-stratification.md 6.4 predates the bands",
