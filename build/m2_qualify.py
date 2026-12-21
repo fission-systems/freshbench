@@ -13,7 +13,9 @@ The rule is `selection/<corpus>/rule.json`; the ordered, pinned candidates are
          no attempt of the committed file: its results were never committed.
   screen <rule> <candidates> <index> <out> <tree-dir> [<licence-dir>]
          no image: the root-commit check (CPP-2), a clone at the pin with submodules, a `main`,
-         the repository licence and the fail-closed licence gate (CPP-7, build/m2_license.py).
+         the repository licence and the fail-closed licence gate the rule names (`license_gate`:
+         absent or `cpp7`, CPP-7, build/m2_license.py; `osi-v1`, build/m2_license_osi.py, which
+         also records the SPDX expressions and copyleft ids in `license_record`).
          Writes <out>/screen.json, copies every licence file to <licence-dir> (a separate artifact;
          default <out>/license) and, when the candidate passes, the checked-out tree to
          <tree-dir>/src.tar.gz for the build jobs.
@@ -53,6 +55,7 @@ import datetime, hashlib, json, os, re, shutil, stat, struct, subprocess, sys, t
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import m2_license  # noqa: E402
+import m2_license_osi  # noqa: E402
 
 DIGEST_IMAGE = re.compile(r"^[a-z0-9.-]+(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}$")
 # results that are not the candidate's: retried, at most max_infrastructure_attempts times
@@ -254,9 +257,10 @@ def has_main(src):
     return False
 
 
-def license_texts(src):
+def license_texts(src, is_license_file=m2_license.is_license_file):
     """Every licence file of the tree, submodules and vendored directories included, relative to
-    it: regular files only, never a symlink, never a path outside the tree."""
+    it: regular files only, never a symlink, never a path outside the tree. `is_license_file`: the
+    rule's gate's (`m2_license_osi.license_file`)."""
     root = os.path.realpath(src)
     out = []
     for r, ds, fs in os.walk(src, followlinks=False):
@@ -264,7 +268,7 @@ def license_texts(src):
         for f in sorted(fs):
             p = os.path.join(r, f)
             rel = os.path.relpath(p, src)
-            if regular(p) and os.path.realpath(p).startswith(root + os.sep) and m2_license.is_license_file(rel):
+            if regular(p) and os.path.realpath(p).startswith(root + os.sep) and is_license_file(rel):
                 out.append(rel)
     return sorted(out)
 
@@ -322,8 +326,9 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     """CPP-2's root-commit check, then CPP-4 items 1-3 and CPP-7. The first failure is the verdict."""
     v = base_record(c)
     cut = rule["candidates"]["created_on_or_after"]
+    gate = m2_license_osi.gate(rule)  # "cpp7" (CPP-7, m2-cpp r1) or "osi-v1" (build/m2_license_osi.py)
     if c["license"] not in rule["candidates"]["licenses"].values():
-        return {**v, "result": "license_not_permissive"}
+        return {**v, "result": "license_not_permissive" if gate == "cpp7" else "license_not_osi"}
     if not c["commit"]:
         return {**v, "result": "no_head"}
     if utc(c["created_at"]) < utc(cut):
@@ -345,17 +350,19 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     v["submodules"] = subs
     if not has_main(src):
         return {**v, "result": "no_main"}
-    texts = license_texts(src)
+    texts = license_texts(src, m2_license_osi.license_file(rule))
     v["license_files"] = texts
     for rel in texts:  # CPP-7: licence files ship with the corpus
         dst = os.path.join(lic_dir, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copyfile(os.path.join(src, rel), dst, follow_symlinks=False)
-    bad = m2_license.scan(src, texts, set(rule["candidates"]["licenses"].values()))
-    if bad:
-        return {**v, "result": "license_scan_failed", "why": bad[:20]}
-    if not [t for t in texts if m2_license.counts_as_license(src, t)]:
-        return {**v, "result": "no_license_text"}
+    result, bad, record = m2_license_osi.check(rule, src, texts)
+    if record is not None:  # osi-v1: the SPDX expressions found and the copyleft ids (source to ship)
+        v["license_record"] = record
+    if result == "license_scan_failed":
+        return {**v, "result": result, "why": bad[:20]}
+    if result:
+        return {**v, "result": result}
     if tree_dir:
         v["tree_sha256"] = pack_tree(src, os.path.join(tree_dir, "src.tar.gz"))
     return {**v, "result": "screened"}
@@ -816,7 +823,7 @@ def fold(rule, prior, index, attempt, screen_rec, cands):
     rec["attempts"] = list(rec.get("attempts", [])) + [attempt]
     if screen_rec:
         for k in ("root_commits", "root_commit_dates", "root_commit_at", "root_fetch_filter", "submodules",
-                  "license_files", "why", "tree_sha256"):
+                  "license_files", "license_record", "why", "tree_sha256"):
             if k in screen_rec:
                 rec[k] = screen_rec[k]
     infra = sum(1 for a in rec["attempts"] if a["kind"] == "infrastructure")
