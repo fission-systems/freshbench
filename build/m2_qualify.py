@@ -155,6 +155,12 @@ def repo_url(repo):
     return f"{os.environ.get('FB_GIT_BASE', 'https://github.com').rstrip('/')}/{repo}"
 
 
+def init_args(pin):
+    """`git init` for a repository whose commits are `pin`'s kind: a SHA-256 repository (a 64-digit
+    pin) cannot be fetched into a SHA-1 one, and that is no infrastructure failure."""
+    return ["init", "-q"] + (["--object-format=sha256"] if len(pin) == 64 else [])
+
+
 # ---- CPP-2: root commits -------------------------------------------------------------------
 
 def fetch_roots(repo, pin, work, deadline):
@@ -166,7 +172,7 @@ def fetch_roots(repo, pin, work, deadline):
     meta = os.path.join(work, "meta")
     shutil.rmtree(meta, ignore_errors=True)
     os.makedirs(meta)
-    for args in (["init", "-q"], ["remote", "add", "origin", repo_url(repo)],
+    for args in (init_args(pin), ["remote", "add", "origin", repo_url(repo)],
                  ["config", "remote.origin.promisor", "true"]):
         r = git(*args, cwd=meta)
         if r.returncode:
@@ -211,7 +217,7 @@ def clone(repo, pin, dest, deadline):
     shutil.rmtree(dest, ignore_errors=True)
     os.makedirs(dest)
     try:
-        r = git("init", "-q", cwd=dest)
+        r = git(*init_args(pin), cwd=dest)
         if r.returncode:
             return False, [], r.stderr[-500:]
         git_retry(["fetch", "-q", "--depth", "1", repo_url(repo), pin], dest, deadline)
