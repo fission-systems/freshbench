@@ -1,0 +1,170 @@
+{
+ "corpus": "m2-c",
+ "snapshot": "2026-12-21T10:09:12Z",
+ "rule": "selection/m2-c/rule.json",
+ "window": {
+  "github_language": "C",
+  "licenses": {
+   "mit": "MIT",
+   "apache-2.0": "Apache-2.0",
+   "bsd-2-clause": "BSD-2-Clause",
+   "bsd-3-clause": "BSD-3-Clause",
+   "bsd-3-clause-clear": "BSD-3-Clause-Clear",
+   "0bsd": "0BSD",
+   "gpl-2.0": "GPL-2.0",
+   "gpl-3.0": "GPL-3.0",
+   "lgpl-2.1": "LGPL-2.1",
+   "lgpl-3.0": "LGPL-3.0",
+   "agpl-3.0": "AGPL-3.0",
+   "mpl-2.0": "MPL-2.0",
+   "isc": "ISC",
+   "zlib": "Zlib",
+   "unlicense": "Unlicense",
+   "bsl-1.0": "BSL-1.0",
+   "epl-2.0": "EPL-2.0",
+   "epl-1.0": "EPL-1.0",
+   "artistic-2.0": "Artistic-2.0",
+   "mit-0": "MIT-0",
+   "ncsa": "NCSA",
+   "upl-1.0": "UPL-1.0",
+   "osl-3.0": "OSL-3.0",
+   "ecl-2.0": "ECL-2.0",
+   "ms-pl": "MS-PL",
+   "mulanpsl-2.0": "MulanPSL-2.0",
+   "eupl-1.2": "EUPL-1.2"
+  },
+  "stars": [
+   50,
+   3000
+  ],
+  "max_size_kb": 204800,
+  "created_on_or_after": "2025-10-03T00:00:00Z",
+  "qualifiers": "fork:false archived:false template:false",
+  "exclude": [
+   "selection/exclude.py",
+   "selection/m1/m1.json"
+  ],
+  "order": "sha256(\"freshbench-v1/\" + full_name.lower())"
+ },
+ "counts": {
+  "search_unique": 1496,
+  "after_rule": 1496,
+  "after_exclude_py": 1475,
+  "after_m1": 1474,
+  "pinned": 1474,
+  "no_default_branch": 0
+ },
+ "count": 22,
+ "repos": [
+  {
+   "full_name": "Desm0nt/doom-port",
+   "stage": "exclude.py",
+   "reason": "name:doom"
+  },
+  {
+   "full_name": "FrenkelS/Doom64KB",
+   "stage": "exclude.py",
+   "reason": "name:doom"
+  },
+  {
+   "full_name": "HOSTED-POWER/php_uploadprogress_guard",
+   "stage": "exclude.py",
+   "reason": "name:php"
+  },
+  {
+   "full_name": "JackTulli/Linux-explorer",
+   "stage": "exclude.py",
+   "reason": "name:linux"
+  },
+  {
+   "full_name": "LizardMan245/opus",
+   "stage": "exclude.py",
+   "reason": "name:opus"
+  },
+  {
+   "full_name": "SilentisVox/DoomSyscalls",
+   "stage": "exclude.py",
+   "reason": "name:doom"
+  },
+  {
+   "full_name": "ZiZc3/VLC",
+   "stage": "exclude.py",
+   "reason": "name:vlc"
+  },
+  {
+   "full_name": "agentflare-ai/sqlite-graph",
+   "stage": "exclude.py",
+   "reason": "name:sqlite"
+  },
+  {
+   "full_name": "arthenica/ffmpeg-kit-next",
+   "stage": "exclude.py",
+   "reason": "name:ffmpeg"
+  },
+  {
+   "full_name": "daniel-g-carrasco/wayland-scroll-factor",
+   "stage": "exclude.py",
+   "reason": "name:wayland"
+  },
+  {
+   "full_name": "embetrix/zephyr-pqc",
+   "stage": "exclude.py",
+   "reason": "name:zephyr"
+  },
+  {
+   "full_name": "ggerman/ruby-libgd",
+   "stage": "exclude.py",
+   "reason": "name:ruby"
+  },
+  {
+   "full_name": "jserv/kitty-doom",
+   "stage": "exclude.py",
+   "reason": "name:doom"
+  },
+  {
+   "full_name": "leanprover/leansqlite",
+   "stage": "exclude.py",
+   "reason": "name:sqlite"
+  },
+  {
+   "full_name": "mahdamin/esp-idf-injection-ng",
+   "stage": "exclude.py",
+   "reason": "name:esp-idf"
+  },
+  {
+   "full_name": "n67094/SDL_gp",
+   "stage": "exclude.py",
+   "reason": "name:sdl"
+  },
+  {
+   "full_name": "paulneja/Linux-on-esp32-S3",
+   "stage": "exclude.py",
+   "reason": "name:linux"
+  },
+  {
+   "full_name": "php-baremetal/php-esp32-sdk",
+   "stage": "exclude.py",
+   "reason": "name:php"
+  },
+  {
+   "full_name": "sqliteai/sqlite-memory",
+   "stage": "exclude.py",
+   "reason": "name:sqlite"
+  },
+  {
+   "full_name": "sqliteai/sqlite-multiwriter",
+   "stage": "exclude.py",
+   "reason": "name:sqlite"
+  },
+  {
+   "full_name": "wolfSSL/wolfCOSE",
+   "stage": "exclude.py",
+   "reason": "owner:wolfssl"
+  },
+  {
+   "full_name": "HANCORE-linux/OmaQ",
+   "stage": "m1",
+   "reason": "m1"
+  }
+ ]
+}

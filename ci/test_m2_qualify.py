@@ -207,6 +207,23 @@ class ScreenTest(RepoCase):
         v = self.screen("withcopyright", {"main.cpp": MAIN, "LICENSE": MIT, "COPYRIGHT": "Copyright 2026 Example.\n"})
         self.assertEqual((v["result"], v["license_files"]), ("screened", ["COPYRIGHT", "LICENSE"]))
 
+    def test_a_sha256_repository_is_fetched_in_its_own_object_format(self):
+        # a SHA-256 repository's pin is 64 hex digits (m2-c's snapshot has one); fetched into a SHA-1
+        # repository it was `root_fetch_failed`, an infrastructure failure for a property of the candidate
+        d = self.base / "owner" / "s256"
+        d.mkdir(parents=True)
+        git(d, "init", "-q", "--object-format=sha256")
+        for k in ("uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"):
+            git(d, "config", k, "true")
+        (d / "main.cpp").write_text(MAIN)
+        (d / "LICENSE").write_text(MIT)
+        git(d, "add", "-A")
+        git(d, "commit", "-q", "-m", "first", date="2026-02-01T00:00:00+00:00")
+        head = git(d, "rev-parse", "HEAD")
+        self.assertEqual(len(head), 64)
+        v = mq.screen(RULE, cand(0, "s256", head), str(self.out / "s256"), str(self.work), str(self.out / "s256-tree"))
+        self.assertEqual((v["result"], v["root_commits"]), ("screened", [head]), v)
+
     def test_symlinks_are_checked_out_as_files_and_never_followed(self):
         # core.symlinks=false: a link to a file outside the tree is a plain file holding its target
         v = self.screen("links", {"main.cpp": MAIN, "LICENSE": MIT},

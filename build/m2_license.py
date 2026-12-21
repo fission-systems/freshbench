@@ -30,7 +30,9 @@ hyphens, bidi controls); a word mixing two scripts fails the file (`confusable`)
   (`full_license_text`: a canonical text of the ten, or Creative Commons / CC0 operative text), which
   must then be one of the ten like any licence file.
 
-`scan(src, texts, allowed)` applies them to the licence files of a tree. The C++ pilot's classifier
+`scan(src, texts, allowed)` applies them to the licence files of a tree. `scan_osi(src, texts, allowed)` is
+the gate of a corpus under M1's OSI rule (m2-c, `"license_gate": "osi"`): the same, except that a file
+naming an open-source family or OSI id passes and one naming a family that is not open fails. The C++ pilot's classifier
 (`lang_pilot.classify`) is not used and not changed, so the pilots' verdicts stay reproducible.
 """
 import os, re, unicodedata
@@ -553,3 +555,74 @@ def scan(src, texts, allowed):
         elif spdx not in allowed:
             bad.append(f"{rel}:{spdx}")
     return bad
+
+
+# ---- M1's OSI rule (m2-c: `"license_gate": "osi"` in rule.json, docs/rfc-m2-corpus.md 6.1) ---------
+
+# Families of MARKERS that are open-source licences: under M1's rule their binaries ship with their
+# sources (copyleft), so a file naming one passes. The others of MARKERS are not open-source
+# licences (no commercial or service use, a field-of-use rider) and fail.
+OPEN_FAMILIES = ("GPL", "LGPL", "AGPL", "MPL", "EPL", "CDDL", "EUPL", "OSL", "CC-BY-SA")
+NOT_OPEN = tuple(f for f in MARKERS if f not in OPEN_FAMILIES)
+# M1's OSI ids that are neither one of the ten canonical texts nor a family of MARKERS, by the name
+# or clause their texts carry. A file naming one passes when the rule allows that id.
+OSI_NAMES = {
+    "Artistic-2.0": [r"\bartistic licen[cs]e 2\.0\b"],
+    "NCSA": [r"\buniversity of illinois ?/ ?ncsa open source licen[cs]e\b"],
+    "UPL-1.0": [r"\buniversal permissive licen[cs]e\b"],
+    "ECL-2.0": [r"\beducational community licen[cs]e\b"],
+    "MS-PL": [r"\bmicrosoft public licen[cs]e\b"],
+    "MulanPSL-2.0": [r"\bmulan permissive software licen[cs]e\b"],
+    "BSD-3-Clause-Clear": [r"\bno express or implied licen[cs]es to any party's patent rights are granted by this licen[cs]e\b"],
+}
+OSI_RX = {k: [re.compile(p) for p in ps] for k, ps in OSI_NAMES.items()}
+
+
+def osi_names(text):
+    """The ids of OSI_NAMES that `text` names, sorted."""
+    t = " ".join(norm(text).split())
+    return sorted(k for k, rxs in OSI_RX.items() if any(r.search(t) for r in rxs))
+
+
+def scan_osi(src, texts, allowed):
+    """The licence gate under M1's OSI rule: (problems as "path:reason", the licences the files
+    name or are). [] passes. Fail closed, like `scan`, with copyleft admitted:
+    * a `confusable` file fails;
+    * a file naming a family that is not open (NOT_OPEN: SSPL, CC-NC, BUSL, Commons Clause, Elastic,
+      PolyForm) fails, whatever else it names;
+    * a file naming an open family (OPEN_FAMILIES) or an id of OSI_NAMES that is in `allowed` passes,
+      and what it names is recorded;
+    * any other file is read as `scan` reads it: an attribution file against the allow-list, any
+      other one must be one of the ten canonical texts (`classify`) and in `allowed`. An unknown text
+      fails (`UNCLASSIFIED`).
+    Naming a licence is a weaker test than `classify`'s whole-text match: a GPL text with an added
+    restriction passes. Every file's names are kept with the verdict, and the files themselves ship
+    with the corpus, so that is checked again before publication."""
+    bad, seen = [], set()
+    for rel in texts:
+        with open(os.path.join(src, rel), errors="replace") as fh:
+            text = fh.read()
+        if confusable(text):
+            bad.append(f"{rel}:confusable_text")
+            continue
+        fams = markers(text)
+        closed = [f for f in fams if f in NOT_OPEN]
+        if closed:
+            bad.append(f"{rel}:not_open-{','.join(closed)}")
+            continue
+        named = fams + [k for k in osi_names(text) if k in allowed]
+        if named:
+            seen.update(named)
+            continue
+        if is_attribution(rel) and not full_license_text(text):
+            if not attribution_ok(text, allowed):
+                bad.append(f"{rel}:attribution_with_terms")
+            continue
+        spdx, why = classify(text)
+        if spdx is None:
+            bad.append(f"{rel}:{why}")
+        elif spdx not in allowed:
+            bad.append(f"{rel}:{spdx}")
+        else:
+            seen.add(spdx)
+    return bad, sorted(seen)
