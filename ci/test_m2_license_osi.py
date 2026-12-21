@@ -340,8 +340,8 @@ class R1UnchangedTest(unittest.TestCase):
             with self.subTest(bad), self.assertRaises(SystemExit):
                 O.gate({"license_gate": bad})
 
-    def test_no_rule_names_a_gate_yet(self):
-        # selecting osi-v1 is each language's own change; this one adds the gate only
+    def test_every_rule_names_a_known_gate(self):
+        # m2-c (proposed) names osi-v1; m2-cpp names none (cpp7)
         for path in sorted((ROOT / "selection").glob("*/rule.json")):
             with self.subTest(str(path.relative_to(ROOT))):
                 self.assertIn(json.loads(path.read_text()).get("license_gate", "cpp7"), O.GATES)

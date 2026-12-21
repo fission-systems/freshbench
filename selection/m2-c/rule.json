@@ -1,0 +1,98 @@
+{
+ "corpus": "m2-c",
+ "status": "proposed",
+ "proposed": "2026-12-21, docs/rfc-m2-corpus.md 6.1 and 12; not decided: M2-D4 (supply: projects, cutoff, minimum), M2-D5 (builds), M2-D9 (relocations), M2-D10 (cutoff), the licence gate and the main gate. corpus/m2-c/README.md lists each item, its options and the recommendation. build/m2_qualify.py plan refuses a rule whose status is proposed.",
+ "language": "C",
+ "candidates": {
+  "github_language": "C",
+  "licenses": {
+   "mit": "MIT",
+   "apache-2.0": "Apache-2.0",
+   "bsd-2-clause": "BSD-2-Clause",
+   "bsd-3-clause": "BSD-3-Clause",
+   "bsd-3-clause-clear": "BSD-3-Clause-Clear",
+   "0bsd": "0BSD",
+   "gpl-2.0": "GPL-2.0",
+   "gpl-3.0": "GPL-3.0",
+   "lgpl-2.1": "LGPL-2.1",
+   "lgpl-3.0": "LGPL-3.0",
+   "agpl-3.0": "AGPL-3.0",
+   "mpl-2.0": "MPL-2.0",
+   "isc": "ISC",
+   "zlib": "Zlib",
+   "unlicense": "Unlicense",
+   "bsl-1.0": "BSL-1.0",
+   "epl-2.0": "EPL-2.0",
+   "epl-1.0": "EPL-1.0",
+   "artistic-2.0": "Artistic-2.0",
+   "mit-0": "MIT-0",
+   "ncsa": "NCSA",
+   "upl-1.0": "UPL-1.0",
+   "osl-3.0": "OSL-3.0",
+   "ecl-2.0": "ECL-2.0",
+   "ms-pl": "MS-PL",
+   "mulanpsl-2.0": "MulanPSL-2.0",
+   "eupl-1.2": "EUPL-1.2"
+  },
+  "stars": [
+   50,
+   3000
+  ],
+  "max_size_kb": 204800,
+  "created_on_or_after": "2025-10-03T00:00:00Z",
+  "qualifiers": "fork:false archived:false template:false",
+  "exclude": [
+   "selection/exclude.py",
+   "selection/m1/m1.json"
+  ],
+  "order": "sha256(\"freshbench-v1/\" + full_name.lower())"
+ },
+ "root_commit_on_or_after": "2025-10-03T00:00:00Z",
+ "projects": 30,
+ "arches": [
+  "x86_64",
+  "i686",
+  "aarch64",
+  "armv7"
+ ],
+ "compilers": [
+  "gcc",
+  "clang"
+ ],
+ "configs": [
+  "O0",
+  "O2",
+  "Os"
+ ],
+ "o0_min_eligible_functions": 300,
+ "max_rows_per_project_build": 300,
+ "license_gate": "osi-v1",
+ "require_main": false,
+ "count": "prepare",
+ "exclude_fingerprints": [
+  "overlap/decbench_token_fingerprints.json"
+ ],
+ "require_rela_text": true,
+ "relocation_sections": {
+  "x86_64": ".rela.text",
+  "i686": ".rel.text",
+  "aarch64": ".rela.text",
+  "armv7": ".rel.text"
+ },
+ "sample_rule": "m2-c-sample-v1",
+ "max_infrastructure_attempts": 2,
+ "budget_s": {
+  "screen": 2700,
+  "build": 1500,
+  "count": 900,
+  "strip": 600,
+  "build_job_overhead": 1800,
+  "pack": 600
+ },
+ "container": {
+  "memory": "12g",
+  "pids_limit": 4096
+ },
+ "max_build_output_bytes": 2147483648,
+ "max_build_output_files": 100000
+}
