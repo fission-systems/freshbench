@@ -57,6 +57,12 @@ CPP-8, decided 2026-12-04):
   order, whichever job finished first; candidates are never skipped (a job that did not finish has
   no verdict and is in the next window) and never added by hand.
 
+`selection/m2-swift/` (docs/rfc-m2-swift.md) is the same machinery for Swift, under a rule that is
+still `"status": "proposed"`: `candidates.json` was enumerated by `enumerate_created.py` from that rule
+and has no verdict. `build/m2_swift.py` (`qualify-m2-swift.yml`) is `build/m2_qualify.py` with Swift's
+screen and build; the windows, attempts, retries and decision are m2_qualify's own. Do not dispatch it
+before the owner decides the rule; a changed window is a new snapshot, taken before any verdict.
+
 ## Dynamic corpus `d1`
 
 `selection/d1/rule.json` is the rule of the dynamic track's corpus (docs/rfc-dynamic-analysis.md 4.1,

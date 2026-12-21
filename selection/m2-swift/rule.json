@@ -1,0 +1,206 @@
+{
+ "corpus": "m2-swift",
+ "status": "proposed",
+ "decided": null,
+ "rfc": "docs/rfc-m2-swift.md",
+ "language": "Swift",
+ "candidates": {
+  "github_language": "Swift",
+  "licenses": {
+   "mit": "MIT",
+   "apache-2.0": "Apache-2.0",
+   "bsd-2-clause": "BSD-2-Clause",
+   "bsd-3-clause": "BSD-3-Clause",
+   "isc": "ISC",
+   "zlib": "Zlib",
+   "unlicense": "Unlicense",
+   "0bsd": "0BSD",
+   "bsl-1.0": "BSL-1.0",
+   "mit-0": "MIT-0"
+  },
+  "stars": [
+   50,
+   3000
+  ],
+  "max_size_kb": 204800,
+  "created_on_or_after": "2026-01-01T00:00:00Z",
+  "qualifiers": "fork:false archived:false template:false",
+  "exclude": [
+   "selection/exclude.py",
+   "selection/m1/m1.json"
+  ],
+  "order": "sha256(\"freshbench-v1/\" + full_name.lower())"
+ },
+ "root_commit_on_or_after": "2026-01-01T00:00:00Z",
+ "projects": 30,
+ "arches": [
+  "x86_64",
+  "aarch64"
+ ],
+ "runners": {
+  "x86_64": "ubuntu-24.04",
+  "aarch64": "ubuntu-24.04-arm"
+ },
+ "toolchain": {
+  "swift": "6.4.4",
+  "tag": "swift-6.4.4-RELEASE",
+  "source": "https://www.swift.org/api/v1/install/releases.json (6.4.4, 2026-12-14) and the GitHub release swiftlang/swift swift-6.4.4-RELEASE (2026-12-16)",
+  "base_image": "swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64",
+  "base_image_platforms": {
+   "x86_64": "sha256:3fbe72cab3c132f3e441b6298f8626d11ff13eb363dcb23dea40871f9c5a4407",
+   "aarch64": "sha256:90723937539c8b5df0bf8ce6b38b39b9e5225718d402715e4085974135365c32"
+  },
+  "base_image_source": "docker-library/official-images library/swift (Tags: 6.4.4-noble, GitCommit 0a868d6d7fe17a6d7b4fcd64c1f2425fee3edc98, Directory 6.4/ubuntu/24.04 of swiftlang/swift-docker); index digest read from registry-1.docker.io on 2026-12-21",
+  "verified": "2026-12-21: releases.json lists 6.4.4 (2026-12-14) as the newest of 84 releases; the index digest and both platform digests read from registry-1.docker.io; the official-images entry read from docker-library/official-images master"
+ },
+ "compilers": [
+  "swiftc"
+ ],
+ "configs": [
+  "Onone",
+  "O",
+  "Osize"
+ ],
+ "swiftpm": {
+  "configuration": "release",
+  "resolution": [
+   "--only-use-versions-from-resolved-file"
+  ],
+  "common": [
+   "-Xswiftc",
+   "-use-ld=lld",
+   "-Xswiftc",
+   "-g",
+   "-Xswiftc",
+   "-Xfrontend",
+   "-Xswiftc",
+   "-function-sections",
+   "-Xcc",
+   "-g",
+   "-Xcc",
+   "-ffunction-sections",
+   "-Xlinker",
+   "--emit-relocs"
+  ],
+  "per_config": {
+   "Onone": [
+    "-Xswiftc",
+    "-Onone",
+    "-Xcc",
+    "-O0"
+   ],
+   "O": [
+    "-Xswiftc",
+    "-O",
+    "-Xcc",
+    "-O2"
+   ],
+   "Osize": [
+    "-Xswiftc",
+    "-Osize",
+    "-Xcc",
+    "-Os"
+   ]
+  },
+  "static_swift_stdlib": false,
+  "build_system": "swiftbuild (the default of SwiftPM 6.4.4; not passed)",
+  "dependencies": "every remoteSourceControl pin of Package.resolved, fetched by the screen at its pinned revision and mirrored to that checkout inside the offline build (swift package config set-mirror)"
+ },
+ "min_tools_version": "4.0",
+ "onone_min_project_functions": 50,
+ "max_rows_per_project_build": 150,
+ "require_rela_text": true,
+ "apple_only_modules": [
+  "Accelerate",
+  "ActivityKit",
+  "AppIntents",
+  "AppKit",
+  "ARKit",
+  "AudioToolbox",
+  "AuthenticationServices",
+  "AVFoundation",
+  "AVKit",
+  "Carbon",
+  "Charts",
+  "CloudKit",
+  "Cocoa",
+  "Combine",
+  "Contacts",
+  "CoreAudio",
+  "CoreBluetooth",
+  "CoreData",
+  "CoreGraphics",
+  "CoreImage",
+  "CoreLocation",
+  "CoreMedia",
+  "CoreML",
+  "CoreMotion",
+  "CoreServices",
+  "CoreText",
+  "CoreVideo",
+  "CryptoKit",
+  "Darwin",
+  "EventKit",
+  "FoundationModels",
+  "GameController",
+  "GameKit",
+  "HealthKit",
+  "ImageIO",
+  "Intents",
+  "IOKit",
+  "LocalAuthentication",
+  "MapKit",
+  "MediaPlayer",
+  "Metal",
+  "MetalKit",
+  "MultipeerConnectivity",
+  "NaturalLanguage",
+  "Network",
+  "ObjectiveC",
+  "os",
+  "OSLog",
+  "PDFKit",
+  "Photos",
+  "PhotosUI",
+  "QuartzCore",
+  "QuickLook",
+  "RealityKit",
+  "SafariServices",
+  "SceneKit",
+  "ScreenCaptureKit",
+  "Security",
+  "ServiceManagement",
+  "Speech",
+  "SpriteKit",
+  "StoreKit",
+  "SwiftData",
+  "SwiftUI",
+  "SystemConfiguration",
+  "TipKit",
+  "UIKit",
+  "UniformTypeIdentifiers",
+  "UserNotifications",
+  "Vision",
+  "WatchKit",
+  "WebKit",
+  "WidgetKit"
+ ],
+ "sample_rule": "m2-swift-sample-v1",
+ "max_infrastructure_attempts": 2,
+ "budget_s": {
+  "screen": 2700,
+  "manifest": 300,
+  "build": 1800,
+  "count": 600,
+  "strip": 600,
+  "build_job_overhead": 1800,
+  "pack": 600
+ },
+ "container": {
+  "memory": "12g",
+  "pids_limit": 4096
+ },
+ "max_build_output_bytes": 2147483648,
+ "max_build_output_files": 100000,
+ "max_dependencies": 64
+}

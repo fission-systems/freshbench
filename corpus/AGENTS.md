@@ -34,6 +34,9 @@ revision with its own README.
 `corpus/m2-cpp/` is the first M2 corpus (docs/rfc-m2-corpus.md, CPP-9). Until it is built, its README states
 what exists and what does not; no manifest, digest or sample is committed before the data they describe.
 Each M2 corpus is immutable once published like M1, and a rebuild is a new id (`m2-cpp-r2`).
+`corpus/m2-swift/` is a proposed corpus (docs/rfc-m2-swift.md): its README says what exists; it gets
+no `corpus.json` before FreshBench has a Swift source reference (`ci/corpora.py` `LANGUAGES` has no
+`swift` until then).
 
 ## Immutability
 
