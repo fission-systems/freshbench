@@ -925,8 +925,10 @@ class WorkflowTest(unittest.TestCase):
         self.assertIs(upload["with"].get("include-hidden-files"), True)
 
     def test_a_sweep_refuses_to_start_during_qualification(self):
+        # every qualify-m2-*.yml, this one included (ci/test_m2_qualify_open.py checks the guard)
         sweep = (ROOT / ".github" / "workflows" / "sweep.yml").read_text()
-        self.assertIn("--workflow qualify-m2-cpp.yml", sweep)
+        self.assertIn("for f in .github/workflows/qualify-m2-*.yml; do", sweep)
+        self.assertTrue((ROOT / ".github" / "workflows" / "qualify-m2-cpp.yml").is_file())
         image = (ROOT / ".github" / "workflows" / "image-lang.yml").read_text()
         self.assertIn("build/m2_qualify.py smoke", image)
         self.assertLess(image.index("m2_qualify.py smoke"), image.index('docker push "$img"'))

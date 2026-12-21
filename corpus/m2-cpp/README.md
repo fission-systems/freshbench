@@ -148,6 +148,23 @@ first, the corpus is every qualifier and the shortfall is stated here. Every ver
 those after the 30th qualifier. A committed verdict whose index, repository or commit is not the
 candidate's is refused, and `plan` refuses a new window while a finished run's results are not committed.
 
+## Reproducing r1's verdicts
+
+r1's verdicts reproduce at commit `60c4a1d` (`60c4a1d13020856d1a89d9ab6c0f6add07017a4d`), the first
+parent of the merge of #278 (`c640e45`). There, `build/m2_qualify.py` and `build/m2_license.py` are
+the code every r1 window ran: both were last changed on 2026-12-04, and the thirteen windows ran
+from 2026-12-11 to 2026-12-15. Since then the screen and `m2_license.scan` were changed in place:
+#278 added the m2-c keys to the screen, #280 fixed the false rejections the audit found
+(`selection/m2-cpp/audit-2026-12-21.md`) and #286 added the `osi-v1` gate beside CPP-7's. On a
+later commit, a screen of an r1 candidate can therefore give a different verdict than the one
+committed in `selection/m2-cpp/qualification.jsonl`. The committed verdicts stay final; to re-run an
+r1 screen, check out `60c4a1d`.
+
+What later commits keep for r1: its rule has no `license_gate`, so the screen still takes CPP-7's
+gate (`cpp7`), and it has no `popularity_strata`, so `plan` and `decide` give byte for byte the
+window, decision and `qualification.jsonl` they gave before the candidate scope of 2026-12-21
+(`ci/test_m2_qualify_open.py` checks both on the committed files).
+
 ## Remaining steps
 
 The image is built and pinned. The remaining steps are in order; each is its own change. Commit and review each qualification window's evidence before starting the next.
