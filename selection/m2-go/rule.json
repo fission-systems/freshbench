@@ -1,49 +1,87 @@
 {
-  "corpus": "m2-go",
-  "status": "proposed_before_qualification",
-  "language": "Go",
-  "candidates": {
-    "github_language": "Go",
-    "licenses": {
-      "mit": "MIT",
-      "apache-2.0": "Apache-2.0",
-      "bsd-2-clause": "BSD-2-Clause",
-      "bsd-3-clause": "BSD-3-Clause",
-      "isc": "ISC",
-      "zlib": "Zlib",
-      "unlicense": "Unlicense",
-      "0bsd": "0BSD",
-      "bsl-1.0": "BSL-1.0",
-      "mit-0": "MIT-0"
-    },
-    "stars": [
-      50,
-      3000
-    ],
-    "max_size_kb": 51200,
-    "created_on_or_after": "2026-01-01T00:00:00Z",
-    "qualifiers": "fork:false archived:false template:false",
-    "exclude": [
-      "selection/exclude.py",
-      "selection/m1/m1.json"
-    ],
-    "order": "sha256(\"freshbench-v1/\" + full_name.lower())"
+ "corpus": "m2-go",
+ "status": "proposed",
+ "proposed": "2026-12-21, from docs/rfc-m2-corpus.md sections 6.2, 6 (table), 10 and 12 (recommendations) and docs/rfc-multilang-corpus.md 6.2 (approved 2026-12-03); not decided. qualify-m2-go.yml refuses to plan a window until status is \"decided\"",
+ "open_decisions": {
+  "candidates.created_on_or_after": "M2-D10: (a) 2026-01-01, recommended for Go",
+  "projects": "M2-D3: (a) 30, recommended (the 2026-12-09 proposal had 20)",
+  "arches": "M2-D6: (a) x86_64 and aarch64, recommended (restates docs/rfc-multilang-corpus.md 6.2; the 2026-12-09 proposal had x86_64 only)",
+  "o0_min_eligible_functions": "RFC section 6 table: 50 in every Nl build (the 2026-12-09 proposal had 40, and a maximum of 600 that the RFC does not have)",
+  "max_rows_per_project_build": "RFC section 6 table: 150",
+  "candidates.max_size_kb": "RFC section 10 counted with size:<=204800 (200 MB, CPP-4's cap); the 2026-12-09 proposal had the pilot's 50 MB",
+  "dependency_license_gate": "RFC 6.2 names the pilot's scan; recommended: build/m2_license.py (CPP-7's fail-closed gate) on the project's and every vendored module's licence files, dispatched only after the shared gate stops refusing ordinary licence texts: on a 31-candidate sample it refused at least one vendored file in each of the 14 candidates that reached the gate (see corpus/m2-go/README.md)",
+  "budget_s": "paper estimate (RFC 11.1: 1-3 min per Go build, assumption); not measured"
+ },
+ "language": "Go",
+ "candidates": {
+  "github_language": "Go",
+  "licenses": {
+   "mit": "MIT",
+   "apache-2.0": "Apache-2.0",
+   "bsd-2-clause": "BSD-2-Clause",
+   "bsd-3-clause": "BSD-3-Clause",
+   "isc": "ISC",
+   "zlib": "Zlib",
+   "unlicense": "Unlicense",
+   "0bsd": "0BSD",
+   "bsl-1.0": "BSL-1.0",
+   "mit-0": "MIT-0"
   },
-  "projects": 20,
-  "max_candidates": 200,
-  "arches": [
-    "x86_64"
+  "stars": [
+   50,
+   3000
   ],
-  "compilers": [
-    "gc"
+  "max_size_kb": 204800,
+  "created_on_or_after": "2026-01-01T00:00:00Z",
+  "qualifiers": "fork:false archived:false template:false",
+  "exclude": [
+   "selection/exclude.py",
+   "selection/m1/m1.json"
   ],
-  "configs": [
-    "Nl",
-    "default"
-  ],
-  "o0_min_eligible_functions": 40,
-  "o0_max_eligible_functions": 600,
-  "default_min_eligible_functions": 1,
-  "stop": "first 20 qualifiers in pinned candidate hash order; stop at first unfinished verdict; exhaust at 200 or end of snapshot",
-  "build_image_digest": null
+  "order": "sha256(\"freshbench-v1/\" + full_name.lower())"
+ },
+ "root_commit_on_or_after": "2026-01-01T00:00:00Z",
+ "projects": 30,
+ "arches": [
+  "x86_64",
+  "aarch64"
+ ],
+ "goarch": {
+  "x86_64": "amd64",
+  "aarch64": "arm64"
+ },
+ "compilers": [
+  "gc"
+ ],
+ "configs": [
+  "Nl",
+  "default"
+ ],
+ "count_configs": [
+  "Nl"
+ ],
+ "go_release": "1.27.4",
+ "goproxy": "https://proxy.golang.org",
+ "dependency_license_gate": "m2_license",
+ "o0_min_eligible_functions": 50,
+ "max_rows_per_project_build": 150,
+ "require_rela_text": false,
+ "sample_rule": "m2-go-sample-v1",
+ "max_infrastructure_attempts": 2,
+ "vendor_attempts": 3,
+ "budget_s": {
+  "screen": 2700,
+  "pull": 480,
+  "build": 1500,
+  "count": 900,
+  "strip": 600,
+  "build_job_overhead": 1800,
+  "pack": 600
+ },
+ "container": {
+  "memory": "12g",
+  "pids_limit": 4096
+ },
+ "max_build_output_bytes": 2147483648,
+ "max_build_output_files": 100000
 }

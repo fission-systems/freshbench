@@ -1,0 +1,266 @@
+{
+ "snapshot": "2026-12-21T10:43:18Z",
+ "api": "gh api -X GET search/repositories -f q=<query> -f per_page=100 -f page=<n> -f sort=stars -f order=desc",
+ "queries": [
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "total_count": 1216,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Go\" stars:50..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 1,
+   "items": 100,
+   "total_count": 921,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 2,
+   "items": 100,
+   "total_count": 921,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 3,
+   "items": 100,
+   "total_count": 921,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 4,
+   "items": 100,
+   "total_count": 921,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 5,
+   "items": 100,
+   "total_count": 921,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 6,
+   "items": 100,
+   "total_count": 921,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 7,
+   "items": 100,
+   "total_count": 921,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 8,
+   "items": 100,
+   "total_count": 921,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 9,
+   "items": 100,
+   "total_count": 921,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 10,
+   "items": 21,
+   "total_count": 921,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:235..418 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 1,
+   "items": 100,
+   "total_count": 144,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:235..418 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 2,
+   "items": 44,
+   "total_count": 144,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:419..787 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 1,
+   "items": 71,
+   "total_count": 71,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:788..1525 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 1,
+   "items": 49,
+   "total_count": 49,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:1526..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 1,
+   "items": 31,
+   "total_count": 31,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "total_count": 596,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 1,
+   "items": 100,
+   "total_count": 596,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 2,
+   "items": 100,
+   "total_count": 596,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 3,
+   "items": 100,
+   "total_count": 596,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 4,
+   "items": 100,
+   "total_count": 596,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 5,
+   "items": 100,
+   "total_count": 596,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 6,
+   "items": 96,
+   "total_count": 596,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsd-2-clause",
+   "total_count": 6,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsd-2-clause",
+   "page": 1,
+   "items": 6,
+   "total_count": 6,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsd-3-clause",
+   "total_count": 22,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsd-3-clause",
+   "page": 1,
+   "items": 22,
+   "total_count": 22,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:isc",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:zlib",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:unlicense",
+   "total_count": 2,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:unlicense",
+   "page": 1,
+   "items": 2,
+   "total_count": 2,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:0bsd",
+   "total_count": 3,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:0bsd",
+   "page": 1,
+   "items": 3,
+   "total_count": 3,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsl-1.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Go\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit-0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  }
+ ]
+}
