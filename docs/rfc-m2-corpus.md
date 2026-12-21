@@ -43,6 +43,28 @@ Status:
     `qualifies` 9, other 18). The licence-scan and infrastructure failures are audited first; a
     new rule `m2-cpp-r2`, a new corpus id, is fixed from the audit's findings before any r2
     verdict exists. `m2-cpp`'s verdicts are not edited.
+* **Owner decisions of 2026-12-21, second set: the candidate scope** (asked with three options
+  each; the owner's choices quoted). They apply to every M2 rule that is not yet fixed: `m2-c`,
+  `m2-cpp-r2`, `m2-go`, `m2-rust`, `m2-zig` and `m2-swift`. The fixed rule `m2-cpp` (r1) and its
+  verdicts are unchanged. Section 8.0 gives the consequences.
+  * **Well-known open source is in scope, and the freshness cutoff is dropped** ("신선도 cutoff
+    폐지": no creation-date cutoff and no star upper bound, one population). The owner chose this
+    over a separate "established" stratum, knowing that it gives up the fresh premise and the
+    contamination measurement. This supersedes M2-D10 and, for the rules above, CPP-2 and the
+    `stars:50..3000` window. The owner also asked for large projects ("큰 오픈소스도 있으면
+    더욱더 좋습니다"). Projects are still never hand-picked. A well-known project enters only
+    through a mechanical rule (M2-D22).
+  * **Every OSI-approved licence, copyleft included** ("OSI 승인 전체"). GPL, LGPL, AGPL, MPL,
+    EPL and the rest of the OSI list are admitted. The corresponding source archive and the
+    licence texts ship with every copyleft binary (M2-D24). Licences that are not OSI-approved
+    stay excluded: SSPL, BUSL, Commons Clause, Elastic, PolyForm, CC-NC and field-of-use riders.
+    This supersedes CPP-7's ten ids and M2-D21 for the rules above. The shared licence gate
+    `build/m2_license.py` is audited in its own change, which gives it an `osi-v1` version, before
+    any first qualification window under these rules.
+  * **Larger projects, balanced by stratification** ("상한 상향 + 크기 층화"). The repository size
+    cap rises from 200 MB to about 2 GB, and the build budgets rise with it (M2-D23). Size
+    stratification ([`rfc-stratification.md`](rfc-stratification.md), proposed in #281) keeps
+    large projects from taking over the rows.
 * **Everything else is proposed, not decided.** That covers the per-language rules of C, Go, Rust,
   Zig and Swift and the remaining shared items in
   [section 12](#12-decisions-shared-and-for-the-other-languages).
@@ -58,8 +80,9 @@ Status:
 This is revision 4. Revision 2 followed the review of revision 1 (`fdd6da0`), and every review
 point was checked against the repository or the data before the text changed. Revision 3 records
 the owner's M1 decision of 2026-12-09 and what landed on `main` since revision 2. Revision 4
-records the owner's decisions of 2026-12-21 (M1 retired, Swift added, all workstreams in
-parallel, the `m2-cpp` audit and `m2-cpp-r2`).
+records the owner's decisions of 2026-12-21. The first set covers M1's retirement, Swift, parallel
+workstreams, and the `m2-cpp` audit leading to `m2-cpp-r2`. The second set covers the candidate
+scope: no freshness cutoff, OSI licences and larger projects.
 [Section 14](#14-changes-after-review) lists the changes. Facts are as of 2026-12-04 unless a
 paragraph says otherwise; at that date `origin/main` is at `11e2e73`, and #113, #116 and #117 are
 merged. Revision 3's facts are as of 2026-12-09, `origin/main` at `8d8d1aa`. Revision 4's are
@@ -708,6 +731,32 @@ The pilots are 9 projects in all.
 
 ## 8. Freshness and contamination
 
+### 8.0 Superseded for the open rules (owner, 2026-12-21)
+
+The second set of decisions of 2026-12-21 drops the freshness cutoff. Sections 8.1 and 8.2 now
+describe only the fixed rule `m2-cpp` (r1). For `m2-c`, `m2-cpp-r2`, `m2-go`, `m2-rust`, `m2-zig`
+and `m2-swift`:
+
+* **No claim of freshness.** Their populations include code that predates the training data of
+  LLM-based decompilers, and code that decompiler developers may have tuned against. No report
+  may describe them as fresh, unseen or uncontaminated.
+* **#111 is not met.** #111's revisit condition, rows newer than every registered release, is
+  not met by these corpora. This is recorded here and in each corpus README so that the condition
+  is not assumed later. The decision trades that guarantee for coverage of the code people
+  actually decompile.
+* **Dates are still recorded.** `repo_created_at`, `root_commit_at` and, for selected projects,
+  `first_seen_at` (8.2) are still recorded as metadata, at the same cost. No selection rule and no
+  score reads them. They keep a split by date possible as a diagnostic.
+* **Contamination is worst for popular projects.** Well-known projects, which the owner wants in
+  scope, are the most likely to have been seen by any model or tuned against by any tool. The
+  popularity strata of M2-D22 make that visible instead of averaging it away. A report shows the
+  strata's rows next to the headline.
+* **Fingerprint exclusion (8.3) still applies.** M1's and DecBench's sources remain excluded for
+  C, and `selection/exclude.py` and M1's project list still apply. Being well known is not a
+  reason to exclude a project; being in an earlier benchmark is.
+* **The name stays.** FreshBench keeps its name. "Fresh" now refers to the measurement (its own
+  truth, its own metrics), not to the age of the code.
+
 ### 8.1 Repository-level cutoff and #111
 
 C++ uses 2026-01-01 (CPP-2), which revision 1 recommended for every language. The cutoff for the
@@ -1072,9 +1121,12 @@ popularity list is a judgement.
 * (b) 2025-10-03.
 * (c) 2025-01-01.
 
-*Recommend* (b) for C, because of supply (M2-D4), and (a) for Go and Rust. Decide Zig after its
-pilot; it has 84 candidates at 2026-01-01 with 50+ stars. **Departs** from #96 6.1's pushed
-window.
+*Superseded 2026-12-21 (owner: "신선도 cutoff 폐지"; status, section 8.0).* No rule that is not
+yet fixed has a creation or root-commit cutoff.
+
+*Recommendation before the decision:* (b) for C, because of supply (M2-D4), and (a) for Go and
+Rust. Decide Zig after its pilot; it has 84 candidates at 2026-01-01 with 50+ stars. **Departs**
+from #96 6.1's pushed window.
 
 **M2-D11. Order after C++.**
 * (a) C++ (decided), then C once M2-D4 is answered, since C needs no new code; then Go, then
@@ -1170,7 +1222,51 @@ item 6).
 * (a) Exclude them, as M1 excludes NOASSERTION.
 * (b) Admit them when the repository's `Cargo.toml` states a permissive SPDX expression.
 
-*Recommend (b)*, for Rust only: the manifest's licence is the crate's declared fact.
+*Superseded 2026-12-21 (owner: "OSI 승인 전체"; status).* Every rule that is not yet fixed
+enumerates `license:other` and leaves the decision to the licence gate (`osi-v1`). The gate reads
+the licence files, so a dual `MIT OR Apache-2.0` crate passes on its two texts, and a declared
+`Cargo.toml` expression without texts does not.
+
+*Recommendation before the decision: (b)*, for Rust only: the manifest's licence is the crate's
+declared fact.
+
+**M2-D22. Well-known projects without hand-picking: popularity strata.** *Proposed.* With no
+cutoff and no star cap, a single hash order over every candidate with 50 or more stars would
+mostly draw small projects. Measured on 2026-12-21: C has 769 repositories with more than 3,000
+stars, C++ 1,095, Go 1,533, Rust 980, Zig 20 and Swift 441. Each is a small share of its
+language's 50+ star pool, so a project of the target 30 would rarely be well known.
+* (a) One hash order over all candidates with 50+ stars.
+* (b) Popularity strata. The candidates are split by stars into bands fixed in the rule, such as
+  50-499, 500-4,999 and 5,000 or more. Each band gets an equal share of the project target,
+  filled in hash order within the band. Short bands are reported and never filled from another
+  band. This is the same mechanism as the size strata of `rfc-stratification.md`, and it stays
+  one population with one headline.
+* (c) A list of well-known projects. **Not admissible**: it is hand-picking (`selection/AGENTS.md`).
+
+*Recommend (b).* Stars are recorded at enumeration time and pinned in the candidate snapshot, so
+the band of a candidate never changes afterwards. Stars measure popularity, not quality or
+difficulty. The report says that, and shows each band's rows next to the headline.
+
+**M2-D23. Repository size cap and build budgets.** *Decided in direction 2026-12-21 (owner:
+"상한 상향 + 크기 층화"); numbers proposed.* `max_size_kb` rises from 204,800 to 2,097,152 (2 GiB).
+Measured on 2026-12-21, repositories with more than 3,000 stars and over 200 MB are C 126, C++ 273,
+Go 169, Rust 171, Zig 3 and Swift 46. The build budget and the build output caps
+(`max_build_output_bytes`, `max_build_output_files`) are set per language from one measured build
+of a candidate in the top size band, before the rule is fixed. Budgets bound runner time only and never
+enter a score. A project that exceeds a budget gets a verdict, never
+a silent drop. The row cap per (project, build) is unchanged, so a large project does not get more
+rows than a small one.
+
+**M2-D24. Corresponding source for copyleft binaries.** *Proposed; required by the "OSI 승인
+전체" decision.* For every project whose licence set includes a copyleft licence, the corpus on
+Hugging Face also holds:
+* an archive of the exact source tree that was built, at the pinned commit, with the vendored or
+  fetched dependencies the build used;
+* the build scripts, meaning the rule, the image digest and the build command;
+* every licence text.
+
+The archive is recorded in the manifest with its sha256, like every other corpus file. No copyleft
+binary is uploaded before its archive. The archive is corpus data on Hugging Face, never in git.
 
 ## 13. Implementation order
 
@@ -1193,6 +1289,7 @@ State at revision 4 (2026-12-21), checked on `main` at `d0a1149`:
 | 2. `m2-cpp` | image built and pinned (`ci/pins.env`, `corpus/m2-cpp/toolchains.txt`); thirteen qualification windows run: 915 of 1,152 candidates tried, 9 qualify. Stopped for the audit and `m2-cpp-r2` (status) |
 | 3. Probes | replaced by per-candidate measurements in each language's qualification gate (M2-D1, superseded) |
 | 6. Other workstreams | C, Go, Rust, Zig and Swift started in parallel (M2-D11, decided), each in its own change |
+| Candidate scope (second set of 2026-12-21) | the shared licence gate audit (`osi-v1`) is its own change; every open rule then drops its cutoff and star cap, adopts `osi-v1`, M2-D22's popularity strata, M2-D23's size cap and the `strata` of `rfc-stratification.md`, and regenerates its candidate snapshot before any verdict. Packing of corresponding source (M2-D24) lands before the first copyleft upload |
 
 M1 retirement on the site (the `m1-sample-v1` dashboard and ranking) is its own change.
 
@@ -1264,6 +1361,13 @@ Each point of the review of `fdd6da0` was verified before the text changed.
   plan for now, one repository per corpus).
 
 **Revision 4 (2026-12-21).**
+
+* **Second set of owner decisions of 2026-12-21: the candidate scope.** There is no freshness
+  cutoff and no star cap, every OSI-approved licence is admitted, and the size cap rises to about
+  2 GB with stratification. Changed to match: the status, section 8.0 (new), M2-D10 and M2-D21
+  (superseded), M2-D22 to M2-D24 (new) and section 13. The measured counts in M2-D22 and M2-D23
+  are GitHub search totals of 2026-12-21 (`language:<L> stars:>3000 fork:false archived:false`,
+  with and without `size:>204800`).
 
 * **Owner decisions of 2026-12-21** (status): M1 retired on the site as well; Swift added as a
   sixth workstream with its own RFC; all workstreams in parallel (M2-D11 decided, M2-D1
