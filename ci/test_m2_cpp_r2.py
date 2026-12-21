@@ -84,3 +84,19 @@ class SnapshotTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LargeBudgetTest(unittest.TestCase):
+    """M2-D23: the large-repository budgets must fit the job they will run in. r2 is not wired to a
+    workflow yet, so the shared timeout test (ci/test_m2_qualify_open.py) cannot see it; this holds
+    it to qualify-m2-cpp.yml's build timeout and a hosted job's 6 hours."""
+
+    def test_the_large_budgets_fit_a_hosted_job(self):
+        import sys
+        import yaml
+        sys.path.insert(0, str(ROOT / "build"))
+        import m2_qualify as mq
+        r = mq.effective_rule(RULE)
+        wf = yaml.safe_load((ROOT / ".github" / "workflows" / "qualify-m2-cpp.yml").read_text())
+        self.assertLessEqual(mq.build_job_seconds(r), wf["jobs"]["build"]["timeout-minutes"] * 60)
+        self.assertLessEqual(mq.screen_job_seconds(r), 6 * 3600)
