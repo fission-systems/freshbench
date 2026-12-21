@@ -1,0 +1,86 @@
+"""m2-cpp-r2: the proposed rule and its candidate snapshot (selection/m2-cpp-r2/).
+
+The rule is the m2-cpp audit's proposal (selection/m2-cpp/audit-2026-12-21.md) under the owner's
+candidate scope of 2026-12-21 (docs/rfc-m2-corpus.md 8.0, M2-D22). m2-cpp's own rule, snapshot and
+verdicts are fixed and tested in ci/test_m2_qualify.py.
+"""
+import importlib.util
+import json
+import os
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SEL = ROOT / "selection" / "m2-cpp-r2"
+RULE = json.loads((SEL / "rule.json").read_text())
+R1 = json.loads((ROOT / "selection" / "m2-cpp" / "rule.json").read_text())
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+en = load(ROOT / "selection" / "enumerate_created.py", "enumerate_created")
+
+
+class RuleTest(unittest.TestCase):
+    def test_the_rule_is_a_proposal_that_supersedes_r1(self):
+        self.assertEqual((RULE["corpus"], RULE["status"]), ("m2-cpp-r2", "proposed"))
+        self.assertIn("m2-cpp", RULE["supersedes"])
+        self.assertNotIn("candidate_pool", RULE)  # D1, superseded by the scope
+        self.assertEqual(set(RULE["superseded"]["decisions"]), {"D1", "D3", "D6"})
+        for key in ("D2 infrastructure handling", "D4 build image", "D5 build failure evidence", "license_gate"):
+            self.assertIn(key, RULE["open_decisions"])
+        # what the scope did not touch is r1's
+        for key in ("projects", "arches", "compilers", "configs", "o0_min_eligible_functions",
+                    "max_rows_per_project_build", "require_rela_text", "budget_s", "container"):
+            self.assertEqual(RULE[key], R1[key], key)
+        self.assertEqual(RULE["candidates"]["github_language"], "C++")
+        # r1 is unchanged by r2
+        self.assertEqual(R1["candidates"]["created_on_or_after"], "2026-01-01T00:00:00Z")
+        self.assertEqual(R1["candidates"]["stars"], [50, 3000])
+
+    def test_the_candidate_scope_of_2026_12_21(self):
+        # owner, second set (docs/rfc-m2-corpus.md 8.0, M2-D22): no cutoff, no star cap, every OSI
+        # licence and other, 2 GiB, star bands
+        c = RULE["candidates"]
+        self.assertNotIn("created_on_or_after", c)
+        self.assertNotIn("root_commit_on_or_after", RULE)
+        self.assertEqual((c["stars"], c["max_size_kb"], RULE["license_gate"]), ([50, None], 2097152, "osi-v1"))
+        self.assertEqual(len(c["licenses"]), 39)
+        self.assertEqual(c["licenses"]["other"], "NOASSERTION")
+        self.assertIn("gpl-3.0", c["licenses"])
+        self.assertNotIn("cc0-1.0", c["licenses"])  # not OSI-approved
+        s = RULE["popularity_strata"]
+        self.assertEqual([b["stars"] for b in s["bands"]], [[50, 499], [500, 4999], [5000, None]])
+        en.check_strata(RULE)
+        self.assertEqual(s["share"]["per_band"], {'50-499': 10, '500-4999': 10, '>=5000': 10})
+        self.assertEqual(s["pin_prefix"]["per_band"], {k: s["pin_prefix"]["multiple"] * v
+                                                       for k, v in s["share"]["per_band"].items()})
+        self.assertEqual(RULE["strata"]["reference_build"], {'config': 'O0', 'arch': 'x86_64', 'compiler': 'gcc'})
+        self.assertIn("not decided", RULE["strata"]["status"])
+
+
+class SnapshotTest(unittest.TestCase):
+    def test_the_snapshot_is_the_rules_window(self):
+        # the open rule: no cutoff, OSI licences and other, star bands, a pinned prefix per band
+        sel = str(SEL)
+        self.assertEqual(en.audit_open(RULE, sel), [])
+        head, rows = en.load_open(sel)
+        self.assertEqual(head["corpus"], "m2-cpp-r2")
+        self.assertEqual(RULE["snapshot"]["files"], {k: v["sha256"] for k, v in head["files"].items()})
+        self.assertEqual((RULE["snapshot"]["taken"], RULE["snapshot"]["candidates"]), (head["snapshot"], head["count"]))
+        self.assertTrue(all(r["language"] == "C++" for r in rows["candidates.jsonl.gz"]))
+        self.assertEqual(head["counts"]["incomplete_results"], 0)
+        # a slice whose pages held fewer results than its total_count is recorded, never hidden
+        leaves = [q for q in rows["queries.jsonl.gz"] if q.get("leaf")]
+        self.assertEqual(head["counts"]["search_shortfall"], sum(q["shortfall"] for q in leaves))
+        self.assertFalse(os.path.exists(os.path.join(sel, "qualification.jsonl")))  # no verdict yet
+
+
+
+if __name__ == "__main__":
+    unittest.main()

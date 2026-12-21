@@ -5,7 +5,9 @@ qualification runs from it, and `qualify-m2-cpp.yml` still reads `selection/m2-c
 It follows the owner's decision of 2026-12-21 (docs/rfc-m2-corpus.md, revision 4): audit
 `m2-cpp` first, then fix a new rule, a new corpus id, before any r2 verdict exists. The audit is
 [`../m2-cpp/audit-2026-12-21.md`](../m2-cpp/audit-2026-12-21.md); section numbers below (§)
-refer to it. `m2-cpp`'s rule and verdicts are not edited.
+refer to it. `m2-cpp`'s rule and verdicts are not edited. The owner's second set of decisions of
+2026-12-21, the candidate scope, applies to this rule as to every open M2 rule: it replaces the
+window, the licence policy and the candidate pool of the audit's proposal (below).
 
 Numbers marked *measured* were counted during the audit; *paper* numbers are estimates.
 
@@ -23,44 +25,94 @@ Numbers marked *measured* were counted during the audit; *paper* numbers are est
 | 8 | `submodule_unavailable`, a candidate verdict, for submodule failures fixed by the pinned tree (D2) | §4: 5 clone failures are deterministic | 5 verdicts named by their cause, after one attempt |
 | 9 | GitHub `git@` / `ssh://` submodule URLs fetched over https (D2) | §4: 2 of the 5 fail only on `transport 'ssh' not allowed`; the submodule commit is pinned by the tree, so the transport cannot change the bytes | 2 candidates reach the licence scan (measured cause) |
 | 10 | a failed build keeps `build.json` (bounded step tails) in its artifact and a `failure_class` in its verdict (D5) | §5.1: r1 kept no reason for any of 207 build failures | evidence only |
-| 11 | added licence templates and concatenated canonical texts (D3) | §3.2, §3.4: permissive texts outside the ten templates | paper: about 7 candidates sole-caused, about 0.3 qualifiers |
-| 12 | if the pool runs out before 30 qualifiers, the corpus is every qualifier, published with its count (D6) | §6: the pool is projected to give about 12 (paper) | stop rule only |
+| 11 | ~~added licence templates and concatenated canonical texts (D3)~~ superseded: the licence gate is `osi-v1` (every OSI licence); these findings are input to it | §3.2, §3.4: permissive texts outside the ten templates | paper: about 7 candidates sole-caused, about 0.3 qualifiers |
+| 12 | ~~if the pool runs out before 30 qualifiers, the corpus is every qualifier (D6)~~ superseded: each popularity band is its first 10 qualifiers or, short, every qualifier of the band with its count | §6: the pool is projected to give about 12 (paper) | stop rule only |
 
-Every other field (window, gates, `projects`, arches, compilers, configs, thresholds, budgets,
-container limits, image) is r1's. Nothing is changed to raise the yield alone: items 6 to 9
+From the owner's candidate scope (not from the audit): the window (no cutoff, no star cap, every
+OSI licence and `other`, 2 GiB), the licence gate `osi-v1`, the popularity strata, the size strata
+(proposed) and the large-repository budgets (paper estimate). Every other field (gates, `projects`,
+arches, compilers, configs, thresholds, budgets, container limits, image) is r1's. Nothing is changed to raise the yield alone: items 6 to 9
 rename or correctly retry failures, and the licence-policy items (11) are proposals for the owner,
 not fixes.
 
 Items 1 to 5 are implemented in this change. Items 6 to 12 need code after the decisions; the
 workflow also needs the rule path as an input instead of the fixed `selection/m2-cpp/rule.json`.
 
-## Recommended candidate pool
+## Candidate scope (owner, 2026-12-21)
 
-**Re-qualify all 1,152 candidates of `selection/m2-cpp/candidates.json`, at their pins, with the
-r2 code** (the rule as written). Every r2 verdict then comes from r2 code; no r1 verdict is
-carried over, so the 915 tried candidates are screened again (about thirteen windows of CI time).
-Freshness and contamination are r1's: created on or after 2026-01-01, pinned 2026-12-03.
+The owner's second set of decisions of 2026-12-21 (`docs/rfc-m2-corpus.md` revision 4: status,
+section 8.0, M2-D22 to M2-D24) applies to this rule:
 
-Projection (paper, §6): about 12 of 30 qualifiers; about 17 even if every licence policy option
-in D3 were taken. The build stage, not the licence gate, limits the yield. Widening is therefore
-decision D1, not part of the recommended rule.
+* **No freshness cutoff and no star cap.** No creation-date or root-commit cutoff; 50 or more stars.
+  Creation and root-commit dates are still recorded as metadata; no selection rule and no score
+  reads them. r1's cutoff 2026-01-01 (CPP-2), its 3,000-star cap and the re-qualification of r1's
+  1,152 candidates (D1) are gone.
+* **Every OSI-approved licence, copyleft included, and `other`.** The repository's GitHub licence
+  key only narrows the population (`candidates.licenses_from` in the rule names the sources); the
+  licence gate `osi-v1`, built in its own change, decides on the licence files. A repository with no
+  licence is not a candidate.
+* **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets and output caps for large
+  repositories are a paper estimate (`large_repository_budgets`, M2-D23), replaced by one measured
+  build before the rule is fixed.
+* **Popularity strata (M2-D22, decided).** Bands of 50-499, 500-4,999 and 5,000 or more stars,
+  recorded at enumeration and pinned in the snapshot. Each band gets an equal share of the 30
+  projects (10 each), filled in hash order within the band. A short band is reported and never
+  filled from another band.
+* **Size strata** (`strata`, `docs/rfc-stratification.md` section 8, PR #281): proposed; S1-S7 are
+  not decided, and the size bands are placeholders: no C++ project code bytes are measured.
+
+**No claim of freshness.** This population includes code that predates the training data of
+LLM-based decompilers and code tool developers may have tuned against. Contamination is a
+hypothesis, never a measured claim: no report may call these rows fresh, unseen or uncontaminated,
+and a difference between popularity bands is not evidence of contamination, because popular projects
+also differ in size, style and age. #111's revisit condition (rows newer than every registered
+release) is not met by this corpus.
+
+## Candidates
+
+`selection/enumerate_created.py` (`build_open`, the open-rule path) on the proposed rule; snapshot
+2026-12-21T12:24:28Z. The search has no licence qualifier: each result's licence is checked against
+the rule, so the counts below also give the candidates under any licence. Star ranges and, where
+needed, creation-date ranges keep every query inside the search API's 1,000 results
+(`selection/m2-cpp-r2/queries.jsonl.gz` has every query and page; no slice fell short of its
+`total_count`; no response had `incomplete_results`). 43,179 distinct repositories were found.
+
+Per band (measured; "any licence" is every search result that passes every rule check except the
+licence; "over 200 MB" counts candidates above the old cap):
+
+| band (stars) | share | any licence | OSI or `other` | after `exclude.py` and M1 | of which `other` | over 200 MB | pinned prefix | pinned |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 50-499 | 10 | 36,924 | 26,250 | 25,823 | 4,263 | 1,583 | 1,000 | 1,000 |
+| 500-4999 | 10 | 5,614 | 4,846 | 4,769 | 961 | 573 | 1,000 | 1,000 |
+| >=5000 | 10 | 576 | 547 | 528 | 143 | 134 | 1,000 | 528 |
+| all | 30 | 43,114 | 31,643 | 31,120 | 5,367 | 2,290 | | 2,528 |
+
+The licence check dropped 11,274 repositories without a licence, and 138 CC0-1.0, 33 WTFPL, 20
+CC-BY-4.0, 20 CC-BY-SA-4.0, 10 BSD-3-Clause-Clear, 4 BSD-4-Clause (not OSI-approved); the other rule
+checks dropped 37 (36 with no or another primary language, 1 over the size cap);
+`selection/exclude.py` dropped 523 by name or owner. Candidates by licence: MIT 10,777, GPL-3.0
+5,386, `other` 5,367, Apache-2.0 3,269, BSD-3-Clause 1,732, GPL-2.0 1,601, AGPL-3.0 512, LGPL-3.0
+507, BSD-2-Clause 477, LGPL-2.1 368, BSL-1.0 325, MPL-2.0 267, and 21 other licences.
+
+**Pinning** (proposed, `popularity_strata.pin_prefix`). The first 100 x share candidates of each
+band, in hash order within the band, are pinned to their default branch's head at enumeration; a
+band shorter than its prefix is pinned whole. A later candidate of a band is reached only by
+`enumerate_created.py extend <dir> <band> <to>`, which pins the next ones and records the extension
+in the snapshot; nobody chooses which. The files' sha256 are in the rule (`snapshot`) and in the
+header (`candidates.json`); `enumerate_created.py verify selection/m2-cpp-r2
+selection/m2-cpp-r2/rule.json` checks the files and every row against the rule.
+
+**Expected qualifiers (paper).** The audit projects about 1 % for r1's pool with r2's
+code (§6: about 12 of 1,152). At that rate a pinned prefix of 1,000 holds about 10 qualifiers per
+band, its share; the build stage, not the licence gate, limits the yield (§5), and larger
+repositories may build less often. A band that runs short is extended by a recorded `extend`, never
+by choice.
 
 ## Owner decisions
 
-**D1. Candidate pool.**
-* (a) The 1,152 r1 candidates at their pins (recommended; the rule as written). Cost: about 12
-  qualifiers (paper), so D6 applies.
-* (b) A new snapshot, same creation cutoff, star floor 20 instead of 50. Search counts on
-  2026-12-21 (measured, before `exclude.py` and the rule re-check): `stars:50..3000` MIT 873,
-  Apache-2.0 254; `stars:20..49` MIT 1,132, Apache-2.0 243. Roughly doubles the pool at r1's
-  freshness (paper: about 14 more qualifiers at r1's 1.0 %). Costs: every candidate is re-pinned
-  to a newer commit; a lower-star population (more personal and short-lived projects; the 88
-  deleted repositories of §4 were created in 2026-11 and 2026-12 and had 50+ stars, so the
-  spam-wave risk grows); a new enumeration.
-* (c) An earlier creation cutoff, e.g. 2025-07-01. `created:2025-07-01..2025-12-31 stars:50..3000`:
-  MIT 233, Apache-2.0 86 (measured). Small, and older code is more likely to be in model
-  training data and decompiler developers' test sets: a contamination cost (b) does not have.
-* Recommendation: (a). If 30 projects is a hard requirement, (b), not (c).
+**D1. Candidate pool.** *Superseded 2026-12-21 by the candidate scope:* r2 has its own open-rule
+snapshot (above), not r1's 1,152 candidates. The search counts the audit measured for options (b)
+and (c) are kept in its history.
 
 **D2. Infrastructure handling.** `repository_unavailable` and `submodule_unavailable` as candidate
 verdicts (with the API answer and git's message class recorded), a 24 h retry interval, and the
@@ -69,23 +121,12 @@ fixed by the submodule commit in the pinned tree), or treat ssh URLs as `submodu
 Dumb-HTTP submodule servers without shallow fetch: recommended `submodule_unavailable`, not a deep
 clone fallback (unbounded size and time).
 
-**D3. Licence policy** (RFC CPP-7: every licence text in the tree must be classified as permissive;
-fail closed stays in every option). Candidate counts are from the heuristic triage (§3.2), each
-with its sole-cause count.
-* Add exact-text templates for `Apache-2.0 WITH LLVM-exception` (23 candidates; the exception
-  text names GPLv2 and now trips the copyleft marker; `build/lang_pilot.py` already treats
-  `LLVM-exception` as permissive), CC0-1.0 (30; 3 sole), NCSA, curl, libpng-2.0,
-  BSD-3-Clause-Clear, Unicode-3.0 (18 together). Recommended: yes; each is a fixed text with its
-  own template, so classification stays exact.
-* Concatenated canonical texts in one file (59; 4 sole): recommended yes, only when every segment
-  is a whole canonical text and nothing else is in the file.
-* Not recommended, keep failing: Apache-2.0 `NOTICE` prose (70; 17 sole), dual or choice
-  statements (permissive-only 50, 6 sole; with a copyleft alternative 84), title lines (97; 9
-  sole), parenthetical holders (42; 10 sole; deliberately rejected in #121), DEP-5 (6; 3 sole),
-  RTF and HTML (13; 4 sole), public-domain prose (33), SIL OFL-1.1 fonts, Khronos summaries.
-  Each is prose or a format the gate cannot classify exactly; accepting it means trusting text
-  the gate has not matched.
-* Paper effect of the recommended additions: about 7 candidates, about 0.3 qualifiers.
+**D3. Licence policy.** *Superseded 2026-12-21 by the candidate scope:* every OSI-approved licence,
+copyleft included, through the shared gate version `osi-v1`, built in its own change (branch
+`selection/m2-license-audit`). The audit's findings for the permissive gate (§3.2, §3.4: the exact
+templates for `Apache-2.0 WITH LLVM-exception`, CC0-1.0, NCSA, curl, libpng-2.0,
+BSD-3-Clause-Clear and Unicode-3.0; concatenated canonical texts; the prose and formats the gate
+cannot classify exactly) are input to `osi-v1`; fail closed stays.
 
 **D4. Build image.** (a) Keep r1's image (recommended); (b) add a fixed set of C++ development
 packages from the same Debian snapshot (Eigen, Boost, fmt, nlohmann-json, OpenCV, …), a new
@@ -98,11 +139,33 @@ projects that use those libraries. Revisit with r2's `failure_class` evidence.
 `failure_class` in the verdict. Recommended: yes. Step tails stay out of `qualification.jsonl`
 (untrusted text).
 
-**D6. Pool exhausted before 30.** (a) The corpus is every qualifier, published with its count
-as fewer than 30 (recommended; nothing added by hand); (b) no corpus until a widened pool (D1 b or
-c) reaches 30, which is a new rule.
+**D6. Pool exhausted before 30.** *Superseded 2026-12-21:* M2-D22's popularity strata decide it.
+Each band's share is 10; a band whose candidates run out is every qualifier of the band, published
+with its count, and is never filled from another band or by hand.
+
+**Open with the scope** (the rule's `open_decisions`): the pinned prefix (recommended 100 x the
+band's share), the size strata S1-S7 of `docs/rfc-stratification.md` and how the size reserve meets
+the popularity bands, the large-repository budgets (M2-D23, a paper estimate), and corresponding
+source for copyleft binaries (M2-D24).
+
+## Before qualification: the open rule
+
+The qualification code predates the scope decision and does not read the open rule yet. Before the
+first window, and after `osi-v1` lands (branch `selection/m2-license-audit`):
+
+* the screen (`build/m2_qualify.py`, shared) must read a rule without `created_on_or_after` and
+  `root_commit_on_or_after` as having no cutoff, still recording `root_commit_at`, and check the
+  repository's licence against the rule's OSI list and `other`;
+* the licence gate must be `osi-v1`;
+* `plan` and `decide` must read the compressed snapshot (`enumerate_created.load_open`) and walk the
+  popularity bands: each band in hash order up to its share, only within its pinned prefix, with a
+  short band reported and never filled from another band;
+* the size-strata reserve and the large-repository budgets apply once decided.
+
+Until then nothing is dispatched: the rule is proposed, and the workflow refuses it.
 
 ## Not in this directory
 
-No `candidates.json`, `qualification.jsonl` or `corpus/m2-cpp-r2/`: they come only after the rule
-is decided.
+No `qualification.jsonl` and no `corpus/m2-cpp-r2/`: they come only after the rule is decided. The
+candidate snapshot (`candidates.json` and its gzipped JSON lines) is here because the scope decision
+asks for it before any verdict.
