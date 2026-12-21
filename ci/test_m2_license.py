@@ -76,6 +76,19 @@ class NamesTest(unittest.TestCase):
                     "LICENSE.hpp", "licenses/view.ts", "mitigate.txt", "isc_parser.txt"):
             self.assertFalse(L.is_license_file(rel), rel)
 
+    def test_source_files_and_images_named_like_licences_are_not_licence_files(self):
+        # the m2-cpp audit (selection/m2-cpp/audit-2026-12-21.md): r1 scanned these as licence
+        # texts and failed candidates on them (LLVM IR and Fortran tests, icons)
+        for rel in ("llvm/test/Transforms/IROutliner/legal-debug.ll",
+                    "llvm/test/Transforms/IROutliner/legal-indirect-calls.ll",
+                    "flang/test/Semantics/OpenMP/copying.f90", "kernels/license.cu", "shaders/notice.glsl",
+                    "icons/png/16x16/copyright.png", "icons/svg/copyright.svg", "LICENSES/logo.png"):
+            self.assertFalse(L.is_license_file(rel), rel)
+        # documents of any format stay licence files: an unreadable or unknown one still fails
+        for rel in ("COPYING.LGPLv2.1", "LICENSE.json", "LICENSE.html", "LICENSE.rtf", "LICENSE.pdf",
+                    "linux/LICENSES/preferred/LGPL-2.1", "license.xml"):
+            self.assertTrue(L.is_license_file(rel), rel)
+
     def test_the_scan_rejects_everything_the_pilot_rejects(self):
         # the review's fixture: MIT at the root, copyleft and CC0 texts under names the first
         # name rule missed; whatever the pilot's scan rejects, this one rejects too
@@ -120,6 +133,16 @@ class ClassifyTest(unittest.TestCase):
                                "Copyright (c) 2026 B. Person\n\n" + TEXT["MIT"].split("\n\n", 1)[1]), "MIT")
         # a missing final full stop
         self.assertEqual(named(TEXT["MIT"].rstrip().rstrip(".")), "MIT")
+
+    def test_a_title_in_the_british_spelling_is_a_title(self):
+        # the m2-cpp audit found "The MIT Licence." failing seven MIT texts in r1
+        mit = TEXT["MIT"].split("\n\n", 1)[1]
+        self.assertEqual(named("The MIT Licence.\n\n" + mit), "MIT")
+        bsd = TEXT["BSD-3-Clause"].split("\n\n", 1)[1]
+        self.assertEqual(named("BSD 3-Clause Licence\n\n" + bsd), "BSD-3-Clause")
+        # a title still names only its own text
+        self.assertIsNone(named("The MIT Licence.\n\n" + bsd))
+        self.assertIsNone(named("The Licence.\n\n" + mit))
 
     def test_extra_operative_text_fails(self):
         cases = {
@@ -247,6 +270,33 @@ class RiderTest(unittest.TestCase):
                      "Copyright (c) 2026 \u5f20\u4e09"):
             with self.subTest(line):
                 self.assertEqual(named(line + "\n\n" + body), "MIT")
+
+    def test_a_list_of_holder_names_is_a_holder(self):
+        # the m2-cpp audit: r1 failed MIT, BSD and Apache texts whose copyright line names several
+        # holders separated by commas (the shapes of "Lua.org, PUC-Rio" and "CWI, TU Munich")
+        body = TEXT["MIT"].split("\n\n", 1)[1]
+        for line in ("Copyright (c) 1994-2026 Example.org, PUC-Example.",
+                     "Copyright (c) 2018-2020, CWI, TU Example, FSU Example",
+                     "Copyright (c) 2026 Jane Doe, John Roe, Zo\u00eb M\u00fcller",
+                     "Copyright (c) 2025 Jane Doe, John Roe, and Max Mustermann",
+                     "Copyright (c) 2026 Jane Doe and John Roe, and the Example contributors",
+                     "Copyright (c) 2018-2025 Example Corporation, Jane Doe"):
+            with self.subTest(line):
+                self.assertEqual(named(line + "\n\n" + body), "MIT")
+        # every item is held to the name rules: a list cannot carry a condition
+        for line in ("Copyright (c) 2026 Foo, Resale Disallowed",
+                     "Copyright (c) 2026 Foo, Bar, no military use",
+                     "Copyright (c) 2026 Foo, Hobbyists Exclusively, Bar",
+                     "Copyright (c) 2026 Foo, , Bar",
+                     "Copyright (c) 2026 Foo, Bar (Baz)",
+                     "Copyright (c) 2026 Foo, Bar. Commercial users pay a fee"):
+            with self.subTest(line):
+                self.assertIsNone(named(line + "\n\n" + body))
+        # a name slot may take one name of the list, never a part of the list with a rider
+        bsd = TEXT["BSD-3-Clause"].split("\n\n", 1)[1]
+        own = "Copyright (c) 2026 Example Org, Jane Doe\n\n"
+        self.assertEqual(named(own + bsd.replace("the copyright holder nor", "Example Org nor")), "BSD-3-Clause")
+        self.assertIsNone(named(own + bsd.replace("the copyright holder nor", "Example Org, Resale Disallowed nor")))
 
     def test_a_copyright_line_is_at_most_160_characters(self):
         body = TEXT["MIT"].split("\n\n", 1)[1]

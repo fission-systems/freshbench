@@ -11,6 +11,8 @@ name: sweep-collect
 #   before it deploys), waits for it, and opens an issue that says whether
 #   the dashboard was updated, with the published runs.
 # * Gate refuses: nothing is published; it opens an issue with the reason.
+# * Corpus retired (corpus/retired.json; M1 since 2026-12-21): the gate still runs,
+#   but pages.yml is never dispatched; the issue says so.
 # Before the gate, the runs that ended in failure are rerun once
 # (`gh run rerun --failed`, same tag, same scorer): a transient failure (a
 # download, a lost runner) would otherwise make the gate refuse a whole sweep.
@@ -94,7 +96,10 @@ jobs:
             # a corpus this checkout does not know fails here, not after the gate
             label=$(python ci/corpora.py field "$corpus" label)
             site_path=$(python ci/corpora.py field "$corpus" site_path)
+            # a retired corpus (corpus/retired.json) is gated, never published
+            retired=$(python ci/corpora.py retired "$corpus")
             echo "corpus=$corpus" >> "$GITHUB_OUTPUT"
+            echo "retired=$retired" >> "$GITHUB_OUTPUT"
             echo "label=$label" >> "$GITHUB_OUTPUT"
             echo "site_path=$site_path" >> "$GITHUB_OUTPUT"
             exit 0
@@ -161,6 +166,7 @@ jobs:
           CORPUS: "${{ steps.find.outputs.corpus }}"
           LABEL: "${{ steps.find.outputs.label }}"
           SITE_PATH: "${{ steps.find.outputs.site_path }}"
+          RETIRED: "${{ steps.find.outputs.retired }}"
         run: |
           set -euo pipefail
           R="$GITHUB_REPOSITORY"
@@ -169,7 +175,11 @@ jobs:
             gh api "repos/$R/actions/runs/$r" --jq '"| [\(.id)](\(.html_url)) | \(.display_title) | \(.conclusion) |"'
           done)
           gatelog=$(grep -E '^(.*: [0-9]+/[0-9]+ rows|.* publication gate passed|ValueError|error)' gate.log | tail -40 || true)
-          if [ "$RC" = 0 ]; then
+          if [ "$RC" = 0 ] && [ "$RETIRED" != false ]; then
+            # pages.yml would refuse it (ci/corpus_pages.py plan): never dispatched
+            title="$LABEL sweep $ID: gate passed, not published (corpus retired)"
+            next="The gate passed, but corpus \`$CORPUS\` is retired (\`corpus/retired.json\`): a retired corpus publishes no ranking, so pages.yml was not dispatched."
+          elif [ "$RC" = 0 ]; then
             since=$(date -u -d '1 minute ago' +%Y-%m-%dT%H:%M:%SZ)
             gh workflow run pages.yml -R "$R" --ref main -f evaluate_runs="$(jq -c . <<< "$RUNS")" -f corpus="$CORPUS" -f deploy=true
             # the dispatch returns no run id: take the first run dispatched since

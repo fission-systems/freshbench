@@ -31,6 +31,16 @@ README), never by editing a script. M1 is the corpus `m1`.
   static corpus, which executes no corpus binary. `available()` lists static corpora
   only, so no static gate, sweep or page ever picks `d1` up; `sandboxed()` lists it.
 
+`corpus/retired.json` lists the retired corpora, `{"<id>": {"since": "YYYY-MM-DD",
+"decision": "..."}}`. A corpus's `corpus.json` is never edited after it is written, so its
+retirement is recorded beside it, not in it. A retired corpus stays a corpus: its files,
+manifest and truth stay pinned for provenance, `load` and `available` still see it and the
+gate still checks old records against it. It publishes nothing: the run list may hold no
+run of it (`load_run_list`), pages.yml neither builds nor carries its ranking
+(`ci/corpus_pages.py`), sweep-collect.yml never dispatches pages.yml for it, no sample section of it is published (`ci/sample_publish.py`), and
+the scheduled draw of its rotating sample stops (`.github/workflows/rotating-sample.yml`).
+M1 is retired since 2026-12-21 (owner decision).
+
 `ci/leaderboard_runs.json` holds one list of evaluate run IDs per corpus,
 `{"<id>": [run, ...]}`: each list is one table, so a table can never mix
 corpora. A bare list is the format before corpora and means `{"m1": list}`.
@@ -39,6 +49,7 @@ corpora. A bare list is the format before corpora and means `{"m1": list}`.
     corpora.py runs FILE          print the run list as {"<id>": [runs]}, checked
     corpora.py check-run ID RUN   refuse a qualify-arch run that is not the corpus's
     corpora.py list               print the ids of every corpus
+    corpora.py retired ID         print `true` if the corpus is retired, else `false`
     corpora.py reserved           print the ids no corpus may have, and why
 """
 import gzip
@@ -177,6 +188,40 @@ def sandboxed(corpora=CORPORA):
     return sorted(p.parent.name for p in Path(corpora).glob("*/corpus.json") if _declares_sandboxed(p))
 
 
+RETIRED = "retired.json"
+DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+
+def retired(corpora=CORPORA):
+    """{id: {"since", "decision"}} of the retired corpora (`<corpora>/retired.json`,
+    absent: none), checked: each a static corpus here, with the date and the decision
+    that retired it. A retired corpus publishes nothing (see the module doc)."""
+    path = Path(corpora) / RETIRED
+    if not path.exists():
+        return {}
+    doc = json.loads(path.read_text(), object_pairs_hook=_no_duplicate_ids(path))
+    require(isinstance(doc, dict), f"{path}: not an object of corpus ids")
+    known = set(available(corpora))
+    for corpus_id, record in doc.items():
+        require(corpus_id in known, f"{path}: {corpus_id!r} is not a static corpus here (known: {sorted(known)})")
+        require(isinstance(record, dict) and set(record) == {"since", "decision"},
+                f"{path}: {corpus_id} needs exactly `since` and `decision`")
+        require(isinstance(record["since"], str) and DATE.match(record["since"]) is not None,
+                f"{path}: {corpus_id}'s since is not a YYYY-MM-DD date")
+        require(isinstance(record["decision"], str) and record["decision"].strip(),
+                f"{path}: {corpus_id} names no decision")
+    return doc
+
+
+def _no_duplicate_ids(path):
+    def hook(pairs):
+        keys = [k for k, _ in pairs]
+        dup = sorted({k for k in keys if keys.count(k) > 1})
+        require(not dup, f"{path} names {dup} twice")
+        return dict(pairs)
+    return hook
+
+
 # what two corpora never share: one build is one corpus, one manifest is one
 # corpus, one page is one corpus, one dataset subtree is one corpus
 DISTINCT = ("qualify_run", "manifest_sha256", "site_path", "subtree")
@@ -225,8 +270,9 @@ def parse_runs(runs, where):
 
 def load_run_list(text, corpora=CORPORA):
     """`{corpus id: [run IDs as strings]}` from the run list's text: one list
-    per corpus, each a known corpus, no run in two lists. A bare list (the
-    format before corpora) is M1's."""
+    per corpus, each a known corpus, no run in two lists, and no run of a retired
+    corpus (`retired`): it publishes no ranking. A bare list (the format before
+    corpora) is M1's."""
     check_distinct(corpora)
     doc = json.loads(text, object_pairs_hook=_no_duplicate_keys)
     if isinstance(doc, list):
@@ -240,6 +286,11 @@ def load_run_list(text, corpora=CORPORA):
         for r in out[corpus_id]:
             require(owner.setdefault(r, corpus_id) == corpus_id,
                     f"run {r} is listed for {owner[r]} and {corpus_id}: a run is of one corpus")
+    gone = retired(corpora)
+    for corpus_id, runs in out.items():
+        require(not (runs and corpus_id in gone),
+                f"the run list names runs of {corpus_id}, retired since {gone.get(corpus_id, {}).get('since')} "
+                f"(corpus/{RETIRED}): a retired corpus publishes no ranking")
     return out
 
 
@@ -268,6 +319,9 @@ def main(argv):
         require(argv[2] == corpus["qualify_run"],
                 f"qualify-arch run {argv[2]!r} is not corpus {argv[1]}'s {corpus['qualify_run']}")
         print(f"corpus {argv[1]}, qualify-arch run {argv[2]}")
+    elif len(argv) == 2 and argv[0] == "retired":
+        load(argv[1], check_manifest=False)
+        print(json.dumps(argv[1] in retired()))
     elif argv == ["list"]:
         print("\n".join(available()))
     elif argv == ["reserved"]:

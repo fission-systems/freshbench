@@ -148,6 +148,29 @@ class RootCommitTest(RepoCase):
                 mq.fetch_roots("owner/proto", head, str(self.work), self.deadline())
         self.assertIn("protocol.allow=never", mq.git_config())
 
+    def test_git_starts_no_background_maintenance(self):
+        # the m2-cpp audit: in r1, `git fetch` (git 2.56 on the runner) started a detached
+        # `git maintenance run --auto` that rewrote .git/modules/*/objects/pack while pack_tree
+        # read the tree, and two candidates crashed twice (FileNotFoundError on a .tmp-*-pack-*.rev)
+        sub_head = make_repo(self.base, "sub", {"lib.cpp": "int f() { return 1; }\n"})
+        head = make_repo(self.base, "withsub", {"main.cpp": MAIN, "LICENSE": MIT})
+        repo = self.base / "owner" / "withsub"
+        git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q",
+            "file://" + str(self.base / "owner" / "sub"), "lib/sub")
+        git(repo, "commit", "-q", "-m", "sub")
+        head = git(repo, "rev-parse", "HEAD")
+        trace = Path(self.tmp.name) / "trace.txt"
+        with mock_env(GIT_TRACE=str(trace)):
+            ok, subs, why = mq.clone("owner/withsub", head, str(self.work / "src"), self.deadline())
+            mq.fetch_roots("owner/withsub", head, str(self.work), self.deadline())
+        self.assertTrue(ok, why)
+        self.assertEqual(subs, ["lib/sub"])
+        self.assertTrue(sub_head)
+        commands = trace.read_text()
+        self.assertIn("fetch", commands)
+        background = re.findall(r"run_command: git (?:maintenance run|gc)[^\n]*", commands)
+        self.assertEqual(background, [])
+
 
 class ScreenTest(RepoCase):
     def screen(self, name, files, links=(), **kw):
@@ -183,6 +206,23 @@ class ScreenTest(RepoCase):
         self.assertEqual(self.screen("copyrightmit", {"main.cpp": MAIN, "COPYRIGHT": MIT})["result"], "screened")
         v = self.screen("withcopyright", {"main.cpp": MAIN, "LICENSE": MIT, "COPYRIGHT": "Copyright 2026 Example.\n"})
         self.assertEqual((v["result"], v["license_files"]), ("screened", ["COPYRIGHT", "LICENSE"]))
+
+    def test_a_sha256_repository_is_fetched_in_its_own_object_format(self):
+        # a SHA-256 repository's pin is 64 hex digits (m2-c's snapshot has one); fetched into a SHA-1
+        # repository it was `root_fetch_failed`, an infrastructure failure for a property of the candidate
+        d = self.base / "owner" / "s256"
+        d.mkdir(parents=True)
+        git(d, "init", "-q", "--object-format=sha256")
+        for k in ("uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"):
+            git(d, "config", k, "true")
+        (d / "main.cpp").write_text(MAIN)
+        (d / "LICENSE").write_text(MIT)
+        git(d, "add", "-A")
+        git(d, "commit", "-q", "-m", "first", date="2026-02-01T00:00:00+00:00")
+        head = git(d, "rev-parse", "HEAD")
+        self.assertEqual(len(head), 64)
+        v = mq.screen(RULE, cand(0, "s256", head), str(self.out / "s256"), str(self.work), str(self.out / "s256-tree"))
+        self.assertEqual((v["result"], v["root_commits"]), ("screened", [head]), v)
 
     def test_symlinks_are_checked_out_as_files_and_never_followed(self):
         # core.symlinks=false: a link to a file outside the tree is a plain file holding its target
@@ -875,6 +915,14 @@ class WorkflowTest(unittest.TestCase):
         qualify = next(s for s in self.jobs["build"]["steps"] if s.get("name") == "qualify")["run"]
         self.assertIn("src.tar.gz", qualify)
         self.assertIn("src-${{ matrix.index }}", self.text)
+
+    def test_the_licence_artifact_keeps_files_under_hidden_directories(self):
+        # the m2-cpp audit: r1's license-<i> artifacts lost the licence files the screen copied from
+        # dot-directories (.claude/, .github/, .circleci/): upload-artifact leaves hidden files out
+        # unless asked, and CPP-7 ships every licence file with the corpus
+        upload = next(s for s in self.jobs["screen"]["steps"]
+                      if str(s.get("with", {}).get("name", "")).startswith("license-"))
+        self.assertIs(upload["with"].get("include-hidden-files"), True)
 
     def test_a_sweep_refuses_to_start_during_qualification(self):
         sweep = (ROOT / ".github" / "workflows" / "sweep.yml").read_text()
