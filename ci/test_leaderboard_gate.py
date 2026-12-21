@@ -1,5 +1,7 @@
 import json
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -852,6 +854,19 @@ class SampleSectionIsKeptApartTest(unittest.TestCase):
         for job, name in (("build", "sample-data"), ("run", "sample-out-${{ matrix.tool }}")):
             step = next(s for s in wf["jobs"][job]["steps"] if s.get("with", {}).get("name") == name)
             self.assertIs(step["with"].get("include-hidden-files"), True, name)
+
+    def test_publish_of_a_retired_corpus_is_refused_before_any_tool_runs(self):
+        # owner decision 2026-12-21: M1 is retired, so its sample never publishes;
+        # the dispatch fails at once instead of after hours of tool runs
+        steps = self.load("sample.yml")["jobs"]["build"]["steps"]
+        i = next(i for i, s in enumerate(steps) if s.get("name") == "refuse to publish the sample of a retired corpus")
+        self.assertEqual(steps[i]["if"], "inputs.publish")
+        self.assertIn('if [ "$(python3 ci/corpora.py retired m1)" != false ]; then', steps[i]["run"])
+        self.assertIn("exit 1", steps[i]["run"])
+        self.assertEqual([s.get("uses", "").split("@")[0] for s in steps[:i]], ["actions/checkout"])
+        r = subprocess.run([sys.executable, "ci/corpora.py", "retired", "m1"], cwd=self.ROOT, capture_output=True,
+                           text=True)
+        self.assertEqual(r.stdout, "true\n", r.stderr)
 
     def test_every_tool_runs_the_same_way_and_the_page_needs_all_of_them(self):
         wf = self.load("sample.yml")

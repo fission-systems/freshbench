@@ -39,9 +39,15 @@ else:
                      "-mfloat-abi=hard"]}[ARCH]
     TGT += [f"--gcc-install-dir=/opt/gcc-cross/lib/gcc/{TRIPLET}/{GCC_VER}",
             f"--ld-path=/usr/bin/{TRIPLET}-ld"]
+# m2-c (docs/rfc-m2-corpus.md 6.1, M2-D9 a): FB_C_RELOC_TRUTH=1, set by the m2-c image
+# (build/Dockerfile.c), gives C the relocation-truth flags C++ always gets. Unset, as in every other
+# image, the C path is M1's. The switch is part of --fb-version, so build.json and a recompile
+# toolchain's identity (its --fb-version line) record it.
+C_RELOC_TRUTH = not cxx and os.environ.get("FB_C_RELOC_TRUTH") == "1"
 if sys.argv[1:] == ["--fb-version"]:
     out = subprocess.run([REAL] + TGT + ["--version"], capture_output=True, text=True).stdout
-    print(out.splitlines()[0] + (f" target={TRIPLET}" if TRIPLET else " target=x86_64-linux-gnu"))
+    print(out.splitlines()[0] + (f" target={TRIPLET}" if TRIPLET else " target=x86_64-linux-gnu")
+          + (" c_reloc_truth=1" if C_RELOC_TRUTH else ""))
     sys.exit(0)
 FB_FLAGS = os.environ.get("FB_FLAGS", "-O0").split()
 BASE = ["-g", "-fno-builtin"]
@@ -73,9 +79,10 @@ STD = [] if any(a.startswith(("-std=", "--std")) for a in args) else \
 # C++ (docs/rfc-multilang-corpus.md 6.2): a project that names no -std gets gnu++17 (the
 # default of Clang, one dialect for both compilers; GCC 16 would otherwise pick gnu++20).
 # C++ corpora are built once with the relocation-truth flags of docs/rfc-re-tool-tracks.md 7.3
-# (-ffunction-sections, linker --emit-relocs). They change code bytes, never the C path:
-# the C branch above and below is byte-for-byte what the M1 image runs.
-CXX_TRUTH = ["-ffunction-sections", "-Wl,--emit-relocs"] if cxx else []
+# (-ffunction-sections, linker --emit-relocs). They change code bytes, never the C path unless
+# FB_C_RELOC_TRUTH is set (m2-c, above): without it, the C branch above and below is byte-for-byte
+# what the M1 image runs.
+CXX_TRUTH = ["-ffunction-sections", "-Wl,--emit-relocs"] if cxx or C_RELOC_TRUTH else []
 final = TGT + args + STD + BASE + FB_FLAGS + CXX_TRUTH
 if fam == "clang":
     final += ["-Wno-error", "-Wno-unused-command-line-argument"]

@@ -65,6 +65,13 @@ CPP-8, decided 2026-12-04):
   order, whichever job finished first; candidates are never skipped (a job that did not finish has
   no verdict and is in the next window) and never added by hand.
 
+`selection/m2-c/` holds the rule and candidates of `m2-c` (docs/rfc-m2-corpus.md 6.1), the same way.
+Its `rule.json` is `"status": "proposed"` until the owner decides its open items
+(`corpus/m2-c/README.md`); `build/m2_qualify.py plan` refuses to open a window while it is. Deciding
+the rule changes only its `status` and the items decided; a decision that changes the window (the cutoff,
+the licences) needs a new snapshot. `supply.json` is `m2_supply.py`'s measured search counts at each
+candidate cutoff, the evidence for the cutoff decision; regenerate it, never edit it.
+
 ## Dynamic corpus `d1`
 
 `selection/d1/rule.json` is the rule of the dynamic track's corpus (docs/rfc-dynamic-analysis.md 4.1,
