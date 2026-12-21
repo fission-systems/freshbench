@@ -12,7 +12,7 @@ on Hugging Face. M1 is untouched.
 | rule | [`selection/m2-c/rule.json`](../../selection/m2-c/rule.json) (proposed) |
 | candidates | [`selection/m2-c/candidates.json`](../../selection/m2-c/candidates.json): 1,474, ordered and pinned, at the proposed cutoff 2025-10-03 |
 | supply | [`selection/m2-c/supply.json`](../../selection/m2-c/supply.json): search counts per licence at four cutoffs (`selection/m2_supply.py`) |
-| qualification | `.github/workflows/qualify-m2-c.yml`, `build/m2_qualify.py`, `build/m2_license.py` (`scan_osi`) |
+| qualification | `.github/workflows/qualify-m2-c.yml`, `build/m2_qualify.py`, `build/m2_license_osi.py` (`osi-v1`) |
 | build image | not built: `build/Dockerfile.c`, built by `.github/workflows/image-c.yml` and pinned as `BUILD_IMAGE_M2C` in `ci/pins.env`; `qualify-m2-c.yml` refuses to run without that digest |
 | dataset | `sjkim1127/freshbench-m2-c` (one dataset repository per corpus, M2-D19), at a revision this README will pin |
 
@@ -25,7 +25,7 @@ rule keys, each absent from `m2-cpp`'s rule so its behaviour is unchanged:
 | rule key | m2-c | from |
 |---|---|---|
 | `candidates.licenses` | M1's OSI ids (27: `selection/enumerate.py`'s set without CDDL-1.0, which GitHub has no `license:` key for) | M1, RFC 6.1 |
-| `license_gate: osi` | every licence file of the tree is open source, fail closed (`m2_license.scan_osi`); copyleft passes and is recorded (`license_families`) | RFC 6.1 ("GPL and LGPL binaries ship with their preprocessed sources") |
+| `license_gate: osi-v1` | every licence file of the tree is whole OSI texts of the pinned SPDX list, fail closed (`build/m2_license_osi.py`); copyleft passes and is recorded (`license_record`) | RFC 6.1 ("GPL and LGPL binaries ship with their preprocessed sources") |
 | `require_main: false` | no `main` gate; a library's shared objects are binaries | M1 (`ci/qualify_arch.sh` has none) |
 | `count: prepare` | the O0 count is `freshbench prepare --count-only`, M1's precheck, with the candidate's submodules and `exclude_fingerprints` left out | M1 |
 | `exclude_fingerprints` | `overlap/decbench_token_fingerprints.json` | M1's precheck |
@@ -133,16 +133,18 @@ are decided; deciding them sets `"status"` and, for an item that changes the win
    **Recommend (a)**, as for C++. It changes code bytes against M1's flags, so m2-c's binaries are not
    M1's builds of the same source.
 6. **Licence gate.** (a) M1's rule exactly: the repository's GitHub licence only, no tree scan.
-   (b) The OSI gate implemented here: every licence file of the tree, submodules and vendored
-   directories, fail closed; a file passes as one of the ten canonical permissive texts, as an
-   attribution file, or by naming an open-source family or OSI id; a family that is not open (SSPL,
-   non-commercial Creative Commons, BUSL, Commons Clause, Elastic, PolyForm) or an unknown text
-   fails. (c) `m2-cpp`'s permissive gate (843 of the 1,474 candidates).
+   (b) The OSI gate `osi-v1` (build/m2_license_osi.py, the rule's current value): every licence
+   file of the tree, submodules and vendored directories, fail closed; a file passes when it is whole
+   texts of OSI licences, headers and exceptions of the SPDX License List pinned in `ci/pins.env`,
+   with only copyright lines, titles, licence statements and attribution lines around them; a family
+   that is not OSI (SSPL, CC-BY-SA, non-commercial Creative Commons, BUSL, Commons Clause, Elastic,
+   PolyForm), an added restriction or an unknown text fails. It replaced the first OSI gate
+   (`scan_osi`, which passed a file that named an open family, a GPL text with an added restriction
+   included). (c) `m2-cpp`'s permissive gate (843 of the 1,474 candidates).
    **Recommend (b)**: M1 shipped whatever its trees held without reading it, and the corpus
-   redistributes sources and binaries. Naming a licence is a weaker test than a whole-text match (a
-   GPL text with an added restriction passes); the files ship with the corpus and are read again
-   before publication. Fixes the `m2-cpp` audit makes to the shared classifier (`classify`, the file
-   selection) apply here too.
+   redistributes sources and binaries; copyleft binaries ship with their source (corpus/AGENTS.md).
+   `BSD-3-Clause-Clear` of `candidates.licenses` is not OSI-approved in the pinned SPDX list: its
+   text fails the gate.
 7. **`main` gate.** (a) None, as M1. (b) A C source defining `main` (`require_main`,
    `main_extensions`). **Recommend (a)**: M1 had none, and its projects include libraries (`faragon/libsrt`, `amazon-ion/ion-c`).
 8. **Row cap.** 300 rows per (project, build), M1's selection. **Recommend 300.**
