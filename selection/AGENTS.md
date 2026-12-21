@@ -64,6 +64,16 @@ CPP-8, decided 2026-12-04):
   is retried; after `max_infrastructure_attempts` the verdict is `infrastructure_failed_twice`. The corpus is the first 30 qualifiers in hash
   order, whichever job finished first; candidates are never skipped (a job that did not finish has
   no verdict and is in the next window) and never added by hand.
+- `audit-2026-12-21.md` is the audit of the r1 verdicts that stopped `m2-cpp` (revision 4 of the
+  RFC). `selection/m2-cpp-r2/` holds the rule proposed from it (`"status": "proposed"`); it is not
+  a rule until the owner decides it, and no r2 candidate, verdict or corpus file exists before then.
+
+`selection/m2-c/` holds the rule and candidates of `m2-c` (docs/rfc-m2-corpus.md 6.1), the same way.
+Its `rule.json` is `"status": "proposed"` until the owner decides its open items
+(`corpus/m2-c/README.md`); `build/m2_qualify.py plan` refuses to open a window while it is. Deciding
+the rule changes only its `status` and the items decided; a decision that changes the window (the cutoff,
+the licences) needs a new snapshot. `supply.json` is `m2_supply.py`'s measured search counts at each
+candidate cutoff, the evidence for the cutoff decision; regenerate it, never edit it.
 
 `selection/m2-swift/` (docs/rfc-m2-swift.md) is the same machinery for Swift, under a rule that is
 still `"status": "proposed"`: its snapshot was enumerated by `enumerate_created.py` from that rule (the

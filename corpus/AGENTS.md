@@ -7,6 +7,11 @@ Root `AGENTS.md` applies. This directory pins corpus identity; it does not hold 
 `corpus/m1/` contains the M1 manifest (`manifest.jsonl.gz`), its uncompressed digest, duplicate
 audits, toolchain/package lists, `README.md` and `corpus.json`.
 
+`corpus/retired.json` lists the retired corpora with the date and the decision (M1 since 2026-12-21).
+It is a publication status, not corpus data: a retired corpus keeps every file here and on Hugging
+Face, pinned for provenance, and publishes nothing (`ci/corpora.py` `retired`). Retiring a corpus is
+a reviewed change of that file; its `corpus.json`, manifest and README are not edited for it.
+
 A frozen corpus is a directory `corpus/<id>/` with a `corpus.json` (M1 is `m1`; `ci/corpora.py`
 lists its fields). The gate, the sweep and the pages read the corpus's population, builds, revision,
 qualify-arch run, page path and recompile column from it and from the manifest whose uncompressed

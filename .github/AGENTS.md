@@ -33,6 +33,9 @@ say so and fix the cause.
   publishable `sample-site` into `site/sample/` after the gate (`ci/fetch_sample_section.py`, which accepts
   only all-tools runs, `FIRST_RUN`, and applies the same publication gate). It has no Pages permission and
   never dispatches pages.yml. Keep it out of `ci/leaderboard_runs.json` and out of `dl/` and `site-src/`.
+  A sample of a retired corpus (`corpus/retired.json`) never passes the gate, and `publish` is refused in
+  the build job's first step, before any tool runs: M1 is retired since 2026-12-21, so its sample is
+  preview-only and no sample section is on the site.
 - `tool-ci.yml` is the dogfood of the reusable action `actions/tool-ci` (`docs/tool-ci.md`), which a decompiler's
   own repository runs on its pull requests: base and head of one tool on the pinned sample, compared row by row,
   failing on any regressed row by default. It runs on pull requests that touch the action or what it runs
@@ -69,7 +72,9 @@ say so and fix the cause.
   one against `corpus/m1/manifest.jsonl.gz`, draws the period twice (the bytes must be the same) and checks the
   draw against each sample it was kept apart from (`sample overlap`). No decompiler runs, no score is read, and
   nothing is published or committed: the draw is the `rotating-sample` artifact. It is the only scheduled workflow
-  that reads corpus files, which is why it only draws; never add a tool run to it. The holdout (L4) has no
+  that reads corpus files, which is why it only draws; never add a tool run to it. Its job `live` ends the run
+  before any build or download while the corpus is retired (`ci/corpora.py retired m1`); M1 is retired since
+  2026-12-21, so it draws nothing now. The holdout (L4) has no
   workflow: its salt is secret and its file stays with its owner.
 - `free-model-draft.yml` runs when an issue is labelled `agent:free`. An OpenCode Zen free model drafts
   a documentation-only fix as a draft PR (`agent:free-draft`). `ci/free_model_draft.py` refuses any
@@ -96,6 +101,11 @@ say so and fix the cause.
   pages at `ko/<site_path>`, `zh/<site_path>`), and `ci/publication_nav.py SITE TABLES` puts the
   population nav and, with more than one corpus, the corpus switcher on every page in every
   language (strings in `site-bootstrap/i18n.json`; a corpus label is never translated).
+- A corpus listed in `corpus/retired.json` publishes nothing (owner decision 2026-12-21 for M1): the
+  plan refuses its runs, a deploy does not carry it from the last deploy's record (its ranking goes),
+  no sample section of it is fetched, `sweep-collect.yml` gates a sweep of it but never dispatches
+  pages.yml, and the landing page shows a notice in its place in every language. Retiring a corpus is a reviewed change of that file, never an edit of its `corpus.json`;
+  its files and Hugging Face data stay pinned for provenance.
 - The `plan` job decides what runs. `build` and `deploy` run only when the gate has a run list
   and `deploy` is set. Do not add a path that deploys without the gate in `build`.
 - Keep the publication policy: registered, maintained, non-LLM tools only, with the deduplicated

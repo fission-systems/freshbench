@@ -579,11 +579,80 @@ class PagesTest(unittest.TestCase):
         self.runs.write_text("[]")
         state = self.base / "published.json"
         state.write_text(json.dumps({"state": "record", "tables": [{"corpus": "m1", "runs": ["5"]}]}))
-        r = subprocess.run([sys.executable, str(ROOT / "ci" / "corpus_pages.py"), "plan", "--run-list", str(self.runs),
-                            "--dispatch-runs", "[8]", "--dispatch-corpus", "m1", "--published", str(state)],
-                           capture_output=True, text=True, cwd=ROOT)
+        cli = [sys.executable, str(ROOT / "ci" / "corpus_pages.py"), "plan", "--run-list", str(self.runs),
+               "--dispatch-runs", "[8]", "--dispatch-corpus", "m1", "--published", str(state)]
+        r = subprocess.run([*cli, "--corpora", str(self.pins)], capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([t["corpus"] for t in json.loads(r.stdout)], ["m1"])
+        # the committed corpora: M1 is retired (2026-12-21), so a dispatch of its runs is refused
+        r = subprocess.run(cli, capture_output=True, text=True, cwd=ROOT)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("m1 is retired since 2026-12-21", r.stderr)
+
+    def retire(self, *ids, since="2026-12-21"):
+        (self.pins / "retired.json").write_text(json.dumps(
+            {c: {"since": since, "decision": "retired in a test"} for c in ids}))
+
+    def test_a_retired_corpus_is_never_built_and_a_deploy_removes_its_ranking(self):
+        pairs = lambda got: [(t["corpus"], t["runs"]) for t in got]  # noqa: E731
+        m2 = dict(dispatch_runs="[8]", dispatch_corpus="m2-test")
+        self.retire("m1")
+        # the run list may name it without runs, never with
+        self.assertEqual(self.plan('{"m1": []}'), [])
+        self.assertEqual(self.plan("[]"), [])
+        with self.assertRaisesRegex(ValueError, "names runs of m1, retired since 2026-12-21"):
+            self.plan('{"m1": [5]}')
+        with self.assertRaisesRegex(ValueError, "names runs of m1"):
+            self.plan("[5]")  # a bare list is M1's
+        # a dispatch of it is refused; another corpus's is built
+        with self.assertRaisesRegex(ValueError, "m1 is retired since 2026-12-21"):
+            self.plan("[]", dispatch_runs="[9]", dispatch_corpus="m1")
+        self.assertEqual(pairs(self.plan('{"m1": []}', **m2)), [("m2-test", ["8"])])
+        # the last deploy published it: this deploy does not carry it, so its ranking goes
+        record = {"state": "record", "tables": [{"corpus": "m1", "runs": ["5"]}, {"corpus": "m2-test", "runs": ["7"]}]}
+        self.assertEqual(pairs(self.plan("[]", published=record, **m2)), [("m2-test", ["8"])])
+        self.assertEqual(pairs(self.plan('{"m2-test": [7]}', published=record)), [("m2-test", ["7"])])
+        # a legacy deploy published M1 alone: no longer required
+        self.assertEqual(pairs(self.plan("[]", published={"state": "legacy"}, **m2)), [("m2-test", ["8"])])
+        # declared live but retired: not rebuilt; another declared corpus still must be
+        unknown = {"state": "unknown", "why": "expired"}
+        self.assertEqual(pairs(self.plan("[]", published=unknown, declared='["m1", "m2-test"]', **m2)),
+                         [("m2-test", ["8"])])
+        self.retire("m2-test")
+        with self.assertRaisesRegex(ValueError, "m2-test is retired"):
+            self.plan("[]", **m2)
+        # nothing left to build: nothing is built (no deploy is planned)
+        self.assertEqual(self.plan("[]", published=record), [])
+
+    def test_the_retired_list_is_checked(self):
+        for doc, why in (({"m9": {"since": "2026-12-21", "decision": "x"}}, "not a static corpus"),
+                         ({"m1": {"since": "2026-12-21"}}, "exactly `since` and `decision`"),
+                         ({"m1": {"since": "21.12.2026", "decision": "x"}}, "not a YYYY-MM-DD date"),
+                         ({"m1": {"since": "2026-12-21", "decision": " "}}, "names no decision"),
+                         (["m1"], "not an object")):
+            with self.subTest(doc=doc):
+                (self.pins / "retired.json").write_text(json.dumps(doc))
+                with self.assertRaisesRegex(ValueError, why):
+                    corpora.retired(self.pins)
+        (self.pins / "retired.json").write_text('{"m1": {"since": "2026-12-21", "decision": "x"}, "m1": {}}')
+        with self.assertRaisesRegex(ValueError, "twice"):
+            corpora.retired(self.pins)
+        (self.pins / "retired.json").unlink()
+        self.assertEqual(corpora.retired(self.pins), {})
+        # a retired corpus stays a corpus: loaded, listed and distinct as before
+        self.retire("m1")
+        self.assertIn("m1", corpora.available(self.pins))
+        corpora.load("m1", self.pins)
+        corpora.check_distinct(self.pins)
+
+    def test_m1_is_retired_and_keeps_its_pinned_files(self):
+        # owner decision 2026-12-21; corpus/m1/ is not edited, so its manifest still verifies
+        self.assertEqual(corpora.retired()["m1"]["since"], "2026-12-21")
+        corpora.load("m1")
+        run = lambda *a: subprocess.run([sys.executable, str(ROOT / "ci" / "corpora.py"), *a],  # noqa: E731
+                                        capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(run("retired", "m1").stdout, "true\n")
+        self.assertIn("no corpus m9", run("retired", "m9").stderr)
 
     def fake_freshbench(self):
         """A stand-in for `freshbench`: records its arguments, writes a page
@@ -684,6 +753,27 @@ for lang in ("", "ko", "zh"):
                 if href.endswith(".md"):
                     continue  # speed.md exists once per corpus, written by `report` (checked above)
                 self.assertTrue((page.parent / href).resolve().is_file(), f"{page}: {href}")
+
+    def test_a_build_with_no_table_at_the_root_still_has_the_landing_page(self):
+        # M1 is retired, so a later M2-only build owns no root page. A Pages deploy replaces the
+        # whole site, so the build itself writes the landing page (and its retirement notice)
+        # in every language, or /, /ko/ and /zh/ would vanish.
+        tables = self.plan('{"m2-test": [7]}')
+        work = self.base / "work"
+        (work / "m2-test" / "corpus-data").mkdir(parents=True)
+        (work / "m2-test" / "corpus-data" / "m2-test").symlink_to(self.m2.data)
+        audit = {"corpus": self.m2.id, "language": "cpp", "manifest_sha256": self.m2.meta["manifest_sha256"],
+                 "sample_rows": 4, "minimum_percent": 50, "tools": {
+                     t: {"verdict": "meets_threshold", "with_valid_line_mappings": 4, "rows": 4,
+                         "qualification_run": "123"} for t in ("a", "b")}}
+        (work / "m2-test" / "language-qualification.json").write_text(json.dumps(audit))
+        site = self.base / "site"
+        corpus_pages.report(site, tables, str(self.fake_freshbench()), work, [], corpora_dir=self.pins)
+        for page in ("index.html", "ko/index.html", "zh/index.html"):
+            self.assertTrue((site / page).is_file(), page)
+        self.assertIn("m2-test", str(sorted(p.relative_to(site) for p in site.rglob("index.html"))))
+        # a build with a table at the root keeps that table's page there (tested above): the
+        # landing page is written only when nothing owns the root
 
     def test_a_ranking_short_of_its_corpus_is_refused(self):
         tables = self.plan('{"m2-test": [7]}')
@@ -881,6 +971,20 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertNotIn("html_url", plan_job)
         self.assertNotIn("--live", pages)
         self.assertIn('"$GITHUB_WORKSPACE/target/release/freshbench" "$id"', pages)
+
+    def test_sweep_collect_never_dispatches_pages_for_a_retired_corpus(self):
+        # owner decision 2026-12-21: M1 is retired; a sweep of it is gated, never published
+        collect = self.read("sweep-collect.yml")
+        self.assertIn('retired=$(python ci/corpora.py retired "$corpus")', collect)
+        self.assertIn('RETIRED: "${{ steps.find.outputs.retired }}"', collect)
+        publish = collect[collect.index("name: publish the ranking, or report the refusal"):]
+        guard = publish.index('if [ "$RC" = 0 ] && [ "$RETIRED" != false ]; then')
+        dispatch = publish.index("gh workflow run pages.yml")
+        # checked first and fail-closed: anything but `false` publishes nothing
+        self.assertLess(guard, dispatch)
+        branch = publish[guard:publish.index('elif [ "$RC" = 0 ]; then')]
+        self.assertNotIn("gh workflow run", branch)
+        self.assertIn("not published (corpus retired)", branch)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,10 @@ name: rotating-sample
 # * No secrets and a read-only token. The corpus files it reads (truth and sources, about
 #   3.4 GB) come from the pinned dataset revision and are checked against the pinned manifest.
 # * The holdout (L4) is not here: its salt is secret and its file stays with its owner.
+# * A retired corpus draws nothing: job `live` reads corpus/retired.json (ci/corpora.py
+#   `retired`) and `draw` runs only while the corpus is not retired. M1 is retired since
+#   2026-12-21, so neither the schedule nor a dispatch draws its sample any more; the
+#   committed draws stay as they are.
 on:
   schedule:
     - cron: "17 4 * * 1"
@@ -22,8 +26,31 @@ on:
 permissions: {}
 concurrency: { group: rotating-sample, cancel-in-progress: false }
 jobs:
-  draw:
+  live:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { contents: read }
+    outputs: { draw: "${{ steps.c.outputs.draw }}" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - id: c
+        run: |
+          set -euo pipefail
+          # a failed or unreadable check stops here (set -e on the assignment), and
+          # only a literal `false` draws
+          retired=$(python3 ci/corpora.py retired m1)
+          case "$retired" in
+            true)
+              echo "::notice::corpus m1 is retired (corpus/retired.json): its rotating sample is not drawn"
+              echo "draw=false" >> "$GITHUB_OUTPUT" ;;
+            false) echo "draw=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::ci/corpora.py retired m1 printed ${retired@Q}"; exit 1 ;;
+          esac
+  draw:
+    needs: live
+    if: github.ref == 'refs/heads/main' && needs.live.outputs.draw == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions: { contents: read }
