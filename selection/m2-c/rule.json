@@ -111,13 +111,13 @@
  },
  "snapshot": {
   "header": "selection/m2-c/candidates.json",
-  "taken": "2026-12-21T12:39:11Z",
+  "taken": "2026-12-21T14:19:18Z",
   "files": {
-   "candidates.jsonl.gz": "e3c14fbef1320a2781cb9e049b85db76a9fc924eb2cf0dab97064ab76554d5ff",
-   "excluded.jsonl.gz": "7f10b1ce6f7d59b680861149580de537eb4f81be5ab0cdf8409c6e61afbfc919",
-   "queries.jsonl.gz": "e90322863a430d2b9dd903bfb8262199b2c6a6331538ecc2692fb761de6e6555"
+   "candidates.jsonl.gz": "76b57bbbcd41420d8f5300e7b3d3fb5305a03278f08207b2f65b1a9fc96256ba",
+   "excluded.jsonl.gz": "e3ee51b4a392884b63b0bef0bd760cd4956aaf2509e457a55fac3927bd8e1c45",
+   "queries.jsonl.gz": "6656ab381f3428fb0e86ec58a3cf629720c4c2f99e1cd0038f7f4ddef1f0d918"
   },
-  "candidates": 20561,
+  "candidates": 20563,
   "made_by": "selection/enumerate_created.py selection/m2-c/rule.json selection/m2-c (verify: enumerate_created.py verify selection/m2-c selection/m2-c/rule.json)"
  },
  "strata": {

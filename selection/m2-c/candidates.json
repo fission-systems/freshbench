@@ -1,6 +1,6 @@
 {
  "corpus": "m2-c",
- "snapshot": "2026-12-21T12:39:11Z",
+ "snapshot": "2026-12-21T14:19:18Z",
  "rule": "selection/m2-c/rule.json",
  "window": {
   "github_language": "C",
@@ -108,10 +108,10 @@
  },
  "api": "gh api -X GET search/repositories -f q=<query> -f per_page=100 -f page=<n> -f sort=stars -f order=desc",
  "counts": {
-  "search_unique": 31043,
-  "after_rule": 21789,
-  "after_exclude_py": 20580,
-  "after_m1": 20561,
+  "search_unique": 31046,
+  "after_rule": 21791,
+  "after_exclude_py": 20582,
+  "after_m1": 20563,
   "pinned": 2326,
   "no_default_branch": 0,
   "search_shortfall": 0,
@@ -119,11 +119,11 @@
  },
  "bands": {
   "50-499": {
-   "search_unique": 26405,
-   "any_licence": 26358,
-   "after_rule": 17935,
-   "after_exclude_py": 17006,
-   "candidates": 16994,
+   "search_unique": 26408,
+   "any_licence": 26361,
+   "after_rule": 17937,
+   "after_exclude_py": 17008,
+   "candidates": 16996,
    "over_200mb": 843,
    "license_other": 3550,
    "share": 10,
@@ -158,19 +158,19 @@
    "no_default_branch": 0
   }
  },
- "count": 20561,
+ "count": 20563,
  "files": {
   "candidates.jsonl.gz": {
-   "rows": 20561,
-   "sha256": "e3c14fbef1320a2781cb9e049b85db76a9fc924eb2cf0dab97064ab76554d5ff"
+   "rows": 20563,
+   "sha256": "76b57bbbcd41420d8f5300e7b3d3fb5305a03278f08207b2f65b1a9fc96256ba"
   },
   "excluded.jsonl.gz": {
-   "rows": 10482,
-   "sha256": "7f10b1ce6f7d59b680861149580de537eb4f81be5ab0cdf8409c6e61afbfc919"
+   "rows": 10483,
+   "sha256": "e3ee51b4a392884b63b0bef0bd760cd4956aaf2509e457a55fac3927bd8e1c45"
   },
   "queries.jsonl.gz": {
    "rows": 420,
-   "sha256": "e90322863a430d2b9dd903bfb8262199b2c6a6331538ecc2692fb761de6e6555"
+   "sha256": "6656ab381f3428fb0e86ec58a3cf629720c4c2f99e1cd0038f7f4ddef1f0d918"
   }
  }
 }
