@@ -31,12 +31,17 @@
  *   G <reason>                 the record cannot be trusted (the guest
  *                              reached it, or the instrument failed); the
  *                              run ends
+ *   C <ret>                    a call in the program executed with this
+ *                              return address (each once, sorted): the
+ *                              reader audits it against the program's
+ *                              static truth
  *   X <name> <start> <end>     a module, [start, end); the first is the
  *                              program
  *   E <icount> <depth>         the run ended and the record is complete
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <glib.h>
 #include <inttypes.h>
 #include <stdio.h>
@@ -57,16 +62,17 @@ struct sysno {
     int rt_sigaction, sigaction, signal, socket, socketcall, time;
     int gettimeofday, clock_gettime, clock_gettime64, getrandom;
     int dup2, dup3, close_range;
+    int tee, splice, copy_file_range, openat2, io_uring_setup;
 };
 static const struct sysno SYS[] = {
     [X86_64] = {2, 257, 3, 9, -1, 56, 57, 58, 435, 13, -1, -1, 41, -1, 201,
-                96, 228, -1, 318, 33, 292, 436},
+                96, 228, -1, 318, 33, 292, 436, 276, 275, 326, 437, 425},
     [I386] = {5, 295, 6, -1, 192, 120, 2, 190, 435, 174, 67, 48, 359, 102, 13,
-              78, 265, 403, 355, 63, 330, 436},
+              78, 265, 403, 355, 63, 330, 436, 315, 313, 377, 437, 425},
     [AARCH64] = {-1, 56, 57, 222, -1, 220, -1, -1, 435, 134, -1, -1, 198, -1,
-                 -1, 169, 113, -1, 278, -1, 24, 436},
+                 -1, 169, 113, -1, 278, -1, 24, 436, 77, 76, 285, 437, 425},
     [ARM] = {5, 322, 6, -1, 192, 120, 2, 190, 435, 174, 67, -1, 281, -1, -1,
-             78, 263, 403, 384, 63, 358, 436},
+             78, 263, 403, 384, 63, 358, 436, 342, 340, 391, 437, 425},
 };
 #define SYS_IS(n, f) (SYS[arch].f >= 0 && (n) == SYS[arch].f)
 
@@ -95,6 +101,9 @@ typedef struct { char *name; uint64_t start, end; int have_base; } Mod;
 static GPtrArray *mods;       /* Mod*, in order of discovery */
 static uint64_t exe_start, exe_end;
 static GHashTable *fds;       /* guest fd -> path */
+static GHashTable *calls;     /* return addresses of calls in the program */
+static dev_t out_dev;
+static ino_t out_ino;
 static char *pend_path;
 static int64_t pend_no = -1;
 static uint64_t pend_a[6];
@@ -334,6 +343,9 @@ static void on_exec(unsigned int vcpu, void *ud)
         /* a conditional ARM call not taken falls through */
         if (arch != ARM || pc != pend_fall) {
             push(pend_fall, sp);
+            if (exe_start <= pend_fall && pend_fall <= exe_end) {
+                g_hash_table_add(calls, (gpointer)(uintptr_t)pend_fall);
+            }
         }
     }
     if (pend_ret) {
@@ -373,7 +385,7 @@ static void on_exec(unsigned int vcpu, void *ud)
         pend_retpc = pc;
         pend_fall = pc + in->size;
     }
-    if ((in->kind & K_UNPINNED) && exe_start <= pc && pc < exe_end) {
+    if (in->kind & K_UNPINNED) {
         char d[64];
         snprintf(d, sizeof d, "%" PRIx64, pc);
         end_run("N", "unpinned_source", d);
@@ -442,8 +454,9 @@ static int classify(const char *dis)
             !strcmp(m, "retw") || !strcmp(m, "retn")) {
             return K_RET;
         }
-        if (!strcmp(m, "rdtsc") || !strcmp(m, "rdtscp") || !strcmp(m, "rdrand") ||
-            !strcmp(m, "rdseed") || !strcmp(m, "rdpid")) {
+        /* rdtsc, rdtscp (ci/dynamic/qemu/tsc-guest-count.patch), rdrand and
+         * rdseed (qemu_guest_getrandom, -seed) are pinned by the emulator */
+        if (!strcmp(m, "rdpid")) {
             return K_UNPINNED;
         }
         return K_OTHER;
@@ -454,8 +467,9 @@ static int classify(const char *dis)
         if (!strcmp(m, "ret") || !strncmp(m, "reta", 4)) {
             return K_RET;
         }
-        if (!strcmp(m, "mrs") && (strstr(ops, "cntvct") || strstr(ops, "cntpct") ||
-                                  strstr(ops, "rndr"))) {
+        /* the generic timer is the host's clock; RNDR comes from
+         * qemu_guest_getrandom (-seed) */
+        if (!strcmp(m, "mrs") && (strstr(ops, "cntvct") || strstr(ops, "cntpct"))) {
             return K_UNPINNED;
         }
         return K_OTHER;
@@ -506,6 +520,42 @@ static void tb_trans(struct qemu_plugin_tb *tb, void *ud)
     qemu_plugin_register_vcpu_tb_exec_cb(tb, on_exec, QEMU_PLUGIN_CB_R_REGS, in);
 }
 
+/* The guest opened the record's own pipe again (/proc/self/fd/N and the like). */
+static int opened_record(int fd)
+{
+    struct stat st;
+    return fstat(fd, &st) == 0 && st.st_dev == out_dev && st.st_ino == out_ino;
+}
+
+/* A file whose content depends on the host or is random: procfs, sysfs and
+ * devices other than null, zero and full. */
+static int host_dependent(const char *path)
+{
+    static const char *const pinned[] = {"/dev/null", "/dev/zero", "/dev/full"};
+    for (size_t i = 0; i < G_N_ELEMENTS(pinned); i++) {
+        if (!strcmp(path, pinned[i])) {
+            return 0;
+        }
+    }
+    return !strcmp(path, "/proc") || !strcmp(path, "/sys") || !strcmp(path, "/dev") ||
+           g_str_has_prefix(path, "/proc/") || g_str_has_prefix(path, "/sys/") ||
+           g_str_has_prefix(path, "/dev/");
+}
+
+/* What the guest's descriptor is on the host (catches relative paths and
+ * symbolic links to procfs, sysfs or a device). */
+static int host_dependent_fd(int fd)
+{
+    char link[64], target[4096];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    ssize_t n = readlink(link, target, sizeof target - 1);
+    if (n <= 0) {
+        return 0;
+    }
+    target[n] = 0;
+    return target[0] == '/' && host_dependent(target);
+}
+
 static void on_syscall(unsigned int vcpu, int64_t num, uint64_t a1,
                        uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5,
                        uint64_t a6, uint64_t a7, uint64_t a8, void *ud)
@@ -514,9 +564,15 @@ static void on_syscall(unsigned int vcpu, int64_t num, uint64_t a1,
     snprintf(d, sizeof d, "%" PRId64, num);
     /* the record's descriptor is not the guest's */
     if ((int64_t)a1 == out_fd ||
-        ((SYS_IS(num, dup2) || SYS_IS(num, dup3)) && (int64_t)a2 == out_fd) ||
+        ((SYS_IS(num, dup2) || SYS_IS(num, dup3) || SYS_IS(num, tee)) &&
+         (int64_t)a2 == out_fd) ||
+        ((SYS_IS(num, splice) || SYS_IS(num, copy_file_range)) && (int64_t)a3 == out_fd) ||
         (SYS_IS(num, close_range) && a1 <= (uint64_t)out_fd && (uint64_t)out_fd <= a2)) {
         end_run("G", "guest_used_record_fd", d);
+    }
+    /* io_uring writes to descriptors no syscall argument names */
+    if (SYS_IS(num, io_uring_setup)) {
+        end_run("G", "io_uring", d);
     }
     if (SYS_IS(num, clone) || SYS_IS(num, clone3) || SYS_IS(num, fork) ||
         SYS_IS(num, vfork)) {
@@ -551,7 +607,7 @@ static void on_syscall(unsigned int vcpu, int64_t num, uint64_t a1,
     pend_path = NULL;
     if (SYS_IS(num, open)) {
         pend_path = guest_str(a1);
-    } else if (SYS_IS(num, openat)) {
+    } else if (SYS_IS(num, openat) || SYS_IS(num, openat2)) {
         pend_path = guest_str(a2);
     }
 }
@@ -561,7 +617,16 @@ static void on_sysret(unsigned int vcpu, int64_t num, int64_t ret, void *ud)
     if (num != pend_no) {
         return;
     }
-    if ((SYS_IS(num, open) || SYS_IS(num, openat)) && ret >= 0 && pend_path) {
+    if ((SYS_IS(num, open) || SYS_IS(num, openat) || SYS_IS(num, openat2)) && ret >= 0 &&
+        pend_path) {
+        char d[32];
+        snprintf(d, sizeof d, "%" PRId64, num);
+        if (opened_record((int)ret)) {
+            end_run("G", "guest_opened_record", d);
+        }
+        if (host_dependent(pend_path) || host_dependent_fd((int)ret)) {
+            end_run("N", "unpinned_source", d);
+        }
         g_hash_table_insert(fds, GINT_TO_POINTER((int)ret), pend_path);
         pend_path = NULL;
     } else if (SYS_IS(num, close) && ret == 0) {
@@ -608,12 +673,30 @@ static void on_sysret(unsigned int vcpu, int64_t num, int64_t ret, void *ud)
     pend_no = -1;
 }
 
+static int cmp_u64(const void *a, const void *b)
+{
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+
 static void finish(void)
 {
     if (finished) {
         return;
     }
     finished = 1;
+    guint n = 0;
+    gpointer *keys = g_hash_table_get_keys_as_array(calls, &n);
+    uint64_t *rets = g_new(uint64_t, n ? n : 1);
+    for (guint i = 0; i < n; i++) {
+        rets[i] = (uint64_t)(uintptr_t)keys[i];
+    }
+    g_free(keys);
+    qsort(rets, n, sizeof *rets, cmp_u64);
+    for (guint i = 0; i < n; i++) {
+        fprintf(out, "C %" PRIx64 "\n", rets[i]);
+    }
+    g_free(rets);
     for (guint i = 0; i < mods->len; i++) {
         Mod *m = g_ptr_array_index(mods, i);
         if (m->have_base) {
@@ -672,6 +755,7 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id,
     stops = g_hash_table_new(NULL, NULL);
     mods = g_ptr_array_new();
     fds = g_hash_table_new_full(NULL, NULL, NULL, g_free);
+    calls = g_hash_table_new(NULL, NULL);
     for (int i = 0; i < argc; i++) {
         const char *a = argv[i];
         if (g_str_has_prefix(a, "out=")) {
@@ -707,6 +791,13 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id,
      * the run */
     out_fd = fcntl(fd, F_DUPFD_CLOEXEC, 1000);
     close(fd);
+    struct stat ost;
+    if (out_fd < 0 || fstat(out_fd, &ost) != 0) {
+        fprintf(stderr, "shadow: cannot set up %s\n", out_path);
+        return -1;
+    }
+    out_dev = ost.st_dev;
+    out_ino = ost.st_ino;
     if (out_fd < 0 || (do_unlink && unlink(out_path) != 0)) {
         fprintf(stderr, "shadow: cannot set up %s\n", out_path);
         return -1;

@@ -74,6 +74,12 @@ class Runner(unittest.TestCase):
             self.assertIn(var, str(e.exception))
         run.refuse_telemetry({"FRESHBENCH_SENTRY": ""})  # set but empty is off
 
+    def test_container_output_is_bounded(self):
+        self.assertIn("max-size=1m", run.LOGS)
+        src = (DYN / "run.py").read_text()
+        self.assertEqual(src.count("*LOGS"), 2)
+        self.assertNotRegex(src, r'docker\("logs", (prog|dbg)')
+
     def test_the_program_container_is_sandboxed(self):
         for flag in ("--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"):
             self.assertIn(flag, run.SANDBOX)
@@ -130,6 +136,23 @@ class Plugin(unittest.TestCase):
 
     def test_getrandom_is_pinned_only_when_the_emulator_seeds_it(self):
         self.assertRegex(self.src, r"SYS_IS\(num, getrandom\) && !getrandom_seeded")
+
+    def test_every_descriptor_argument_that_can_write_is_guarded(self):
+        # the destination of tee is its 2nd argument, of splice and
+        # copy_file_range the 3rd; io_uring names no descriptor at all
+        self.assertRegex(self.src, r"SYS_IS\(num, tee\)\) &&\s*\(int64_t\)a2 == out_fd")
+        self.assertRegex(self.src, r"SYS_IS\(num, copy_file_range\)\) && \(int64_t\)a3 == out_fd")
+        self.assertIn('end_run("G", "io_uring", d)', self.src)
+        self.assertIn('end_run("G", "guest_opened_record", d)', self.src)
+
+    def test_host_dependent_files_are_unpinned_sources(self):
+        for path in ('"/proc/"', '"/sys/"', '"/dev/"', '"/dev/null"', '"/dev/zero"', '"/dev/full"'):
+            self.assertIn(path, self.src)
+        self.assertIn("host_dependent(pend_path) || host_dependent_fd((int)ret)", self.src)
+
+    def test_unpinned_instructions_count_in_every_module(self):
+        self.assertIn("if (in->kind & K_UNPINNED) {", self.src)
+        self.assertNotIn("K_UNPINNED) && exe_start", self.src)
 
 
 class Image(unittest.TestCase):

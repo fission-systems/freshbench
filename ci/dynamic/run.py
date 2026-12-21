@@ -59,6 +59,9 @@ PORT = 1234
 NOBODY = "65534:65534"
 
 SANDBOX = ["--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
+# what a container prints is kept to 1 MiB by Docker and read back in full by nothing
+LOGS = ["--log-driver", "json-file", "--log-opt", "max-size=1m", "--log-opt", "max-file=1"]
+LOG_TAIL = 4000
 
 
 def refuse_telemetry(environ=os.environ):
@@ -111,6 +114,11 @@ def docker(*args, check=True, capture=True, timeout=None):
     if check and r.returncode != 0:
         raise RuntimeError(f"docker {args[0]}: {(r.stdout or '')[-500:]}")
     return r
+
+
+def logs(name):
+    """The end of a container's output; Docker keeps at most 1 MiB of it (LOGS)."""
+    return docker("logs", "--tail", "100", name, check=False).stdout[-LOG_TAIL:]
 
 
 def wait(name, timeout):
@@ -172,12 +180,13 @@ def main(argv=None):
             time.sleep(0.1)
         else:
             raise RuntimeError("the reader made no FIFO")
-        docker("run", "-d", "--name", prog, *SANDBOX, "--pids-limit", "64", "--memory", "2g",
+        docker("run", "-d", "--name", prog, *SANDBOX, *LOGS, "--pids-limit", "64", "--memory", "2g",
                "--memory-swap", "2g", "--read-only", "--tmpfs", "/tmp:rw,size=64m,mode=1777",
                "--user", NOBODY, "-w", "/tmp", "-v", f"{vol}:/p", "-v", f"{binary}:/w/{name}:ro",
                a.image, *qemu_command(a, sysroot, qtarget, cpu, name, interp))
         if a.tool:
-            docker("run", "-d", "--name", dbg, "--network", f"container:{prog}", "--cap-drop", "ALL",
+            docker("run", "-d", "--name", dbg, *LOGS, "--network", f"container:{prog}",
+                   "--cap-drop", "ALL",
                    "--security-opt", "no-new-privileges", "--pids-limit", "256", "--memory", "4g",
                    "--read-only", "--tmpfs", "/tmp:rw,size=256m,mode=1777",
                    "--user", f"{os.getuid()}:{os.getgid()}",
@@ -187,10 +196,10 @@ def main(argv=None):
                    "--binary", f"/w/{name}", "--sysroot", sysroot, "--stops", a.stops,
                    "--out", "/o/tool.jsonl")
             run["tool_exit"] = wait(dbg, a.wall_timeout)
-            run["tool_log"] = docker("logs", dbg, check=False).stdout[-4000:]
+            run["tool_log"] = logs(dbg)
         left = max(1, a.wall_timeout - int(time.monotonic() - t0))
         run["program_exit"] = wait(prog, left)
-        run["program_log"] = docker("logs", prog, check=False).stdout[-4000:]
+        run["program_log"] = logs(prog)
         try:
             run["reader_exit"] = reading.wait(timeout=60)
         except subprocess.TimeoutExpired:

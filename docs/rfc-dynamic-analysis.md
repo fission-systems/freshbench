@@ -11,10 +11,11 @@ Repository facts are as of `origin/main` at `da222e6` (2026-12-16).
 Update (2026-12-21): `AGENTS.md` now carries the dynamic track's rules and `dynamic.rs` scores
 B1 and B3. The B1 instrument is in `ci/dynamic/` (its README), with the drivers
 `adapters/gdb/dyn` and `adapters/lldb/dyn` and the command `freshbench dynamic b1`. Where the
-probe settled a question differently from this text: `getrandom` is pinned by a QEMU patch
-(`ci/dynamic/qemu/getrandom-seed.patch`), because a plugin that wrote the guest's buffer would
+probe settled a question differently from this text: `getrandom` and x86's `rdtsc` are pinned
+by QEMU patches (`ci/dynamic/qemu/`), because a plugin that wrote the guest's buffer would
 break the read-only plugin of 4.3; `time`, `gettimeofday` and `clock_gettime` stay
-`not_measured`; addresses follow D8 (a), with host address randomisation on; the budget is the
+`not_measured`; the static audit checks each stop's program frames against the DWARF call
+sites of the unstripped twin; addresses follow D8 (a), with host address randomisation on; the budget is the
 plugin's own instruction count; AArch64 runs on `cortex-a57`, without pointer authentication.
 The corpus `d1`, its two-host gate, a page and B3 are not built.
 

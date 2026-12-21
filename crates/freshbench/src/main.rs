@@ -575,11 +575,10 @@ enum DynamicCmd {
         /// the driver's answers in that run (`tool/tool.jsonl`)
         #[arg(long)]
         tool: PathBuf,
-        /// `main`'s `[START,END)` offsets in the program (`0x..,0x..`), from the
-        /// unstripped twin; without it a backtrace is compared up to its
-        /// outermost frame in the program
+        /// the program's unstripped twin: `main` and the DWARF call sites the
+        /// truth is audited against
         #[arg(long)]
-        main: Option<String>,
+        twin: PathBuf,
     },
 }
 
@@ -2609,15 +2608,11 @@ fn run() -> Result<ExitCode> {
                 reference,
                 run,
                 tool,
-                main,
+                twin,
             } => {
                 // a dynamic-track measurement: never with telemetry on
                 freshbench::adapters::refuse_instrumented_run("dynamic b1")?;
-                let main = main
-                    .as_deref()
-                    .map(freshbench::dynamic_run::parse_main)
-                    .transpose()?;
-                let r = freshbench::dynamic_run::b1_files(&reference, &run, &tool, main)?;
+                let r = freshbench::dynamic_run::b1_files(&reference, &run, &tool, &twin)?;
                 println!("{}", serde_json::to_string_pretty(&r)?);
             }
         },
