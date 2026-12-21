@@ -54,6 +54,9 @@ This RFC proposes to measure it, not to average it away:
   5.6).
 * A probe (section 6) measures the matched population's size before anything is built at
   corpus scale.
+* What the report shows is bounded by what was measured: the versions in the set, the matched
+  rows, one tool version. It is not evidence about other compilers, versions, flags or binaries
+  (section 5.9).
 
 ## 2. The problem
 
@@ -220,6 +223,9 @@ ids never enter one table; a missing variant makes the report partial and says s
   (`docs/rfc-dynamic-analysis.md`, D10).
 * Every number carries the provenance of the runs that produced it; the page names the
   version set's rule.
+* The page states its scope next to the numbers, in fixed wording (section 5.9), and never
+  calls a tool "robust to compiler versions" or "version-sensitive" without the versions,
+  matched rows and tool version the statement is about.
 
 ### 5.7 Recompilation
 
@@ -233,6 +239,46 @@ image must carry every variant compiler.
 `d1` workloads are M1 binaries (`docs/rfc-dynamic-analysis.md`, D2). A variant's binaries are
 new workloads and go through the d1 gate like any other; out of scope until a corpus has
 variants.
+
+### 5.9 What the report does not claim
+
+A sensitivity report is a measurement on a finite set of builds, not a property of a tool. It
+supports one form of statement:
+
+> On the matched rows of corpus X, between compiler versions V1 ... Vk of one family, tool A
+> (version T, scorer S) changed by Δ on metric M (95 % interval), and its rank among the tools
+> measured agreed with the primary's at Kendall's tau τ.
+
+It does not support any of the following, and the page, the RFC follow-ups and any summary of
+them must not state them:
+
+1. **Versions outside the set.** Compiler versions are not points on a continuous scale: one
+   changed pass or heuristic can reverse a result between two adjacent releases. No result is
+   interpolated between measured versions or extrapolated beyond them, and nothing is said
+   about other compilers (MSVC, ICC, vendor forks) or other families. A tool that agreed across
+   GCC 14, 15 and 16 has no measured behaviour on GCC 11 or GCC 17.
+2. **Rows outside the matched population.** The matched rows are the functions whose
+   preprocessed source is the same in every version. Code that version macros, builtins or
+   header changes reach, where version effects are plausibly largest, is excluded by
+   construction. Stability on matched rows is therefore not stability on the corpus; the
+   absent and source-differs counts (5.3) are published so the size of what was left out is
+   visible, but they do not remove the bias.
+3. **The tool alone.** A version changes the binary and the truth together (DWARF quality,
+   call-site coverage, selection). A score difference is a property of (tool, binary, truth),
+   not of the tool. Binary drift (5.5) helps separate the two; it does not prove the cause.
+4. **Other build axes and other binaries.** Flags, optimisation levels, LTO, PIE, linker,
+   libc headers and the corpus's projects are held fixed. Nothing is said about other
+   settings of them, or about binaries unlike the corpus (firmware, vendor builds, obfuscated
+   or packed code, other languages).
+5. **Other tool versions.** A result holds for the tool version measured. A later version may
+   be tuned to one compiler's idioms; a new tool version is a new measurement.
+6. **Absence of an effect.** An interval that includes zero means the effect was not resolved
+   at this population size, not that the tool is insensitive. The page says "not resolved"
+   and shows the interval; it never says "no effect" or "robust".
+
+Agreement across a version set is evidence that a ranking is not an artefact of one compiler
+release. It is weaker than a proof, and the page presents it as such: the scope sentence above
+is printed with every table, filled in with the measured values.
 
 ## 6. Probe before any build
 
@@ -273,7 +319,10 @@ Under "Evaluation population and failures":
 > belong to different corpus ids and never enter one table. A comparison across versions is
 > made only on the matched population (same function, selected in every version, identical
 > preprocessed source), reports the rows outside it, and never changes the headline ranking.
-> Version sets are chosen by a rule fixed before any build.
+> Version sets are chosen by a rule fixed before any build. A cross-version result is stated
+> only for the versions, matched rows and tool version measured; it is never extrapolated to
+> other versions, compilers, build settings or binaries, and an unresolved difference is not
+> reported as robustness.
 
 ## 9. Risks
 
@@ -286,6 +335,9 @@ Under "Evaluation population and failures":
   projects. Mitigation: recorded as qualification failures per (project, variant); the
   population difference is reported.
 * **Cost.** Each variant multiplies builds and sweeps. Mitigation: start at sample scale.
+* **Overreading the report.** A stable rank across three releases invites the claim "robust
+  to compiler versions". Mitigation: the fixed scope sentence and the prohibited claims of
+  5.9, printed with every table; "not resolved" instead of "no effect".
 * **Confusing family with version.** GCC and Clang differ far more than two GCC majors.
   Mitigation: family and version are reported separately; a version comparison never crosses
   families.
@@ -299,7 +351,7 @@ Under "Evaluation population and failures":
 | CV-D3 | matched population | require identical preprocessed source (strict); or match by (project, source, name) only | strict |
 | CV-D4 | publication | a separate unranked page, headline unchanged; or a version-averaged ranking | separate page |
 | CV-D5 | primary toolchain of future corpora | newest release at the snapshot date (as M1); or a distribution default | newest release |
-| CV-D6 | `AGENTS.md` | add the text of section 8 | add it |
+| CV-D6 | `AGENTS.md` | add the text of section 8 (including the claim scope of 5.9) | add it |
 
 ## 11. Implementation order
 
@@ -309,5 +361,6 @@ After the decisions, each step its own pull request:
 2. The probe (section 6) as a manual workflow; its table committed to this RFC.
 3. `prepare`: the version check in `DW_AT_producer`; variant corpus ids in `ci/corpora.py`.
 4. The matched-population index and `freshbench report --versions` (paired differences, flips,
-   tau, binary drift), deterministic and tested on fixtures.
+   tau, binary drift, the scope sentence of 5.9 filled in), deterministic and tested on
+   fixtures.
 5. Variant builds of the chosen corpus, then sweeps, then the page.
