@@ -58,6 +58,7 @@ pub mod diff_view;
 /// The dynamic track's scorer (pilot): B1 backtrace and B3 step/finish per stop.
 /// Scores records; executes nothing (docs/rfc-dynamic-analysis.md).
 pub mod dynamic;
+pub mod dynamic_run;
 pub mod history;
 pub mod inspector;
 pub mod language;

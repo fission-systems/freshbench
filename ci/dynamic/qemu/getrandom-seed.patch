@@ -1,0 +1,32 @@
+FreshBench: a pinned guest getrandom(2).
+
+QEMU 11.2's linux-user passes a guest getrandom straight to the host, so every
+glibc program (its startup asks for random bytes) would read an unpinned
+source and be not_measured. This answers it from qemu_guest_getrandom, the
+generator -seed makes deterministic (glib's Mersenne Twister, the same on
+every host), as QEMU already does for AT_RANDOM. ci/dynamic/run.py always
+passes -seed. The plugin stays read-only: the emulator, not the plugin, gives
+the guest its bytes.
+
+--- a/linux-user/syscall.c
++++ b/linux-user/syscall.c
+@@ -11472,9 +11472,16 @@
+         if (!p) {
+             return -TARGET_EFAULT;
+         }
+-        ret = get_errno(getrandom(p, arg2, arg3));
+-        unlock_user(p, arg1, ret);
+-        return ret;
++        /*
++         * FreshBench: answer from QEMU's guest generator, which -seed makes
++         * deterministic, instead of the host's getrandom.
++         */
++        if (qemu_guest_getrandom(p, arg2, NULL) < 0) {
++            unlock_user(p, arg1, 0);
++            return -TARGET_EIO;
++        }
++        unlock_user(p, arg1, arg2);
++        return arg2;
+ #endif
+ #ifdef TARGET_NR_socket
+     case TARGET_NR_socket:
