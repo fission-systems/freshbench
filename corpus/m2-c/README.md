@@ -10,22 +10,22 @@ on Hugging Face. M1 is untouched.
 |---|---|
 | corpus id | `m2-c` (a rebuild is `m2-c-r2`, never an edit) |
 | rule | [`selection/m2-c/rule.json`](../../selection/m2-c/rule.json) (proposed) |
-| candidates | [`selection/m2-c/candidates.json`](../../selection/m2-c/candidates.json): 1,474, ordered and pinned, at the proposed cutoff 2025-10-03 |
-| supply | [`selection/m2-c/supply.json`](../../selection/m2-c/supply.json): search counts per licence at four cutoffs (`selection/m2_supply.py`) |
+| candidates | [`selection/m2-c/candidates.json`](../../selection/m2-c/candidates.json) (header) and `candidates.jsonl.gz`: 20,561 in three star bands, ordered; a prefix of each band pinned |
 | qualification | `.github/workflows/qualify-m2-c.yml`, `build/m2_qualify.py`, `build/m2_license.py` (`scan_osi`) |
 | build image | not built: `build/Dockerfile.c`, built by `.github/workflows/image-c.yml` and pinned as `BUILD_IMAGE_M2C` in `ci/pins.env`; `qualify-m2-c.yml` refuses to run without that digest |
 | dataset | `sjkim1127/freshbench-m2-c` (one dataset repository per corpus, M2-D19), at a revision this README will pin |
 
 ## What m2-c takes from M1 and from m2-cpp
 
-`docs/rfc-m2-corpus.md` 6.1 gives C **M1's rule and M1's gates** with M2's freshness, relocations
-and per-corpus machinery. The qualification is `m2-cpp`'s driver (`build/m2_qualify.py`) with these
-rule keys, each absent from `m2-cpp`'s rule so its behaviour is unchanged:
+`docs/rfc-m2-corpus.md` 6.1 gives C **M1's rule and M1's gates** with M2's relocations and
+per-corpus machinery (M2's freshness cutoff was dropped on 2026-12-21, below). The qualification
+is `m2-cpp`'s driver (`build/m2_qualify.py`) with these rule keys, each absent from `m2-cpp`'s rule
+so its behaviour is unchanged:
 
 | rule key | m2-c | from |
 |---|---|---|
-| `candidates.licenses` | M1's OSI ids (27: `selection/enumerate.py`'s set without CDDL-1.0, which GitHub has no `license:` key for) | M1, RFC 6.1 |
-| `license_gate: osi` | every licence file of the tree is open source, fail closed (`m2_license.scan_osi`); copyleft passes and is recorded (`license_families`) | RFC 6.1 ("GPL and LGPL binaries ship with their preprocessed sources") |
+| `candidates.licenses` | every GitHub licence key whose SPDX id is OSI-approved (38) and `other`: decided 2026-12-21; it replaces M1's 27 ids (BSD-3-Clause-Clear, in M1's set, is not OSI-approved) | owner, 2026-12-21 |
+| `license_gate: osi-v1` | the shared OSI gate version, built in its own change (branch `selection/m2-license-audit`). The code here still names it `osi` (`m2_license.scan_osi`: every licence file of the tree is open source, fail closed; copyleft passes and is recorded, `license_families`) | owner, 2026-12-21; RFC 6.1 |
 | `require_main: false` | no `main` gate; a library's shared objects are binaries | M1 (`ci/qualify_arch.sh` has none) |
 | `count: prepare` | the O0 count is `freshbench prepare --count-only`, M1's precheck, with the candidate's submodules and `exclude_fingerprints` left out | M1 |
 | `exclude_fingerprints` | `overlap/decbench_token_fingerprints.json` | M1's precheck |
@@ -43,86 +43,90 @@ was. A new image, not the M2 language image, because that image's pinned `fbcc` 
 rebuild of `build/Dockerfile.lang` is the Zig workstream's and would tie m2-c to Go, Rust and Zig
 toolchains it does not use, and the switch belongs in the image digest, not in a `docker run` flag.
 
+## Candidate scope (owner, 2026-12-21)
+
+The owner's second set of decisions of 2026-12-21 (`docs/rfc-m2-corpus.md` revision 4: status,
+section 8.0, M2-D22 to M2-D24) applies to this rule:
+
+* **No freshness cutoff and no star cap.** No creation-date or root-commit cutoff; 50 or more stars.
+  Creation and root-commit dates are still recorded as metadata; no selection rule and no score
+  reads them. The proposed cutoff 2025-10-03 (M2-D10) and the 3,000-star cap are gone.
+* **Every OSI-approved licence, copyleft included, and `other`.** The repository's GitHub licence
+  key only narrows the population (`candidates.licenses_from` in the rule names the sources); the
+  licence gate `osi-v1`, built in its own change, decides on the licence files. A repository with no
+  licence is not a candidate.
+* **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets and output caps for large
+  repositories are a paper estimate (`large_repository_budgets`, M2-D23), replaced by one measured
+  build before the rule is fixed.
+* **Popularity strata (M2-D22, decided).** Bands of 50-499, 500-4,999 and 5,000 or more stars,
+  recorded at enumeration and pinned in the snapshot. Each band gets an equal share of the 30
+  projects (10 each), filled in hash order within the band. A short band is reported and never
+  filled from another band.
+* **Size strata** (`strata`, `docs/rfc-stratification.md` section 8, PR #281): proposed; S1-S7 are
+  not decided, and the size bands are a paper estimate from M1 (`docs/rfc-stratification.md` 5 and
+  6.3), to be replaced by the reference build's project code bytes.
+
+**No claim of freshness.** This population includes code that predates the training data of
+LLM-based decompilers and code tool developers may have tuned against. Contamination is a
+hypothesis, never a measured claim: no report may call these rows fresh, unseen or uncontaminated,
+and a difference between popularity bands is not evidence of contamination, because popular projects
+also differ in size, style and age. #111's revisit condition (rows newer than every registered
+release) is not met by this corpus.
+
 ## Candidates
 
-`selection/enumerate_created.py`, snapshot 2026-12-21T10:09:12Z, at the proposed cutoff. 27 queries,
-one per licence, each `language:"C" stars:50..3000 created:>=2025-10-03 fork:false archived:false
-template:false size:<=204800 license:<key>` (`selection/m2-c/queries.json` has every query and page;
-no response had `incomplete_results`).
+`selection/enumerate_created.py` (`build_open`, the open-rule path) on the proposed rule; snapshot
+2026-12-21T12:39:11Z. The search has no licence qualifier: each result's licence is checked against
+the rule, so the counts below also give the candidates under any licence. Star ranges and, where
+needed, creation-date ranges keep every query inside the search API's 1,000 results
+(`selection/m2-c/queries.jsonl.gz` has every query and page; no slice fell short of its
+`total_count`; no response had `incomplete_results`). 31,043 distinct repositories were found.
 
-| stage | candidates | dropped |
-|---|---:|---|
-| search results (union of the 27 licences) | 1,496 | |
-| the rule re-checked on each result | 1,496 | 0 |
-| `selection/exclude.py` | 1,475 | 20 `name`, 1 `owner` |
-| M1's 20 repositories | 1,474 | 1 (`HANCORE-linux/OmaQ`, created after the cutoff) |
-| pinned to the default branch's head | 1,474 | 0 without a default branch |
+Per band (measured; "any licence" is every search result that passes every rule check except the
+licence; "over 200 MB" counts candidates above the old cap):
 
-By licence: MIT 643, GPL-3.0 438, Apache-2.0 141, GPL-2.0 108, AGPL-3.0 58, BSD-3-Clause 27,
-MPL-2.0 12, LGPL-2.1 10, BSD-2-Clause 9, Zlib 8, Unlicense 7, 0BSD 3, ISC 3, LGPL-3.0 3,
-BSD-3-Clause-Clear 2, MIT-0 1, BSL-1.0 1. 629 (43 %) are copyleft, so the licence rule decides
-much of the supply. One pin is a SHA-256 commit (64 hex digits); `m2_qualify` fetches such a
-repository in its own object format.
+| band (stars) | share | any licence | OSI or `other` | after `exclude.py` and M1 | of which `other` | over 200 MB | pinned prefix | pinned |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 50-499 | 10 | 26,358 | 17,935 | 16,994 | 3,550 | 843 | 1,000 | 1,000 |
+| 500-4999 | 10 | 4,215 | 3,464 | 3,241 | 819 | 285 | 1,000 | 1,000 |
+| >=5000 | 10 | 422 | 390 | 326 | 90 | 48 | 1,000 | 326 |
+| all | 30 | 30,995 | 21,789 | 20,561 | 4,459 | 1,176 | | 2,326 |
 
-## Supply at each candidate cutoff (measured 2026-12-21)
+The licence check dropped 8,974 repositories without a licence, and 142 CC0-1.0, 57 WTFPL, 25
+CC-BY-SA-4.0, 15 BSD-3-Clause-Clear, 15 CC-BY-4.0, 5 BSD-4-Clause, 1 GFDL-1.3, 1 ODbL-1.0 (not
+OSI-approved); the other rule checks dropped 19 (19 with no or another primary language);
+`selection/exclude.py` dropped 1,209 by name or owner and M1's list 19. Candidates by licence: MIT
+6,007, `other` 4,459, GPL-3.0 3,292, GPL-2.0 2,082, Apache-2.0 1,701, BSD-3-Clause 799, BSD-2-Clause
+475, LGPL-2.1 364, AGPL-3.0 298, Unlicense 289, LGPL-3.0 264, ISC 160, and 21 other licences.
 
-`selection/m2_supply.py`, 2026-12-21T10:02:55Z to 10:09:11Z: the enumeration's exact query per
-licence with `per_page=1`. No response had `incomplete_results`. `other` (NOASSERTION) is never a
-candidate.
+**Pinning** (proposed, `popularity_strata.pin_prefix`). The first 100 x share candidates of each
+band, in hash order within the band, are pinned to their default branch's head at enumeration; a
+band shorter than its prefix is pinned whole. A later candidate of a band is reached only by
+`enumerate_created.py extend <dir> <band> <to>`, which pins the next ones and records the extension
+in the snapshot; nobody chooses which. The files' sha256 are in the rule (`snapshot`) and in the
+header (`candidates.json`); `enumerate_created.py verify selection/m2-c selection/m2-c/rule.json`
+checks the files and every row against the rule.
 
-| created on or after | M1's OSI ids | of which permissive (the ten of `m2-cpp`) | `license:other` | any licence |
-|---|---:|---:|---:|---:|
-| 2025-01-01 | 2,011 | 1,208 | 419 | 3,172 |
-| 2025-07-01 | 1,668 | 972 | 378 | 2,577 |
-| 2025-10-03 | 1,496 | 856 | 358 | 2,297 |
-| 2026-01-01 | 1,318 | 720 | 330 | 2,020 |
-
-Per licence (2025-01-01 / 2025-07-01 / 2025-10-03 / 2026-01-01): MIT 897/729/652/564, GPL-3.0
-552/477/444/425, Apache-2.0 207/165/145/114, GPL-2.0 137/123/110/97, AGPL-3.0 68/62/58/50,
-BSD-3-Clause 45/35/27/21, BSD-2-Clause 18/11/9/8, LGPL-2.1 18/12/10/10, Unlicense 14/12/7/4,
-MPL-2.0 13/13/12/12, Zlib 12/9/8/1, LGPL-3.0 8/5/4/2, 0BSD 6/4/3/3, ISC 6/5/3/3,
-BSD-3-Clause-Clear 4/2/2/2, BSL-1.0 2/1/1/1, EUPL-1.2 2/2/0/0, MIT-0 1/1/1/1, MulanPSL-2.0 1/0/0/0;
-EPL-2.0, EPL-1.0, Artistic-2.0, NCSA, UPL-1.0, OSL-3.0, ECL-2.0 and MS-PL 0 at every cutoff. The
-RFC's counts of 2026-12-03 (17 OSI ids, a lower bound) were 1,817, 1,317 and 1,138 at 2025-01-01,
-2025-10-03 and 2026-01-01.
-
-**Expected qualifiers (paper estimates).** Two rates, neither measured on m2-c:
-
-* **M1's** (the primary estimate): M1's 20th project is at rank 741 of its candidate list, so 20 in
-  742 tried in order, 2.7 % (Wilson 95 %: 1.8-4.1 %). It is the same gates and image, but M1's
-  candidates were selected by push date, not creation date, and young repositories may differ.
-* **`m2-cpp`'s observed** (a pessimistic cross-check): 9 qualifiers in 907 final verdicts, 1.0 %
-  (0.5-1.9 %). Its failures are dominated by gates m2-c does not have (the permissive licence scan,
-  320; `no_main`, 235) and by `build_failed` (207), which the `m2-cpp` audit is characterising and
-  which uses the same `build_project`; its minimum is 50 functions, m2-c's 300.
-
-| cutoff | supply | at M1's rate | at `m2-cpp`'s rate |
-|---|---:|---:|---:|
-| 2025-01-01 | 2,011 | 54 (35-83) | 20 (11-38) |
-| 2025-07-01 | 1,668 | 45 (29-69) | 17 (9-31) |
-| 2025-10-03 | 1,496 | 40 (26-62) | 15 (8-28) |
-| 2026-01-01 | 1,318 | 36 (23-54) | 13 (7-25) |
-
-GitHub's `size` does not predict a qualifier: M1's 20 projects have a median of 3,641 KB, the 742
-candidates M1 tried 3,640 KB. The m2-c candidates' median is 7,368 KB.
+**Expected qualifiers (paper estimates).** Two rates, neither measured on m2-c: M1's,
+20 in 742 tried in order (2.7 %, Wilson 95 %: 1.8-4.1 %), and `m2-cpp`'s observed 9 in 907 (1.0 %,
+0.5-1.9 %), whose failures are dominated by gates m2-c does not have. At those rates a pinned prefix
+of 1,000 candidates holds about 27 or about 10 qualifiers, against a share of 10 per band. No yield
+is measured for any band, and larger repositories may build less often; a band that runs short of
+its prefix is extended by a recorded `extend`, never by choice.
 
 ## Decisions for the owner
 
 Each item is proposed, with the recommendation the rule carries. Nothing is dispatched before they
 are decided; deciding them sets `"status"` and, for an item that changes the window, a new snapshot.
 
-1. **M2-D4, supply.** (a) 30 projects, a minimum of 300 eligible functions per O0 build, cutoff
-   2025-10-03 (about 40 expected at M1's rate, 26 at its lower bound, 15 at `m2-cpp`'s rate); the
-   corpus is the first 30 qualifiers in hash order, or every qualifier and the shortfall if the list
-   runs out. (b) 40 projects at 2025-01-01 (54 expected; the corpus would not postdate the
-   LLM4Decompile releases of 2025). (c) 40 at 2025-10-03 with the minimum lowered to 150 (the yield
-   at 150 is unmeasured). (d) Measure first: screen about 300 candidates at 2025-10-03, recording the
-   counts, and fix N and the minimum before any full build. **Recommend (a)**, as the RFC does: it
-   keeps M1's minimum and the LLM4Decompile cutoff, and every count is recorded in the verdicts, so
-   (d)'s evidence exists either way. A shortfall is reported, never filled by hand.
-2. **M2-D10, cutoff.** 2025-01-01, 2025-07-01, 2025-10-03 or 2026-01-01 (counts above).
-   **Recommend 2025-10-03**, the day after the last LLM4Decompile release #111 lists; the snapshot is
-   taken there. Another cutoff needs a new snapshot.
+1. **M2-D4, supply.** The cutoff part is superseded (no cutoff, 2026-12-21). What remains: (a) 30
+   projects, 10 per popularity band, and a minimum of 300 eligible functions per O0 build; each band is
+   its first 10 qualifiers in hash order, or every qualifier and the shortfall if the band runs out.
+   (b) The minimum lowered to 150 (the yield at 150 is unmeasured). (c) Measure first: screen about 300
+   candidates, recording the counts, and fix N and the minimum before any full build. **Recommend
+   (a)**: it keeps M1's minimum, and every count is recorded in the verdicts, so (c)'s evidence exists
+   either way. A shortfall is reported, never filled by hand.
+2. **M2-D10, cutoff.** Superseded on 2026-12-21: no cutoff.
 3. **M2-D5, builds.** (a) M1's 48. (b) 24: GCC and Clang at O0, O2 and Os on four architectures.
    (c) 32 with O3. **Recommend (b).** No published table then measures O1, O3 or O2-noinline.
 4. **Architectures.** All four of M1's (x86_64, i686, aarch64, armv7), as RFC 6's table gives C, or
@@ -132,17 +136,15 @@ are decided; deciding them sets `"status"` and, for an item that changes the win
    `FB_C_RELOC_TRUTH`. (b) Without `-ffunction-sections`. (c) A truth-only rebuild later.
    **Recommend (a)**, as for C++. It changes code bytes against M1's flags, so m2-c's binaries are not
    M1's builds of the same source.
-6. **Licence gate.** (a) M1's rule exactly: the repository's GitHub licence only, no tree scan.
-   (b) The OSI gate implemented here: every licence file of the tree, submodules and vendored
-   directories, fail closed; a file passes as one of the ten canonical permissive texts, as an
-   attribution file, or by naming an open-source family or OSI id; a family that is not open (SSPL,
-   non-commercial Creative Commons, BUSL, Commons Clause, Elastic, PolyForm) or an unknown text
-   fails. (c) `m2-cpp`'s permissive gate (843 of the 1,474 candidates).
-   **Recommend (b)**: M1 shipped whatever its trees held without reading it, and the corpus
-   redistributes sources and binaries. Naming a licence is a weaker test than a whole-text match (a
-   GPL text with an added restriction passes); the files ship with the corpus and are read again
-   before publication. Fixes the `m2-cpp` audit makes to the shared classifier (`classify`, the file
-   selection) apply here too.
+6. **Licence gate.** Decided in scope on 2026-12-21: every OSI-approved licence, copyleft included,
+   through the shared gate version `osi-v1` (its own change). The OSI gate merged with #278
+   (`scan_osi`: every licence file of the tree, submodules and vendored directories, fail
+   closed; a file passes as one of the ten canonical permissive texts, as an attribution file, or by
+   naming an open-source family or OSI id; a family that is not open, such as SSPL, non-commercial
+   Creative Commons, BUSL, Commons Clause, Elastic or PolyForm, or an unknown text fails) is input to
+   `osi-v1`, not its definition. Naming a licence is a weaker test than a whole-text match (a GPL text
+   with an added restriction passes); the files ship with the corpus and are read again before
+   publication.
 7. **`main` gate.** (a) None, as M1. (b) A C source defining `main` (`require_main`,
    `main_extensions`). **Recommend (a)**: M1 had none, and its projects include libraries (`faragon/libsrt`, `amazon-ion/ion-c`).
 8. **Row cap.** 300 rows per (project, build), M1's selection. **Recommend 300.**
@@ -154,29 +156,59 @@ are decided; deciding them sets `"status"` and, for an item that changes the win
    fails at `prepare`, as M1's `fails_prepare` did.
 10. **Infrastructure failures.** `max_infrastructure_attempts` 2, as `m2-cpp`. **Recommend** taking
     whatever the `m2-cpp` audit's r2 proposal decides, before the first window.
+11. **Pinned prefix** (`popularity_strata.pin_prefix`). (a) 100 x the band's share (1,000 per band),
+    recommended: at `m2-cpp`'s observed yield that holds about one share of qualifiers, and a shortfall
+    is met by a recorded `extend`. (b) 30 x. (c) Pin every candidate (one GraphQL request per 50).
+12. **Size strata** (`strata`): S1-S7 of `docs/rfc-stratification.md` (PR #281), and how the size
+    reserve meets the popularity bands (recommended: within each band, 20 % of its share).
+13. **Large-repository budgets** (M2-D23): the paper estimate in `large_repository_budgets` (screen
+    5,400 s, build 3,000 s, 8 GiB and 400,000 files of output), replaced by one measured build of a
+    candidate in the top size band before the rule is fixed.
+14. **Corresponding source** (M2-D24, proposed): for a copyleft project, the built source tree with
+    its dependencies, the build scripts and every licence text are archived on Hugging Face with the
+    corpus; no copyleft binary is uploaded before its archive.
 
 ## Qualification
 
 The order of `m2-cpp`'s qualification (`corpus/m2-cpp/README.md`), with the rule keys above: the
-licence and creation date re-checked (`license_not_osi`, `created_before_cutoff`), every root commit
-on or after the cutoff (`root_commit_before_cutoff`), the clone at the pin with submodules, the
-licence gate (`license_scan_failed`, `no_license_text`), then on each of the four architectures the
-six builds in the pinned image, offline and confined; both O0 builds with at least 300 eligible
-functions by M1's count (`too_few_functions`); every unstripped binary with its relocation section
+licence re-checked (`license_not_osi`), the root commits fetched and their dates recorded (no cutoff
+under the open rule; the code still applies the superseded `created_before_cutoff` and
+`root_commit_before_cutoff`, see below), the clone at the pin with submodules, the licence gate
+(`license_scan_failed`, `no_license_text`), then on each of the four architectures the six builds
+in the pinned image, offline and confined; both O0 builds with at least 300 eligible functions by
+M1's count (`too_few_functions`); every unstripped binary with its relocation section
 (`no_rela_text`); the strip verified. One architecture failing a gate decides the candidate. Builds
 are named as in M1: `gcc-O0` ... `clang-Os` (x86-64), `<arch>-gcc-O0` ... `<arch>-clang-Os`.
 
 Not a gate, as in `m2-cpp`: M1's check at `prepare` that the same sha256-ordered functions are selected
 on every architecture.
 
+## Before qualification: the open rule
+
+The qualification code predates the scope decision and does not read the open rule yet. Before the
+first window, and after `osi-v1` lands (branch `selection/m2-license-audit`):
+
+* the screen (`build/m2_qualify.py`, shared) must read a rule without `created_on_or_after` and
+  `root_commit_on_or_after` as having no cutoff, still recording `root_commit_at`, and check the
+  repository's licence against the rule's OSI list and `other`;
+* the licence gate must be `osi-v1` (the code here accepts `permissive` and `osi` and refuses any
+  other name, so it fails closed today);
+* `plan` and `decide` must read the compressed snapshot (`enumerate_created.load_open`) and walk the
+  popularity bands: each band in hash order up to its share, only within its pinned prefix, with a
+  short band reported and never filled from another band;
+* the size-strata reserve and the large-repository budgets apply once decided.
+
+Until then nothing is dispatched: the rule is proposed, and the workflow refuses it.
+
 ## Remaining steps
 
-1. The owner decides the items above; the rule's `status` changes in a reviewed commit.
+1. The owner decides the items above, `osi-v1` lands, and the qualification code reads the open
+   rule (above); the rule's `status` changes in a reviewed commit.
 2. **Image.** Dispatch `image-c.yml` (its smoke builds `build/m2_smoke_c/` at O0 with both compilers
    on all four architectures, checks the relocation section and the strip, before the push); commit
    its digest as `BUILD_IMAGE_M2C` in `ci/pins.env` and its toolchain record here.
 3. **Qualification**, one `qualify-m2-c.yml` window at a time (at most 64 candidates: four
-   architectures, 256 build jobs); commit each window's `qualification.jsonl` to `selection/m2-c/`
+   architectures, 256 build jobs), band by band within each band's pinned prefix; commit each window's `qualification.jsonl` to `selection/m2-c/`
    before the next. It refuses to run beside a sweep, an evaluation or an `m2-cpp` qualification.
 4. Assembly, `prepare` (with the M1 fingerprint list), truth, the sample set `m2-c-sample-v1`, this
    directory's files and the upload, as `m2-cpp`'s steps 2-6. C keeps its recompile column (M2-D20

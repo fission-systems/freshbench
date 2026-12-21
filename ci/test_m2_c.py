@@ -1,10 +1,10 @@
 """m2-c: what the C corpus adds to the M2 qualification (docs/rfc-m2-corpus.md 6.1;
 selection/m2-c/rule.json).
 
-The rule keys m2-c sets and C++ does not (`license_gate: osi`, `require_main: false`,
-`count: prepare`, `exclude_fingerprints`, `relocation_sections`, `status: proposed`), the
-FB_C_RELOC_TRUTH switch of build/fbcc.py, ELF32 in build/fb_postbuild.py, the committed rule,
-candidate snapshot and supply counts, and the workflows. Offline, with ci/test_m2_qualify.py's
+The rule keys m2-c sets and C++ does not (`license_gate: osi-v1`, which the code today reads as
+`osi`; `require_main: false`, `count: prepare`, `exclude_fingerprints`, `relocation_sections`,
+`status: proposed`), the FB_C_RELOC_TRUTH switch of build/fbcc.py, ELF32 in build/fb_postbuild.py,
+the committed rule and candidate snapshot, and the workflows. Offline, with ci/test_m2_qualify.py's
 stubs (local git repositories over file://, a stub docker and a stub freshbench).
 """
 import contextlib
@@ -36,6 +36,23 @@ tq = load(ROOT / "ci" / "test_m2_qualify.py", "m2c_test_m2_qualify")  # stubs an
 mq, en, L = tq.mq, tq.en, tq.mq.m2_license
 SEL = ROOT / "selection" / "m2-c"
 RULE = json.loads((SEL / "rule.json").read_text())
+
+
+def pre_scope(rule):
+    """The rule with the window values the owner's candidate-scope decisions of 2026-12-21 superseded
+    (kept in the rule under `superseded`). The qualification code does not read the open rule yet (no
+    cutoff keys, licence gate osi-v1, the compressed snapshot, the band-aware plan: the follow-ups in
+    corpus/m2-c/README.md), so its screen is exercised with these values."""
+    old = rule["superseded"]["values"]
+    r = json.loads(json.dumps(rule))
+    r["candidates"]["created_on_or_after"] = old["candidates.created_on_or_after"]
+    r["candidates"]["licenses"] = {v.lower(): v for v in old["candidates.licenses"]}
+    r["root_commit_on_or_after"] = old["root_commit_on_or_after"]
+    r["license_gate"] = old["license_gate"]
+    return r
+
+
+PRE = pre_scope(RULE)
 CPP_RULE = tq.RULE
 ALLOWED = set(RULE["candidates"]["licenses"].values())
 CFILE = "int f(int x)\n{\n    return x + 1;\n}\n"
@@ -76,23 +93,25 @@ class RuleTest(unittest.TestCase):
                 mq.main(["plan", str(Path(d) / "r.json"), str(Path(d) / "c.json"), "3"])
             self.assertEqual(json.loads(out.getvalue()), [{"index": 0, "repo": "owner/a"}])
 
-    def test_m1s_osi_licences_by_their_github_keys(self):
+    def test_osi_licences_by_their_github_keys(self):
+        # decided 2026-12-21 (every OSI-approved licence and other): GitHub's licence keys whose SPDX id
+        # is OSI-approved, replacing M1's 27 ids; BSD-3-Clause-Clear, which M1's set had, is not OSI-approved
         m1 = load(ROOT / "selection" / "enumerate.py", "m1_enumerate").OSI_SPDX
-        # CDDL-1.0 is in M1's set but GitHub has no `cddl-1.0` key (GET licenses/cddl-1.0 is 404):
-        # no repository can carry it, so it cannot be a `license:` query
-        self.assertEqual(ALLOWED, m1 - {"CDDL-1.0"})
+        self.assertEqual(ALLOWED - {"NOASSERTION"} - m1, {"AFL-3.0", "BlueOak-1.0.0", "BSD-2-Clause-Patent", "CECILL-2.1",
+                                                          "CERN-OHL-P-2.0", "CERN-OHL-S-2.0", "CERN-OHL-W-2.0", "EUPL-1.1",
+                                                          "LPPL-1.3c", "MS-RL", "OFL-1.1", "PostgreSQL"})
+        self.assertEqual(m1 - ALLOWED, {"CDDL-1.0", "BSD-3-Clause-Clear"})
         for key, spdx in RULE["candidates"]["licenses"].items():
-            self.assertEqual(key, spdx.lower(), key)
+            self.assertEqual(key, "other" if spdx == "NOASSERTION" else spdx.lower(), key)
         self.assertEqual(RULE["candidates"]["github_language"], "C")
 
     def test_window_matrix_and_gates(self):
-        self.assertEqual(RULE["candidates"]["created_on_or_after"], RULE["root_commit_on_or_after"])
         self.assertEqual(RULE["arches"], ["x86_64", "i686", "aarch64", "armv7"])
         self.assertEqual((RULE["compilers"], RULE["configs"]), (["gcc", "clang"], ["O0", "O2", "Os"]))
         self.assertEqual(RULE["relocation_sections"], {"x86_64": ".rela.text", "i686": ".rel.text",
                                                        "aarch64": ".rela.text", "armv7": ".rel.text"})
         self.assertEqual((RULE["o0_min_eligible_functions"], RULE["max_rows_per_project_build"]), (300, 300))
-        self.assertEqual((RULE["license_gate"], RULE["require_main"], RULE["count"]), ("osi", False, "prepare"))
+        self.assertEqual((RULE["license_gate"], RULE["require_main"], RULE["count"]), ("osi-v1", False, "prepare"))
         self.assertEqual(RULE["max_infrastructure_attempts"], CPP_RULE["max_infrastructure_attempts"])
 
     def test_the_fingerprint_exclusions_are_committed_lists(self):
@@ -112,69 +131,49 @@ class RuleTest(unittest.TestCase):
     def test_unknown_rule_values_are_refused(self):
         c = tq.cand(0, "p", "c" * 40)
         with self.assertRaises(SystemExit):
-            mq.screen({**RULE, "license_gate": "anything"}, c, "/nonexistent", "/nonexistent")
+            mq.screen({**PRE, "license_gate": "anything"}, c, "/nonexistent", "/nonexistent")
         with self.assertRaises(SystemExit):
             mq.reloc_section({**RULE, "relocation_sections": {"x86_64": ".rela.text"}}, "armv7")
         self.assertEqual(mq.reloc_section(CPP_RULE, "aarch64"), ".rela.text")
 
 
 class SnapshotTest(unittest.TestCase):
-    """The committed candidate snapshot and supply counts (selection/enumerate_created.py,
-    selection/m2_supply.py): generated, never hand-edited."""
+    """The committed candidate snapshot (selection/enumerate_created.py): generated, never hand-edited."""
+
+    def test_the_candidate_scope_of_2026_12_21(self):
+        # owner, second set (docs/rfc-m2-corpus.md 8.0, M2-D22): no cutoff, no star cap, every OSI
+        # licence and other, 2 GiB, star bands
+        c = RULE["candidates"]
+        self.assertNotIn("created_on_or_after", c)
+        self.assertNotIn("root_commit_on_or_after", RULE)
+        self.assertEqual((c["stars"], c["max_size_kb"], RULE["license_gate"]), ([50, None], 2097152, "osi-v1"))
+        self.assertEqual(len(c["licenses"]), 39)
+        self.assertEqual(c["licenses"]["other"], "NOASSERTION")
+        self.assertIn("gpl-3.0", c["licenses"])
+        self.assertNotIn("cc0-1.0", c["licenses"])  # not OSI-approved
+        s = RULE["popularity_strata"]
+        self.assertEqual([b["stars"] for b in s["bands"]], [[50, 499], [500, 4999], [5000, None]])
+        en.check_strata(RULE)
+        self.assertEqual(s["share"]["per_band"], {'50-499': 10, '500-4999': 10, '>=5000': 10})
+        self.assertEqual(s["pin_prefix"]["per_band"], {k: s["pin_prefix"]["multiple"] * v
+                                                       for k, v in s["share"]["per_band"].items()})
+        self.assertEqual(RULE["strata"]["reference_build"], {'config': 'O0', 'arch': 'x86_64', 'compiler': 'gcc'})
+        self.assertIn("not decided", RULE["strata"]["status"])
 
     def test_the_snapshot_is_the_rules_window(self):
-        c = json.loads((SEL / "candidates.json").read_text())
-        e = json.loads((SEL / "excluded.json").read_text())
-        self.assertEqual((c["corpus"], c["window"]), ("m2-c", RULE["candidates"]))
-        m1 = {s.split("@")[0].lower() for s in json.loads((ROOT / "selection" / "m1" / "m1.json").read_text())}
-        cut = RULE["candidates"]["created_on_or_after"]
-        for i, r in enumerate(c["repos"]):
-            self.assertEqual(r["index"], i)
-            self.assertEqual(r["hash"], en.selection_hash(r["full_name"]))
-            self.assertEqual(r["language"], "C")
-            self.assertIn(r["license"], ALLOWED)
-            self.assertGreaterEqual(r["created_at"], cut)
-            self.assertNotIn(r["full_name"].lower(), m1)
-            # a SHA-256 repository's commit is 64 hex digits (one candidate of the snapshot)
-            self.assertTrue(r["commit"] is None or re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", r["commit"]), r)
-        self.assertEqual([r["hash"] for r in c["repos"]], sorted(r["hash"] for r in c["repos"]))
-        k = c["counts"]
-        self.assertEqual(k["after_m1"], len(c["repos"]))
-        self.assertEqual(k["pinned"] + k["no_default_branch"], len(c["repos"]))
-        self.assertEqual(k["search_unique"] - k["after_m1"], len(e["repos"]))
-        c2, _ = en.recheck(RULE, json.loads(json.dumps(c)), e, "t")
-        self.assertEqual(c2["count"], c["count"])  # the rule drops nothing the snapshot kept
-
-    def test_the_supply_counts_are_the_enumerations_queries(self):
-        s = json.loads((SEL / "supply.json").read_text())
-        self.assertEqual(s["rule"], "m2-c")
-        lo, hi = RULE["candidates"]["stars"]
-        self.assertIn(RULE["candidates"]["created_on_or_after"][:10], s["cutoffs"])
-        for cut, d in s["cutoffs"].items():
-            r = json.loads(json.dumps(RULE))
-            r["candidates"]["created_on_or_after"] = f"{cut}T00:00:00Z"
-            keys = [q["license"] for q in d["queries"]]
-            self.assertEqual(keys, list(RULE["candidates"]["licenses"]) + ["other", None])
-            for q in d["queries"]:
-                want = en.query(r, q["license"] or "x", lo, hi)
-                if q["license"] is None:
-                    want = want.rsplit(" license:", 1)[0]
-                self.assertEqual(q["query"], want)
-                self.assertFalse(q["incomplete_results"], q["query"])
-            self.assertEqual(d["rule_licenses"], sum(q["total_count"] for q in d["queries"] if q["spdx"]))
-
-    def test_supply_measure_offline(self):
-        sup = load(ROOT / "selection" / "m2_supply.py", "m2_supply")
-        seen = []
-
-        def count(q):
-            seen.append(q)
-            return (7 if "license:other" in q else 100 if "license:" not in q else 1), False
-
-        out = sup.measure(RULE, ["2026-01-01"], count=count, clock=lambda: "t")
-        d = out["cutoffs"]["2026-01-01"]
-        self.assertEqual((d["rule_licenses"], d["other"], d["all"]), (len(ALLOWED), 7, 100))
-        self.assertTrue(all("created:>=2026-01-01" in q for q in seen))
+        # the open rule: no cutoff, OSI licences and other, star bands, a pinned prefix per band
+        sel = str(SEL)
+        self.assertEqual(en.audit_open(RULE, sel), [])
+        head, rows = en.load_open(sel)
+        self.assertEqual(head["corpus"], "m2-c")
+        self.assertEqual(RULE["snapshot"]["files"], {k: v["sha256"] for k, v in head["files"].items()})
+        self.assertEqual((RULE["snapshot"]["taken"], RULE["snapshot"]["candidates"]), (head["snapshot"], head["count"]))
+        self.assertTrue(all(r["language"] == "C" for r in rows["candidates.jsonl.gz"]))
+        self.assertEqual(head["counts"]["incomplete_results"], 0)
+        # a slice whose pages held fewer results than its total_count is recorded, never hidden
+        leaves = [q for q in rows["queries.jsonl.gz"] if q.get("leaf")]
+        self.assertEqual(head["counts"]["search_shortfall"], sum(q["shortfall"] for q in leaves))
+        self.assertFalse(os.path.exists(os.path.join(sel, "qualification.jsonl")))  # no verdict yet
 
 
 # ---- the licence gate under M1's OSI rule -------------------------------------------------------
@@ -227,7 +226,7 @@ class OsiGateTest(unittest.TestCase):
 
 
 class ScreenTest(tq.RepoCase):
-    def screen(self, name, files, rule=RULE, **kw):
+    def screen(self, name, files, rule=PRE, **kw):
         head = tq.make_repo(self.base, name, files)
         return mq.screen(rule, tq.cand(0, name, head, **kw), str(self.out / name), str(self.work),
                          str(self.out / f"{name}-tree"))
@@ -256,7 +255,7 @@ class ScreenTest(tq.RepoCase):
         (d / "src" / "main.c").write_text("int main(void) { return 0; }\n")
         self.assertFalse(mq.has_main(str(d)))
         self.assertTrue(mq.has_main(str(d), [".c"]))
-        rule = {**RULE, "require_main": True, "main_extensions": [".c"]}
+        rule = {**PRE, "require_main": True, "main_extensions": [".c"]}
         self.assertEqual(self.screen("withmain", {"main.c": tq.MAIN, "LICENSE": tq.MIT}, rule=rule)["result"],
                          "screened")
         self.assertEqual(self.screen("nomain", {"lib.c": CFILE, "LICENSE": tq.MIT}, rule=rule)["result"], "no_main")
