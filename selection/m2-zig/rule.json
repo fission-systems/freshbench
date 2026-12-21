@@ -1,0 +1,86 @@
+{
+ "corpus": "m2-zig",
+ "status": "proposed",
+ "proposed": "2026-12-21, not decided: every value below is a recommendation (docs/rfc-m2-corpus.md M2-D1 superseded by the owner's 2026-12-21 order, M2-D3, M2-D6, M2-D9, M2-D10, M2-D13); open_decisions lists what the owner decides before the first qualification window",
+ "language": "Zig",
+ "candidates": {
+  "github_language": "Zig",
+  "licenses": {
+   "mit": "MIT",
+   "apache-2.0": "Apache-2.0",
+   "bsd-2-clause": "BSD-2-Clause",
+   "bsd-3-clause": "BSD-3-Clause",
+   "isc": "ISC",
+   "zlib": "Zlib",
+   "unlicense": "Unlicense",
+   "0bsd": "0BSD",
+   "bsl-1.0": "BSL-1.0",
+   "mit-0": "MIT-0"
+  },
+  "stars": [
+   10,
+   3000
+  ],
+  "max_size_kb": 204800,
+  "created_on_or_after": "2026-01-01T00:00:00Z",
+  "qualifiers": "fork:false archived:false template:false",
+  "exclude": [
+   "selection/exclude.py",
+   "selection/m1/m1.json"
+  ],
+  "order": "sha256(\"freshbench-v1/\" + full_name.lower())"
+ },
+ "root_commit_on_or_after": "2026-01-01T00:00:00Z",
+ "projects": 20,
+ "arches": [
+  "x86_64",
+  "aarch64"
+ ],
+ "zig": {
+  "version": "0.17.1",
+  "index": "https://ziglang.org/download/index.json",
+  "tarball": "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz",
+  "sha256": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
+  "size": 57411036,
+  "minisign_public_key": "RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U"
+ },
+ "targets": {
+  "x86_64": "x86_64-linux-gnu",
+  "aarch64": "aarch64-linux-gnu"
+ },
+ "modes": [
+  "debug",
+  "safe",
+  "fast"
+ ],
+ "function_count_mode": "debug",
+ "min_project_functions": 50,
+ "max_rows_per_project_build": 150,
+ "require_dwarf": true,
+ "require_rela_text": false,
+ "sample_rule": "m2-zig-sample-v1",
+ "max_infrastructure_attempts": 2,
+ "budget_s": {
+  "screen": 2700,
+  "fetch": 900,
+  "build": 1500,
+  "measure": 900,
+  "strip": 600,
+  "build_job_overhead": 1800,
+  "pack": 600
+ },
+ "container": {
+  "memory": "12g",
+  "pids_limit": 4096
+ },
+ "max_build_output_bytes": 2147483648,
+ "max_build_output_files": 100000,
+ "open_decisions": {
+  "ZIG-1 window": "created and root-committed on or after 2026-01-01 with stars 10..3000 (recommended; 311 permissive candidates measured 2026-12-21) versus 50..3000 (90)",
+  "ZIG-2 toolchain": "one pinned Zig, 0.17.1, the newest stable release on 2026-12-21; a project that does not build with it fails with a named verdict and never gets another compiler",
+  "ZIG-3 modes": "debug, safe and fast; small is left out because its binaries carry no DWARF unless build.zig says otherwise (measured)",
+  "ZIG-4 build control (M2-D13)": "(c): only -Dtarget and -Doptimize, which a build.zig declares itself through standardTargetOptions and standardOptimizeOption; no wrapper, no build.zig edit; backend and relocations are recorded, not imposed",
+  "ZIG-5 relocations (M2-D9)": "not required: zig build has no flag that adds --emit-relocs; a build without .rela.text has R1-R3 not_measured, as Go",
+  "ZIG-6 size": "20 projects (M2-D3 a), at least 50 project-owned Zig functions in each debug build, at most 150 rows per project build"
+ }
+}

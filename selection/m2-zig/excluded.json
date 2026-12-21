@@ -1,0 +1,68 @@
+{
+ "corpus": "m2-zig",
+ "snapshot": "2026-12-21T10:27:52Z",
+ "rule": "selection/m2-zig/rule.json",
+ "window": {
+  "github_language": "Zig",
+  "licenses": {
+   "mit": "MIT",
+   "apache-2.0": "Apache-2.0",
+   "bsd-2-clause": "BSD-2-Clause",
+   "bsd-3-clause": "BSD-3-Clause",
+   "isc": "ISC",
+   "zlib": "Zlib",
+   "unlicense": "Unlicense",
+   "0bsd": "0BSD",
+   "bsl-1.0": "BSL-1.0",
+   "mit-0": "MIT-0"
+  },
+  "stars": [
+   10,
+   3000
+  ],
+  "max_size_kb": 204800,
+  "created_on_or_after": "2026-01-01T00:00:00Z",
+  "qualifiers": "fork:false archived:false template:false",
+  "exclude": [
+   "selection/exclude.py",
+   "selection/m1/m1.json"
+  ],
+  "order": "sha256(\"freshbench-v1/\" + full_name.lower())"
+ },
+ "counts": {
+  "search_unique": 311,
+  "after_rule": 311,
+  "after_exclude_py": 306,
+  "after_m1": 306,
+  "pinned": 306,
+  "no_default_branch": 0
+ },
+ "count": 5,
+ "repos": [
+  {
+   "full_name": "EuroZig/git-native-issuez",
+   "stage": "exclude.py",
+   "reason": "name:git"
+  },
+  {
+   "full_name": "muhammad-fiaz/sqlite.zig",
+   "stage": "exclude.py",
+   "reason": "name:sqlite"
+  },
+  {
+   "full_name": "muhammad-fiaz/zstd.zig",
+   "stage": "exclude.py",
+   "reason": "name:zstd"
+  },
+  {
+   "full_name": "rockorager/lua",
+   "stage": "exclude.py",
+   "reason": "name:lua"
+  },
+  {
+   "full_name": "shhac/git-hunk",
+   "stage": "exclude.py",
+   "reason": "name:git"
+  }
+ ]
+}
