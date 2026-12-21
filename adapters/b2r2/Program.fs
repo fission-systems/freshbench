@@ -6,11 +6,14 @@
    List mode is the pipeline B2R2's own front end, BinExplore, runs when it
    loads a binary (src/RearEnd/BinExplore/Program.fs), which is also what the
    library's `BinaryBrew(hdl)` does: the file format and ISA are read from the
-   file, `FunctionIdentification` seeds the analysis with the function
-   addresses the file itself gives (symbols, .init/.fini and their arrays),
-   the exception table's frames and the entry point, and `CFGRecovery()` (no
-   basic block overlap, no SSA) recovers the CFGs and the functions they call.
-   No option is set and no address is given.
+   file; the function identification B2R2 picks for the binary (its symbols
+   when they name every function, otherwise the one for its ISA) seeds the
+   analysis with the function addresses the file itself gives (symbols,
+   .init/.fini and their arrays, the exception table's frames, the entry
+   point and, per ISA, what a stripped binary keeps); and
+   `CFGRecovery(isa, CFGRecoveryOptions.Default)` (no SSA, B2R2's default
+   tail-call heuristic, every function) recovers the CFGs and the functions
+   they call. No option is changed and no address is given.
 
    The functions listed are the ones B2R2 does not mark external (BinExplore's
    function list of the binary; the external ones are import stubs). `end` is
@@ -41,10 +44,11 @@ let private stderrWriter = Console.Error
 let private warn (message: string) =
   stderrWriter.WriteLine("b2r2 adapter: " + message)
 
-/// B2R2 0.10.1 can stop for good without exiting: an exception thrown while it
-/// scans basic blocks (on AArch64 binaries: ARM64 `GetNextInstrAddrs` is
-/// not implemented) is lost in a task nobody awaits, and the CFG worker waits
-/// for blocks that never come. Such a process uses no more CPU and cannot
+/// B2R2 0.10.1 could stop for good without exiting: an exception thrown while
+/// it scanned basic blocks (on AArch64 binaries: ARM64 `GetNextInstrAddrs` was
+/// not implemented) was lost in a task nobody awaited, and the CFG worker
+/// waited for blocks that never came. 0.11.0 records such failures instead
+/// (`RecoveryFailures`), but a process that uses no more CPU still cannot
 /// finish, so it is reported as the failure it is instead of holding its slot
 /// until the harness' timeout. A run that is working uses far more than
 /// `stallCpu` in any `stallWindow`, also on a loaded machine.
@@ -70,11 +74,12 @@ let private failWhenStalled () =
 let private recover (path: string) =
   (* BinExplore's default ISA; the ELF header overrides it *)
   let isa = ISA Architecture.Intel
-  let hdl = BinHandle(path, isa, None)
+  let hdl = BinHandle.LoadFile(path, isa, None)
   if hdl.File.Format <> FileFormat.ELFBinary then
     failwithf "%s: not read as an ELF file" path
   let exnInfo = ExceptionInfo hdl
-  let strategy = CFGRecovery() :> ICFGBuildingStrategy<_, _>
+  let options = CFGRecoveryOptions.Default
+  let strategy = CFGRecovery(hdl.ISA, options) :> ICFGBuildingStrategy<_, _>
   BinaryBrew(hdl, exnInfo, strategy)
 
 /// One past the highest byte of the function's blocks. Abstract blocks stand
