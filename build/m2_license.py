@@ -9,8 +9,9 @@ hyphens, bidi controls); a word mixing two scripts fails the file (`confusable`)
   non-letter, `v<digit>` or the end (`COPYING3`, `COPYINGv2`, `LICENSE_GPL.txt`, `EULA.txt`; not
   `LicenseManager.cpp`); a name whose stem is a licence id (`gpl-3.0.txt`, `LGPL.txt`, `CC0`);
   anything under a `LICENSES/`, `LICENCES/`, `license/` or `licence/` directory of any case. A file
-  with a programming-language source extension never is: source files are not scanned, so a GPL
-  header inside a vendored `.cpp` is not seen.
+  with a programming-language source extension (`SOURCE_EXT`: C and C++, assembly, LLVM IR, Fortran,
+  GPU kernels and shaders, scripting languages) or an image extension never is: source files are
+  not scanned, so a GPL header inside a vendored `.cpp` is not seen.
 * `classify(text)`: the one of CPP-7's ten SPDX ids whose canonical text (`build/m2_licenses/`) the
   whole file is, or why not. Both sides are normalised: Unicode compatibility forms, curly quotes and
   dashes, case, whitespace, list bullets and numbering, comment and Markdown decoration, URL schemes.
@@ -45,7 +46,16 @@ ID_STEM = re.compile(
     r"with|exception|llvm[-_]exception|no[-_]attribution))*\+?$", re.I)
 SOURCE_EXT = (".c", ".cc", ".cpp", ".cxx", ".c++", ".cp", ".h", ".hh", ".hpp", ".hxx", ".h++", ".ipp",
               ".inl", ".tcc", ".ixx", ".cppm", ".m", ".mm", ".s", ".asm", ".py", ".go", ".rs", ".zig",
-              ".java", ".kt", ".js", ".ts", ".cs", ".swift", ".sh", ".cmake")
+              ".java", ".kt", ".js", ".ts", ".cs", ".swift", ".sh", ".cmake",
+              # more source languages (LLVM IR and TableGen, Fortran, MLIR, GPU kernels and shaders,
+              # scripting languages): the m2-cpp audit found LLVM tests named `legal-*.ll` and a
+              # Fortran test `copying.f90` read as licence files
+              ".ll", ".td", ".mlir", ".f", ".f77", ".f90", ".f95", ".f03", ".f08", ".for", ".cu", ".cuh",
+              ".cl", ".glsl", ".hlsl", ".metal", ".vert", ".frag", ".comp", ".geom", ".tesc", ".tese",
+              ".wgsl", ".lua", ".rb", ".php", ".dart", ".scala", ".jsx", ".tsx", ".mjs",
+              ".cjs", ".vue", ".ino", ".pyx", ".pxd", ".ps1", ".bat", ".nim", ".hs", ".ml", ".mli",
+              # images, which hold no text to classify (`copyright.png`, `copyright.svg` icons)
+              ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".svg")
 TEXT_EXT = (".txt", ".md", ".rst", ".html", ".htm", ".text", ".markdown", ".texi")
 LICENSE_DIRS = {"licenses", "licences", "license", "licence"}
 

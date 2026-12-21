@@ -76,6 +76,19 @@ class NamesTest(unittest.TestCase):
                     "LICENSE.hpp", "licenses/view.ts", "mitigate.txt", "isc_parser.txt"):
             self.assertFalse(L.is_license_file(rel), rel)
 
+    def test_source_files_and_images_named_like_licences_are_not_licence_files(self):
+        # the m2-cpp audit (selection/m2-cpp/audit-2026-12-21.md): r1 scanned these as licence
+        # texts and failed candidates on them (LLVM IR and Fortran tests, icons)
+        for rel in ("llvm/test/Transforms/IROutliner/legal-debug.ll",
+                    "llvm/test/Transforms/IROutliner/legal-indirect-calls.ll",
+                    "flang/test/Semantics/OpenMP/copying.f90", "kernels/license.cu", "shaders/notice.glsl",
+                    "icons/png/16x16/copyright.png", "icons/svg/copyright.svg", "LICENSES/logo.png"):
+            self.assertFalse(L.is_license_file(rel), rel)
+        # documents of any format stay licence files: an unreadable or unknown one still fails
+        for rel in ("COPYING.LGPLv2.1", "LICENSE.json", "LICENSE.html", "LICENSE.rtf", "LICENSE.pdf",
+                    "linux/LICENSES/preferred/LGPL-2.1", "license.xml"):
+            self.assertTrue(L.is_license_file(rel), rel)
+
     def test_the_scan_rejects_everything_the_pilot_rejects(self):
         # the review's fixture: MIT at the root, copyleft and CC0 texts under names the first
         # name rule missed; whatever the pilot's scan rejects, this one rejects too
