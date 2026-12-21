@@ -43,6 +43,17 @@ Each M2 corpus is immutable once published like M1, and a rebuild is a new id (`
 no `corpus.json` before FreshBench has a Swift source reference (`ci/corpora.py` `LANGUAGES` has no
 `swift` until then).
 
+**Copyleft binaries ship with their source (binding).** A corpus screened under the licence gate
+`osi-v1` (`"license_gate": "osi-v1"` in its rule; build/m2_license_osi.py) may contain binaries
+built from copyleft code: each screen record's `license_record.copyleft` lists the SPDX ids of the
+tree that are not in `m2_license_osi.PERMISSIVE` (GPL, LGPL, AGPL, MPL, EPL, ...). Before any such
+binary is uploaded to Hugging Face, the corresponding source must be in the same dataset revision:
+the exact screened tree (`src.tar.gz` of the screen, whose sha256 is `tree_sha256`, submodules and
+vendored or fetched dependencies included), not a re-fetch at the pin, listed in the manifest with
+its sha256 beside the binaries built from it, together with the licence files. A corpus whose
+copyleft binaries lack it is not published. No packing code implements this yet: the first M2
+packing step must, with a test, before an upload.
+
 ## Immutability
 
 - A milestone is immutable once published. Changing the revision, build image, selection rule,
