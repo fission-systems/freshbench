@@ -899,6 +899,14 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("src.tar.gz", qualify)
         self.assertIn("src-${{ matrix.index }}", self.text)
 
+    def test_the_licence_artifact_keeps_files_under_hidden_directories(self):
+        # the m2-cpp audit: r1's license-<i> artifacts lost the licence files the screen copied from
+        # dot-directories (.claude/, .github/, .circleci/): upload-artifact leaves hidden files out
+        # unless asked, and CPP-7 ships every licence file with the corpus
+        upload = next(s for s in self.jobs["screen"]["steps"]
+                      if str(s.get("with", {}).get("name", "")).startswith("license-"))
+        self.assertIs(upload["with"].get("include-hidden-files"), True)
+
     def test_a_sweep_refuses_to_start_during_qualification(self):
         sweep = (ROOT / ".github" / "workflows" / "sweep.yml").read_text()
         self.assertIn("--workflow qualify-m2-cpp.yml", sweep)
