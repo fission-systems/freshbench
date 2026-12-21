@@ -1,0 +1,682 @@
+"""m2-go candidate snapshot and qualification (docs/rfc-m2-corpus.md 6.2 and 12; build/m2_qualify_go.py).
+
+Everything runs offline: the repositories are local git repositories served over file://, and the
+image (vendoring, builds, strip) and freshbench are stub programs. What build/m2_qualify.py does
+itself (root commits, clone, the licence classifier, the snapshot, decide) is ci/test_m2_qualify.py's
+and ci/test_m2_license.py's; this file tests what the Go qualifier adds and how it uses them.
+"""
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+RULE_PATH = ROOT / "selection" / "m2-go" / "rule.json"
+RULE = json.loads(RULE_PATH.read_text())
+FIX = ROOT / "ci" / "fixtures" / "m2_licenses"
+WORKFLOW = ROOT / ".github" / "workflows" / "qualify-m2-go.yml"
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+sys.path.insert(0, str(ROOT / "build"))
+mg = load(ROOT / "build" / "m2_qualify_go.py", "m2_qualify_go")
+mq = mg.mq
+
+GIT_ID = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+          "-c", "init.defaultBranch=main"]
+MIT = (FIX / "MIT.txt").read_text()
+MAIN_GO = "package main\n\nfunc main() {}\n"
+GO_MOD = "module example.org/p\n\ngo 1.24\n"
+IMAGE = "ghcr.io/fission-systems/freshbench-build-lang@sha256:" + "a" * 64
+OLD_IMAGE = next(iter(mg.PRE_ARM64_IMAGES))
+
+
+def decided(**kw):
+    r = json.loads(json.dumps(RULE))
+    r["status"] = "decided"
+    r.update(kw)
+    return r
+
+
+def git(cwd, *args, date=None):
+    env = dict(os.environ)
+    if date:
+        env.update(GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
+    r = subprocess.run(["git", *GIT_ID, *args], cwd=cwd, env=env, capture_output=True, text=True)
+    if r.returncode:
+        raise AssertionError(r.stderr)
+    return r.stdout.strip()
+
+
+def make_repo(base, name, files, date="2026-02-01T00:00:00+00:00"):
+    d = base / "owner" / name
+    d.mkdir(parents=True)
+    git(d, "init", "-q")
+    git(d, "config", "uploadpack.allowFilter", "true")
+    git(d, "config", "uploadpack.allowAnySHA1InWant", "true")
+    for rel, text in files.items():
+        p = d / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+    git(d, "add", "-A")
+    git(d, "commit", "-q", "-m", "first", date=date)
+    return git(d, "rev-parse", "HEAD")
+
+
+def cand(index, name, commit, created="2026-01-15T00:00:00Z", lic="MIT"):
+    return {"index": index, "full_name": f"owner/{name}", "hash": f"{index:064x}", "license": lic,
+            "stars": 100, "created_at": created, "commit": commit}
+
+
+def project(**extra):
+    files = {"go.mod": GO_MOD, "cmd/p/main.go": MAIN_GO, "LICENSE": MIT}
+    files.update(extra)
+    return {k: v for k, v in files.items() if v is not None}
+
+
+def elf64(machine):
+    ident = b"\x7fELF" + bytes([2, 1, 1]) + b"\0" * 9
+    return ident + struct.pack("<HHIQQQIHHHHHH", 2, machine, 1, 0, 0, 0, 0, 64, 0, 0, 64, 0, 0)
+
+
+# The vendoring container writes vendor/modules.txt and each module's files from FAKE_MODULES:
+# [{"path": ..., "version": ..., "replace": ..., "packages": n, "files": {rel: text}}]
+FAKE_DOCKER = r'''#!/usr/bin/env python3
+import json, os, shutil, sys
+a = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps(a) + "\n")
+if a[:2] == ["rm", "-f"]:
+    sys.exit(0)
+if a[0] == "pull":
+    sys.exit(1 if os.environ.get("FAKE_PULL_FAIL") else 0)
+assert a[:2] == ["run", "--rm"], a
+a = a[2:]
+mounts, i = {}, 0
+while a[i].startswith("-"):
+    if a[i] == "-v":
+        host, ctr = a[i + 1].split(":")[:2]
+        mounts[ctr] = host
+    i += 2
+image, a = a[i], a[i + 1:]
+if a[0] == "env" and any(x.startswith("GOPROXY=") for x in a):  # the vendoring container
+    src = mounts["/src"]
+    assert not os.path.exists(os.path.join(src, "vendor")), "the committed vendor/ was not removed"
+    n = os.environ.get("FAKE_VENDOR_COUNT")
+    if n is not None:
+        c = int(open(n).read() or 0) + 1 if os.path.exists(n) else 1
+        open(n, "w").write(str(c))
+    fail = os.environ.get("FAKE_VENDOR_FAIL")
+    if fail:
+        sys.stderr.write(fail)
+        sys.exit(1)
+    mods = json.loads(os.environ.get("FAKE_MODULES", "[]"))
+    if not mods:
+        sys.exit(0)
+    lines = []
+    for m in mods:
+        head = f"# {m['path']} {m['version']}"
+        if m.get("replace"):
+            head += f" => {m['replace']}"
+        lines.append(head)
+        lines.append("## explicit")
+        for k in range(m.get("packages", 1)):
+            lines.append(m["path"] + ("" if k == 0 else f"/sub{k}"))
+        for rel, text in m.get("files", {}).items():
+            p = os.path.join(src, "vendor", m["path"], rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            open(p, "w").write(text)
+    open(os.path.join(src, "vendor", "modules.txt"), "w").write("\n".join(lines) + "\n")
+    sys.exit(0)
+if a[:1] == ["timeout"] and "build_go" in a:
+    goarch = [x for x in a if x.startswith("FB_GO_ARCH=")][0].split("=", 1)[1]
+    cfg = a[-2]
+    d = mounts["/out"]
+    name = os.path.basename(d)
+    arch = {"amd64": "x86_64", "arm64": "aarch64"}[goarch]
+    if name == os.environ.get("FAKE_FAIL"):
+        json.dump({"success": False, "binaries": []}, open(d + "/build.json", "w"))
+        sys.exit(0)
+    os.makedirs(d + "/bin")
+    elf = os.environ["FAKE_ELF_" + ("aarch64" if name == os.environ.get("FAKE_WRONGARCH") else arch)]
+    shutil.copy(elf, d + "/bin/p")
+    env = {"GOARCH": goarch, "GOOS": "linux", "CGO_ENABLED": "0"}
+    if name == os.environ.get("FAKE_WRONGENV"):
+        env["GOARCH"] = "amd64" if goarch == "arm64" else "arm64"
+    rec = {"success": True, "arch": arch, "compiler": "gc", "config": cfg, "env": env,
+           "binaries": [{"file": "p", "package": "example.org/p/cmd/p"}]}
+    json.dump(rec, open(d + "/build.json", "w"))
+    sys.exit(0)
+if a[0] == "fb_postbuild":
+    assert a[-1] == "--go", a
+    d = mounts["/out"]
+    for kind in ("stripped", "stripped-no-pclntab"):
+        os.makedirs(d + "/" + kind, exist_ok=True)
+        if kind == "stripped-no-pclntab" and os.environ.get("FAKE_NO_PCLNTAB_MISSING"):
+            continue
+        shutil.copy(d + "/bin/p", d + "/" + kind + "/p")
+    json.dump([{"file": "p", "problems": []}], open(d + "/postbuild.json", "w"))
+    sys.exit(0)
+sys.exit("unexpected docker call: %r" % a)
+'''
+
+FAKE_FRESHBENCH = r'''#!/usr/bin/env python3
+import json, os, sys
+a = sys.argv[1:]
+assert a[:2] == ["pilot", "count-go"] and a[3] == "--tree", a
+snap, tree = a[2], a[4]
+if "/snap/" not in snap:
+    sys.exit("counted a build directory the candidate wrote")
+assert os.path.isfile(os.path.join(snap, "build.json")), "build.json not in the snapshot"
+assert os.path.isfile(os.path.join(tree, "go.mod")), "the count needs the screened tree"
+if os.environ.get("FAKE_COUNT_FAIL"):
+    sys.exit("refused")
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps(["count-go", os.path.basename(snap)]) + "\n")
+n = int(os.environ["FAKE_ROWS"])
+print(json.dumps({"eligible_source_functions": n, "stats": {}}))
+'''
+
+
+class mock_env:
+    def __init__(self, **kv):
+        self.kv, self.old = kv, {}
+
+    def __enter__(self):
+        for k, v in self.kv.items():
+            self.old[k] = os.environ.get(k)
+            os.environ[k] = v
+
+    def __exit__(self, *a):
+        for k, v in self.old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = Path(self.tmp.name)
+        self.t, self.base, self.work, self.out = t, t / "server", t / "work", t / "out"
+        for name, text in (("docker", FAKE_DOCKER), ("freshbench", FAKE_FRESHBENCH)):
+            (t / name).write_text(text)
+            (t / name).chmod((t / name).stat().st_mode | stat.S_IEXEC)
+        (t / "x86.elf").write_bytes(elf64(0x3E))
+        (t / "a64.elf").write_bytes(elf64(0xB7))
+        self.log = t / "docker.log"
+        self.env = mock_env(FB_GIT_BASE="file://" + str(self.base), FB_GIT_PROTOCOL="file", FB_RETRY_SLEEP="0",
+                            FB_DOCKER=str(t / "docker"), FRESHBENCH_BIN=str(t / "freshbench"), FB_IMAGE=IMAGE,
+                            FAKE_LOG=str(self.log), FAKE_ELF_x86_64=str(t / "x86.elf"),
+                            FAKE_ELF_aarch64=str(t / "a64.elf"), FAKE_ROWS="80")
+        self.env.__enter__()
+
+    def tearDown(self):
+        self.env.__exit__(None, None, None)
+        for k in list(os.environ):
+            if k.startswith("FAKE_") and k not in ("FAKE_LOG",):
+                os.environ.pop(k, None)
+        self.tmp.cleanup()
+
+    def calls(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(l) for l in self.log.read_text().splitlines()]
+
+
+# ---- the rule and the snapshot ----------------------------------------------------------------
+
+class RuleTest(unittest.TestCase):
+    def test_the_rule_is_proposed_and_a_window_is_refused_until_decided(self):
+        self.assertEqual(RULE["status"], "proposed")
+        self.assertEqual(RULE["corpus"], "m2-go")
+        with mock_env(FB_IMAGE=IMAGE):
+            with self.assertRaises(SystemExit) as e:
+                mg.plan_allowed(RULE)
+            self.assertIn("not \"decided\"", str(e.exception))
+            mg.plan_allowed(decided())
+        for key in ("projects", "arches", "candidates.created_on_or_after", "o0_min_eligible_functions",
+                    "dependency_license_gate", "budget_s"):
+            self.assertIn(key, RULE["open_decisions"])
+
+    def test_the_image_pinned_before_build_go_could_target_arm64_is_refused_for_aarch64(self):
+        with mock_env(FB_IMAGE=OLD_IMAGE):
+            with self.assertRaises(SystemExit) as e:
+                mg.plan_allowed(decided())
+            self.assertIn("image-lang.yml", str(e.exception))
+            mg.plan_allowed(decided(arches=["x86_64"]))
+
+    def test_the_rule_matches_the_rfc_recommendations_and_the_scorer(self):
+        self.assertEqual((RULE["projects"], RULE["arches"], RULE["compilers"], RULE["configs"]),
+                         (30, ["x86_64", "aarch64"], ["gc"], ["Nl", "default"]))
+        self.assertEqual(RULE["count_configs"], ["Nl"])
+        self.assertEqual((RULE["o0_min_eligible_functions"], RULE["max_rows_per_project_build"]), (50, 150))
+        self.assertEqual(RULE["candidates"]["created_on_or_after"], RULE["root_commit_on_or_after"])
+        self.assertEqual(RULE["candidates"]["max_size_kb"], 204800)
+        self.assertEqual(len(set(RULE["candidates"]["licenses"].values())), 10)
+        self.assertEqual(RULE["goarch"], {"x86_64": "amd64", "aarch64": "arm64"})
+        self.assertFalse(RULE["require_rela_text"])  # Go's internal linker writes none (RFC 6.2)
+        # the pinned release is the image's (build/Dockerfile.lang)
+        self.assertIn(f"ARG GO_VER={RULE['go_release']}\n", (ROOT / "build" / "Dockerfile.lang").read_text())
+        # the build names are the scorer's (rows::build_name)
+        self.assertEqual(mg.build_names(RULE, "x86_64"), [("gc-Nl", "Nl"), ("gc-default", "default")])
+        self.assertEqual(mg.build_names(RULE, "aarch64"), [("aarch64-gc-Nl", "Nl"), ("aarch64-gc-default", "default")])
+
+    def test_the_jobs_fit_their_timeouts(self):
+        import yaml
+        wf = yaml.safe_load(WORKFLOW.read_text())
+        b = RULE["budget_s"]
+        n = len(RULE["configs"])
+        build = (n * (b["build"] + 120) + len(RULE["count_configs"]) * b["count"] + n * b["strip"] + b["pack"]
+                 + b["build_job_overhead"])
+        self.assertLessEqual(build, wf["jobs"]["build"]["timeout-minutes"] * 60)
+        self.assertLessEqual(wf["jobs"]["build"]["timeout-minutes"], 360)
+        screen = b["screen"] + 3 * (b["pull"] + 10) + 600
+        self.assertLessEqual(screen, wf["jobs"]["screen"]["timeout-minutes"] * 60)
+
+
+class SnapshotTest(unittest.TestCase):
+    def test_the_committed_snapshot_is_go_in_hash_order_and_its_counts_add_up(self):
+        d = ROOT / "selection" / "m2-go"
+        c = json.loads((d / "candidates.json").read_text())
+        e = json.loads((d / "excluded.json").read_text())
+        q = json.loads((d / "queries.json").read_text())
+        self.assertEqual((c["corpus"], c["window"]), ("m2-go", RULE["candidates"]))
+        repos = c["repos"]
+        self.assertEqual(len(repos), c["count"])
+        self.assertEqual([r["index"] for r in repos], list(range(len(repos))))
+        hashes = [r["hash"] for r in repos]
+        self.assertEqual(hashes, sorted(hashes))
+        for r in repos:
+            self.assertEqual(r["hash"], hashlib.sha256(("freshbench-v1/" + r["full_name"].lower()).encode()).hexdigest())
+            self.assertEqual(r["language"], "Go")
+            self.assertIn(r["license"], RULE["candidates"]["licenses"].values())
+            self.assertGreaterEqual(r["created_at"], RULE["candidates"]["created_on_or_after"])
+            self.assertTrue(r["commit"] is None or re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", r["commit"]))
+        k = c["counts"]
+        self.assertEqual(k["pinned"] + k["no_default_branch"], len(repos))
+        self.assertEqual(k["search_unique"] - k["after_m1"], e["count"])
+        counted = [x for x in q["queries"] if x["role"] == "count"]
+        self.assertEqual({x["query"].rsplit("license:", 1)[1] for x in counted}, set(RULE["candidates"]["licenses"]))
+        self.assertFalse(any(x.get("incomplete_results") for x in q["queries"]))
+
+
+# ---- the module gates -------------------------------------------------------------------------
+
+class ModuleGateTest(unittest.TestCase):
+    def gate(self, files, rule=RULE):
+        with tempfile.TemporaryDirectory() as d:
+            for rel, text in files.items():
+                p = Path(d) / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(text)
+            return mg.module_gates(rule, d)
+
+    def test_each_gate_is_the_verdict_it_names(self):
+        self.assertEqual(self.gate(project()), (None, {"go_directive": "1.24"}))
+        self.assertEqual(self.gate(project(**{"go.mod": None}))[0], "no_root_go_mod")
+        self.assertEqual(self.gate(project(**{"go.mod": "module x\ngo 1.22\ngo 1.23\n"}))[0], "go_mod_invalid")
+        self.assertEqual(self.gate(project(**{"go.mod": "module x\ngo one\n"}))[0], "go_mod_invalid")
+        # a module without a go line is go 1.16's default: the pinned Go builds it
+        self.assertIsNone(self.gate(project(**{"go.mod": "module x\n"}))[0])
+        lib = project(**{"cmd/p/main.go": None, "lib.go": "package p\n", "vendor/x/main.go": MAIN_GO,
+                         "testdata/m/main.go": MAIN_GO, "_tools/main.go": MAIN_GO, ".hidden/main.go": MAIN_GO,
+                         "p_test.go": MAIN_GO})
+        self.assertEqual(self.gate(lib)[0], "no_main")
+
+    def test_the_go_line_is_the_pinned_release_or_older(self):
+        for v, want in (("1.27.4", None), ("1.27", None), ("1.21", None), ("1.27rc1", None),
+                        ("1.27.5", "go_version_unsupported"), ("1.28", "go_version_unsupported"),
+                        ("1.28rc1", "go_version_unsupported"), ("2.0", "go_version_unsupported")):
+            got = self.gate(project(**{"go.mod": f"module x\n\ngo {v} // comment\n"}))
+            self.assertEqual(got[0], want, v)
+        self.assertLess(mg.go_version("1.27rc1"), mg.go_version("1.27.0"))
+
+    def test_has_main_reads_no_link(self):
+        with tempfile.TemporaryDirectory() as d:
+            outside = Path(d) / "outside.go"
+            outside.write_text(MAIN_GO)
+            (Path(d) / "t").mkdir()
+            os.symlink(outside, Path(d) / "t" / "main.go")
+            self.assertFalse(mg.has_main(str(Path(d) / "t")))
+
+
+class VendoredModulesTest(unittest.TestCase):
+    def test_modules_txt_and_licence_ownership(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "vendor").mkdir()
+            (Path(d) / "vendor" / "modules.txt").write_text(
+                "# a.org/x v1.0.0\n## explicit; go 1.20\na.org/x\na.org/x/y\n"
+                "# b.org/z v0.1.0 => ./local/z\n## explicit\nb.org/z\n"
+                "# c.org/w v2.0.0\n## explicit\n")
+            self.assertEqual(mg.vendored_modules(d), [("a.org/x", "v1.0.0", None, 2),
+                                                     ("b.org/z", "v0.1.0", "./local/z", 1),
+                                                     ("c.org/w", "v2.0.0", None, 0)])
+            (Path(d) / "vendor" / "modules.txt").write_text("a.org/x\n")
+            with self.assertRaises(ValueError):
+                mg.vendored_modules(d)
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(mg.vendored_modules(d), [])
+        self.assertTrue(mg.module_licence("vendor/a.org/x/LICENSE", "a.org/x"))
+        self.assertTrue(mg.module_licence("vendor/a.org/x/LICENSES/MIT.txt", "a.org/x"))
+        self.assertFalse(mg.module_licence("vendor/a.org/x/v2/LICENSE", "a.org/x"))
+        self.assertFalse(mg.module_licence("vendor/a.org/xy/LICENSE", "a.org/x"))
+        self.assertFalse(mg.module_licence("vendor/a.org/LICENSE", "a.org/x"))
+
+
+# ---- screen: vendoring and the dependency gate ------------------------------------------------
+
+def mod(path, version="v1.0.0", replace=None, packages=1, licence=MIT):
+    files = {"x.go": "package x\n"}
+    if licence is not None:
+        files["LICENSE"] = licence
+    return {"path": path, "version": version, "replace": replace, "packages": packages, "files": files}
+
+
+class ScreenTest(Case):
+    def screen(self, name, files, rule=None, **kw):
+        head = make_repo(self.base, name, files)
+        return mg.screen(rule or decided(), cand(0, name, head, **kw), str(self.out / name), str(self.work / name),
+                         str(self.out / f"{name}-tree"))
+
+    def test_a_clean_candidate_is_vendored_checked_and_packed(self):
+        os.environ["FAKE_MODULES"] = json.dumps([mod("a.org/x"), mod("b.org/y", packages=0, licence=None)])
+        v = self.screen("ok", project(**{"vendor/modules.txt": "# stale\n", "vendor/q/LICENSE": MIT,
+                                         "go.sum": "a.org/x v1.0.0 h1:x\n"}))
+        self.assertEqual(v["result"], "screened", v)
+        self.assertTrue(v["committed_vendor_replaced"])
+        # a vendored module no package uses (nothing in modules.txt under it) is not gated
+        self.assertEqual((v["vendored_modules"], v["vendor_attempts"], v["license_files"]), (1, 1, ["LICENSE"]))
+        self.assertEqual(v["vendored_license_files"], 1)
+        for k in ("go_mod_sha256", "go_sum_sha256", "modules_txt_sha256"):
+            self.assertRegex(v[k], r"^[0-9a-f]{64}$")
+        self.assertTrue((self.out / "ok" / "vendor" / "a.org" / "x" / "LICENSE").is_file())
+        self.assertFalse((self.out / "ok" / "vendor" / "q").exists())
+        dest = self.work / "unpacked"
+        self.assertTrue(mq.unpack_tree(str(self.out / "ok-tree" / "src.tar.gz"), v["tree_sha256"], str(dest)))
+        self.assertTrue((dest / "vendor" / "a.org" / "x" / "x.go").is_file())
+        self.assertIn("# a.org/x v1.0.0", (dest / "vendor" / "modules.txt").read_text())
+        runs = [c for c in self.calls() if c[0] == "run"]
+        self.assertEqual(len(runs), 1)
+        j = " ".join(runs[0])
+        self.assertIn("--network bridge", j)  # the only container with a network
+        for flag in ("--cap-drop ALL", "--security-opt no-new-privileges", f"--user {os.getuid()}:{os.getgid()}",
+                     "--pids-limit 4096", "--memory 12g", f"GOPROXY={RULE['goproxy']}", "GOTOOLCHAIN=local",
+                     "GOFLAGS=-mod=mod", "CGO_ENABLED=0", "GOWORK=off"):
+            self.assertIn(flag, j)
+        self.assertIn(["pull", "-q", IMAGE], self.calls())
+
+    def test_a_module_without_dependencies_has_nothing_to_gate(self):
+        v = self.screen("nodeps", project())
+        self.assertEqual((v["result"], v["vendored_modules"], v["vendored_license_files"]), ("screened", 0, 0))
+        self.assertNotIn("modules_txt_sha256", v)
+
+    def test_gates_before_the_network_pull_no_image(self):
+        self.assertEqual(self.screen("nomod", project(**{"go.mod": None}))["result"], "no_root_go_mod")
+        self.assertEqual(self.screen("new", project(**{"go.mod": "module x\ngo 1.99\n"}))["result"],
+                         "go_version_unsupported")
+        self.assertEqual(self.screen("lib", project(**{"cmd/p/main.go": "package p\n"}))["result"], "no_main")
+        self.assertEqual(self.screen("bare", project(LICENSE=None))["result"], "no_license_text")
+        gpl = "GNU GENERAL PUBLIC LICENSE Version 3\n"
+        self.assertEqual(self.screen("gpl", project(**{"third_party/COPYING": gpl}))["result"], "license_scan_failed")
+        old = make_repo(self.base, "old", project(), date="2025-06-01T00:00:00+00:00")
+        v = mg.screen(decided(), cand(0, "old", old), str(self.out / "old"), str(self.work / "old"))
+        self.assertEqual(v["result"], "root_commit_before_cutoff")
+        self.assertEqual(self.calls(), [])
+
+    def test_the_rechecks_and_a_sha256_repository_are_final_verdicts(self):
+        v = mg.screen(decided(), cand(0, "s", "e" * 64), str(self.out / "s"), str(self.work / "s"))
+        self.assertEqual((v["result"], mq.kind(v["result"])), ("unsupported_object_format", "candidate"))
+        self.assertEqual(mg.screen(decided(), cand(0, "g", "c" * 40, lic="GPL-3.0"), "", "")["result"],
+                         "license_not_permissive")
+        self.assertEqual(mg.screen(decided(), cand(0, "n", None), "", "")["result"], "no_head")
+        self.assertEqual(mg.screen(decided(), cand(0, "e", "c" * 40, created="2025-12-31T23:59:59Z"), "", "")["result"],
+                         "created_before_cutoff")
+        self.assertEqual(self.calls(), [])
+
+    def test_a_failed_pull_is_infrastructure(self):
+        os.environ["FAKE_PULL_FAIL"] = "1"
+        v = self.screen("pull", project())
+        self.assertEqual((v["result"], mq.kind(v["result"])), ("docker_error", "infrastructure"))
+
+    def test_an_unpinned_image_stops(self):
+        os.environ["FB_IMAGE"] = "ghcr.io/fission-systems/freshbench-build-lang:latest"
+        with self.assertRaises(SystemExit):
+            self.screen("unpinned", project())
+
+    def test_a_network_failure_is_retried_then_infrastructure_a_candidate_failure_is_not(self):
+        counter = self.t / "vendor-count"
+        os.environ.update(FAKE_VENDOR_COUNT=str(counter),
+                          FAKE_VENDOR_FAIL="go: a.org/x@v1.0.0: Get \"https://proxy.golang.org/a.org/x/@v/v1.0.0.zip\": "
+                                           "dial tcp: lookup proxy.golang.org: i/o timeout")
+        v = self.screen("net", project())
+        self.assertEqual((v["result"], mq.kind(v["result"]), v["vendor_attempts"]),
+                         ("vendor_fetch_failed", "infrastructure", RULE["vendor_attempts"]))
+        self.assertEqual(counter.read_text(), str(RULE["vendor_attempts"]))
+        counter.unlink()
+        for msg in ("go: a.org/x@v1.0.0: reading https://proxy.golang.org/a.org/x/@v/v1.0.0.zip: 404 Not Found",
+                    "verifying a.org/x@v1.0.0: checksum mismatch",
+                    "go: updates to go.mod needed; to update it:\n\tgo mod tidy"):
+            os.environ["FAKE_VENDOR_FAIL"] = msg
+            name = f"cand{len(self.calls())}"
+            v = self.screen(name, project())
+            self.assertEqual((v["result"], mq.kind(v["result"]), v["vendor_attempts"]),
+                             ("vendor_failed", "candidate", 1), msg)
+            self.assertIn(msg.split("\n")[0][-20:], v["why"])
+            self.assertEqual(counter.read_text(), "1")
+            counter.unlink()
+
+    def test_the_dependency_gates(self):
+        gpl = "GNU GENERAL PUBLIC LICENSE Version 3\n"
+        for mods, want in (
+                ([mod("a.org/x"), mod("r.org/y", replace="../y")], "dependency_replaced"),
+                ([mod("a.org/x"), mod("r.org/y", replace="s.org/y v1.2.0")], "dependency_replaced"),
+                ([mod("a.org/x"), mod("n.org/y", licence=None)], "dependency_license_missing"),
+                ([mod("a.org/x"), mod("g.org/y", licence=gpl)], "dependency_license_failed"),
+                ([mod("a.org/x", packages=0, licence=gpl)], "dependency_license_failed"),  # every vendored file
+                ([mod("a.org/x"), mod("b.org/y")], "screened")):
+            os.environ["FAKE_MODULES"] = json.dumps(mods)
+            name = f"dep{len(self.calls())}"
+            v = self.screen(name, project())
+            self.assertEqual(v["result"], want, (mods[-1], v))
+            self.assertEqual(mq.kind(v["result"]), "pass" if want == "screened" else "candidate")
+
+    def test_an_unknown_dependency_gate_stops(self):
+        os.environ["FAKE_MODULES"] = json.dumps([mod("a.org/x")])
+        with self.assertRaises(SystemExit):
+            self.screen("gate", project(), rule=decided(dependency_license_gate="pilot"))
+
+
+# ---- build ------------------------------------------------------------------------------------
+
+class BuildTest(Case):
+    def setUp(self):
+        super().setUp()
+        src = self.t / "tree-src"
+        for rel, text in project(**{"vendor/modules.txt": "# a.org/x v1.0.0\na.org/x\n"}).items():
+            p = src / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+        self.tree = self.t / "tree" / "src.tar.gz"
+        self.sha = mq.pack_tree(str(src), str(self.tree))
+
+    def build(self, arch="aarch64", rule=None, sha=None):
+        self.n = getattr(self, "n", 0) + 1
+        return mg.build(rule or decided(), cand(0, "p", "c" * 40), arch, str(self.out / f"j{self.n}"),
+                        str(self.work / f"j{self.n}"), str(self.tree), sha or self.sha)
+
+    def test_two_builds_per_arch_offline_confined_counted_and_stripped(self):
+        for arch, goarch in RULE["goarch"].items():
+            v = self.build(arch)
+            self.assertEqual(v["result"], "qualifies", v)
+            pre = "" if arch == "x86_64" else "aarch64-"
+            self.assertEqual(sorted(v["builds"]), sorted(f"{pre}gc-{c}" for c in RULE["configs"]))
+            self.assertEqual(v["builds"][f"{pre}gc-Nl"]["eligible"], 80)
+            self.assertNotIn("eligible", v["builds"][f"{pre}gc-default"])
+            builds = [c for c in self.calls() if "build_go" in c]
+            self.assertEqual(builds[0][-2], "Nl")  # the counted gate first
+            self.assertTrue(all(f"FB_GO_ARCH={goarch}" in c for c in builds))
+            for c in builds:
+                self.assertIn("--network none", " ".join(c))
+                self.assertIn("/src:ro", " ".join(c))
+            self.assertEqual([c for c in self.calls() if c[0] == "count-go"], [["count-go", f"{pre}gc-Nl"]])
+            self.assertEqual(len([c for c in self.calls() if "fb_postbuild" in c]), len(RULE["configs"]))
+            snap = self.out / f"j{self.n}" / "snap" / f"{pre}gc-default"
+            for kind in ("stripped", "stripped-no-pclntab"):
+                self.assertTrue((snap / kind / "p").is_file(), kind)
+            self.log.unlink()
+
+    def test_the_minimum_is_inclusive_and_counted_on_the_snapshot(self):
+        os.environ["FAKE_ROWS"] = "50"
+        self.assertEqual(self.build()["result"], "qualifies")
+        os.environ["FAKE_ROWS"] = "49"
+        v = self.build()
+        self.assertEqual((v["result"], v["failed_build"]), ("too_few_functions", "aarch64-gc-Nl"))
+        self.assertNotIn("aarch64-gc-default", v["builds"])  # nothing more is built
+
+    def test_gates_and_their_kinds(self):
+        os.environ["FAKE_FAIL"] = "aarch64-gc-default"
+        v = self.build()
+        self.assertEqual((v["result"], v["failed_build"], mq.kind(v["result"])),
+                         ("build_failed", "aarch64-gc-default", "candidate"))
+        os.environ.pop("FAKE_FAIL")
+        os.environ["FAKE_COUNT_FAIL"] = "1"
+        v = self.build()
+        self.assertEqual((v["result"], mq.kind(v["result"])), ("count_failed", "infrastructure"))
+        os.environ.pop("FAKE_COUNT_FAIL")
+        os.environ["FAKE_NO_PCLNTAB_MISSING"] = "1"
+        v = self.build()
+        self.assertEqual((v["result"], mq.kind(v["result"])), ("strip_failed", "candidate"))
+        self.assertIn("stripped-no-pclntab", v["why"][0])
+        os.environ.pop("FAKE_NO_PCLNTAB_MISSING")
+        self.assertEqual(self.build(sha="0" * 64)["result"], "tree_missing")
+
+    def test_a_build_the_image_did_not_make_for_the_arch_is_infrastructure(self):
+        os.environ["FAKE_WRONGARCH"] = "gc-default"
+        v = self.build("x86_64")
+        self.assertEqual((v["result"], v["failed_build"], mq.kind(v["result"])),
+                         ("image_mismatch", "gc-default", "infrastructure"))
+        self.assertIn("not an x86_64 ELF", v["why"])
+        os.environ.pop("FAKE_WRONGARCH")
+        self.log.unlink()
+        os.environ["FAKE_WRONGENV"] = "aarch64-gc-Nl"
+        v = self.build("aarch64")
+        self.assertEqual((v["result"], v["failed_build"]), ("image_mismatch", "aarch64-gc-Nl"))
+        self.assertEqual([c for c in self.calls() if c[0] == "count-go"], [])  # never counted
+
+    def test_an_unpinned_image_an_unknown_arch_or_a_writable_freshbench_stops(self):
+        with self.assertRaises(SystemExit):
+            self.build("armv7")
+        os.environ["FRESHBENCH_BIN"] = str(self.out / "j99" / "freshbench")
+        with self.assertRaises(SystemExit):
+            mg.build(decided(), cand(0, "p", "c" * 40), "x86_64", str(self.out / "j99"), str(self.work / "j99"),
+                     str(self.tree), self.sha)
+        os.environ["FB_IMAGE"] = "ghcr.io/fission-systems/freshbench-build-lang:latest"
+        with self.assertRaises(SystemExit):
+            self.build()
+
+
+class SmokeTest(Case):
+    def test_the_image_smoke_builds_every_configuration_on_every_architecture(self):
+        with mock_env(FB_WORK=str(self.work)):
+            self.assertEqual(mg.smoke(decided(), str(ROOT / "build" / "m2_smoke_go")), [])
+            builds = [c for c in self.calls() if "build_go" in c]
+            self.assertEqual(sorted((c[c.index("env") + 1], c[-2]) for c in builds),
+                             sorted((f"FB_GO_ARCH={g}", cfg) for g in RULE["goarch"].values() for cfg in RULE["configs"]))
+            os.environ["FAKE_WRONGARCH"] = "gc-Nl"
+            probs = mg.smoke(decided(), str(ROOT / "build" / "m2_smoke_go"))
+            self.assertEqual(len(probs), 1)
+            self.assertTrue(probs[0].startswith("gc-Nl: "), probs)
+        self.assertTrue((ROOT / "build" / "m2_smoke_go" / "go.mod").is_file())
+
+
+# ---- decide (m2_qualify's) with the Go results ------------------------------------------------
+
+class DecideTest(unittest.TestCase):
+    def test_go_infrastructure_results_are_retried_and_capped(self):
+        for r in ("vendor_fetch_failed", "image_mismatch", "docker_error", "count_failed", "strip_error", "unfinished"):
+            self.assertEqual(mq.kind(r), "infrastructure", r)
+        for r in ("vendor_failed", "dependency_replaced", "dependency_license_missing", "dependency_license_failed",
+                  "no_root_go_mod", "go_mod_invalid", "go_version_unsupported", "no_main", "unsupported_object_format"):
+            self.assertEqual(mq.kind(r), "candidate", r)
+        cands = {"repos": [cand(0, "p", "c" * 40)]}
+        rec = None
+        for run in ("1", "2"):
+            a = {"run_id": run, "result": "vendor_fetch_failed", "kind": "infrastructure", "stage": "screen"}
+            rec = mq.fold(decided(), rec, 0, a, None, cands)
+        self.assertEqual((rec["result"], rec["final"], len(rec["attempts"])), ("infrastructure_failed_twice", True, 2))
+
+    def test_plan_through_the_go_driver(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = {"repos": [cand(i, f"p{i}", "c" * 40) for i in range(3)]}
+            (Path(d) / "c.json").write_text(json.dumps(c))
+            (Path(d) / "r.json").write_text(json.dumps(decided(projects=2)))
+            (Path(d) / "p.json").write_text(json.dumps(RULE))
+            drv = [sys.executable, str(ROOT / "build" / "m2_qualify_go.py")]
+            env = dict(os.environ, FB_IMAGE=IMAGE)
+            p = subprocess.run(drv + ["plan", str(Path(d) / "r.json"), str(Path(d) / "c.json"), "2"],
+                               capture_output=True, text=True, env=env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual([w["index"] for w in json.loads(p.stdout)], [0, 1])
+            p = subprocess.run(drv + ["plan", str(Path(d) / "p.json"), str(Path(d) / "c.json"), "2"],
+                               capture_output=True, text=True, env=env)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("proposed", p.stderr)
+            p = subprocess.run(drv + ["plan", str(Path(d) / "r.json"), str(Path(d) / "c.json"), "2"],
+                               capture_output=True, text=True, env=dict(os.environ, FB_IMAGE=OLD_IMAGE))
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("FB_GO_ARCH", p.stderr)
+
+
+# ---- the workflows ----------------------------------------------------------------------------
+
+class WorkflowTest(unittest.TestCase):
+    def test_manual_one_window_at_a_time_and_every_step_runs_the_go_driver(self):
+        import yaml
+        text = WORKFLOW.read_text()
+        wf = yaml.safe_load(text)
+        self.assertEqual(list(wf[True]), ["workflow_dispatch"])
+        self.assertEqual(wf["concurrency"]["group"], "qualify-m2-go")
+        self.assertEqual(wf["env"], {"RULE": "selection/m2-go/rule.json",
+                                     "CANDIDATES": "selection/m2-go/candidates.json",
+                                     "PRIOR": "selection/m2-go/qualification.jsonl"})
+        for cmd in ("stale", "plan", "screen", "passed", "build", "decide"):
+            self.assertIn(f"python3 build/m2_qualify_go.py {cmd}", text)
+        self.assertNotIn("build/m2_qualify.py ", text)
+        self.assertNotIn("m2-cpp", text)
+        self.assertNotIn("rust", text.lower())
+        self.assertIn("actions/workflows/qualify-m2-go.yml/runs", text)
+        self.assertIn('FB_IMAGE="$BUILD_IMAGE_LANG" python3 build/m2_qualify_go.py plan', text)
+        screen = wf["jobs"]["screen"]
+        self.assertEqual(screen["permissions"], {"contents": "read", "packages": "read"})
+        steps = [s.get("name") for s in screen["steps"]]
+        self.assertLess(steps.index("registry login"), steps.index("screen"))
+        self.assertLess(steps.index("screen"), steps.index("registry logout"))
+
+    def test_a_sweep_refuses_to_start_during_go_qualification(self):
+        sweep = (ROOT / ".github" / "workflows" / "sweep.yml").read_text()
+        self.assertIn("--workflow qualify-m2-go.yml", sweep)
+        self.assertIn("--workflow qualify-m2-cpp.yml", sweep)
+
+    def test_the_language_image_is_smoked_for_go(self):
+        text = (ROOT / ".github" / "workflows" / "image-lang.yml").read_text()
+        self.assertIn("build/m2_qualify_go.py smoke selection/m2-go/rule.json build/m2_smoke_go", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

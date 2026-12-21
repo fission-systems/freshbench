@@ -1,5 +1,4 @@
-"""Diagnostic runner and milestone decision (no binaries executed)."""
-import importlib.util
+"""Diagnostic runner (no binaries executed)."""
 import io
 import json
 from pathlib import Path
@@ -10,10 +9,6 @@ from unittest import mock
 
 from ci import go_pilot_e2e as runner
 
-p = Path(__file__).resolve().parents[1] / "selection/m2-go/decide.py"
-spec = importlib.util.spec_from_file_location("go_decision", p)
-decision = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(decision)
 
 
 def args(out, **kw):
@@ -104,34 +99,6 @@ class GoPilotTests(unittest.TestCase):
              mock.patch.object(runner, "run_pipeline") as run:
             runner.main()
         self.assertEqual(run.call_args.args[0].fission_cli, Path("cli"))
-
-
-class MilestoneTests(unittest.TestCase):
-    def setUp(self):
-        import hashlib
-        repos = [{"full_name": name, "commit":"a"*40,
-            "hash": hashlib.sha256(("freshbench-v1/"+name).encode()).hexdigest()}
-            for name in ("a/x","b/y","c/z")]
-        repos.sort(key=lambda r:r["hash"])
-        for i,r in enumerate(repos): r["index"]=i
-        self.c = {"repos":repos}
-        self.rule = {"build_image_digest":"sha256:"+"f"*64,"projects":1,"max_candidates":2,"configs":["Nl","default"],
-            "o0_min_eligible_functions":40,"o0_max_eligible_functions":600,"default_min_eligible_functions":1}
-
-    def v(self, i, result="qualifies"):
-        r=self.c["repos"][i]
-        return {"index":i,"repo":r["full_name"],"commit":r["commit"],"result":result,
-            "build_image_digest":self.rule["build_image_digest"],"reason":"build_failed","rows":{"Nl":42,"default":20},"raw_manifest_sha256":"b"*64,
-            "prepared_manifest_sha256":"c"*64,"truth_digest":"d"*64,"offline":True,"dependency_licenses_ok":True}
-
-    def test_order_pending_exhaustion_and_gates(self):
-        self.assertEqual(decision.decide(self.rule,self.c,[self.v(1)])["next_start"],0)
-        self.assertEqual(decision.decide(self.rule,self.c,[self.v(1),self.v(0,"rejected")])["last_index"],1)
-        self.assertEqual(decision.decide(self.rule,self.c,[self.v(0,"rejected"),self.v(1,"rejected")])["state"],"exhausted")
-        bad=self.v(0);bad["rows"]["Nl"]=39
-        with self.assertRaises(ValueError):decision.decide(self.rule,self.c,[bad])
-        bad=self.v(0);bad["commit"]="b"*40
-        with self.assertRaises(ValueError):decision.decide(self.rule,self.c,[bad])
 
 
 if __name__ == "__main__":
