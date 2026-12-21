@@ -15,7 +15,8 @@ archive alone and nothing else:
 * the SPDX matching guidelines' equivalent words (`website/equivalentwords.txt`);
 * the archive's tag, commit and sha256.
 
-The file is generated: never edit it by hand. A new SPDX tag is a new pin and a new gate version,
+The file is generated: never edit it by hand. Its attribution (the SPDX License List is CC-BY-3.0)
+is `build/m2_licenses/SPDX-ATTRIBUTION.md`, which must name the pinned tag. A new SPDX tag is a new pin and a new gate version,
 since verdicts made under one list are final under it.
 """
 import hashlib
