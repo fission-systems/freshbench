@@ -1,0 +1,26 @@
+FreshBench: a time stamp counter that depends only on the guest.
+
+qemu-user's rdtsc and rdtscp return the host's cycle counter. glibc's
+dynamic loader reads it at every start (rtld's timing statistics), so every
+x86 program would read an unpinned source and be not_measured. This returns
+1000 times the number of earlier reads instead: the same on every host, and
+increasing, as a program that measures an interval expects. RDRAND and RDSEED
+need no patch: QEMU answers them from qemu_guest_getrandom, which -seed makes
+deterministic.
+
+--- a/linux-user/i386/cpu_loop.c
++++ b/linux-user/i386/cpu_loop.c
+@@ -30,7 +30,12 @@
+ 
+ uint64_t cpu_get_tsc(CPUX86State *env)
+ {
+-    return cpu_get_host_ticks();
++    /*
++     * FreshBench: a time stamp counter that depends only on how often the
++     * guest read it, not on the host, so that rdtsc is a pinned source.
++     */
++    static uint64_t reads;
++    return ++reads * 1000;
+ }
+ 
+ static void write_dt(void *ptr, unsigned long addr, unsigned long limit,
