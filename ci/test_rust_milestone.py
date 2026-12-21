@@ -6,14 +6,14 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("decide", ROOT / "selection/m3-rust/decide.py")
+spec = importlib.util.spec_from_file_location("decide", ROOT / "selection/m2-rust/decide.py")
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
 
 class RustMilestone(unittest.TestCase):
     def setUp(self):
-        self.rule = json.loads((ROOT / "selection/m3-rust/rule.json").read_text())
+        self.rule = json.loads((ROOT / "selection/m2-rust/rule.json").read_text())
         names = sorted(["one/a", "two/b"], key=lambda n: hashlib.sha256(("freshbench-v1/"+n).encode()).hexdigest())
         self.candidates = {"repos": [dict(index=i, full_name=n, hash=hashlib.sha256(("freshbench-v1/"+n).encode()).hexdigest(), commit="1"*40) for i,n in enumerate(names)]}
 

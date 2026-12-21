@@ -2,13 +2,13 @@
 
 This implements a **new, unpublished Rust diagnostic corpus**. The immutable
 raw pilot at `corpus/pilot-rust/` has no MIR inputs; it must be rebuilt, never
-edited. Neither the diagnostic corpus nor a fixture is M3 qualification.
+edited. Neither the diagnostic corpus nor a fixture is `m2-rust` qualification.
 No corpus executable is run. Production Rust scoring/leaderboard support
 remains disabled (`lang::rust::SUPPORTED = false`).
 
 ## Frozen selection proposal
 
-`selection/m3-rust/rule.json` fixes the candidate window, permissive licences,
+`selection/m2-rust/rule.json` fixes the candidate window, permissive licences,
 exclusions, project count and stopping condition before qualification:
 first 20 qualifying projects in the first 200 candidates in the existing
 hash ordering, 30–400 eligible source functions per project at O0, at least
@@ -150,7 +150,7 @@ above against preserved smoke artifacts (`--directory`). No binary is
 executed.
 
 The old raw pilot is not downloaded or rebuilt here. A real candidate
-snapshot, the owner's frozen selection rule (`selection/m3-rust/rule.json` is
+snapshot, the owner's frozen selection rule (`selection/m2-rust/rule.json` is
 still a proposal, with no build image pinned) and independent tool
-qualification are required before publishing M3 or enabling Rust in the
+qualification are required before publishing `m2-rust` or enabling Rust in the
 production scorer. M1 remains immutable.

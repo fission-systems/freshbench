@@ -14,7 +14,7 @@ use crate::manifest::{self, sha256_bytes};
 use crate::prepare::{PreparedBinary, PreparedBuild, SelectedFunction};
 use crate::{dataset, language::Language};
 
-const RULE: &[u8] = include_bytes!("../../../../selection/m3-rust/rule.json");
+const RULE: &[u8] = include_bytes!("../../../../selection/m2-rust/rule.json");
 const PRODUCER: &str = "clang LLVM (rustc version 1.100.1 (20ddd0171 2026-11-25))";
 
 #[derive(Deserialize)]
