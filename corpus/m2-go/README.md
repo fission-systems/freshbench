@@ -48,7 +48,7 @@ release) is not met by this corpus.
 ## Candidates
 
 `selection/enumerate_created.py` (`build_open`, the open-rule path) on the proposed rule; snapshot
-2026-12-21T12:39:11Z. The search has no licence qualifier: each result's licence is checked against
+2026-12-21T14:19:18Z. The search has no licence qualifier: each result's licence is checked against
 the rule, so the counts below also give the candidates under any licence. Star ranges and, where
 needed, creation-date ranges keep every query inside the search API's 1,000 results
 (`selection/m2-go/queries.jsonl.gz` has every query and page; no slice fell short of its
@@ -59,15 +59,15 @@ licence; "over 200 MB" counts candidates above the old cap):
 
 | band (stars) | share | any licence | OSI or `other` | after `exclude.py` and M1 | of which `other` | over 200 MB | pinned prefix | pinned |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 50-499 | 10 | 25,273 | 21,638 | 21,337 | 1,346 | 366 | 1,000 | 1,000 |
-| 500-4999 | 10 | 5,393 | 5,058 | 4,975 | 371 | 197 | 1,000 | 1,000 |
+| 50-499 | 10 | 25,273 | 21,638 | 21,337 | 1,347 | 366 | 1,000 | 1,000 |
+| 500-4999 | 10 | 5,393 | 5,058 | 4,975 | 371 | 196 | 1,000 | 1,000 |
 | >=5000 | 10 | 933 | 910 | 895 | 81 | 119 | 1,000 | 895 |
-| all | 30 | 31,599 | 27,606 | 27,207 | 1,798 | 682 | | 2,895 |
+| all | 30 | 31,599 | 27,606 | 27,207 | 1,799 | 681 | | 2,895 |
 
 The licence check dropped 3,891 repositories without a licence, and 48 CC0-1.0, 42 WTFPL, 9
 CC-BY-SA-4.0, 6 BSD-3-Clause-Clear, 5 CC-BY-4.0, 1 ODbL-1.0 (not OSI-approved); the other rule
 checks dropped 9 (9 with no or another primary language); `selection/exclude.py` dropped 399 by name
-or owner. Candidates by licence: MIT 12,950, Apache-2.0 7,548, `other` 1,798, GPL-3.0 1,517,
+or owner. Candidates by licence: MIT 12,949, Apache-2.0 7,548, `other` 1,799, GPL-3.0 1,517,
 BSD-3-Clause 1,034, AGPL-3.0 824, MPL-2.0 505, BSD-2-Clause 374, GPL-2.0 166, Unlicense 133,
 LGPL-3.0 133, ISC 120, and 14 other licences.
 

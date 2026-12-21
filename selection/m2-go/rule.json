@@ -111,11 +111,11 @@
  },
  "snapshot": {
   "header": "selection/m2-go/candidates.json",
-  "taken": "2026-12-21T12:39:11Z",
+  "taken": "2026-12-21T14:19:18Z",
   "files": {
-   "candidates.jsonl.gz": "05af139cc29fb6676e31c07c012e925311910d9f7f35adea7817f3137d55b5db",
-   "excluded.jsonl.gz": "d589760b8819414d012f1da1bda2bc7cf7e95781477978061f48ac24eb61f56f",
-   "queries.jsonl.gz": "b35c574a74efe2b34e7994fd36a59e979dd40586275d9675d18812c90d046179"
+   "candidates.jsonl.gz": "83e19e29021fe0bf97095f7fdf7f0a54f21698f268a13d2c89695e7947ed0cbe",
+   "excluded.jsonl.gz": "2f7981874d43446c9a86c2d6f40bf4836c5097c4e9e0f4281b448da3b3f69431",
+   "queries.jsonl.gz": "913fb3f653e454f72dc7ab2c62dcc71139852f0c42420a0d4544471508949ef0"
   },
   "candidates": 27207,
   "made_by": "selection/enumerate_created.py selection/m2-go/rule.json selection/m2-go (verify: enumerate_created.py verify selection/m2-go selection/m2-go/rule.json)"

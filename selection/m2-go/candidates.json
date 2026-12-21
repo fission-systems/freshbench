@@ -1,6 +1,6 @@
 {
  "corpus": "m2-go",
- "snapshot": "2026-12-21T12:39:11Z",
+ "snapshot": "2026-12-21T14:19:18Z",
  "rule": "selection/m2-go/rule.json",
  "window": {
   "github_language": "Go",
@@ -125,7 +125,7 @@
    "after_exclude_py": 21337,
    "candidates": 21337,
    "over_200mb": 366,
-   "license_other": 1346,
+   "license_other": 1347,
    "share": 10,
    "pin_prefix": 1000,
    "pinned": 1000,
@@ -137,7 +137,7 @@
    "after_rule": 5058,
    "after_exclude_py": 4975,
    "candidates": 4975,
-   "over_200mb": 197,
+   "over_200mb": 196,
    "license_other": 371,
    "share": 10,
    "pin_prefix": 1000,
@@ -162,15 +162,15 @@
  "files": {
   "candidates.jsonl.gz": {
    "rows": 27207,
-   "sha256": "05af139cc29fb6676e31c07c012e925311910d9f7f35adea7817f3137d55b5db"
+   "sha256": "83e19e29021fe0bf97095f7fdf7f0a54f21698f268a13d2c89695e7947ed0cbe"
   },
   "excluded.jsonl.gz": {
    "rows": 4410,
-   "sha256": "d589760b8819414d012f1da1bda2bc7cf7e95781477978061f48ac24eb61f56f"
+   "sha256": "2f7981874d43446c9a86c2d6f40bf4836c5097c4e9e0f4281b448da3b3f69431"
   },
   "queries.jsonl.gz": {
-   "rows": 450,
-   "sha256": "b35c574a74efe2b34e7994fd36a59e979dd40586275d9675d18812c90d046179"
+   "rows": 459,
+   "sha256": "913fb3f653e454f72dc7ab2c62dcc71139852f0c42420a0d4544471508949ef0"
   }
  }
 }
