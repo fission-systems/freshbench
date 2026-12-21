@@ -2,7 +2,7 @@
 
 This is the next stage of #158, using the Go source graph and DWARF signature
 work in #156/#157. A prepared Go corpus can use the ordinary truth builder,
-decompile, rescore and report commands. This is **not** M3 qualification or
+decompile, rescore and report commands. This is **not** `m2-go` qualification or
 permission to put a Go tool on the leaderboard.
 
 ## Raw inputs
@@ -132,7 +132,7 @@ configurations. That fails closed, and closures are not rows.
 
 ## Fixed population rule before qualification
 
-`selection/m3-go/rule.json` proposes the initial rule before any qualification:
+`selection/m2-go/rule.json` proposes the initial rule before any qualification:
 first 20 qualifying projects in the existing SHA-256 candidate order and at
 most 200 candidates, both gc configs with 40–600 eligible Nl functions and a
 nonempty default build. Use the existing pinned snapshot enumeration
@@ -142,7 +142,7 @@ Before actual qualification, review the proposed rule and pin the build image.
 Then record each candidate's final verdict; evidence for a qualifier includes
 the two independent target counts, raw/prepared manifest SHA-256, truth digest,
 image pin, offline build and dependency-license gate. Every verdict binds the
-rule and candidate snapshot file hashes. `selection/m3-go/decide.py` stops at
+rule and candidate snapshot file hashes. `selection/m2-go/decide.py` stops at
 the first pending/infrastructure verdict, never skips a candidate, and returns
 complete or exhausted by the fixed rule. A completed decision alone does not
 publish a milestone. Full qualification, frozen corpus assembly and language

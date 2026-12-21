@@ -10,7 +10,7 @@ from unittest import mock
 
 from ci import go_pilot_e2e as runner
 
-p = Path(__file__).resolve().parents[1] / "selection/m3-go/decide.py"
+p = Path(__file__).resolve().parents[1] / "selection/m2-go/decide.py"
 spec = importlib.util.spec_from_file_location("go_decision", p)
 decision = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(decision)
