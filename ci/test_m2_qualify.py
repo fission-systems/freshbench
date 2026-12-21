@@ -148,6 +148,29 @@ class RootCommitTest(RepoCase):
                 mq.fetch_roots("owner/proto", head, str(self.work), self.deadline())
         self.assertIn("protocol.allow=never", mq.git_config())
 
+    def test_git_starts_no_background_maintenance(self):
+        # the m2-cpp audit: in r1, `git fetch` (git 2.56 on the runner) started a detached
+        # `git maintenance run --auto` that rewrote .git/modules/*/objects/pack while pack_tree
+        # read the tree, and two candidates crashed twice (FileNotFoundError on a .tmp-*-pack-*.rev)
+        sub_head = make_repo(self.base, "sub", {"lib.cpp": "int f() { return 1; }\n"})
+        head = make_repo(self.base, "withsub", {"main.cpp": MAIN, "LICENSE": MIT})
+        repo = self.base / "owner" / "withsub"
+        git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q",
+            "file://" + str(self.base / "owner" / "sub"), "lib/sub")
+        git(repo, "commit", "-q", "-m", "sub")
+        head = git(repo, "rev-parse", "HEAD")
+        trace = Path(self.tmp.name) / "trace.txt"
+        with mock_env(GIT_TRACE=str(trace)):
+            ok, subs, why = mq.clone("owner/withsub", head, str(self.work / "src"), self.deadline())
+            mq.fetch_roots("owner/withsub", head, str(self.work), self.deadline())
+        self.assertTrue(ok, why)
+        self.assertEqual(subs, ["lib/sub"])
+        self.assertTrue(sub_head)
+        commands = trace.read_text()
+        self.assertIn("fetch", commands)
+        background = re.findall(r"run_command: git (?:maintenance run|gc)[^\n]*", commands)
+        self.assertEqual(background, [])
+
 
 class ScreenTest(RepoCase):
     def screen(self, name, files, links=(), **kw):
