@@ -19,6 +19,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RULE = json.loads((ROOT / "selection" / "m2-swift" / "rule.json").read_text())
+
+
+def pre_scope(rule):
+    """The rule with the window values the owner's candidate-scope decisions of 2026-12-21 superseded
+    (kept in the rule under `superseded`). The qualification code does not read the open rule yet (no
+    cutoff keys, licence gate osi-v1, the compressed snapshot, the band-aware plan: the follow-ups in
+    corpus/m2-swift/README.md), so its screen is exercised with these values."""
+    old = rule["superseded"]["values"]
+    r = json.loads(json.dumps(rule))
+    r["candidates"]["created_on_or_after"] = old["candidates.created_on_or_after"]
+    r["candidates"]["licenses"] = {v.lower(): v for v in old["candidates.licenses"]}
+    r["root_commit_on_or_after"] = old["root_commit_on_or_after"]
+    return r
+
+
+PRE = pre_scope(RULE)
 FIX = ROOT / "ci" / "fixtures" / "m2_licenses"
 
 
@@ -196,7 +212,7 @@ class RepoCase(unittest.TestCase):
 
 
 class ScreenTest(RepoCase):
-    def screen(self, name, files, rule=RULE, **kw):
+    def screen(self, name, files, rule=PRE, **kw):
         head = make_repo(self.base, name, files)
         return ms.screen(rule, cand(0, name, head, **kw), str(self.out / name / "lic"), str(self.work / name),
                          str(self.out / name / "tree"))
@@ -255,7 +271,7 @@ class ScreenTest(RepoCase):
             self.assertEqual(v["result"], "bad_package_resolved", ident)
         dep = self.dep("d1")
         self.assertEqual(self.screen("many", {**pkg, "Package.resolved": resolved([dep])},
-                                     rule={**RULE, "max_dependencies": 0})["result"], "too_many_dependencies")
+                                     rule={**PRE, "max_dependencies": 0})["result"], "too_many_dependencies")
         self.assertEqual(self.screen("bare", {"Package.swift": MANIFEST})["result"], "no_license_text")
         self.assertEqual(self.screen("lic", pkg, lic="GPL-3.0")["result"], "license_not_permissive")
         self.assertEqual(self.screen("early", pkg, created="2025-12-31T23:59:59Z")["result"], "created_before_cutoff")
@@ -643,21 +659,40 @@ class RuleTest(unittest.TestCase):
         for digest in t["base_image_platforms"].values():
             self.assertRegex(digest, r"^sha256:[0-9a-f]{64}$")
 
+    def test_the_candidate_scope_of_2026_12_21(self):
+        # owner, second set (docs/rfc-m2-corpus.md 8.0, M2-D22): no cutoff, no star cap, every OSI
+        # licence and other, 2 GiB, star bands
+        c = RULE["candidates"]
+        self.assertNotIn("created_on_or_after", c)
+        self.assertNotIn("root_commit_on_or_after", RULE)
+        self.assertEqual((c["stars"], c["max_size_kb"], RULE["license_gate"]), ([50, None], 2097152, "osi-v1"))
+        self.assertEqual(len(c["licenses"]), 39)
+        self.assertEqual(c["licenses"]["other"], "NOASSERTION")
+        self.assertIn("gpl-3.0", c["licenses"])
+        self.assertNotIn("cc0-1.0", c["licenses"])  # not OSI-approved
+        s = RULE["popularity_strata"]
+        self.assertEqual([b["stars"] for b in s["bands"]], [[50, 499], [500, 4999], [5000, None]])
+        en.check_strata(RULE)
+        self.assertEqual(s["share"]["per_band"], {'50-499': 10, '500-4999': 10, '>=5000': 10})
+        self.assertEqual(s["pin_prefix"]["per_band"], {k: s["pin_prefix"]["multiple"] * v
+                                                       for k, v in s["share"]["per_band"].items()})
+        self.assertEqual(RULE["strata"]["reference_build"], {'config': 'Onone', 'arch': 'x86_64', 'compiler': 'swiftc'})
+        self.assertIn("not decided", RULE["strata"]["status"])
+
     def test_the_committed_snapshot_is_the_rules_window(self):
-        c = json.loads((ROOT / "selection" / "m2-swift" / "candidates.json").read_text())
-        self.assertEqual(c["window"], RULE["candidates"])
-        self.assertTrue(all(r["language"] == "Swift" for r in c["repos"]))
-        self.assertTrue(all(r["license"] in RULE["candidates"]["licenses"].values() for r in c["repos"]))
-        self.assertTrue(all(r["created_at"] >= RULE["candidates"]["created_on_or_after"] for r in c["repos"]))
-        self.assertEqual([r["index"] for r in c["repos"]], list(range(c["count"])))
-        self.assertEqual([r["hash"] for r in c["repos"]], sorted(r["hash"] for r in c["repos"]))
-        self.assertTrue(all(r["hash"] == en.selection_hash(r["full_name"]) for r in c["repos"]))
-        self.assertTrue(all(re.fullmatch(r"[0-9a-f]{40}", r["commit"] or "") for r in c["repos"]))
-        self.assertEqual(c["counts"]["pinned"], c["count"])
-        self.assertNotIn("qualification.jsonl", os.listdir(ROOT / "selection" / "m2-swift"))  # no verdict yet
-        e = json.loads((ROOT / "selection" / "m2-swift" / "excluded.json").read_text())
-        c2, _ = en.recheck(RULE, json.loads(json.dumps(c)), e, "t")
-        self.assertEqual(c2["repos"], c["repos"])
+        # the open rule: no cutoff, OSI licences and other, star bands, a pinned prefix per band
+        sel = str(ROOT / "selection" / "m2-swift")
+        self.assertEqual(en.audit_open(RULE, sel), [])
+        head, rows = en.load_open(sel)
+        self.assertEqual(head["corpus"], "m2-swift")
+        self.assertEqual(RULE["snapshot"]["files"], {k: v["sha256"] for k, v in head["files"].items()})
+        self.assertEqual((RULE["snapshot"]["taken"], RULE["snapshot"]["candidates"]), (head["snapshot"], head["count"]))
+        self.assertTrue(all(r["language"] == "Swift" for r in rows["candidates.jsonl.gz"]))
+        self.assertEqual(head["counts"]["incomplete_results"], 0)
+        # a slice whose pages held fewer results than its total_count is recorded, never hidden
+        leaves = [q for q in rows["queries.jsonl.gz"] if q.get("leaf")]
+        self.assertEqual(head["counts"]["search_shortfall"], sum(q["shortfall"] for q in leaves))
+        self.assertFalse(os.path.exists(os.path.join(sel, "qualification.jsonl")))  # no verdict yet
 
 
 class WorkflowTest(unittest.TestCase):

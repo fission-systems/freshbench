@@ -10,41 +10,88 @@ section 8), so even a frozen `m2-swift` would have no table until that work land
 |---|---|
 | corpus id | `m2-swift` (a rebuild is `m2-swift-r2`, never an edit) |
 | rule | [`selection/m2-swift/rule.json`](../../selection/m2-swift/rule.json), `"status": "proposed"` |
-| candidates | [`selection/m2-swift/candidates.json`](../../selection/m2-swift/candidates.json): 1,067, ordered and pinned, no verdicts |
+| candidates | [`selection/m2-swift/candidates.json`](../../selection/m2-swift/candidates.json) (header) and `candidates.jsonl.gz`: 10,913 in three star bands, ordered; a prefix of each band pinned; no verdicts |
 | qualification | `.github/workflows/qualify-m2-swift.yml`, `build/m2_swift.py` (on `build/m2_qualify.py` and `build/m2_license.py`) |
 | build image | `build/Dockerfile.swift` on `swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64`, built per architecture by `.github/workflows/image-swift.yml`; **not built yet**, so `BUILD_IMAGE_SWIFT_X86_64` and `BUILD_IMAGE_SWIFT_AARCH64` are not in `ci/pins.env` and `qualify-m2-swift.yml` refuses to start |
 | dataset | none yet (one dataset repository per corpus, M2-D19) |
 
+## Candidate scope (owner, 2026-12-21)
+
+The owner's second set of decisions of 2026-12-21 (`docs/rfc-m2-corpus.md` revision 4: status,
+section 8.0, M2-D22 to M2-D24) applies to this rule:
+
+* **No freshness cutoff and no star cap.** No creation-date or root-commit cutoff; 50 or more stars.
+  Creation and root-commit dates are still recorded as metadata; no selection rule and no score
+  reads them. The window of SW-D1 (created on or after 2026-01-01, 50-3,000 stars) is superseded.
+* **Every OSI-approved licence, copyleft included, and `other`.** The repository's GitHub licence
+  key only narrows the population (`candidates.licenses_from` in the rule names the sources); the
+  licence gate `osi-v1`, built in its own change, decides on the licence files. A repository with no
+  licence is not a candidate.
+* **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets and output caps for large
+  repositories are a paper estimate (`large_repository_budgets`, M2-D23), replaced by one measured
+  build before the rule is fixed.
+* **Popularity strata (M2-D22, decided).** Bands of 50-499, 500-4,999 and 5,000 or more stars,
+  recorded at enumeration and pinned in the snapshot. Each band gets an equal share of the 30
+  projects (10 each), filled in hash order within the band. A short band is reported and never
+  filled from another band.
+* **Size strata** (`strata`, `docs/rfc-stratification.md` section 8, PR #281): proposed; S1-S7 are
+  not decided, and the size bands are placeholders: no Swift project code bytes are measured.
+
+**No claim of freshness.** This population includes code that predates the training data of
+LLM-based decompilers and code tool developers may have tuned against. Contamination is a
+hypothesis, never a measured claim: no report may call these rows fresh, unseen or uncontaminated,
+and a difference between popularity bands is not evidence of contamination, because popular projects
+also differ in size, style and age. #111's revisit condition (rows newer than every registered
+release) is not met by this corpus.
+
 ## Candidates
 
-`selection/enumerate_created.py`, snapshot 2026-12-21T10:19:22Z. Ten queries, one per permissive
-licence, each `language:"Swift" stars:50..3000 created:>=2026-01-01 fork:false archived:false
-template:false size:<=204800 license:<id>` (`selection/m2-swift/queries.json` has every query and page).
+`selection/enumerate_created.py` (`build_open`, the open-rule path) on the proposed rule; snapshot
+2026-12-21T12:13:38Z. The search has no licence qualifier: each result's licence is checked against
+the rule, so the counts below also give the candidates under any licence. Star ranges and, where
+needed, creation-date ranges keep every query inside the search API's 1,000 results
+(`selection/m2-swift/queries.jsonl.gz` has every query and page; no slice fell short of its
+`total_count`; no response had `incomplete_results`). 13,186 distinct repositories were found.
 
-| stage | candidates | dropped |
-|---|---:|---|
-| search results (union of the ten licences) | 1,069 | |
-| the rule re-checked on each result | 1,069 | 0 |
-| `selection/exclude.py` | 1,067 | 2 `name` (`shadow`, `screen`) |
-| M1's 20 repositories | 1,067 | 0 |
-| pinned to the default branch's head | 1,067 | 0 without a default branch |
+Per band (measured; "any licence" is every search result that passes every rule check except the
+licence; "over 200 MB" counts candidates above the old cap):
 
-The ten `total_count`s: MIT 899, Apache-2.0 153, BSD-3-Clause 8, BSD-2-Clause 4, Unlicense 3, 0BSD 2,
-ISC 0, Zlib 0, BSL-1.0 0, MIT-0 0 (1,069). The snapshot is taken under a proposed rule: if the owner
-changes the window, the snapshot is taken again before any verdict exists.
+| band (stars) | share | any licence | OSI or `other` | after `exclude.py` and M1 | of which `other` | over 200 MB | pinned prefix | pinned |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 50-499 | 10 | 10,691 | 8,632 | 8,596 | 548 | 214 | 1,000 | 1,000 |
+| 500-4999 | 10 | 2,263 | 2,111 | 2,102 | 164 | 95 | 1,000 | 1,000 |
+| >=5000 | 10 | 226 | 216 | 215 | 17 | 23 | 1,000 | 215 |
+| all | 30 | 13,180 | 10,959 | 10,913 | 729 | 332 | | 2,215 |
 
-**Supply is the open question** (RFC section 9.3, measured locally on AArch64): of a 1-in-5 sample
-of these candidates (214), 2 qualify and 1 of them passes the licence gate; of a 1-in-20 sample of
-the 10-49-star population (136), none qualifies. The paper estimate for this snapshot is about 5
-qualifying projects, not 30 (SW-D1, SW-D2).
+The licence check dropped 2,185 repositories without a licence, and 27 CC0-1.0, 4 WTFPL, 3
+CC-BY-4.0, 2 BSD-4-Clause, 1 CC-BY-SA-4.0, 1 ODbL-1.0 (not OSI-approved); the other rule checks
+dropped 4 (4 with no or another primary language); `selection/exclude.py` dropped 46 by name or
+owner. Candidates by licence: MIT 7,807, Apache-2.0 1,036, `other` 729, GPL-3.0 710, AGPL-3.0 171,
+BSD-3-Clause 145, BSD-2-Clause 88, MPL-2.0 72, Unlicense 50, GPL-2.0 45, ISC 19, LGPL-3.0 17, and 9
+other licences.
+
+**Pinning** (proposed, `popularity_strata.pin_prefix`). The first 100 x share candidates of each
+band, in hash order within the band, are pinned to their default branch's head at enumeration; a
+band shorter than its prefix is pinned whole. A later candidate of a band is reached only by
+`enumerate_created.py extend <dir> <band> <to>`, which pins the next ones and records the extension
+in the snapshot; nobody chooses which. The files' sha256 are in the rule (`snapshot`) and in the
+header (`candidates.json`); `enumerate_created.py verify selection/m2-swift
+selection/m2-swift/rule.json` checks the files and every row against the rule.
+
+**Supply is the open question** (RFC section 9.3, measured locally on AArch64 on the superseded
+snapshot): of a 1-in-5 sample of its 1,067 candidates (214), 2 qualified and 1 of them passed the
+licence gate of the time. That is a yield near 1 % (paper), so a pinned prefix of 1,000 per band
+would hold about 10 qualifiers, the band's share; older and more popular packages may build on Linux
+more or less often than the sample did (not measured).
 
 ## Qualification (proposed)
 
 A candidate qualifies when, in this order (the first failure is its verdict; `build/m2_swift.py`):
 
-1. the licence, creation date and pin re-checked (`license_not_permissive`, `created_before_cutoff`,
-   `no_head`), and every root commit on or after 2026-01-01T00:00:00Z (`root_commit_before_cutoff`),
-   as `m2-cpp`;
+1. the licence and pin re-checked (`license_not_permissive`, `no_head`), and the root commits
+   fetched with their dates recorded, as `m2-cpp`; no cutoff applies under the open rule (the code
+   still applies the superseded `created_before_cutoff` and `root_commit_before_cutoff`; see
+   [Before qualification](#before-qualification-the-open-rule));
 2. a clone at the pin with submodules (one protocol, no symlinks, no LFS), as `m2-cpp`;
 3. a `Package.swift` at the root (`no_package_swift`), and the swift-tools-version of the manifest
    SwiftPM would read within [4.0, 6.4.4], what the pinned SwiftPM accepts
@@ -53,8 +100,9 @@ A candidate qualifies when, in this order (the first failure is its verdict; `bu
    (`too_many_dependencies`), none from a registry (`unsupported_dependency_kind`), each fetchable over
    https (`unsupported_dependency_url`); every pin fetched at its pinned revision (a failed fetch is
    `clone_failed`, infrastructure), and none with submodules (`unsupported_dependency_submodules`);
-5. the licence gate of `m2-cpp` (`build/m2_license.py`, fail closed) on the package and on every
-   dependency (`license_scan_failed`, `no_license_text`);
+5. the licence gate (`build/m2_license.py`, fail closed; `osi-v1` under the open rule, `m2-cpp`'s
+   permissive gate in the code today) on the package and on every dependency
+   (`license_scan_failed`, `no_license_text`);
 6. on each architecture, natively, offline and confined in the pinned image: SwiftPM evaluates the
    manifest (`manifest_failed`), the root package has an executable product or target
    (`no_executable_product`), and a package with remote dependencies has a `Package.resolved`
@@ -73,6 +121,23 @@ Every verdict records what the gate measured: the manifest file and tools versio
 kind, imports of Apple-only modules (guarded or not), the dependencies, the executables, and per
 build the DWARF versions, project functions by kind (closure, witness, thunk, specialisation, async
 partial function), `.rela.text` entries and the Swift runtime's linkage.
+
+## Before qualification: the open rule
+
+The qualification code predates the scope decision and does not read the open rule yet. Before the
+first window, and after `osi-v1` lands (branch `selection/m2-license-audit`):
+
+* the screen (`build/m2_swift.py`, and `build/m2_qualify.py` where shared) must read a rule without
+  `created_on_or_after` and `root_commit_on_or_after` as having no cutoff, still recording
+  `root_commit_at`, and check the repository's licence against the rule's OSI list and `other`;
+* the licence gate must be `osi-v1`, for the package and for every dependency (SW-D8 becomes an
+  `osi-v1` question);
+* `plan` and `decide` must read the compressed snapshot (`enumerate_created.load_open`) and walk the
+  popularity bands: each band in hash order up to its share, only within its pinned prefix, with a
+  short band reported and never filled from another band;
+* the size-strata reserve and the large-repository budgets apply once decided.
+
+Until then nothing is dispatched: the rule is proposed, and the workflow refuses it.
 
 ## Before truth exists
 

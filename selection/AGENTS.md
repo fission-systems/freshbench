@@ -66,8 +66,8 @@ CPP-8, decided 2026-12-04):
   no verdict and is in the next window) and never added by hand.
 
 `selection/m2-swift/` (docs/rfc-m2-swift.md) is the same machinery for Swift, under a rule that is
-still `"status": "proposed"`: `candidates.json` was enumerated by `enumerate_created.py` from that rule
-and has no verdict. `build/m2_swift.py` (`qualify-m2-swift.yml`) is `build/m2_qualify.py` with Swift's
+still `"status": "proposed"`: its snapshot was enumerated by `enumerate_created.py` from that rule (the
+open rule of 2026-12-21: no cutoff, popularity strata) and has no verdict. `build/m2_swift.py` (`qualify-m2-swift.yml`) is `build/m2_qualify.py` with Swift's
 screen and build; the windows, attempts, retries and decision are m2_qualify's own. Do not dispatch it
 before the owner decides the rule; a changed window is a new snapshot, taken before any verdict.
 

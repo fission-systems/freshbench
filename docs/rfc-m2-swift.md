@@ -6,6 +6,13 @@ Status:
   revision 4): Swift is one of the six M2 languages; it goes straight to a corpus, without a pilot
   ("바로 코퍼스로"), so its qualification gate measures what a pilot would have; and every M2
   language is worked on in parallel, one selection and qualification change each.
+* **Candidate scope, decided by the owner on 2026-12-21** (second set, `rfc-m2-corpus.md` section
+  8.0 and M2-D22): no creation or root-commit cutoff, no star cap (50 or more stars), every
+  OSI-approved licence and `other` through the licence gate `osi-v1`, repositories up to 2 GiB, and
+  popularity strata (50-499, 500-4,999 and 5,000 or more stars, an equal share each). This
+  supersedes SW-D1, and SW-D8 becomes a question for `osi-v1` (Apache-2.0 with the Swift Runtime
+  Library Exception is an OSI licence with an exception). The supply numbers of sections 9 and 10
+  describe the superseded window; `corpus/m2-swift/README.md` has the open snapshot's.
 * **Everything else in this RFC is proposed, not decided.** The rule
   (`selection/m2-swift/rule.json`) carries `"status": "proposed"`, and the decisions of
   [section 12](#12-decisions) carry a recommendation each, not an answer.
@@ -612,14 +619,14 @@ Each is proposed. The rule holds the recommendation; nothing is decided until th
 
 | id | question | options | recommended |
 |---|---|---|---|
-| SW-D1 | candidate window | (a) created and root commits on or after 2026-01-01, 50-3,000 stars, as `m2-cpp`; (b) 2025-01-01 cutoff, 50+ stars; (c) 2026-01-01 with 10+ stars | (a): (c) was measured to add nothing (0 of 136 in the 10-49-star population) at about 3.5 times the candidates; (b) adds about 2 projects with the licence gate (paper estimate) for a year less freshness (9.3) |
+| SW-D1 | candidate window (**superseded 2026-12-21** by the candidate scope; see the status) | (a) created and root commits on or after 2026-01-01, 50-3,000 stars, as `m2-cpp`; (b) 2025-01-01 cutoff, 50+ stars; (c) 2026-01-01 with 10+ stars | (a): (c) was measured to add nothing (0 of 136 in the 10-49-star population) at about 3.5 times the candidates; (b) adds about 2 projects with the licence gate (paper estimate) for a year less freshness (9.3) |
 | SW-D2 | projects | (a) 30, as `m2-cpp`: not reachable under any window measured (9.3); (b) qualify the whole snapshot once in hash order and keep what qualifies, at most 30, published as that many (paper estimate: about 5); (c) defer `m2-swift`: dispatch nothing now and measure the supply again later; (d) another candidate source, such as packages a registry reports as building on Linux: a new selection input with its own provenance, unmeasured | (b): about 70 runner-hours (10) turn the estimate into a measured count; then the owner decides whether that many projects justify the scorer work of section 8, or falls back to (c). Never filled by hand |
 | SW-D3 | architectures | (a) x86-64 and AArch64, native runners; (b) x86-64 only | (a) |
 | SW-D4 | configurations | (a) `-Onone`, `-O`, `-Osize` under `-c release`, `-g` in all; (b) add `-Ounchecked`; (c) `-c debug` for `-Onone` | (a): one compile mode (whole-module), the level the only difference (4.3) |
 | SW-D5 | linker | (a) `lld` on both; (b) gold on x86-64, `lld` on AArch64; (c) no `--emit-relocs` | (a): gold fails on AArch64 (4.4); one linker for both |
 | SW-D6 | runtime linkage | (a) dynamic (SwiftPM's default); (b) `--static-swift-stdlib` | (a) (6) |
 | SW-D7 | dependencies | (a) `Package.resolved` required when there are remote dependencies, pins fetched and mirrored, at most 64, no dependency submodules; (b) resolve at screen time and record the result; (c) (a) plus dependency submodules, fetched by the screen and redirected inside the container | (a): builds what the project pinned; (c) would let about 2 % more candidates reach the build (9.3), for more code |
-| SW-D8 | Apple's Apache-2.0 with the Swift Runtime Library Exception | (a) keep failing it; (b) accept exactly that text, in a separate shared-gate change; (c) accept Apache-2.0 plus anything | (b), before any verdict, decided together with the `NOTICE` policy of the `m2-cpp` audit (#280), since both act on every M2 corpus (9.4) |
+| SW-D8 | Apple's Apache-2.0 with the Swift Runtime Library Exception (under the 2026-12-21 scope, decided by `osi-v1`) | (a) keep failing it; (b) accept exactly that text, in a separate shared-gate change; (c) accept Apache-2.0 plus anything | (b), before any verdict, decided together with the `NOTICE` policy of the `m2-cpp` audit (#280), since both act on every M2 corpus (9.4) |
 | SW-D9 | what counts as a program | (a) the root package declares an executable product or target; all its executables are built and kept; (b) also libraries, through a test or a generated driver | (a): no generated code |
 | SW-D10 | minimum size | (a) 50 project functions with code in the `-Onone` DWARF; (b) none; (c) 50 eligible rows, once the scorer exists | (a) now, (c) when the scorer lands, in a new rule |
 | SW-D11 | rows per (project, build) | 150, as CPP-4 | 150 |
