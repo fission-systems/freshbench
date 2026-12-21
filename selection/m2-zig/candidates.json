@@ -1,6 +1,6 @@
 {
  "corpus": "m2-zig",
- "snapshot": "2026-12-21T12:12:05Z",
+ "snapshot": "2026-12-21T14:19:18Z",
  "rule": "selection/m2-zig/rule.json",
  "window": {
   "github_language": "Zig",
@@ -108,27 +108,27 @@
  },
  "api": "gh api -X GET search/repositories -f q=<query> -f per_page=100 -f page=<n> -f sort=stars -f order=desc",
  "counts": {
-  "search_unique": 704,
-  "after_rule": 615,
-  "after_exclude_py": 599,
-  "after_m1": 599,
-  "pinned": 599,
+  "search_unique": 705,
+  "after_rule": 616,
+  "after_exclude_py": 600,
+  "after_m1": 600,
+  "pinned": 600,
   "no_default_branch": 0,
   "search_shortfall": 0,
   "incomplete_results": 0
  },
  "bands": {
   "50-499": {
-   "search_unique": 602,
-   "any_licence": 602,
-   "after_rule": 520,
-   "after_exclude_py": 505,
-   "candidates": 505,
-   "over_200mb": 10,
+   "search_unique": 603,
+   "any_licence": 603,
+   "after_rule": 521,
+   "after_exclude_py": 506,
+   "candidates": 506,
+   "over_200mb": 11,
    "license_other": 42,
    "share": 7,
    "pin_prefix": 700,
-   "pinned": 505,
+   "pinned": 506,
    "no_default_branch": 0
   },
   "500-4999": {
@@ -158,19 +158,19 @@
    "no_default_branch": 0
   }
  },
- "count": 599,
+ "count": 600,
  "files": {
   "candidates.jsonl.gz": {
-   "rows": 599,
-   "sha256": "e1b40f8d626c739db3a2d0cb1ece4bd4ebbff12da96722ecdabb5b6569d16d1e"
+   "rows": 600,
+   "sha256": "0c352e6304f96cf3705327dbf47b3873ea11a070788370c531334aea68503dc1"
   },
   "excluded.jsonl.gz": {
    "rows": 105,
-   "sha256": "df6bfe328c98f82368d01f679bc4c46290195430be4b7bbf9c92a8add33f1796"
+   "sha256": "1f6b181d3f3c9aaecbaea13f6979851fefb162a916d88076027e8ddb7292cae2"
   },
   "queries.jsonl.gz": {
    "rows": 9,
-   "sha256": "9c4d90453910267e4b4a064d0f22b6cd32b8bab99dc5e5d70260ef9ce91130f1"
+   "sha256": "f6a55a9c6406a2c783db9f17eb616f4c8f659e875a7768562aca25d944cce380"
   }
  }
 }

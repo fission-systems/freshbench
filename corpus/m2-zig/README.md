@@ -10,7 +10,7 @@ Face. FreshBench has no Zig scorer yet (see [Before truth](#before-truth-scorer-
 |---|---|
 | corpus id | `m2-zig` (a rebuild is `m2-zig-r2`, never an edit) |
 | rule | [`selection/m2-zig/rule.json`](../../selection/m2-zig/rule.json), `"status": "proposed"`; its `open_decisions` are the owner's |
-| candidates | [`selection/m2-zig/candidates.json`](../../selection/m2-zig/candidates.json) (header) and `candidates.jsonl.gz`: 599 in three star bands, ordered, every one pinned (each band is shorter than its pinned prefix), no verdict |
+| candidates | [`selection/m2-zig/candidates.json`](../../selection/m2-zig/candidates.json) (header) and `candidates.jsonl.gz`: 600 in three star bands, ordered, every one pinned (each band is shorter than its pinned prefix), no verdict |
 | qualification | `.github/workflows/qualify-m2-zig.yml`, `build/m2_zig_qualify.py` (calls `build/m2_qualify.py` and `build/m2_license.py`), `build/m2_zig_measure.py` |
 | toolchain | Zig 0.17.1, the newest stable release on 2026-12-21: `zig-x86_64-linux-0.17.1.tar.xz`, 57,411,036 bytes, sha256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a` (`ziglang.org/download/index.json`; its minisign signature verified against ziglang.org's key on 2026-12-21), in `build/Dockerfile.lang` at `/opt/zig` |
 | build image | not built. `image-lang.yml` builds `build/Dockerfile.lang` and, before the push, the Zig smoke (`build/m2_zig_smoke/`); the digest is then committed as `BUILD_IMAGE_ZIG` (its own pin, so `BUILD_IMAGE_LANG` of the other corpora does not move) |
@@ -27,8 +27,8 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
 * **Every OSI-approved licence, copyleft included, and `other`.** The repository's GitHub licence
   key only narrows the population (`candidates.licenses_from` in the rule names the sources); the
   licence gate `osi-v1`, built in its own change, decides on the licence files.
-* **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets for large repositories are a
-  paper estimate (`large_repository_budgets`, M2-D23).
+* **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets for large repositories are a paper
+  estimate (`large_repository_budgets`, M2-D23).
 * **Popularity strata (M2-D22, decided).** Bands of 50-499, 500-4,999 and 5,000 or more stars,
   pinned at enumeration. Each band gets an equal share of the 20 projects (7, 7 and 6: how the
   remainder is placed is proposed, `open_decisions`), filled in hash order within the band. A short
@@ -39,41 +39,42 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
 **No claim of freshness.** This population includes code that predates the training data of
 LLM-based decompilers and code tool developers may have tuned against. Contamination is a
 hypothesis, never a measured claim: no report may call these rows fresh, unseen or uncontaminated,
-and a difference between popularity bands is not evidence of contamination. #111's revisit
-condition (rows newer than every registered release) is not met by this corpus.
+and a difference between popularity bands is not evidence of contamination. #111's revisit condition
+(rows newer than every registered release) is not met by this corpus.
 
 ## Candidates
 
 `selection/enumerate_created.py` (`build_open`, the open-rule path) on the proposed rule; snapshot
-2026-12-21T12:12:05Z. The search has no licence qualifier: each result's licence is checked against
+2026-12-21T14:19:18Z. The search has no licence qualifier: each result's licence is checked against
 the rule, so the counts below also give the candidates under any licence. Star ranges and, where
 needed, creation-date ranges keep every query inside the search API's 1,000 results
 (`selection/m2-zig/queries.jsonl.gz` has every query and page; no slice fell short of its
-`total_count`, and no response had `incomplete_results`).
+`total_count`; no response had `incomplete_results`). 705 distinct repositories were found.
 
-Per band (measured; "any licence" is every search result that passes every rule check but the
+Per band (measured; "any licence" is every search result that passes every rule check except the
 licence; "over 200 MB" counts candidates above the old cap):
 
 | band (stars) | share | any licence | OSI or `other` | after `exclude.py` and M1 | of which `other` | over 200 MB | pinned prefix | pinned |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 50-499 | 7 | 602 | 520 | 505 | 42 | 10 | 700 | 505 |
+| 50-499 | 7 | 603 | 521 | 506 | 42 | 11 | 700 | 506 |
 | 500-4999 | 7 | 92 | 86 | 85 | 7 | 5 | 700 | 85 |
 | >=5000 | 6 | 10 | 9 | 9 | 0 | 2 | 600 | 9 |
-| all | 20 | 704 | 615 | 599 | 49 | 17 | | 599 |
+| all | 20 | 705 | 616 | 600 | 49 | 18 | | 600 |
 
-The licence check dropped 86 repositories without a licence, 2 WTFPL and 1 CC0-1.0 (neither is
-OSI-approved); `selection/exclude.py` dropped 16 by name. Candidates by licence: MIT 407, `other`
-49, Apache-2.0 46, GPL-3.0 38, 0BSD 11, Unlicense 10, AGPL-3.0 7, MPL-2.0 7, BSD-3-Clause 7,
-GPL-2.0 4, EUPL-1.2 3, UPL-1.0 2, BSD-2-Clause 2, and one each of ISC, BlueOak-1.0.0, LGPL-3.0,
-Zlib, EPL-2.0 and MIT-0. The band of 5,000 or more stars holds 9 candidates for a share of 6, so it
-is likely to be short; it is reported, never filled from another band.
+The licence check dropped 86 repositories without a licence, and 2 WTFPL, 1 CC0-1.0 (not
+OSI-approved); `selection/exclude.py` dropped 16 by name or owner. Candidates by licence: MIT 408,
+`other` 49, Apache-2.0 46, GPL-3.0 38, 0BSD 11, Unlicense 10, AGPL-3.0 7, MPL-2.0 7, BSD-3-Clause 7,
+GPL-2.0 4, EUPL-1.2 3, UPL-1.0 2, and 7 other licences. The band of 5,000 or more stars holds 9
+candidates for a share of 6, so it is likely to be short; it is reported, never filled from another
+band. Every Zig band is shorter than its pinned prefix, so every candidate is pinned.
 
-**Pinning.** The first 100 x share candidates of each band, in hash order within the band, are
-pinned to their default branch's head at enumeration (proposed, `popularity_strata.pin_prefix`).
-Every Zig band is shorter than its prefix, so every candidate is pinned. A later candidate of a
-longer band is reached only by `enumerate_created.py extend`, recorded in the snapshot. The files'
-sha256 are in the rule (`snapshot`) and in the header; `enumerate_created.py verify
-selection/m2-zig selection/m2-zig/rule.json` checks the files and every row against the rule.
+**Pinning** (proposed, `popularity_strata.pin_prefix`). The first 100 x share candidates of each
+band, in hash order within the band, are pinned to their default branch's head at enumeration; a
+band shorter than its prefix is pinned whole. A later candidate of a band is reached only by
+`enumerate_created.py extend <dir> <band> <to>`, which pins the next ones and records the extension
+in the snapshot; nobody chooses which. The files' sha256 are in the rule (`snapshot`) and in the
+header (`candidates.json`); `enumerate_created.py verify selection/m2-zig
+selection/m2-zig/rule.json` checks the files and every row against the rule.
 
 ### Superseded evidence (measured 2026-12-21, `selection/m2-zig/supply.json`)
 
