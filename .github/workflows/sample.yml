@@ -18,6 +18,10 @@ name: sample
 #   A subset is preview-only: `publish` requires the sample publication gate
 #   (`ci/sample_publish.py`) to pass, meaning the complete default tool set
 #   with every sample row covered and recorded in results.json (`tool_set`).
+#   A sample of a retired corpus (corpus/retired.json) is preview-only too: the
+#   gate refuses it. M1 is retired since 2026-12-21, so this workflow's M1
+#   sample (m1-sample-v1) no longer publishes: a dispatch with `publish` fails
+#   in its first step, before any tool runs; one without it still makes the preview.
 # * Fail closed: the page is written only when every tool's job finished and
 #   left rows and outputs. A tool's failures inside the run (crash, timeout,
 #   unsupported target) are rows, not a missing tool; a job that does not finish
@@ -50,6 +54,16 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
+      # the gate (ci/sample_publish.py) refuses the sample of a retired corpus;
+      # `publish` is refused here, before hours of tool runs, not after them
+      - name: refuse to publish the sample of a retired corpus
+        if: inputs.publish
+        run: |
+          set -euo pipefail
+          if [ "$(python3 ci/corpora.py retired m1)" != false ]; then
+            echo "publish refused: corpus m1 is retired (corpus/retired.json); dispatch without publish for a sample-preview" >&2
+            exit 1
+          fi
       - id: tools
         env:
           WANT: "${{ inputs.tools }}"
@@ -456,5 +470,5 @@ jobs:
       - name: refuse to publish a partial sample
         if: inputs.publish && steps.pub.outputs.ok != 'true'
         run: |
-          echo "publish refused: the sample is preview-only (uploaded as sample-preview)" >&2
+          echo "publish refused: the sample is preview-only (uploaded as sample-preview); the gate's output above says why" >&2
           exit 1

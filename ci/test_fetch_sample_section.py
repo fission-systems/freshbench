@@ -8,6 +8,7 @@ from ci.fetch_sample_section import (FILES, FIRST_RUN, PAGE_TRANSLATIONS, PAGES,
 
 ALL = FILES | TRANSLATIONS | PAGES | PAGE_TRANSLATIONS
 from ci.sample_publish import tool_policy
+from ci.test_sample_publish import HEADER, live_corpora
 
 REPO = "fission-systems/freshbench"
 REGISTRY = json.loads((Path(__file__).resolve().parent / "tools.json").read_text())
@@ -36,6 +37,7 @@ def good_results():
             "missing": [],
             "excluded": EXCLUDED,
         },
+        "header": dict(HEADER),
     }
 
 
@@ -126,8 +128,10 @@ class Fetch(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.out = Path(self.tmp.name) / "site" / "sample"
+        # the sections below are of a corpus that still publishes (M1 before 2026-12-21)
+        self.corpora = live_corpora(Path(self.tmp.name) / "corpus")
 
-    def run_fetch(self, runs, artifacts, contents=None):
+    def run_fetch(self, runs, artifacts, contents=None, corpora_dir=None):
         """artifacts: run id -> list of artifact dicts; contents: run id -> file names a download gives."""
         asked = []
         contents = contents or {}
@@ -148,7 +152,8 @@ class Fetch(unittest.TestCase):
                 write(dest, spec)
             return True
 
-        return fetch(REPO, self.out, get, download, first=self.FIRST), asked
+        return fetch(REPO, self.out, get, download, first=self.FIRST,
+                     corpora_dir=corpora_dir or self.corpora), asked
 
     ART = [{"name": "sample-site", "expired": False}]
 
@@ -242,6 +247,23 @@ class Fetch(unittest.TestCase):
             got, asked = self.run_fetch(runs, {rid: self.ART}, {rid: (FILES, results)})
             self.assertEqual((got, asked), (None, [rid]), i)
             self.assertFalse(self.out.exists(), i)
+
+    def test_a_section_of_a_retired_corpus_is_not_published_and_does_not_fall_back(self):
+        runs = [run(1, "2026-11-01T00:00:00Z"), run(2, "2026-12-01T00:00:00Z")]
+        arts = {1: self.ART, 2: self.ART}
+        (self.corpora / "retired.json").write_text(json.dumps(
+            {"m1": {"since": "2026-12-21", "decision": "retired in a test"}}))
+        got, asked = self.run_fetch(runs, arts, {1: ALL, 2: ALL})
+        self.assertEqual((got, asked), (None, [2]))
+        self.assertFalse(self.out.exists())
+        self.assertFalse((self.out.parent / "ko" / "sample").exists())
+
+    def test_the_committed_corpora_publish_no_m1_sample_section(self):
+        # owner decision 2026-12-21: M1 is retired, and its newest section stays off the site
+        root = Path(__file__).resolve().parent.parent / "corpus"
+        got, asked = self.run_fetch([run(1)], {1: self.ART}, {1: ALL}, corpora_dir=root)
+        self.assertEqual((got, asked), (None, [1]))
+        self.assertFalse(self.out.exists())
 
     def test_expired_or_absent_artifacts_give_nothing(self):
         got, _ = self.run_fetch([run(1)], {1: [{"name": "sample-site", "expired": True}]}, {1: FILES})

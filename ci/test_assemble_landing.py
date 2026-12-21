@@ -3,8 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ci import site_i18n as i18n
-from ci.assemble_landing import SAMPLE_ANCHOR, SAMPLE_CARD_ANCHOR, assemble
+from ci import corpora, site_i18n as i18n
+from ci.assemble_landing import RETIRED_ANCHOR, SAMPLE_ANCHOR, SAMPLE_CARD_ANCHOR, assemble
+from ci.test_sample_publish import live_corpora
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -98,10 +99,45 @@ class AssembleLanding(unittest.TestCase):
                 self.assertLess(html.index('id="card-official"'), html.index('id="card-sample"'))
                 self.assertLess(html.index('id="card-sample"'), html.index('id="leaderboard"'))
 
+    def test_a_retired_corpus_gets_a_notice_in_every_language_in_place_of_its_ranking(self):
+        # owner decision 2026-12-21: M1 is retired; its data stays at its pinned revision
+        m1 = corpora.load("m1", check_manifest=False)
+        url = f"https://huggingface.co/datasets/{m1['dataset']}/tree/{m1['revision']}/{m1['subtree']}"
+        link = f'<a href="{url}"><code>{m1["revision"][:12]}</code></a>'
+        table = i18n.load()
+        with tempfile.TemporaryDirectory() as t:
+            assemble(ROOT, t)
+            for lang, page in (("en", "index.html"), ("ko", "ko/index.html"), ("zh", "zh/index.html")):
+                html = (Path(t) / page).read_text()
+                self.assertNotIn(RETIRED_ANCHOR, html, lang)
+                want = i18n.t(table, lang, "retired_notice", "M1", "2026-12-21", link)
+                self.assertEqual(html.count(f'<p class="note" id="retired-m1">{want}</p>'), 1, lang)
+                for language in ("C, C++, Go, Rust, Zig, Swift", "C、C++、Go、Rust、Zig、Swift"):
+                    if language in want:
+                        break
+                else:
+                    self.fail(f"{lang}: the notice names no M2 languages")
+                # in the leaderboard section, where a ranking would be
+                at = html.index('id="retired-m1"')
+                self.assertLess(html.index('id="leaderboard"'), at)
+                self.assertLess(at, html.index('id="methodology"'))
+                self.assertNotIn("sample/index.html", html, lang)
+
+    def test_without_a_retired_corpus_there_is_no_notice(self):
+        with tempfile.TemporaryDirectory() as t:
+            live = live_corpora(Path(t) / "corpus")
+            assemble(ROOT, Path(t) / "site", corpora_dir=live)
+            for page in ("index.html", "ko/index.html", "zh/index.html"):
+                html = (Path(t) / "site" / page).read_text()
+                self.assertNotIn("retired-", html, page)
+                self.assertNotIn(RETIRED_ANCHOR, html, page)
+
     def test_a_template_without_the_card_anchor_is_refused(self):
         from ci.assemble_landing import render
         with self.assertRaises(ValueError):
             render("<p>x</p>" + SAMPLE_ANCHOR, i18n.load(), "en")
+        with self.assertRaises(ValueError):  # nor one without the retired notice's
+            render("<p>x</p>" + SAMPLE_ANCHOR + SAMPLE_CARD_ANCHOR, i18n.load(), "en")
 
     def test_an_unknown_placeholder_is_refused(self):
         from ci.assemble_landing import render

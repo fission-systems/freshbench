@@ -8,7 +8,7 @@ corpus at `/<id>/`. Each is gated, reported and deduplicated on its own; no
 number of one corpus is on another's page, and a table never pools two.
 
     corpus_pages.py plan --run-list FILE [--dispatch-runs JSON --dispatch-corpus ID]
-                         [--published STATE_FILE [--declared JSON]]
+                         [--published STATE_FILE [--declared JSON]] [--corpora DIR]
         the tables to build, as JSON [{corpus, label, site_path, runs}], root first.
         A push builds every non-empty list of the run list. A dispatch builds its
         runs as its corpus's table (none: nothing to build) and every other list
@@ -26,6 +26,10 @@ number of one corpus is on another's page, and a table never pools two.
           {"state": "unknown", "why": ".."}   its record expired or is unreadable: the
                                               deploy stops unless --declared (a dispatch
                                               input) lists the corpora live now, all built.
+        A retired corpus (corpus/retired.json, ci/corpora.py `retired`) is never
+        built: the run list may hold no run of it, a dispatch of it is refused, and
+        a deploy does not carry it from the last deploy's record (nor require it
+        after a legacy deploy, nor rebuild it when declared): its ranking goes.
     corpus_pages.py report SITE TABLES --freshbench FB --work DIR --policy ARGS
         `freshbench report` of each table (all rows and the renamed-clone-
         deduplicated view) into SITE/<site_path>, from DIR/<id>/ (what
@@ -63,7 +67,8 @@ def plan(run_list, dispatch_runs=None, dispatch_corpus=None, published=None, dec
     deploy history's state (see the module doc) when this build deploys, and
     `declared` the corpora an operator says are live when that state is
     unknown."""
-    lists = corpora.load_run_list(run_list, corpora_dir)
+    lists = corpora.load_run_list(run_list, corpora_dir)  # refuses runs of a retired corpus
+    gone = corpora.retired(corpora_dir)
     tables = {c: r for c, r in lists.items() if r}
     if dispatch_runs is not None:
         runs = corpora.parse_runs(json.loads(dispatch_runs or "[]"), "dispatched runs")
@@ -71,6 +76,9 @@ def plan(run_list, dispatch_runs=None, dispatch_corpus=None, published=None, dec
             return []
         corpora.directory(dispatch_corpus, corpora_dir)
         require(dispatch_corpus in corpora.available(corpora_dir), f"no corpus {dispatch_corpus}")
+        require(dispatch_corpus not in gone,
+                f"{dispatch_corpus} is retired since {gone.get(dispatch_corpus, {}).get('since')} "
+                f"(corpus/{corpora.RETIRED}): a retired corpus publishes no ranking")
         tables[dispatch_corpus] = runs
     if published is not None and tables:
         state = published.get("state") if isinstance(published, dict) else None
@@ -81,10 +89,12 @@ def plan(run_list, dispatch_runs=None, dispatch_corpus=None, published=None, dec
                 c = t.get("corpus") if isinstance(t, dict) else None
                 require(c in corpora.available(corpora_dir),
                         f"the last deploy published {c!r}, which is not a corpus here")
+                if c in gone:
+                    continue  # retired since: this deploy removes its ranking
                 if c not in tables:
                     tables[c] = corpora.parse_runs(t.get("runs"), f"the last deploy's runs of {c}")
         elif state == "legacy":
-            require(corpora.LEGACY in tables,
+            require(corpora.LEGACY in tables or corpora.LEGACY in gone,
                     f"the last deploy predates the record of its tables and published {corpora.LEGACY}: "
                     f"a deploy without it would remove it. List its runs under \"{corpora.LEGACY}\" in "
                     "ci/leaderboard_runs.json (or dispatch them)")
@@ -93,6 +103,8 @@ def plan(run_list, dispatch_runs=None, dispatch_corpus=None, published=None, dec
                     f"what is published cannot be told ({published.get('why')}): a deploy could remove a "
                     "ranking. Dispatch pages.yml with `published` listing the corpora live now")
             for c in corpora.parse_ids(declared, "declared corpora", corpora_dir):
+                if c in gone:
+                    continue  # live now, retired since: this deploy removes it
                 require(c in tables, f"{c} is declared published but has no runs in this build")
         else:
             require(state == "never", f"unknown deploy history state {state!r}")
@@ -223,6 +235,7 @@ def main(argv=None):
     p.add_argument("--dispatch-corpus", default=corpora.LEGACY)
     p.add_argument("--published", type=Path, help="the deploy history's state (this build deploys)")
     p.add_argument("--declared", help="JSON list of the corpora live now, when the history is unknown")
+    p.add_argument("--corpora", type=Path, default=corpora.CORPORA, help="the corpus directory (default: corpus/)")
     r = sub.add_parser("report")
     r.add_argument("site")
     r.add_argument("tables", type=Path)
@@ -233,7 +246,7 @@ def main(argv=None):
     if args.cmd == "plan":
         published = json.loads(args.published.read_text()) if args.published else None
         print(json.dumps(plan(args.run_list.read_text(), args.dispatch_runs, args.dispatch_corpus, published,
-                              args.declared or None), separators=(",", ":")))
+                              args.declared or None, corpora_dir=args.corpora), separators=(",", ":")))
     else:
         report(args.site, json.loads(args.tables.read_text()), args.freshbench, args.work, shlex.split(args.policy))
 

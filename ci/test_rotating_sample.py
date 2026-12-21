@@ -278,11 +278,28 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(sorted(self.on["workflow_dispatch"]["inputs"]), ["period"])
 
     def test_it_runs_on_main_with_a_read_only_token_and_no_secret(self):
-        job = self.doc["jobs"]["draw"]
-        self.assertEqual(job["if"], "github.ref == 'refs/heads/main'")
+        self.assertEqual(sorted(self.doc["jobs"]), ["draw", "live"])
+        self.assertEqual(self.doc["jobs"]["live"]["if"], "github.ref == 'refs/heads/main'")
+        # since corpus/retired.json: the draw also needs its corpus not retired (below)
+        self.assertEqual(self.doc["jobs"]["draw"]["if"],
+                         "github.ref == 'refs/heads/main' && needs.live.outputs.draw == 'true'")
         self.assertEqual(self.doc["permissions"], {})
-        self.assertEqual(job["permissions"], {"contents": "read"})
+        for job in self.doc["jobs"].values():
+            self.assertEqual(job["permissions"], {"contents": "read"})
         self.assertNotIn("secrets.", self.text)
+
+    def test_a_retired_corpus_draws_nothing(self):
+        live, draw = self.doc["jobs"]["live"], self.doc["jobs"]["draw"]
+        self.assertEqual(draw["needs"], "live")
+        self.assertEqual(live["outputs"], {"draw": "${{ steps.c.outputs.draw }}"})
+        check = next(s for s in live["steps"] if s.get("id") == "c")["run"]
+        self.assertIn('"$(python3 ci/corpora.py retired m1)" = true', check)
+        self.assertIn('echo "draw=false"', check)
+        # the check builds nothing and fetches no corpus file
+        self.assertEqual([s.get("uses", "").split("@")[0] for s in live["steps"]], ["actions/checkout", ""])
+        # M1 is retired (2026-12-21): the schedule and a dispatch draw nothing
+        r = subprocess.run(["python3", "ci/corpora.py", "retired", "m1"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(r.stdout, "true\n", r.stderr)
 
     def test_every_action_is_pinned_by_commit_and_no_expression_is_in_a_script(self):
         for s in self.steps:
