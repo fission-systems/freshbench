@@ -56,7 +56,10 @@ CPP-8, decided 2026-12-04):
   band in hash order; only a fixed prefix of each band (`pin_prefix`) is pinned, and `extend` pins
   further candidates of a band with the extension recorded in the snapshot. The snapshot is
   `candidates.json` (a header with per-band counts and each file's sha256) beside gzipped JSON lines;
-  `verify` checks them against the header.
+  `verify <dir> <rule.json>` checks them against the header and the rule: every row, every exclusion
+  re-applied (the rule on the fields each rule exclusion records, `exclude.py`, M1), every extension
+  against the prefix before it, and every published count recomputed from the files. Writes are
+  staged and committed by replacing the header last; `recover` finishes or undoes an interrupted one.
 - `qualification.jsonl` is every attempt at every candidate tried (with its run id) and the final
   verdict when there is one, written by the `decide` job of `qualify-m2-cpp.yml` and committed between
   windows; `plan` refuses a new window while a finished run's file is not committed, and `decide`
