@@ -112,13 +112,13 @@
  },
  "snapshot": {
   "header": "selection/m2-swift/candidates.json",
-  "taken": "2026-12-21T12:13:38Z",
+  "taken": "2026-12-21T14:19:18Z",
   "files": {
-   "candidates.jsonl.gz": "95da67c877197b51aff9622c79c4777dfe882ddc8d3253a00b94d84e623b7da4",
-   "excluded.jsonl.gz": "eddb79204964e7cb0bb9539a0341cae22322e42401216d265613e9614124f1eb",
-   "queries.jsonl.gz": "f809cde5b313430d6c8ef816d3bff44d7d302273b27c03e7b3596e6c000c7364"
+   "candidates.jsonl.gz": "9e2e88e3b7930ad49fd7a544cd129b13ea284abefad60b82c08b5bed9eaab860",
+   "excluded.jsonl.gz": "5ebb5ae12fe29344e8d6c36e5ac137bb83c80d895dc0fd5ce9ec06fdfe128457",
+   "queries.jsonl.gz": "f91f769203cef667cef382ae7cbfc816fb51f46dd2dd5de8ae826a3472c25da5"
   },
-  "candidates": 10913,
+  "candidates": 10912,
   "made_by": "selection/enumerate_created.py selection/m2-swift/rule.json selection/m2-swift (verify: enumerate_created.py verify selection/m2-swift selection/m2-swift/rule.json)"
  },
  "strata": {

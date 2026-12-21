@@ -10,7 +10,7 @@ section 8), so even a frozen `m2-swift` would have no table until that work land
 |---|---|
 | corpus id | `m2-swift` (a rebuild is `m2-swift-r2`, never an edit) |
 | rule | [`selection/m2-swift/rule.json`](../../selection/m2-swift/rule.json), `"status": "proposed"` |
-| candidates | [`selection/m2-swift/candidates.json`](../../selection/m2-swift/candidates.json) (header) and `candidates.jsonl.gz`: 10,913 in three star bands, ordered; a prefix of each band pinned; no verdicts |
+| candidates | [`selection/m2-swift/candidates.json`](../../selection/m2-swift/candidates.json) (header) and `candidates.jsonl.gz`: 10,912 in three star bands, ordered; a prefix of each band pinned; no verdicts |
 | qualification | `.github/workflows/qualify-m2-swift.yml`, `build/m2_swift.py` (on `build/m2_qualify.py` and `build/m2_license.py`) |
 | build image | `build/Dockerfile.swift` on `swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64`, built per architecture by `.github/workflows/image-swift.yml`; **not built yet**, so `BUILD_IMAGE_SWIFT_X86_64` and `BUILD_IMAGE_SWIFT_AARCH64` are not in `ci/pins.env` and `qualify-m2-swift.yml` refuses to start |
 | dataset | none yet (one dataset repository per corpus, M2-D19) |
@@ -47,26 +47,26 @@ release) is not met by this corpus.
 ## Candidates
 
 `selection/enumerate_created.py` (`build_open`, the open-rule path) on the proposed rule; snapshot
-2026-12-21T12:13:38Z. The search has no licence qualifier: each result's licence is checked against
+2026-12-21T14:19:18Z. The search has no licence qualifier: each result's licence is checked against
 the rule, so the counts below also give the candidates under any licence. Star ranges and, where
 needed, creation-date ranges keep every query inside the search API's 1,000 results
 (`selection/m2-swift/queries.jsonl.gz` has every query and page; no slice fell short of its
-`total_count`; no response had `incomplete_results`). 13,186 distinct repositories were found.
+`total_count`; no response had `incomplete_results`). 13,185 distinct repositories were found.
 
 Per band (measured; "any licence" is every search result that passes every rule check except the
 licence; "over 200 MB" counts candidates above the old cap):
 
 | band (stars) | share | any licence | OSI or `other` | after `exclude.py` and M1 | of which `other` | over 200 MB | pinned prefix | pinned |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 50-499 | 10 | 10,691 | 8,632 | 8,596 | 548 | 214 | 1,000 | 1,000 |
+| 50-499 | 10 | 10,690 | 8,631 | 8,595 | 548 | 214 | 1,000 | 1,000 |
 | 500-4999 | 10 | 2,263 | 2,111 | 2,102 | 164 | 95 | 1,000 | 1,000 |
 | >=5000 | 10 | 226 | 216 | 215 | 17 | 23 | 1,000 | 215 |
-| all | 30 | 13,180 | 10,959 | 10,913 | 729 | 332 | | 2,215 |
+| all | 30 | 13,179 | 10,958 | 10,912 | 729 | 332 | | 2,215 |
 
 The licence check dropped 2,185 repositories without a licence, and 27 CC0-1.0, 4 WTFPL, 3
 CC-BY-4.0, 2 BSD-4-Clause, 1 CC-BY-SA-4.0, 1 ODbL-1.0 (not OSI-approved); the other rule checks
 dropped 4 (4 with no or another primary language); `selection/exclude.py` dropped 46 by name or
-owner. Candidates by licence: MIT 7,807, Apache-2.0 1,036, `other` 729, GPL-3.0 710, AGPL-3.0 171,
+owner. Candidates by licence: MIT 7,807, Apache-2.0 1,036, `other` 729, GPL-3.0 710, AGPL-3.0 170,
 BSD-3-Clause 145, BSD-2-Clause 88, MPL-2.0 72, Unlicense 50, GPL-2.0 45, ISC 19, LGPL-3.0 17, and 9
 other licences.
 
