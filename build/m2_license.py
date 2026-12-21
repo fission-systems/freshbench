@@ -413,8 +413,8 @@ def _preamble_ok(lines, spdx):
                 holders |= holder_names(h)
             continue
         ok, state = continuation(s, state)
-        if ok:
-            holders.add(OPEN_TAIL.sub("", s.rstrip(".")).strip())
+        if ok:  # a holder line continuing a list (`Copyright 2026 Acme,` / `Jane Doe, John Roe`) is one too
+            holders |= holder_names(s.rstrip("."))
             continue
         return None
     return holders

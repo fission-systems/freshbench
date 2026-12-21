@@ -50,8 +50,8 @@ fail closed.
 `scan(src, texts)` returns (problems, record): problems as "path:reason" ([] passes), and the
 record of what was found (`expressions`: per file, the SPDX expression of every part; `ids`: every
 licence and exception id; `copyleft`: the ids that are not in `PERMISSIVE`, for which the corpus
-must ship the corresponding source, see corpus/AGENTS.md). `m2_license.scan` and
-`lang_pilot.classify` are not changed.
+must ship the corresponding source, see corpus/AGENTS.md). Which files are licence files is
+`m2_license.is_license_file` under both gates. `lang_pilot.classify` is not used.
 """
 import functools
 import json
@@ -157,15 +157,14 @@ def norm(text):
 # ---- names ----------------------------------------------------------------------------------
 
 def _holder_ok_flat(h):
-    if L.holder_ok(h):
-        return True
-    items = [re.sub(r"^\s*and\s+", "", p) for p in re.split(r"[,;]", h)]
-    return len(items) > 1 and all(i.strip() and L.holder_ok(i) for i in items)
+    """`m2_license.holder_ok` (which reads a comma-separated list, #280), also for a list separated
+    by semicolons."""
+    items = h.split(";")
+    return all(i.strip() and L.holder_ok(i) for i in items)
 
 
 def holder_ok(h):
-    """`m2_license.holder_ok`, also for a comma-separated list of names (`Lua.org, PUC-Rio`; the
-    m2-cpp audit, #280) and for a name with a parenthetical that is itself a name, handle, e-mail
+    """`m2_license.holder_ok`, also for a name with a parenthetical that is itself a name, handle, e-mail
     address or URL (`Jane Doe (jdoe)`, `Victor Zverovich and [fmt] contributors`). Still no word of
     FUNCTION_WORDS, no sentence."""
     h = h.strip().rstrip(".").strip()
@@ -958,26 +957,7 @@ def counts_as_license(src, rel):
     return bool(parts) and any(k in ("license", "header") for k, _, _ in parts)
 
 
-# source files and images named like licence files (the m2-cpp audit, #280: `legal-debug.ll`,
-# `copying.f90`, `license.cu`, `notice.glsl`, `copyright.png`) are not licence files under osi-v1
-MORE_SOURCE_EXT = (".ll", ".td", ".mlir", ".f", ".f77", ".f90", ".f95", ".f03", ".f08", ".for", ".cu", ".cuh",
-                   ".cl", ".glsl", ".hlsl", ".metal", ".vert", ".frag", ".comp", ".geom", ".tesc", ".tese",
-                   ".wgsl", ".lua", ".rb", ".php", ".dart", ".scala", ".jsx", ".tsx", ".mjs", ".cjs", ".vue",
-                   ".ino", ".pyx", ".pxd", ".ps1", ".bat", ".nim", ".hs", ".ml", ".mli",
-                   ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".svg")
-
-
-def is_license_file(rel):
-    """`m2_license.is_license_file`, without the source and image extensions above."""
-    return L.is_license_file(rel) and not rel.lower().endswith(MORE_SOURCE_EXT)
-
-
 # ---- the gate a rule names, as the screen applies it ----------------------------------------
-
-def license_file(rule):
-    """Which files of a tree are licence files under the rule's gate."""
-    return L.is_license_file if gate(rule) == "cpp7" else is_license_file
-
 
 def check(rule, src, texts):
     """The licence step of the screen under the rule's gate: (result or None when it passes,

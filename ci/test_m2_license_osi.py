@@ -1,8 +1,8 @@
 """The M2 licence gate `osi-v1` (build/m2_license_osi.py): every OSI licence, fail closed, and
 CPP-7's gate (`cpp7`, m2-cpp r1) unchanged beside it.
 
-Each false rejection the gate fixes has a fixture here that r1 rejected and keeps rejecting (its
-verdicts are final), and that `osi-v1` passes. Each fail-closed case has one that `osi-v1` still
+Each false rejection the gate fixes has a fixture here that CPP-7's gate (`m2_license.scan`, the
+gate of m2-cpp, whose r1 verdicts are final) rejects and keeps rejecting, and that `osi-v1` passes. Each fail-closed case has one that `osi-v1` still
 rejects. Licence texts come from ci/fixtures/m2_licenses/ and from the pinned SPDX data
 (build/m2_licenses/spdx-osi-v1.json), rendered with its own original variable text. Nothing here
 touches the network.
@@ -144,9 +144,7 @@ APACHE_BRACES = APACHE.replace("[yyyy] [name of copyright owner]", "{yyyy} {name
 # (file name, text, r1's reasons, the osi-v1 record's ids)
 RECOVERED = {
     "go_bsd3_google_llc": ("LICENSE", GO_BSD3, ["LICENSE:extra_text-BSD-3-Clause"], ["BSD-3-Clause"]),
-    "year_list_without_space": ("LICENSE", GO_UUID, ["LICENSE:extra_text-BSD-3-Clause"], ["BSD-3-Clause"]),
     "parenthetical_holder": ("LICENSE", MIT_PAREN, ["LICENSE:extra_text-MIT"], ["MIT"]),
-    "holder_list": ("LICENSE", MIT_LIST, ["LICENSE:extra_text-MIT"], ["MIT"]),
     "portions_copyright": ("LICENSE", MIT_PORTIONS, ["LICENSE:extra_text-MIT"], ["MIT"]),
     "apache_with_llvm_exception": ("LICENSE.TXT", LLVM, ["LICENSE.TXT:nonpermissive-GPL"],
                                    ["Apache-2.0", "LLVM-exception"]),
@@ -183,9 +181,9 @@ def osi(text, name="LICENSE"):
 
 
 class RecoveredTest(unittest.TestCase):
-    """False rejections of CPP-7 that osi-v1 passes; r1 keeps every one of its verdicts."""
+    """False rejections of CPP-7 that osi-v1 passes; CPP-7 keeps rejecting them."""
 
-    def test_each_false_rejection_is_r1s_and_osi_v1_passes_it(self):
+    def test_each_false_rejection_is_cpp7s_and_osi_v1_passes_it(self):
         for case, (name, text, r1_why, ids) in RECOVERED.items():
             with self.subTest(case):
                 r1, bad, rec = both({name: text})
@@ -194,8 +192,10 @@ class RecoveredTest(unittest.TestCase):
                 self.assertEqual(rec["ids"], ids)
 
     def test_texts_r1_passes_still_pass(self):
+        # holder lists and google/uuid's year list: CPP-7 itself reads them since #280
         for case, text in (("apache_without_appendix", APACHE_NO_APPENDIX), ("apache_braces", APACHE_BRACES),
-                           ("mit", TEXT["MIT"]), ("bsd3", TEXT["BSD-3-Clause"])):
+                           ("mit", TEXT["MIT"]), ("bsd3", TEXT["BSD-3-Clause"]), ("holder_list", MIT_LIST),
+                           ("year_list_without_space", GO_UUID)):
             with self.subTest(case):
                 r1, bad, _ = both({"LICENSE": text})
                 self.assertEqual((r1, bad), ([], []))
@@ -341,10 +341,16 @@ class R1UnchangedTest(unittest.TestCase):
                 O.gate({"license_gate": bad})
 
     def test_every_rule_names_a_known_gate(self):
-        # m2-c (proposed) names osi-v1; m2-cpp names none (cpp7)
+        # m2-c (proposed) names osi-v1, m2-cpp none (cpp7). A proposed rule may describe a gate not
+        # yet built (m2-cpp-r2's D3 object); the screen refuses it, and plan refuses a proposed rule
         for path in sorted((ROOT / "selection").glob("*/rule.json")):
+            rule = json.loads(path.read_text())
             with self.subTest(str(path.relative_to(ROOT))):
-                self.assertIn(json.loads(path.read_text()).get("license_gate", "cpp7"), O.GATES)
+                if isinstance(rule.get("license_gate"), str) or rule.get("status") != "proposed":
+                    self.assertIn(rule.get("license_gate", "cpp7"), O.GATES)
+                else:
+                    with self.assertRaises(SystemExit):
+                        O.gate(rule)
 
     def test_cpp7_check_is_m2_license_scan(self):
         cases = {case: {name: text} for case, (name, text, _, _) in RECOVERED.items()}
@@ -365,16 +371,6 @@ class R1UnchangedTest(unittest.TestCase):
                     self.assertEqual((result, why), ("no_license_text", []))
                 else:
                     self.assertEqual((result, why), (None, []))
-        self.assertIs(O.license_file(RULE), O.L.is_license_file)
-
-    def test_osi_v1_license_files_leave_out_source_and_images(self):
-        for rel in ("LICENSE", "COPYING", "third_party/x/NOTICE.txt", "LICENSE.md"):
-            self.assertTrue(O.license_file(OSI_RULE)(rel), rel)
-        for rel in ("src/license.cu", "tools/legal-debug.ll", "docs/copyright.png", "lib/copying.f90"):
-            with self.subTest(rel):
-                self.assertTrue(L.is_license_file(rel))  # r1 read them, and keeps doing so
-                self.assertFalse(O.license_file(OSI_RULE)(rel))
-
 
 class DataTest(unittest.TestCase):
     """The SPDX data is the pinned list's, and the shared constants agree with it."""

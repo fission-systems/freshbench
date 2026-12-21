@@ -284,10 +284,9 @@ def has_main(src, exts=MAIN_EXT):
     return False
 
 
-def license_texts(src, is_license_file=m2_license.is_license_file):
+def license_texts(src):
     """Every licence file of the tree, submodules and vendored directories included, relative to
-    it: regular files only, never a symlink, never a path outside the tree. `is_license_file`: the
-    rule's gate's (`m2_license_osi.license_file`)."""
+    it: regular files only, never a symlink, never a path outside the tree."""
     root = os.path.realpath(src)
     out = []
     for r, ds, fs in os.walk(src, followlinks=False):
@@ -295,7 +294,7 @@ def license_texts(src, is_license_file=m2_license.is_license_file):
         for f in sorted(fs):
             p = os.path.join(r, f)
             rel = os.path.relpath(p, src)
-            if regular(p) and os.path.realpath(p).startswith(root + os.sep) and is_license_file(rel):
+            if regular(p) and os.path.realpath(p).startswith(root + os.sep) and m2_license.is_license_file(rel):
                 out.append(rel)
     return sorted(out)
 
@@ -377,7 +376,7 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     v["submodules"] = subs
     if rule.get("require_main", True) and not has_main(src, rule.get("main_extensions", MAIN_EXT)):
         return {**v, "result": "no_main"}
-    texts = license_texts(src, m2_license_osi.license_file(rule))
+    texts = license_texts(src)
     v["license_files"] = texts
     for rel in texts:  # CPP-7: licence files ship with the corpus
         dst = os.path.join(lic_dir, rel)
