@@ -50,10 +50,13 @@ import sys
 from pathlib import Path
 
 try:
-    from ci import corpora, site_i18n as i18n
+    from ci import assemble_landing, corpora, site_i18n as i18n
 except ImportError:  # run as a script: ci/ is the script's directory
+    import assemble_landing
     import corpora
     import site_i18n as i18n
+
+ROOT = Path(__file__).resolve().parent.parent
 
 def require(condition, message):
     if not condition:
@@ -224,6 +227,11 @@ def report(site, tables, freshbench, work, policy, corpora_dir=corpora.CORPORA, 
             run([freshbench, "speed", str(w / "dl")], check=True, stdout=f)
         with open(out / js, "w") as f:
             run([freshbench, "speed", str(w / "dl"), "--json"], check=True, stdout=f)
+    # A Pages deploy replaces the whole site. When no table owns the root (M1 is retired, and an M2
+    # corpus has its own path), the landing page and its retirement notices are written here, in
+    # every language, or /, /ko/ and /zh/ would disappear with this deploy (ci/AGENTS.md).
+    if all(t["site_path"] for t in tables):
+        assemble_landing.assemble(ROOT, site, corpora_dir)
 
 
 def main(argv=None):

@@ -38,12 +38,16 @@ jobs:
       - id: c
         run: |
           set -euo pipefail
-          if [ "$(python3 ci/corpora.py retired m1)" = true ]; then
-            echo "::notice::corpus m1 is retired (corpus/retired.json): its rotating sample is not drawn"
-            echo "draw=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "draw=true" >> "$GITHUB_OUTPUT"
-          fi
+          # a failed or unreadable check stops here (set -e on the assignment), and
+          # only a literal `false` draws
+          retired=$(python3 ci/corpora.py retired m1)
+          case "$retired" in
+            true)
+              echo "::notice::corpus m1 is retired (corpus/retired.json): its rotating sample is not drawn"
+              echo "draw=false" >> "$GITHUB_OUTPUT" ;;
+            false) echo "draw=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::ci/corpora.py retired m1 printed ${retired@Q}"; exit 1 ;;
+          esac
   draw:
     needs: live
     if: github.ref == 'refs/heads/main' && needs.live.outputs.draw == 'true'

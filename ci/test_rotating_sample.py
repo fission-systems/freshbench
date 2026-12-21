@@ -293,13 +293,36 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(draw["needs"], "live")
         self.assertEqual(live["outputs"], {"draw": "${{ steps.c.outputs.draw }}"})
         check = next(s for s in live["steps"] if s.get("id") == "c")["run"]
-        self.assertIn('"$(python3 ci/corpora.py retired m1)" = true', check)
+        self.assertIn('retired=$(python3 ci/corpora.py retired m1)', check)
         self.assertIn('echo "draw=false"', check)
         # the check builds nothing and fetches no corpus file
         self.assertEqual([s.get("uses", "").split("@")[0] for s in live["steps"]], ["actions/checkout", ""])
         # M1 is retired (2026-12-21): the schedule and a dispatch draw nothing
         r = subprocess.run(["python3", "ci/corpora.py", "retired", "m1"], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(r.stdout, "true\n", r.stderr)
+
+    def test_a_failed_retirement_check_never_starts_a_draw(self):
+        # The guard draws only on a literal `false`. A check that fails or prints anything else
+        # (an unreadable corpus/retired.json) stops the job and never writes draw=true.
+        check = next(s for s in self.doc["jobs"]["live"]["steps"] if s.get("id") == "c")["run"]
+        for stdout, code in (("", 1), ("garbage", 0), ("true", 0), ("false", 0)):
+            with tempfile.TemporaryDirectory() as d:
+                stub = Path(d) / "python3"
+                stub.write_text(f"#!/bin/sh\nprintf '%s\\n' '{stdout}'\nexit {code}\n")
+                stub.chmod(0o755)
+                out = Path(d) / "out"
+                env = dict(os.environ, PATH=f"{d}:{os.environ['PATH']}", GITHUB_OUTPUT=str(out))
+                r = subprocess.run(["bash", "-c", check], env=env, capture_output=True, text=True)
+                got = out.read_text() if out.exists() else ""
+                if (stdout, code) == ("false", 0):
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(got, "draw=true\n")
+                elif (stdout, code) == ("true", 0):
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(got, "draw=false\n")
+                else:
+                    self.assertNotEqual(r.returncode, 0, (stdout, code))
+                    self.assertNotIn("draw=true", got, (stdout, code))
 
     def test_every_action_is_pinned_by_commit_and_no_expression_is_in_a_script(self):
         for s in self.steps:

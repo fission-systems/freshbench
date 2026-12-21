@@ -754,6 +754,27 @@ for lang in ("", "ko", "zh"):
                     continue  # speed.md exists once per corpus, written by `report` (checked above)
                 self.assertTrue((page.parent / href).resolve().is_file(), f"{page}: {href}")
 
+    def test_a_build_with_no_table_at_the_root_still_has_the_landing_page(self):
+        # M1 is retired, so a later M2-only build owns no root page. A Pages deploy replaces the
+        # whole site, so the build itself writes the landing page (and its retirement notice)
+        # in every language, or /, /ko/ and /zh/ would vanish.
+        tables = self.plan('{"m2-test": [7]}')
+        work = self.base / "work"
+        (work / "m2-test" / "corpus-data").mkdir(parents=True)
+        (work / "m2-test" / "corpus-data" / "m2-test").symlink_to(self.m2.data)
+        audit = {"corpus": self.m2.id, "language": "cpp", "manifest_sha256": self.m2.meta["manifest_sha256"],
+                 "sample_rows": 4, "minimum_percent": 50, "tools": {
+                     t: {"verdict": "meets_threshold", "with_valid_line_mappings": 4, "rows": 4,
+                         "qualification_run": "123"} for t in ("a", "b")}}
+        (work / "m2-test" / "language-qualification.json").write_text(json.dumps(audit))
+        site = self.base / "site"
+        corpus_pages.report(site, tables, str(self.fake_freshbench()), work, [], corpora_dir=self.pins)
+        for page in ("index.html", "ko/index.html", "zh/index.html"):
+            self.assertTrue((site / page).is_file(), page)
+        self.assertIn("m2-test", str(sorted(p.relative_to(site) for p in site.rglob("index.html"))))
+        # a build with a table at the root keeps that table's page there (tested above): the
+        # landing page is written only when nothing owns the root
+
     def test_a_ranking_short_of_its_corpus_is_refused(self):
         tables = self.plan('{"m2-test": [7]}')
         work = self.base / "work"
