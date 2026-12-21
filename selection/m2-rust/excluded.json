@@ -1,0 +1,199 @@
+{
+ "corpus": "m2-rust",
+ "snapshot": "2026-12-21T10:05:38Z",
+ "rule": "selection/m2-rust/rule.json",
+ "window": {
+  "github_language": "Rust",
+  "licenses": {
+   "mit": "MIT",
+   "apache-2.0": "Apache-2.0",
+   "bsd-2-clause": "BSD-2-Clause",
+   "bsd-3-clause": "BSD-3-Clause",
+   "isc": "ISC",
+   "zlib": "Zlib",
+   "unlicense": "Unlicense",
+   "0bsd": "0BSD",
+   "bsl-1.0": "BSL-1.0",
+   "mit-0": "MIT-0",
+   "other": "NOASSERTION"
+  },
+  "stars": [
+   50,
+   3000
+  ],
+  "max_size_kb": 204800,
+  "created_on_or_after": "2026-01-01T00:00:00Z",
+  "qualifiers": "fork:false archived:false template:false",
+  "exclude": [
+   "selection/exclude.py",
+   "selection/m1/m1.json"
+  ],
+  "order": "sha256(\"freshbench-v1/\" + full_name.lower())"
+ },
+ "counts": {
+  "search_unique": 4786,
+  "after_rule": 4785,
+  "after_exclude_py": 4755,
+  "after_m1": 4755,
+  "pinned": 4755,
+  "no_default_branch": 0
+ },
+ "count": 31,
+ "repos": [
+  {
+   "full_name": "PolygonBearRuminate/quake-4-enhanced-engine",
+   "stage": "exclude.py",
+   "reason": "name:quake"
+  },
+  {
+   "full_name": "Stackcommitsoft/blender-4-3",
+   "stage": "exclude.py",
+   "reason": "name:blender"
+  },
+  {
+   "full_name": "ZedPL/make-no-mistakes",
+   "stage": "exclude.py",
+   "reason": "name:make"
+  },
+  {
+   "full_name": "adoin/git-Agent",
+   "stage": "exclude.py",
+   "reason": "name:git"
+  },
+  {
+   "full_name": "biantsh/mesa",
+   "stage": "exclude.py",
+   "reason": "name:mesa"
+  },
+  {
+   "full_name": "bnomei/tmux-mcp",
+   "stage": "exclude.py",
+   "reason": "name:tmux"
+  },
+  {
+   "full_name": "cesarferreira/tmux.expose",
+   "stage": "exclude.py",
+   "reason": "name:tmux"
+  },
+  {
+   "full_name": "coolcloud64/arduino-cli",
+   "stage": "exclude.py",
+   "reason": "name:arduino"
+  },
+  {
+   "full_name": "cto2006/mysql-watchtool",
+   "stage": "exclude.py",
+   "reason": "name:mysql"
+  },
+  {
+   "full_name": "dinakars777/git-time-machine",
+   "stage": "exclude.py",
+   "reason": "name:git"
+  },
+  {
+   "full_name": "francescotinti/php-rust",
+   "stage": "exclude.py",
+   "reason": "name:php"
+  },
+  {
+   "full_name": "gabrielkoerich/git-cow",
+   "stage": "exclude.py",
+   "reason": "name:git"
+  },
+  {
+   "full_name": "git-meta/git-meta",
+   "stage": "exclude.py",
+   "reason": "name:git"
+  },
+  {
+   "full_name": "hiroppy/tmux-agent-sidebar",
+   "stage": "exclude.py",
+   "reason": "name:tmux"
+  },
+  {
+   "full_name": "huseyinbabal/tredis",
+   "stage": "exclude.py",
+   "reason": "name:redis"
+  },
+  {
+   "full_name": "icloudza/screen-ferry",
+   "stage": "exclude.py",
+   "reason": "name:screen"
+  },
+  {
+   "full_name": "jorgsowa/php-lsp",
+   "stage": "exclude.py",
+   "reason": "name:php"
+  },
+  {
+   "full_name": "leostera/git-twig",
+   "stage": "exclude.py",
+   "reason": "name:git"
+  },
+  {
+   "full_name": "lite-quests/curl-quests",
+   "stage": "exclude.py",
+   "reason": "name:curl"
+  },
+  {
+   "full_name": "michel-kraemer/zsh-patina",
+   "stage": "exclude.py",
+   "reason": "name:zsh"
+  },
+  {
+   "full_name": "nexxeln/git-hunk",
+   "stage": "exclude.py",
+   "reason": "name:git"
+  },
+  {
+   "full_name": "psmux/Tmux-Plugin-Panel",
+   "stage": "exclude.py",
+   "reason": "name:tmux"
+  },
+  {
+   "full_name": "raine/git-surgeon",
+   "stage": "exclude.py",
+   "reason": "name:git"
+  },
+  {
+   "full_name": "restsend/opus-rs",
+   "stage": "exclude.py",
+   "reason": "name:opus"
+  },
+  {
+   "full_name": "servil-software-factory/git-bolt",
+   "stage": "exclude.py",
+   "reason": "name:git"
+  },
+  {
+   "full_name": "stefanpenner/git-mq",
+   "stage": "exclude.py",
+   "reason": "name:git"
+  },
+  {
+   "full_name": "thecodacus/dexter",
+   "stage": "exclude.py",
+   "reason": "name:dexter"
+  },
+  {
+   "full_name": "uutils/grep",
+   "stage": "exclude.py",
+   "reason": "name:grep"
+  },
+  {
+   "full_name": "walf443/nginx-lint",
+   "stage": "exclude.py",
+   "reason": "name:nginx"
+  },
+  {
+   "full_name": "yalongwastaken/git-koi",
+   "stage": "exclude.py",
+   "reason": "name:git"
+  },
+  {
+   "full_name": "u485349-coder/OpenFoundry",
+   "stage": "rule",
+   "reason": "language:None"
+  }
+ ]
+}

@@ -1,0 +1,568 @@
+{
+ "snapshot": "2026-12-21T10:05:38Z",
+ "api": "gh api -X GET search/repositories -f q=<query> -f per_page=100 -f page=<n> -f sort=stars -f order=desc",
+ "queries": [
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "total_count": 1969,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..96 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 1,
+   "items": 100,
+   "total_count": 832,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..96 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 2,
+   "items": 100,
+   "total_count": 832,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..96 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 3,
+   "items": 100,
+   "total_count": 832,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..96 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 4,
+   "items": 100,
+   "total_count": 832,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..96 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 5,
+   "items": 100,
+   "total_count": 832,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..96 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 6,
+   "items": 100,
+   "total_count": 832,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..96 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 7,
+   "items": 100,
+   "total_count": 832,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..96 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 8,
+   "items": 100,
+   "total_count": 832,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..96 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 9,
+   "items": 32,
+   "total_count": 832,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:97..142 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 1,
+   "items": 100,
+   "total_count": 337,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:97..142 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 2,
+   "items": 100,
+   "total_count": 337,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:97..142 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 3,
+   "items": 100,
+   "total_count": 337,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:97..142 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 4,
+   "items": 37,
+   "total_count": 337,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:143..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 1,
+   "items": 100,
+   "total_count": 299,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:143..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 2,
+   "items": 100,
+   "total_count": 299,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:143..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 3,
+   "items": 99,
+   "total_count": 299,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:235..418 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 1,
+   "items": 100,
+   "total_count": 222,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:235..418 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 2,
+   "items": 100,
+   "total_count": 222,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:235..418 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 3,
+   "items": 22,
+   "total_count": 222,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:419..787 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 1,
+   "items": 100,
+   "total_count": 154,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:419..787 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 2,
+   "items": 54,
+   "total_count": 154,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:788..1525 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 1,
+   "items": 80,
+   "total_count": 80,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:1526..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "page": 1,
+   "items": 45,
+   "total_count": 45,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "total_count": 1082,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..787 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 1,
+   "items": 100,
+   "total_count": 1000,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..787 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 2,
+   "items": 100,
+   "total_count": 1000,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..787 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 3,
+   "items": 100,
+   "total_count": 1000,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..787 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 4,
+   "items": 100,
+   "total_count": 1000,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..787 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 5,
+   "items": 100,
+   "total_count": 1000,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..787 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 6,
+   "items": 100,
+   "total_count": 1000,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..787 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 7,
+   "items": 100,
+   "total_count": 1000,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..787 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 8,
+   "items": 100,
+   "total_count": 1000,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..787 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 9,
+   "items": 100,
+   "total_count": 1000,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..787 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 10,
+   "items": 100,
+   "total_count": 1000,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:788..1525 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 1,
+   "items": 53,
+   "total_count": 53,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:1526..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "page": 1,
+   "items": 29,
+   "total_count": 29,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsd-2-clause",
+   "total_count": 4,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsd-2-clause",
+   "page": 1,
+   "items": 4,
+   "total_count": 4,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsd-3-clause",
+   "total_count": 22,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsd-3-clause",
+   "page": 1,
+   "items": 22,
+   "total_count": 22,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:isc",
+   "total_count": 10,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:isc",
+   "page": 1,
+   "items": 10,
+   "total_count": 10,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:zlib",
+   "total_count": 2,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:zlib",
+   "page": 1,
+   "items": 2,
+   "total_count": 2,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:unlicense",
+   "total_count": 6,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:unlicense",
+   "page": 1,
+   "items": 6,
+   "total_count": 6,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:0bsd",
+   "total_count": 5,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:0bsd",
+   "page": 1,
+   "items": 5,
+   "total_count": 5,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsl-1.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit-0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "total_count": 1686,
+   "incomplete_results": false,
+   "role": "count"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..142 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 1,
+   "items": 100,
+   "total_count": 228,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..142 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 2,
+   "items": 100,
+   "total_count": 228,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:50..142 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 3,
+   "items": 28,
+   "total_count": 228,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:143..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 1,
+   "items": 100,
+   "total_count": 939,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:143..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 2,
+   "items": 100,
+   "total_count": 939,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:143..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 3,
+   "items": 100,
+   "total_count": 939,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:143..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 4,
+   "items": 100,
+   "total_count": 939,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:143..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 5,
+   "items": 100,
+   "total_count": 939,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:143..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 6,
+   "items": 100,
+   "total_count": 939,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:143..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 7,
+   "items": 100,
+   "total_count": 939,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:143..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 8,
+   "items": 100,
+   "total_count": 939,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:143..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 9,
+   "items": 100,
+   "total_count": 939,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:143..234 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 10,
+   "items": 39,
+   "total_count": 939,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:235..418 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 1,
+   "items": 100,
+   "total_count": 453,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:235..418 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 2,
+   "items": 100,
+   "total_count": 453,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:235..418 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 3,
+   "items": 100,
+   "total_count": 453,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:235..418 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 4,
+   "items": 100,
+   "total_count": 453,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:235..418 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 5,
+   "items": 53,
+   "total_count": 453,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:419..787 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 1,
+   "items": 33,
+   "total_count": 33,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:788..1525 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 1,
+   "items": 16,
+   "total_count": 16,
+   "incomplete_results": false,
+   "role": "page"
+  },
+  {
+   "query": "language:\"Rust\" stars:1526..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "page": 1,
+   "items": 17,
+   "total_count": 17,
+   "incomplete_results": false,
+   "role": "page"
+  }
+ ]
+}
