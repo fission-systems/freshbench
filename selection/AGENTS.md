@@ -49,6 +49,17 @@ CPP-8, decided 2026-12-04):
   creation date, fork/archive/template, stars, primary language). `enumerate_created.py recheck` applies
   a rule check added later to the snapshot's own rows, without an API call, and records it under
   `rechecks`; it is allowed only while no candidate has a verdict.
+- A rule with `popularity_strata` (the open M2 rules after the owner's candidate-scope decisions of
+  2026-12-21: no creation cutoff, no star cap; docs/rfc-m2-corpus.md 8.0 and M2-D22) is enumerated
+  without a licence qualifier, sliced by stars and creation date past the 1,000-result window, the
+  licence re-checked on each result. Each candidate carries its star band and its index within the
+  band in hash order; only a fixed prefix of each band (`pin_prefix`) is pinned, and `extend` pins
+  further candidates of a band with the extension recorded in the snapshot. The snapshot is
+  `candidates.json` (a header with per-band counts and each file's sha256) beside gzipped JSON lines;
+  `verify <dir> <rule.json>` checks them against the header and the rule: every row, every exclusion
+  re-applied (the rule on the fields each rule exclusion records, `exclude.py`, M1), every extension
+  against the prefix before it, and every published count recomputed from the files. Writes are
+  staged and committed by replacing the header last; `recover` finishes or undoes an interrupted one.
 - `qualification.jsonl` is every attempt at every candidate tried (with its run id) and the final
   verdict when there is one, written by the `decide` job of `qualify-m2-cpp.yml` and committed between
   windows; `plan` refuses a new window while a finished run's file is not committed, and `decide`
