@@ -562,6 +562,32 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum DynamicCmd {
+    /// The function starts of a program's unstripped twin (virtual addresses,
+    /// comma-separated): the stop addresses of a count run (RFC 4.4).
+    Starts {
+        #[arg(long)]
+        twin: PathBuf,
+    },
+    /// Choose a workload's stops (RFC 4.4) from its count run. Prints JSON.
+    Stops {
+        /// the count run's record (`run.py --count`)
+        #[arg(long)]
+        count: PathBuf,
+        /// the program's unstripped twin
+        #[arg(long)]
+        twin: PathBuf,
+        /// the stripped binary the workload executes (its sha256 orders the
+        /// functions)
+        #[arg(long)]
+        binary: PathBuf,
+        /// how many entered functions to keep (N, pinned per workload)
+        #[arg(long)]
+        n: usize,
+    },
+    /// Whether two runs of one workload (on two hosts) have the same
+    /// normalised truth: the qualification gate's determinism check. Exits 1
+    /// when they differ.
+    SameTruth { a: PathBuf, b: PathBuf },
     /// B1, backtrace exactness: a debugger's answers against the truth of the
     /// run it was attached to, audited against the debugger-free reference run.
     /// Prints a JSON report.
@@ -2604,6 +2630,38 @@ fn run() -> Result<ExitCode> {
             );
         }
         Cmd::Dynamic { action } => match action {
+            DynamicCmd::Starts { twin } => {
+                let starts = freshbench::dynamic_run::function_starts(
+                    &std::fs::read(&twin).with_context(|| format!("reading {}", twin.display()))?,
+                )?;
+                let list: Vec<String> = starts.iter().map(|a| format!("0x{a:x}")).collect();
+                println!("{}", list.join(","));
+            }
+            DynamicCmd::Stops {
+                count,
+                twin,
+                binary,
+                n,
+            } => {
+                let r = freshbench::dynamic_run::stops_files(&count, &twin, &binary, n)?;
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            }
+            DynamicCmd::SameTruth { a, b } => {
+                let read = |p: &PathBuf| -> Result<freshbench::dynamic_run::Record> {
+                    freshbench::dynamic_run::parse_record(
+                        &std::fs::read_to_string(p)
+                            .with_context(|| format!("reading {}", p.display()))?,
+                    )
+                    .with_context(|| format!("the record {}", p.display()))
+                };
+                match freshbench::dynamic_run::truth_difference(&read(&a)?, &read(&b)?) {
+                    None => println!("same normalised truth"),
+                    Some(d) => {
+                        println!("different normalised truth: {d}");
+                        return Ok(std::process::ExitCode::from(1));
+                    }
+                }
+            }
             DynamicCmd::B1 {
                 reference,
                 run,

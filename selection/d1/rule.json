@@ -1,0 +1,20 @@
+{
+ "corpus": "d1",
+ "decided": "2026-12-21, owner: the dynamic track's staged plan, step 2 (docs/rfc-dynamic-analysis.md 4.1, 4.4, D2, D9, D11)",
+ "source": {
+  "corpus": "m1",
+  "manifest": "corpus/m1/manifest.jsonl.gz",
+  "revision": "15b6f2c52c379cf9361f22edaa75886602e5e1ff"
+ },
+ "candidates": "every M1 stripped binary that is a program (ET_EXEC, or a PT_INTERP), as built (D11), with its unstripped twin",
+ "arches": ["x86_64", "i686", "aarch64", "armv7"],
+ "compilers": ["gcc", "clang"],
+ "configs": ["O0", "O1", "O2", "O3", "Os", "O2-noinline"],
+ "argv": [],
+ "inputs": [],
+ "budget": 2000000000,
+ "n": 8,
+ "order": "sha256(\"freshbench-d1/\" + stripped sha256)",
+ "hosts": ["ubuntu-24.04", "ubuntu-24.04-arm"],
+ "wall_timeout_s": 900
+}

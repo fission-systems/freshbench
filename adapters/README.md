@@ -157,13 +157,14 @@ The reader is `crates/freshbench/src/export.rs`.
 holds the contract. `ci/dynamic/run.py` starts it in its own container beside the program:
 
 ```
-dyn --port P --binary B --sysroot S --stops 0xV,... --out FILE
+dyn --port P --binary B --sysroot S --stops 0xV[@K],... --out FILE
 ```
 
 The driver attaches the pinned debugger to qemu-user's gdbstub, takes the load address of
-`B` from the debugger, sets a breakpoint at each stop and writes one line per stop,
-`{"pc": "0x..", "frames": ["0x..", ...]}` (the PC of every frame the debugger reports,
-innermost first), then `{"end": "exited"}` or `{"end": "error", "detail": "..."}`. It adds
+`B` from the debugger, sets a breakpoint at each stop address (`0xV@K`: activation K only,
+the others skipped with the debugger's own ignore count) and writes one line per stop,
+`{"pc": "0x..", "hit": N, "frames": ["0x..", ...]}` (the debugger's count of the
+breakpoint's activations, and the PC of every frame the debugger reports, innermost first), then `{"end": "exited"}` or `{"end": "error", "detail": "..."}`. It adds
 no analysis and never repairs a backtrace. GDB (`gdb/dyn`) and LLDB (`lldb/dyn`) are the
 first wave; they enter `ci/tools.json` together with the corpus `d1`.
 
