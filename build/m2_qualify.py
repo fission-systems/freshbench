@@ -1100,6 +1100,8 @@ def attempt_of(rule, cands, index, screen_rec, arch_recs, run):
         return {**run, "result": "unfinished", "kind": "infrastructure", "stage": "screen"}, None
     a = {**run, "result": screen_rec["result"], "kind": kind(screen_rec["result"]), "stage": "screen"}
     if screen_rec["result"] != "screened":
+        if "budget" in screen_rec:  # M2-D23: which budget ran out, and in which screen step
+            a.update(budget=screen_rec["budget"], budget_stage=screen_rec["stage"])
         return a, screen_rec
     arches, cand_fail, infra = {}, None, None
     for arch in rule["arches"]:

@@ -63,11 +63,13 @@ jobs:
               if [ "$n" != 0 ]; then echo "$wf has $n $st run(s): no qualification during a sweep (CPP-5)" >&2; exit 1; fi
             done
           done
-          # the shared lock serialises the qualify-m2-* workflows; a run of another one in progress
-          # (one dispatched from a ref whose workflow predates the lock) stops this one too
+          # the shared lock serialises the qualify-m2-* workflows; any other run in progress stops this
+          # one too, this workflow's own included: a run dispatched from a ref whose workflow predates
+          # the lock holds another concurrency group and may still be building
           for f in .github/workflows/qualify-m2-*.yml; do
-            wf=$(basename "$f"); [ "$wf" = qualify-m2-cpp.yml ] && continue
-            n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$wf" --status in_progress --json databaseId -q length)
+            wf=$(basename "$f")
+            n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$wf" --status in_progress --json databaseId \
+              -q "[.[] | select(.databaseId != $GITHUB_RUN_ID)] | length")
             if [ "$n" != 0 ]; then echo "$wf has $n run(s) in progress: one M2 qualification at a time" >&2; exit 1; fi
           done
           # every finished run that left a `qualification` artifact must be in the committed file

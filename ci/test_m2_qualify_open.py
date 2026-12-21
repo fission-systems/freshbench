@@ -390,6 +390,11 @@ class OpenScreenTest(tq.RepoCase):
         c = {**tq.cand(0, "slow", "f" * 40), "band": "50-499", "band_index": 0}
         v = mq.screen(rule, c, str(self.out), str(self.work))
         self.assertEqual((v["result"], mq.kind(v["result"]), v["budget"]), ("budget_exceeded", "candidate", "screen"))
+        # the committed record keeps which budget ran out and in which screen stage
+        a, s = mq.attempt_of(rule, {"repos": [c]}, 0, v, {}, {"run_id": "1"})
+        rec = mq.fold(rule, None, 0, a, s, {"repos": [c]})
+        self.assertEqual((rec["result"], rec["final"]), ("budget_exceeded", True))
+        self.assertEqual((rec["attempts"][-1]["budget"], rec["attempts"][-1]["budget_stage"]), ("screen", v["stage"]))
         # r1's rule: the same failure stays an infrastructure attempt, as r1 recorded it
         r1 = copy.deepcopy(R1)
         r1["budget_s"]["screen"] = 0
@@ -529,7 +534,10 @@ class WorkflowLockTest(unittest.TestCase):
             plan = wf["jobs"]["plan"]["steps"][-1]["run"]
             # and plan refuses while any other one is in progress (a run outside the lock included)
             self.assertIn("for f in .github/workflows/qualify-m2-*.yml; do", plan, p.name)
-            self.assertIn(f'[ "$wf" = {p.name} ] && continue', plan, p.name)
+            # its own workflow too, minus this run alone: an older run dispatched from a ref whose
+            # workflow predates the lock holds another group and may still be building
+            self.assertNotIn("&& continue", plan, p.name)
+            self.assertIn("select(.databaseId != $GITHUB_RUN_ID)", plan, p.name)
         self.assertGreaterEqual(len(names), 2)
 
     def test_the_shared_driver_reads_the_snapshot_directory(self):
