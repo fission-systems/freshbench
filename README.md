@@ -28,11 +28,14 @@ fingerprint, which lowers the chance that a tool has seen a function; it does no
 prove it. FreshBench has its own ground truth and metrics, written in Rust in
 [`crates/freshbench`](crates/freshbench/).
 
-> **Status (2026-12-09):** The scorer, CFG builders, GED, type and recompile
+> **Status (2026-12-21):** The scorer, CFG builders, GED, type and recompile
 > metrics, `gaps` and manifests are implemented and tested. The M1 corpus is
-> published ([`corpus/m1`](corpus/m1/README.md)) and frozen: it is no longer swept,
-> and no M1 leaderboard is published. Work continues on the M2 corpora, `m2-cpp`
-> first ([`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)).
+> published ([`corpus/m1`](corpus/m1/README.md)) and retired: it was frozen on
+> 2026-12-09 (no longer swept, no M1 leaderboard), and since 2026-12-21 its sample
+> set and its ranking are off the site too ([`corpus/retired.json`](corpus/retired.json)).
+> Its data stays at its pinned Hugging Face revision for provenance. The site has no
+> public ranking until an M2 corpus is frozen and qualified. Work continues on the M2
+> corpora, `m2-cpp` first ([`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)).
 
 ## Contents
 
@@ -274,7 +277,7 @@ compiler and linker metadata and no composite score, are described in
 
 | milestone | languages | architectures | compilers | optimization | status |
 |---|---|---|---|---|---|
-| **M1** | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | published ([`corpus/m1`](corpus/m1/README.md)); frozen, no longer swept, no leaderboard (2026-12-09) |
+| **M1** | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | published ([`corpus/m1`](corpus/m1/README.md)); frozen, no longer swept, no leaderboard (2026-12-09); retired, no sample section either (2026-12-21) |
 | M2 | C++, C, Rust, Go, Zig: one corpus per language (`m2-cpp` first) | x86-64, AArch64 (C: all four) | per language | per language | proposed in [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md); C++ decided 2026-12-04, the other languages not decided |
 | later | C, C++ | + PE/PDB | + MSVC, MinGW-w64 | | planned as a separate axis after the language corpora |
 
@@ -282,7 +285,9 @@ How C++, Rust and Go corpora are added was decided in
 [`docs/rfc-multilang-corpus.md`](docs/rfc-multilang-corpus.md) (accepted 2026-12-03, except its D4).
 The M2 corpora are proposed in [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md): one frozen corpus per
 language, C++ first. M1 stays frozen: its data is unchanged, but it is no longer swept and no M1
-leaderboard is published (owner decision, 2026-12-09). The raw pilot builds for it
+leaderboard is published (owner decision, 2026-12-09). Since 2026-12-21 M1 is retired: its
+sample set is no longer published either, and its data stays at its pinned revision for
+provenance (owner decision). The raw pilot builds for it
 ([`corpus/pilot-cpp`](corpus/pilot-cpp/README.md), [`corpus/pilot-rust`](corpus/pilot-rust/README.md),
 [`corpus/pilot-go`](corpus/pilot-go/README.md)) are unpublished and are not milestones.
 
@@ -314,8 +319,11 @@ hashes and documentation. Git LFS is not used.
 The GitHub Pages workflow ([pages](../../actions/workflows/pages.yml)) builds one
 public leaderboard per frozen corpus from the completed `evaluate` runs listed for
 that corpus in [`ci/leaderboard_runs.json`](ci/leaderboard_runs.json), which holds
-one list per corpus id (`{"m1": [...], "m2-cpp": [...]}`). M1 (`m1`) stays at the
-site's root and another corpus is at `/<id>/`, with a switcher between them.
+one list per corpus id (`{"m1": [...], "m2-cpp": [...]}`). M1 (`m1`) has the
+site's root and another corpus is at `/<id>/`, with a switcher between them. A corpus
+listed in [`corpus/retired.json`](corpus/retired.json) publishes nothing: its list must
+stay empty, a deploy drops its ranking, and its sample section is not published. M1 is
+retired since 2026-12-21, so the site has no ranking until an M2 corpus publishes.
 Corpora are never pooled: each has its own table, gate, deduplicated view and row
 count. A push to `main` that changes that file rebuilds and deploys the
 leaderboards. A manual dispatch can supply other run IDs for one corpus. For each
@@ -373,7 +381,8 @@ then, and Fission always runs. The key and its checks are in
 
 A manual dispatch with `deploy` false only produces the `leaderboard-preview`
 artifact for inspection. The landing page is deployed from `site-bootstrap/` when
-that directory changes on `main`; it contains corpus statistics and no rankings.
+that directory changes on `main`; it contains corpus statistics, a notice for each
+retired corpus, and no rankings.
 
 ## Sample set
 
@@ -386,6 +395,9 @@ tools rescored from sweep outputs are listed unranked (not like for like), the
 leaderboard's publication gate refuses sample results (`ci/leaderboard_gate.py`), and
 a tool's number on the sample says little about its number on M1. Its cost, the rescoring of other tools, its section of the site and an
 optional regression gate are described in [`docs/sample-set.md`](docs/sample-set.md).
+M1 is retired (2026-12-21): its sample section is no longer published (the sample
+publication gate refuses the sample of a retired corpus), and `rotating-sample.yml` no
+longer draws its rotating sample. The sample file and the commands below still work.
 
 * **What it is.** [`corpus/m1/sample.jsonl`](corpus/m1/sample.jsonl): 910 rows
   (786 distinct functions, 784 after dropping renamed-clone copies) in 48 binaries,

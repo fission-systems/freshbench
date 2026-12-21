@@ -10,6 +10,11 @@ name: pages
 # serves. Each corpus's publication gate
 # (ci/leaderboard_gate.py) must pass before anything is deployed; a failing gate
 # leaves the published rankings unchanged.
+# A retired corpus (corpus/retired.json; M1 since 2026-12-21) is never built: the
+# plan refuses its runs, and a deploy does not carry it from the last deploy's
+# record, so its ranking goes. Its sample section is never fetched
+# (ci/fetch_sample_section.py), and the landing page shows a notice in its place
+# (ci/assemble_landing.py).
 # Needs Settings -> Pages -> Source: GitHub Actions.
 on:
   push:

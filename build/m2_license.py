@@ -9,8 +9,9 @@ hyphens, bidi controls); a word mixing two scripts fails the file (`confusable`)
   non-letter, `v<digit>` or the end (`COPYING3`, `COPYINGv2`, `LICENSE_GPL.txt`, `EULA.txt`; not
   `LicenseManager.cpp`); a name whose stem is a licence id (`gpl-3.0.txt`, `LGPL.txt`, `CC0`);
   anything under a `LICENSES/`, `LICENCES/`, `license/` or `licence/` directory of any case. A file
-  with a programming-language source extension never is: source files are not scanned, so a GPL
-  header inside a vendored `.cpp` is not seen.
+  with a programming-language source extension (`SOURCE_EXT`: C and C++, assembly, LLVM IR, Fortran,
+  GPU kernels and shaders, scripting languages) or an image extension never is: source files are
+  not scanned, so a GPL header inside a vendored `.cpp` is not seen.
 * `classify(text)`: the one of CPP-7's ten SPDX ids whose canonical text (`build/m2_licenses/`) the
   whole file is, or why not. Both sides are normalised: Unicode compatibility forms, curly quotes and
   dashes, case, whitespace, list bullets and numbering, comment and Markdown decoration, URL schemes.
@@ -29,7 +30,9 @@ hyphens, bidi controls); a word mixing two scripts fails the file (`confusable`)
   (`full_license_text`: a canonical text of the ten, or Creative Commons / CC0 operative text), which
   must then be one of the ten like any licence file.
 
-`scan(src, texts, allowed)` applies them to the licence files of a tree. The C++ pilot's classifier
+`scan(src, texts, allowed)` applies them to the licence files of a tree. `scan_osi(src, texts, allowed)` is
+the gate of a corpus under M1's OSI rule (m2-c, `"license_gate": "osi"`): the same, except that a file
+naming an open-source family or OSI id passes and one naming a family that is not open fails. The C++ pilot's classifier
 (`lang_pilot.classify`) is not used and not changed, so the pilots' verdicts stay reproducible.
 """
 import os, re, unicodedata
@@ -45,7 +48,16 @@ ID_STEM = re.compile(
     r"with|exception|llvm[-_]exception|no[-_]attribution))*\+?$", re.I)
 SOURCE_EXT = (".c", ".cc", ".cpp", ".cxx", ".c++", ".cp", ".h", ".hh", ".hpp", ".hxx", ".h++", ".ipp",
               ".inl", ".tcc", ".ixx", ".cppm", ".m", ".mm", ".s", ".asm", ".py", ".go", ".rs", ".zig",
-              ".java", ".kt", ".js", ".ts", ".cs", ".swift", ".sh", ".cmake")
+              ".java", ".kt", ".js", ".ts", ".cs", ".swift", ".sh", ".cmake",
+              # more source languages (LLVM IR and TableGen, Fortran, MLIR, GPU kernels and shaders,
+              # scripting languages): the m2-cpp audit found LLVM tests named `legal-*.ll` and a
+              # Fortran test `copying.f90` read as licence files
+              ".ll", ".td", ".mlir", ".f", ".f77", ".f90", ".f95", ".f03", ".f08", ".for", ".cu", ".cuh",
+              ".cl", ".glsl", ".hlsl", ".metal", ".vert", ".frag", ".comp", ".geom", ".tesc", ".tese",
+              ".wgsl", ".lua", ".rb", ".php", ".dart", ".scala", ".jsx", ".tsx", ".mjs",
+              ".cjs", ".vue", ".ino", ".pyx", ".pxd", ".ps1", ".bat", ".nim", ".hs", ".ml", ".mli",
+              # images, which hold no text to classify (`copyright.png`, `copyright.svg` icons)
+              ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".svg")
 TEXT_EXT = (".txt", ".md", ".rst", ".html", ".htm", ".text", ".markdown", ".texi")
 LICENSE_DIRS = {"licenses", "licences", "license", "licence"}
 
@@ -192,6 +204,9 @@ TITLES = {
     "BSL-1.0": {"boost software license 1.0", "bsl-1.0"},
     "Unlicense": {"the unlicense", "unlicense", "the unlicense (unlicense)"},
 }
+# the same titles in the British spelling ("The MIT Licence"): a title names the text that follows,
+# which must still be the canonical text (the m2-cpp audit found "The MIT Licence." failing MIT)
+TITLES = {k: v | {t.replace("license", "licence") for t in v} for k, v in TITLES.items()}
 
 
 # a name, a copyright line or a holder line never holds these: a rider in a name is a sentence
@@ -241,9 +256,10 @@ REFERENCE = re.compile(r"\s*see (?:the )?(?:authors|contributors|copyright|notic
 
 
 def holder_ok(h):
-    """A holder looks like a name: letters (any script), digits and `.&'-+/_@`, an e-mail address in
-    `<>` or `()`, a URL in `()`, a corporate suffix after a comma (`, Inc.`); no other comma, no other
-    parenthesis, no spaced dash, no sentence break, no word of FUNCTION_WORDS."""
+    """A holder looks like a name, or a list of names separated by commas (`CWI, Jane Doe, and John
+    Roe`): letters (any script), digits and `.&'-+/_@`, an e-mail address in `<>` or `()`, a URL in
+    `()`, a corporate suffix after a comma (`, Inc.`); no empty list item, no other parenthesis, no
+    spaced dash, no sentence break, no word of FUNCTION_WORDS anywhere in it."""
     h = CORPORATE.sub(" ", h.strip().rstrip("."))
     # an e-mail address is a name too: its local part, split on `-`, `_` and `.`, holds no such word
     for local in re.findall(r"([^<>()\s@]+)@[^<>()\s]+", h):
@@ -255,7 +271,17 @@ def holder_ok(h):
         return True
     if sentence_break(h) or FUNCTION_WORDS.search(h) or re.search(r"\s-+\s|\s-+$|^-", h):
         return False  # a spaced dash starts a tail ("Foo - Redistribution Disallowed"); "Jean-Luc" is a name
-    return bool(re.fullmatch(r"[\w .&'@/+-]+", h))
+    # every item of a comma-separated list is a name by the same rule (the m2-cpp audit: holder
+    # lists such as "Lua.org, PUC-Rio" or "CWI, TU Munich, FSU Jena" failed whole licence texts)
+    return all(re.fullmatch(r"[\w .&'@/+-]+", item) and item.strip()
+               for item in (re.sub(r"^\s*and\s+", "", p) for p in h.split(",")))
+
+
+def holder_names(h):
+    """A holder and, for a list, each of its comma-separated names: the names a slot may take."""
+    h = OPEN_TAIL.sub("", h).strip()
+    items = [re.sub(r"^and\s+", "", p.strip()).strip().rstrip(".") for p in CORPORATE.sub("", h).split(",")]
+    return {h} | ({i for i in items if i} if len(items) > 1 else set())
 
 
 # the canonical texts' own unfilled placeholders
@@ -384,7 +410,7 @@ def _preamble_ok(lines, spdx):
         if h is not None:
             state = is_open(h)
             if h:
-                holders.add(OPEN_TAIL.sub("", h).strip())
+                holders |= holder_names(h)
             continue
         ok, state = continuation(s, state)
         if ok:
@@ -529,3 +555,74 @@ def scan(src, texts, allowed):
         elif spdx not in allowed:
             bad.append(f"{rel}:{spdx}")
     return bad
+
+
+# ---- M1's OSI rule (m2-c: `"license_gate": "osi"` in rule.json, docs/rfc-m2-corpus.md 6.1) ---------
+
+# Families of MARKERS that are open-source licences: under M1's rule their binaries ship with their
+# sources (copyleft), so a file naming one passes. The others of MARKERS are not open-source
+# licences (no commercial or service use, a field-of-use rider) and fail.
+OPEN_FAMILIES = ("GPL", "LGPL", "AGPL", "MPL", "EPL", "CDDL", "EUPL", "OSL", "CC-BY-SA")
+NOT_OPEN = tuple(f for f in MARKERS if f not in OPEN_FAMILIES)
+# M1's OSI ids that are neither one of the ten canonical texts nor a family of MARKERS, by the name
+# or clause their texts carry. A file naming one passes when the rule allows that id.
+OSI_NAMES = {
+    "Artistic-2.0": [r"\bartistic licen[cs]e 2\.0\b"],
+    "NCSA": [r"\buniversity of illinois ?/ ?ncsa open source licen[cs]e\b"],
+    "UPL-1.0": [r"\buniversal permissive licen[cs]e\b"],
+    "ECL-2.0": [r"\beducational community licen[cs]e\b"],
+    "MS-PL": [r"\bmicrosoft public licen[cs]e\b"],
+    "MulanPSL-2.0": [r"\bmulan permissive software licen[cs]e\b"],
+    "BSD-3-Clause-Clear": [r"\bno express or implied licen[cs]es to any party's patent rights are granted by this licen[cs]e\b"],
+}
+OSI_RX = {k: [re.compile(p) for p in ps] for k, ps in OSI_NAMES.items()}
+
+
+def osi_names(text):
+    """The ids of OSI_NAMES that `text` names, sorted."""
+    t = " ".join(norm(text).split())
+    return sorted(k for k, rxs in OSI_RX.items() if any(r.search(t) for r in rxs))
+
+
+def scan_osi(src, texts, allowed):
+    """The licence gate under M1's OSI rule: (problems as "path:reason", the licences the files
+    name or are). [] passes. Fail closed, like `scan`, with copyleft admitted:
+    * a `confusable` file fails;
+    * a file naming a family that is not open (NOT_OPEN: SSPL, CC-NC, BUSL, Commons Clause, Elastic,
+      PolyForm) fails, whatever else it names;
+    * a file naming an open family (OPEN_FAMILIES) or an id of OSI_NAMES that is in `allowed` passes,
+      and what it names is recorded;
+    * any other file is read as `scan` reads it: an attribution file against the allow-list, any
+      other one must be one of the ten canonical texts (`classify`) and in `allowed`. An unknown text
+      fails (`UNCLASSIFIED`).
+    Naming a licence is a weaker test than `classify`'s whole-text match: a GPL text with an added
+    restriction passes. Every file's names are kept with the verdict, and the files themselves ship
+    with the corpus, so that is checked again before publication."""
+    bad, seen = [], set()
+    for rel in texts:
+        with open(os.path.join(src, rel), errors="replace") as fh:
+            text = fh.read()
+        if confusable(text):
+            bad.append(f"{rel}:confusable_text")
+            continue
+        fams = markers(text)
+        closed = [f for f in fams if f in NOT_OPEN]
+        if closed:
+            bad.append(f"{rel}:not_open-{','.join(closed)}")
+            continue
+        named = fams + [k for k in osi_names(text) if k in allowed]
+        if named:
+            seen.update(named)
+            continue
+        if is_attribution(rel) and not full_license_text(text):
+            if not attribution_ok(text, allowed):
+                bad.append(f"{rel}:attribution_with_terms")
+            continue
+        spdx, why = classify(text)
+        if spdx is None:
+            bad.append(f"{rel}:{why}")
+        elif spdx not in allowed:
+            bad.append(f"{rel}:{spdx}")
+        else:
+            seen.add(spdx)
+    return bad, sorted(seen)
