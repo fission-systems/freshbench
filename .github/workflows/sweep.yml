@@ -31,34 +31,23 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
-      # the other half of qualify-m2-cpp.yml's own check (docs/rfc-m2-corpus.md, CPP-5): no sweep
-      # starts while an m2-cpp qualification run is queued or running
-      - name: no m2-cpp qualification is running
+      # the other half of every qualify-m2-*.yml's own check (docs/rfc-m2-corpus.md, CPP-5): no sweep
+      # starts while any M2 qualification run is queued, waiting for the qualify-m2 lock or running
+      # (ci/test_m2_qualify_open.py)
+      - name: no M2 qualification is running
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           set -euo pipefail
-          for st in queued in_progress; do
-            n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow qualify-m2-cpp.yml --status "$st" --json databaseId -q length)
-            if [ "$n" != 0 ]; then echo "qualify-m2-cpp has $n $st run(s); start the sweep when they are done" >&2; exit 1; fi
+          found=0
+          for f in .github/workflows/qualify-m2-*.yml; do
+            [ -f "$f" ] || continue
+            found=1; wf=$(basename "$f")
+            for st in queued in_progress waiting requested pending; do
+              n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$wf" --status "$st" --json databaseId -q length)
+              if [ "$n" != 0 ]; then echo "$wf has $n $st run(s); start the sweep when they are done" >&2; exit 1; fi
+            done
           done
-      # the same for qualify-m2-c.yml (docs/rfc-m2-corpus.md 6.1, CPP-5's rule for m2-c)
-      - name: no m2-c qualification is running
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          set -euo pipefail
-          for st in queued in_progress; do
-            n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow qualify-m2-c.yml --status "$st" --json databaseId -q length)
-            if [ "$n" != 0 ]; then echo "qualify-m2-c has $n $st run(s); start the sweep when they are done" >&2; exit 1; fi
-          done
-      # the same for m2-rust's qualification (qualify-m2-rust.yml's plan makes the other half)
-      - name: no m2-rust qualification is running
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          set -euo pipefail
-          for st in queued in_progress; do
-            n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow qualify-m2-rust.yml --status "$st" --json databaseId -q length)
-            if [ "$n" != 0 ]; then echo "qualify-m2-rust has $n $st run(s); start the sweep when they are done" >&2; exit 1; fi
-          done
+          [ "$found" = 1 ] || { echo "no qualify-m2-*.yml found: the guard would check nothing" >&2; exit 1; }
       - name: plan
         env:
           CORPUS: "${{ inputs.corpus }}"
