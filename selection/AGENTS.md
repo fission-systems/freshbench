@@ -83,6 +83,19 @@ owner's) and the candidate snapshot of `m2-zig`, made by the same `enumerate_cre
 rule of 2026-12-21 (no cutoff, popularity strata). `supply.json` and `zon-census.json` are measured
 evidence of the superseded window and snapshot; no script reads them and neither is a verdict. `qualify-m2-zig.yml` refuses to start until the rule is decided.
 
+### The licence gate of an M2 rule
+
+`"license_gate"` in `rule.json` names the screen's licence gate (build/m2_license_osi.py, `gate`):
+absent or `"cpp7"` is CPP-7's gate (`m2_license.scan`, the ten permissive ids), which `m2-cpp` r1 ran
+and keeps; `"osi-v1"` accepts every OSI-approved licence of the SPDX License List pinned in
+`ci/pins.env` (`SPDX_LICENSE_LIST_*`), copyleft included, by whole canonical texts, fail closed. Any
+other value stops the screen. The gate is part of the rule: it is fixed before the first verdict,
+and a verdict made under a gate is final under it (a new gate or SPDX tag is a new gate version).
+A rule under `osi-v1` takes its GitHub `license:` keys from `m2_license_osi.GITHUB_OSI_LICENSES`
+(every key whose `spdx_id` is OSI-approved, plus `other`, whose `NOASSERTION` trees the screen
+decides); a candidate outside them is `license_not_osi`. The screen record then carries
+`license_record` (the SPDX expressions per licence file and the copyleft ids, corpus/AGENTS.md).
+
 ## Dynamic corpus `d1`
 
 `selection/d1/rule.json` is the rule of the dynamic track's corpus (docs/rfc-dynamic-analysis.md 4.1,

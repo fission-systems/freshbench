@@ -66,7 +66,7 @@
  ],
  "o0_min_eligible_functions": 300,
  "max_rows_per_project_build": 300,
- "license_gate": "osi",
+ "license_gate": "osi-v1",
  "require_main": false,
  "count": "prepare",
  "exclude_fingerprints": [
