@@ -56,6 +56,9 @@ CPP-8, decided 2026-12-04):
   is retried; after `max_infrastructure_attempts` the verdict is `infrastructure_failed_twice`. The corpus is the first 30 qualifiers in hash
   order, whichever job finished first; candidates are never skipped (a job that did not finish has
   no verdict and is in the next window) and never added by hand.
+- `audit-2026-12-21.md` is the audit of the r1 verdicts that stopped `m2-cpp` (revision 4 of the
+  RFC). `selection/m2-cpp-r2/` holds the rule proposed from it (`"status": "proposed"`); it is not
+  a rule until the owner decides it, and no r2 candidate, verdict or corpus file exists before then.
 
 ## Dynamic corpus `d1`
 
