@@ -491,9 +491,10 @@ class WorkflowTest(unittest.TestCase):
 
     def test_manual_one_window_and_m2_cs_files(self):
         self.assertEqual(list(self.wf[True]), ["workflow_dispatch"])
-        self.assertEqual(self.wf["concurrency"], {"group": "qualify-m2-c", "cancel-in-progress": False})
+        # the lock every qualify-m2-* workflow shares (ci/test_m2_qualify_open.py)
+        self.assertEqual(self.wf["concurrency"], {"group": "qualify-m2", "cancel-in-progress": False})
         self.assertEqual(self.wf["env"], {"RULE": "selection/m2-c/rule.json",
-                                          "CANDIDATES": "selection/m2-c/candidates.json",
+                                          "SNAPSHOT": "selection/m2-c",
                                           "PRIOR": "selection/m2-c/qualification.jsonl"})
         self.assertNotIn("m2-cpp/", self.text)
 
@@ -501,7 +502,8 @@ class WorkflowTest(unittest.TestCase):
         run = self.jobs["plan"]["steps"][-1]["run"]
         self.assertIn("BUILD_IMAGE_M2C", run)
         self.assertIn("freshbench-build-c@sha256:[0-9a-f]{64}", run)
-        self.assertIn("for wf in sweep.yml evaluate.yml qualify-m2-cpp.yml; do", run)
+        self.assertIn("for wf in sweep.yml evaluate.yml; do", run)
+        self.assertIn("for f in .github/workflows/qualify-m2-*.yml; do", run)  # qualify-m2-cpp among them
         self.assertIn("actions/workflows/qualify-m2-c.yml/runs", run)
         self.assertIn("-gt 64", run)  # four arches: at most 256 build jobs in one matrix
         self.assertEqual(64 * len(RULE["arches"]), 256)
@@ -518,7 +520,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_a_sweep_refuses_to_start_during_m2_c_qualification(self):
         sweep = (ROOT / ".github" / "workflows" / "sweep.yml").read_text()
-        self.assertIn("--workflow qualify-m2-c.yml", sweep)
+        self.assertIn("for f in .github/workflows/qualify-m2-*.yml; do", sweep)  # qualify-m2-c.yml among them
 
     def test_the_image_is_the_cross_image_with_the_switch(self):
         pins = dict(re.findall(r"^([A-Z0-9_]+)=(\S+)$", (ROOT / "ci" / "pins.env").read_text(), re.M))
