@@ -41,6 +41,15 @@ jobs:
             n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow qualify-m2-cpp.yml --status "$st" --json databaseId -q length)
             if [ "$n" != 0 ]; then echo "qualify-m2-cpp has $n $st run(s); start the sweep when they are done" >&2; exit 1; fi
           done
+      # the same for qualify-m2-swift.yml (docs/rfc-m2-swift.md)
+      - name: no m2-swift qualification is running
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          for st in queued in_progress; do
+            n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow qualify-m2-swift.yml --status "$st" --json databaseId -q length)
+            if [ "$n" != 0 ]; then echo "qualify-m2-swift has $n $st run(s); start the sweep when they are done" >&2; exit 1; fi
+          done
       - name: plan
         env:
           CORPUS: "${{ inputs.corpus }}"

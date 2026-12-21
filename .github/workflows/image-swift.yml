@@ -1,0 +1,66 @@
+name: build-image-swift
+# The build images of the proposed Swift corpus m2-swift (docs/rfc-m2-swift.md, section 3):
+# build/Dockerfile.swift on the official swift:6.4.4-noble image pinned by index digest
+# (selection/m2-swift/rule.json `toolchain`), built natively on a runner of each architecture (no
+# emulation, no cross SDK), so x86_64 and aarch64 each get an image digest of their own. Before the
+# push, each image builds build/m2_smoke_swift/ through every configuration with the qualification's
+# own confined `docker run` (build/m2_swift.py smoke: manifest, build, .rela.text, DWARF analysis,
+# strip verification). Records the digest, the toolchain and the in-image scripts' sha256. The two
+# digests are then committed as BUILD_IMAGE_SWIFT_X86_64 and BUILD_IMAGE_SWIFT_AARCH64 in
+# ci/pins.env; qualify-m2-swift.yml refuses an image that is not pinned by digest. Manual only.
+on:
+  workflow_dispatch:
+    inputs:
+      tag: { description: "image tag (the arch is appended)", required: true, default: "m2-swift6.4.4-r1" }
+permissions: { contents: read }
+jobs:
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - name: free disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      - env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+      - name: build and push
+        env:
+          IMAGE_TAG: ${{ inputs.tag }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,100}$ ]]; then echo "invalid image tag: $IMAGE_TAG" >&2; exit 1; fi
+          [ "$(uname -m)" = "$ARCH" ] || { echo "runner is $(uname -m), not $ARCH" >&2; exit 1; }
+          base=$(jq -r .toolchain.base_image selection/m2-swift/rule.json)
+          img="ghcr.io/fission-systems/freshbench-build-swift:$IMAGE_TAG-$ARCH"
+          docker build --progress=plain --build-arg "BASE=$base" -f build/Dockerfile.swift -t "$img" build/ > build.log 2>&1 \
+            || { tail -150 build.log; exit 1; }
+          # the image must build m2-swift's way before it is pushed: every configuration with
+          # qualify-m2-swift's own confined docker run (non-root, no capabilities, no network)
+          FB_IMAGE="$img" python3 build/m2_swift.py smoke selection/m2-swift/rule.json build/m2_smoke_swift "$ARCH" | tee smoke.txt
+          docker push "$img"
+          docker inspect --format '{{index .RepoDigests 0}}' "$img" | tee digest.txt
+          {
+            echo "base_image=$base"
+            echo "image=$(cat digest.txt)"
+            echo "arch=$ARCH"
+            echo "dockerfile=build/Dockerfile.swift sha256=$(sha256sum build/Dockerfile.swift | cut -d' ' -f1)"
+            docker run --rm --network none "$img" sh -c '
+              echo "--- swift / clang / llvm-strip / python"; swift --version 2>&1 | head -2; clang --version | head -1
+              /opt/llvm/bin/llvm-strip --version | head -1; python3 --version
+              echo "--- packages added"; dpkg-query -W python3-minimal python3.12-minimal python3-pyelftools
+              echo "--- scripts in the image"; sha256sum /usr/local/bin/swift_build.py /usr/local/bin/swift_analyze.py /usr/local/bin/fb_postbuild.py'
+          } | tee toolchains.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "image-swift-${{ matrix.arch }}", path: "*.txt\nbuild.log" }

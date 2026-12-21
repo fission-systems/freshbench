@@ -52,6 +52,12 @@ say so and fix the cause.
   binaries, and only there), and `decide` gives every candidate of the rule a verdict. Manual,
   read-only on the dataset, publishes and commits nothing; the image is built from the pinned inputs
   on each host and never pushed. Its results never enter a static table.
+- `image-swift.yml` builds `build/Dockerfile.swift` natively on an x86_64 and an AArch64 runner and smokes
+  each image with `build/m2_swift.py smoke` before pushing it; `qualify-m2-swift.yml` qualifies the
+  proposed `m2-swift` candidates (`docs/rfc-m2-swift.md`), each build job on a runner of its own
+  architecture with that architecture's image digest from `ci/pins.env`. Both are manual; neither is
+  dispatched before the owner decides the rule, and `sweep.yml` refuses to start while a qualification
+  runs.
 - `probe.yml` is a diagnostic. It is not a benchmark result.
 - `audit.yml` checks Cargo.lock against the RustSec advisory database (cargo-deny) weekly and when the
   lockfile changes. It is not in `test.yml`, so a new advisory cannot turn unrelated pull requests red.
