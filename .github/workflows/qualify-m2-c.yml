@@ -96,8 +96,8 @@ jobs:
   screen:
     needs: plan
     runs-on: ubuntu-24.04
-    # rule.json budget_s.screen (45 min) plus checkout and upload
-    timeout-minutes: 60
+    # the effective screen budget (large_repository_budgets: 90 min) plus checkout and upload
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       max-parallel: ${{ fromJSON(inputs.max_parallel) }}

@@ -205,10 +205,10 @@
  "max_build_output_files": 100000,
  "large_repository_budgets": {
   "status": "proposed, paper estimate (M2-D23: decided in direction, numbers proposed); replaced by one measured build of a candidate in the top size band before the rule is fixed",
-  "assumption": "repositories up to 2 GiB (10 times the old cap); 6 builds in one job per (candidate, architecture), so build_job_overhead + 6 x build = 19800 s stays inside the 6-hour limit of a GitHub-hosted job; disk on a hosted runner is not measured for these sizes",
+  "assumption": "repositories up to 2 GiB (10 times the old cap); 6 builds in one job per (candidate, architecture). The build job's worst case (build/m2_qualify.py build_job_seconds) is 6 x (build + 120) + 2 x count + 6 x strip + pack + build_job_overhead = 6 x 1920 + 1800 + 3600 + 600 + 1800 = 19320 s, inside the workflow's 330-minute build timeout (19800 s) and a GitHub-hosted job's 6 hours; the screen job is screen + 600 = 6000 s (100 minutes). Corrected 2026-12-22: the first proposal (build 3000) counted only overhead and builds and came to 26520 s. Disk on a hosted runner is not measured for these sizes",
   "budget_s": {
    "screen": 5400,
-   "build": 3000,
+   "build": 1800,
    "count": 900,
    "strip": 600,
    "build_job_overhead": 1800,

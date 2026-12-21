@@ -82,17 +82,22 @@ class RuleTest(unittest.TestCase):
     def test_the_rule_is_proposed_and_plan_refuses_it(self):
         self.assertEqual(RULE["status"], "proposed")
         self.assertEqual(RULE["corpus"], "m2-c")
+        with self.assertRaises(SystemExit) as e:
+            mq.main(["plan", str(SEL / "rule.json"), str(SEL), "3"])
+        self.assertIn("proposed", str(e.exception))
+        # the same rule, decided, opens a window on the committed open snapshot (#289: an open rule
+        # reads only an audited open snapshot), one candidate per popularity band in hash order
         with tempfile.TemporaryDirectory() as d:
-            c = {"repos": [{**tq.cand(0, "a", "a" * 40), "full_name": "owner/a"}]}
-            (Path(d) / "c.json").write_text(json.dumps(c))
-            with self.assertRaises(SystemExit) as e:
-                mq.main(["plan", str(SEL / "rule.json"), str(Path(d) / "c.json"), "3"])
-            self.assertIn("proposed", str(e.exception))
-            # the same rule, decided, opens a window
             (Path(d) / "r.json").write_text(json.dumps({**RULE, "status": "decided"}))
             with contextlib.redirect_stdout(io.StringIO()) as out:
-                mq.main(["plan", str(Path(d) / "r.json"), str(Path(d) / "c.json"), "3"])
-            self.assertEqual(json.loads(out.getvalue()), [{"index": 0, "repo": "owner/a"}])
+                mq.main(["plan", str(Path(d) / "r.json"), str(SEL), "3"])
+        w = json.loads(out.getvalue())
+        bands = [b["name"] for b in RULE["popularity_strata"]["bands"]]
+        self.assertEqual([x["band"] for x in w], bands)
+        rows = mq.load_candidates(str(SEL), mq.effective_rule(mq.check_rule(RULE)))["repos"]
+        for x in w:
+            r = rows[x["index"]]
+            self.assertEqual((r["full_name"], r["band"], r["band_index"]), (x["repo"], x["band"], 0))
 
     def test_osi_licences_by_their_github_keys(self):
         # decided 2026-12-21 (every OSI-approved licence and other): GitHub's licence keys whose SPDX id

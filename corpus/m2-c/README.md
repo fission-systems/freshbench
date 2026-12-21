@@ -162,8 +162,11 @@ are decided; deciding them sets `"status"` and, for an item that changes the win
 12. **Size strata** (`strata`): S1-S7 of `docs/rfc-stratification.md` (PR #281), and how the size
     reserve meets the popularity bands (recommended: within each band, 20 % of its share).
 13. **Large-repository budgets** (M2-D23): the paper estimate in `large_repository_budgets` (screen
-    5,400 s, build 3,000 s, 8 GiB and 400,000 files of output), replaced by one measured build of a
-    candidate in the top size band before the rule is fixed.
+    5,400 s, build 1,800 s, 8 GiB and 400,000 files of output), replaced by one measured build of a
+    candidate in the top size band before the rule is fixed. Build was 3,000 s in the first proposal;
+    with every step of the build job counted that came to 26,520 s, past a hosted job's 6 hours, so
+    it was lowered on 2026-12-22 to fit the workflow's 330-minute build timeout (19,320 s). The
+    screen job's timeout is 100 minutes for the 5,400 s screen budget.
 14. **Corresponding source** (M2-D24, proposed): for a copyleft project, the built source tree with
     its dependencies, the build scripts and every licence text are archived on Hugging Face with the
     corpus; no copyleft binary is uploaded before its archive.
