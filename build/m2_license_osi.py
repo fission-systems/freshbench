@@ -696,11 +696,46 @@ def _pointer_forms():
 POINTERS = _pointer_forms()
 
 
+# words a component label never holds: the vocabulary of a restriction ("Non-transferable",
+# "Usage restricted", "Revocable"), beside DESC_STOP's
+HEADING_STOP = re.compile(
+    r"\b(?:non-?\w+|\w*transfer\w*|restrict\w*|limit\w*|revo\w*|sublicens\w*|assign\w*|use|uses|used|usage|"
+    r"using|users?|licensees?|licensors?|copy|copies|resale|distribut\w*|redistribut\w*|modif\w*|"
+    r"permission\w*|rights?|reserved|binary|binaries|source|sources|forbid\w*|ban\w*|"
+    r"sole|solely|strictly|private|copyleft|patent\w*|royalt\w*|charge\w*|cost\w*|free)\b")
+
+
+# the version line under a licence title, apart from it ("Version 2.0, January 2004")
+VERSION_LINE = re.compile(r"version \d+(?:\.\d+)*,?(?: (?:\d{1,2} )?(?:january|february|march|april|may|june|"
+                          r"july|august|september|october|november|december)(?: \d{1,2},?)? \d{4})?")
+
+
+# a line of comment or rule decoration only (`*/`, `/* -----`, `=====`)
+DECOR_ONLY = re.compile(r"[/*#=_~|+.:;<>\\-]+(?:\s+[/*#=_~|+.:;<>\\-]+)*")
+
+
+def signature_ok(s, holders):
+    """The holders signing the text (zlib's `Jean-loup Gailly  Mark Adler` and their addresses): every
+    word is a word of a holder of the file's copyright lines or an e-mail address."""
+    words = {w for h in holders for w in re.findall(r"[^\W_]+(?:[-'][^\W_]+)*", h)} - {"and", "the", "of"}
+    toks = s.split()
+    return bool(words) and bool(toks) and all(
+        re.fullmatch(r"<?[\w.+-]+@[\w-]+(?:\.[\w-]+)+>?", t) or t in words for t in toks)
+
+
 def heading_ok(s):
-    """A short label over a part of a file holding several (`AVL Tree:`, `github.com/x/y`, `miniz`):
-    at most six words, a name by `holder_ok`, no restricting word."""
-    s = s.strip(DECOR).rstrip(":").strip()
-    return bool(s) and len(s.split()) <= 6 and (URL_ONLY.fullmatch(s) or holder_ok(s)) and not DESC_STOP.search(s)
+    """A label before a part (`AVL Tree:`, `github.com/x/y`, `miniz`, `go-toml v2`): a URL or path,
+    a label ending in `:`, or at most three words; at most six words, a name by `holder_ok`, no word
+    of DESC_STOP or HEADING_STOP. `glue_ok` reads a heading only in a gap that a part follows, never
+    after the last text."""
+    raw = s.strip(DECOR)
+    colon = raw.endswith(":")
+    s = raw.rstrip(":").strip()
+    if not s or len(s.split()) > 6 or DESC_STOP.search(s) or HEADING_STOP.search(s):
+        return False
+    if URL_ONLY.fullmatch(s) or re.fullmatch(r"[\w.@~+-]+(?:/[\w.@~+-]+)+", s):
+        return True
+    return (colon or len(s.split()) <= 3) and holder_ok(s)
 
 
 def description(lines, i):
@@ -727,8 +762,8 @@ ATTRIBUTION_SENTENCES = (
 
 def glue_ok(lines, ids, found, attribution, holders, parts=False):
     """Whether the lines outside the parts are glue. `ids` are the parts' ids (for titles); ids
-    named by SPDX lines and statements are added to `found`. `parts`: the file holds a licence text
-    or header, so a short label (`heading_ok`) may head one of them. `attribution`: a NOTICE or
+    named by SPDX lines and statements are added to `found`. `parts`: a part (licence text, header or
+    exception) follows these lines, so a short label (`heading_ok`) may head it. `attribution`: a NOTICE or
     COPYRIGHT file, whose first line may name the product."""
     i, state, first = 0, None, True
     lines = [l.strip() for l in lines]
@@ -751,7 +786,8 @@ def glue_ok(lines, ids, found, attribution, holders, parts=False):
         elif (e := spdx_expression(s)) is not None:
             found.update(e)
             state = None
-        elif URL_ONLY.fullmatch(s):
+        elif URL_ONLY.fullmatch(s) or VERSION_LINE.fullmatch(s) or DECOR_ONLY.fullmatch(s) \
+                or signature_ok(s, holders):
             state = None
         elif attribution and first and description(lines, i):
             # the product's name or a one-sentence description of it, before anything else
@@ -902,8 +938,9 @@ def _classify(text, attribution):
         merged.append(part)
     ids = {i for p in parts for i in p[1]}
     found = set()
-    for g in gaps:
-        if not glue_ok(g.split("\n"), ids, found, attribution, holders, bool(parts)):
+    for k, g in enumerate(gaps):
+        # a heading only before a part: the gap after the last text never holds one
+        if not glue_ok(g.split("\n"), ids, found, attribution, holders, k < len(gaps) - 1):
             return None, (f"extra_text-{seen}" if seen else "UNCLASSIFIED"), residue
     if not parts and not found and not attribution:
         return None, "UNCLASSIFIED", residue
@@ -920,7 +957,13 @@ def scan(src, texts):
     """The problems of the licence files `texts` (relative to `src`) as "path:reason" ([] passes),
     and the record of what they hold: per file the expression of each part, every id, and the ids
     that oblige the corpus to ship the corresponding source (`copyleft`)."""
-    bad, files, ids = [], {}, set()
+    bad, rec, _ = _scan(src, texts)
+    return bad, rec
+
+
+def _scan(src, texts):
+    """`scan`, and the files that hold a whole licence text or standard header (`texted`)."""
+    bad, files, ids, texted = [], {}, set(), []
     for rel in texts:
         with open(os.path.join(src, rel), errors="replace") as fh:
             text = fh.read()
@@ -939,21 +982,23 @@ def scan(src, texts):
             bad.append(f"{rel}:{why}")
             continue
         files[rel] = [expression(p) for p in parts]
+        if any(k in ("license", "header") for k, _, _ in parts):
+            texted.append(rel)
         for _, i, x in parts:
             ids.update(i)
             if x:
                 ids.add(x)
     copyleft = sorted(i for i in ids if i in OSI and i not in PERMISSIVE)
-    return bad, {"expressions": files, "ids": sorted(ids), "copyleft": copyleft}
+    return bad, {"expressions": files, "ids": sorted(ids), "copyleft": copyleft}, texted
 
 
 def counts_as_license(src, rel):
-    """Whether a licence file satisfies `no_license_text` under osi-v1: any file but an
-    attribution one, and an attribution one that holds a whole licence text or header."""
-    if not L.is_attribution(rel):
-        return True
+    """Whether a licence file satisfies `no_license_text` under osi-v1: it holds a whole licence
+    text or standard header, whatever its name. A name alone (an `SPDX-License-Identifier` line, a
+    `licensed under` statement) or an exception text alone is not a licence text: such a file passes
+    the scan beside the texts it points to, never in their place."""
     with open(os.path.join(src, rel), errors="replace") as fh:
-        parts, _ = classify(fh.read(), True)
+        parts, _ = classify(fh.read(), L.is_attribution(rel))
     return bool(parts) and any(k in ("license", "header") for k, _, _ in parts)
 
 
@@ -970,9 +1015,9 @@ def check(rule, src, texts):
         if not [t for t in texts if L.counts_as_license(src, t)]:
             return "no_license_text", [], None
         return None, [], None
-    bad, rec = scan(src, texts)
+    bad, rec, texted = _scan(src, texts)
     if bad:
         return "license_scan_failed", bad, rec
-    if not [t for t in texts if counts_as_license(src, t)]:
+    if not texted:  # at least one whole licence text or header in the tree (`counts_as_license`)
         return "no_license_text", [], rec
     return None, [], rec

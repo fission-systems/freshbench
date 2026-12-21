@@ -313,6 +313,23 @@ class FailClosedTest(unittest.TestCase):
         bad = ok + "\nThis software may not be used commercially without a separate licence.\n"
         self.assertEqual(both({"LICENSE": APACHE, "NOTICE": bad})[1], ["NOTICE:UNCLASSIFIED"])
 
+    def test_a_short_restriction_is_not_a_heading(self):
+        # #286 review: a short added line after the text was read as a heading, MIT recorded
+        for line in ("Non-transferable", "Usage restricted", "Internal use only", "Not for resale",
+                     "Evaluation copy", "Revocable", "No sublicensing"):
+            with self.subTest(line):
+                self.assertEqual(osi(TEXT["MIT"] + "\n" + line + "\n"), ["LICENSE:extra_text-MIT"])
+                self.assertEqual(osi(TEXT["MIT"] + "\n\n" + line + "\n\n" + TEXT["ISC"]), ["LICENSE:extra_text-MIT"])
+        # known non-terms after the text: the holders' signature, comment decoration
+        zlib = TEXT["Zlib"].replace("Copyright (c) 2026 Example Author", "Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler")
+        self.assertEqual(osi(zlib + "\n  Jean-loup Gailly        Mark Adler\n  jloup@gzip.org          madler@alumni.caltech.edu\n"), [])
+        self.assertEqual(osi(zlib + "\n  Jean-loup Gailly        Mark Adler, non-transferable\n"), ["LICENSE:extra_text-Zlib"])
+        self.assertEqual(osi(TEXT["MIT"] + "\n*/\n"), [])
+        # a component label that heads a text still passes; one after the last text does not
+        labelled = "miniz:\n\n" + TEXT["MIT"] + "\n\ngithub.com/example/lib\n\n" + TEXT["ISC"]
+        self.assertEqual(osi(labelled), [])
+        self.assertEqual(osi(TEXT["MIT"] + "\nminiz\n"), ["LICENSE:extra_text-MIT"])
+
     def test_confusable_text_fails(self):
         self.assertEqual(osi(TEXT["MIT"].replace("Permission", "Pеrmission")), ["LICENSE:confusable_text"])
 
@@ -489,6 +506,20 @@ class ScreenTest(unittest.TestCase):
         # a NOTICE of attribution lines alone is still no licence text
         v = self.screen(OSI_RULE, "notice-only", {"main.cpp": self.qt.MAIN, "NOTICE": NOTICE_APPLE.split("The Example Project licenses")[0]})
         self.assertEqual(v["result"], "no_license_text", v)
+
+    def test_a_licence_name_without_a_licence_text_is_no_licence_text(self):
+        # #286 review: an SPDX line, a statement or an exception alone passed as the tree's licence
+        for case, files in (("spdx_line", {"LICENSE": "SPDX-License-Identifier: MIT\n"}),
+                            ("statement", {"LICENSE": DUAL}),
+                            ("exception", {"LICENSE": exc("LLVM-exception")}),
+                            ("two_pointers", {"LICENSE": DUAL, "COPYING": "SPDX-License-Identifier: GPL-3.0-only\n"})):
+            with self.subTest(case):
+                v = self.screen(OSI_RULE, "ptr-" + case.replace("_", "-"), {"main.cpp": self.qt.MAIN, **files})
+                self.assertEqual(v["result"], "no_license_text", v)
+        # a pointer file beside the texts it points to passes
+        v = self.screen(OSI_RULE, "ptr-dual", {"main.cpp": self.qt.MAIN, "LICENSE": DUAL,
+                                               "LICENSE-MIT": TEXT["MIT"], "LICENSE-APACHE": APACHE})
+        self.assertEqual(v["result"], "screened", v)
 
     def test_osi_v1_failures(self):
         v = self.screen(OSI_RULE, "cc0", {"main.cpp": self.qt.MAIN, "LICENSE": TEXT["MIT"]}, lic="CC0-1.0")
