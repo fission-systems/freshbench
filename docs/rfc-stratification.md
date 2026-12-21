@@ -176,12 +176,23 @@ What follows from this:
 
 * **configuration**: the optimization configuration of a build (`O0`, `O2`, `Os`, ...), as named
   in the rule.
-* **project code bytes** of a binary: the sum of `DW_AT_high_pc − DW_AT_low_pc` (or of
-  `DW_AT_ranges`) of every `DW_TAG_subprogram` with code, in compile units whose `DW_AT_name`
-  resolves inside the project's source tree under the build's `work_dir`. Language runtimes,
-  standard libraries and system headers are outside that tree by construction (GOROOT, the Rust
-  sysroot, the Swift toolchain, `/usr/include`). Code in the project's own vendored directories
-  is counted, because the corpus already treats it as project code.
+* **project code bytes** of a binary: the sum of the decoded address-range lengths of every
+  `DW_TAG_subprogram` with code whose *declaration file* resolves inside the project's source
+  tree under the build's `work_dir`.
+  * **Lengths.** They come from `gimli`'s range reader. It handles `DW_AT_high_pc` both as an
+    address and as an offset from `DW_AT_low_pc`, as well as `DW_AT_ranges`. Raw attributes are
+    never subtracted.
+  * **Declaration file.** It is found by following `DW_AT_specification` and
+    `DW_AT_abstract_origin` to the declaring entry. The compile unit's `DW_AT_name` is not enough:
+    at `O0` a project's C++ file emits standard-library templates and inline functions into its
+    own compile unit, and those belong to the library.
+  * **What is left out.** Language runtimes, standard libraries and system headers are outside the
+    tree (GOROOT, the Rust sysroot, the Swift toolchain, `/usr/include`).
+  * **What is counted.** Code in the project's own vendored directories, because the corpus
+    already treats it as project code.
+  * **Unbanded binaries.** A subprogram whose declaration file cannot be resolved is not counted.
+    If such subprograms make up more than a fixed share of the binary's ranges (proposed 10 %),
+    the binary is unbanded rather than banded on a partial count.
 * **size band**: a band of project code bytes, with boundaries fixed in the corpus rule.
 * **function band**: the existing source-CFG band of `bands.rs`.
 * **cell**: (configuration, size band).
@@ -282,24 +293,33 @@ not yet fixed (`m2-c`, `m2-cpp-r2`, Go, Rust, Zig, Swift) and never a frozen one
 
 A new sample rule version, defined for every M2 corpus:
 
-1. **Units**: (build, project, binary) of a banded binary with at least 60 selected functions (the
-   existing per-binary minimum).
-2. **Cells**: for every (configuration, size band) and every (architecture, compiler) of the
-   rule, one binary. With 3 configurations, 4 size bands, 2 architectures and 2 compilers that is
-   48 binaries, the same as M1's sample (48 builds × 1).
-3. **Order**: candidates of a cell in `sha256("<rule>/unit/<build>/<project>/<binary>")` order.
-   Cells are filled in a fixed order: configuration, then size band, then architecture, then
-   compiler, as listed in the rule.
-4. **Projects**: a project already used in the cell's configuration is skipped while an unused
-   project is available (the round-robin DecBench uses). No project contributes more than 3
+The sample is **matched across configurations**: a binary is chosen once and then used at every
+configuration. A configuration comparison inside the sample therefore compares the same binaries,
+and a difference between configurations is not a difference between projects.
+
+1. **Units**: (architecture, compiler, project, binary) of a banded binary. In its reference
+   configuration it must have at least 60 selected functions, the existing per-binary minimum.
+2. **Slots**: one binary for every (size band, architecture, compiler) of the rule. Each chosen
+   binary is used at every configuration. With 4 size bands, 2 architectures, 2 compilers and 3
+   configurations, that is 16 binaries and 48 (binary, build) pairs, the same as M1's sample
+   (48 builds × 1).
+3. **Order**: the candidates of a slot are taken in
+   `sha256("<rule>/unit/<arch>-<compiler>/<project>/<binary>")` order. The key has no
+   configuration in it, so the order is the same for every configuration. Slots are filled in a
+   fixed order: size band, then architecture, then compiler, as listed in the rule.
+4. **Projects**: within a size band, a project already used by another slot is skipped while an
+   unused project is available (the round-robin DecBench uses). No project contributes more than 3
    binaries in total (the existing cap).
 5. **Inside a binary**: the existing function-band quotas and the `m1-sample-v1` function hash,
-   with this rule's name as the prefix.
-6. **A short cell** (no eligible binary) stays empty. It is listed in the sample file's header and
-   never filled from another cell.
+   with this rule's name as the prefix and without the build in the key. The same source
+   functions are then drawn at every configuration where they exist.
+6. **A short cell** stays empty. That is a slot with no eligible binary, or a configuration in
+   which the chosen binary was not built. It is listed in the sample file's header and never
+   filled from another slot.
 
-The sample stays at most 20 rows per binary, so at most about 960 rows, close to the 910 rows of
-run 50107850847. The cost of a sample run does not change materially (**paper estimate**: same
+The sample stays at most 20 rows per (binary, build), so at most about 960 rows, close to the 910
+rows of run 50107850847. A function inlined away at `O2` has no row there, so the configurations
+match on binaries exactly and on functions only where the function still exists. The cost of a sample run does not change materially (**paper estimate**: same
 binary count; larger binaries cost more per binary for some tools).
 
 ### 6.7 Report
@@ -384,12 +404,21 @@ The numbers above are placeholders until decisions S3–S6. Rules affected:
 | S3 | Boundaries: up to 4 bands per language, from the quartiles of per-project medians in the pilot or prior corpus, rounded to powers of two; or one set for all languages | Per language, per project. Section 5 shows that a shared set, or quartiles over binaries, leaves bands empty. |
 | S4 | Corpus-level reserve: `reserve` and `min_projects_per_band` | reserve = 20% of `projects`, min 3 projects per band |
 | S5 | Stratified row cap (equal share per function band, rest in `row_key` order) | Yes, in every rule not yet fixed |
-| S6 | Sample rule v2 (one binary per configuration × size band × arch × compiler); `min_cell_rows` | Yes; 30 |
+| S6 | Sample rule v2 (one binary per size band × arch × compiler, matched across configurations); `min_cell_rows` | Yes; 30 |
 | S7 | Headline: unweighted mean over the stratified rows (stated), or reweighted to equal cells | Unweighted and stated. Reweighting gives a thin cell the weight of a full one. |
 
 ## 11. Implementation order
 
-Each step is its own PR with regression tests. None changes the scorer id.
+Each step is its own PR with regression tests.
+
+**Scorer id.** `sample.rs`, `report.rs` and `bands.rs` are in `NON_SCORING`
+(`crates/freshbench/scoring_files.rs`), so steps 5 and 6 leave the scorer id alone. Step 4 does
+not: `lang/cpp_select.rs`, where `cap_rows` lives, is in `LANG_SCORING` for C++, and each other
+language's selection file is in its own list. Step 4 therefore changes the scorer id of every
+language whose cap changes, and needs the separate owner approval that every scorer-id change
+needs. It must land before any M2 corpus is prepared. Then no published score is invalidated,
+and every row of a new corpus is scored once under the new id. Step 1 adds a reader; if it lands
+in a scoring file, it changes the id too, so it goes in a `NON_SCORING` module.
 
 1. **Measure.** Add a project-code-bytes reader (DWARF, `gimli`) and record it per binary in the
    prepare summary, with no selection effect. Run it over the existing pilots to set boundaries
