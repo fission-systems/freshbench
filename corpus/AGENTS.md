@@ -33,7 +33,8 @@ revision with its own README.
 
 `corpus/m2-cpp/` is the first M2 corpus (docs/rfc-m2-corpus.md, CPP-9). Until it is built, its README states
 what exists and what does not; no manifest, digest or sample is committed before the data they describe.
-Each M2 corpus is immutable once published like M1, and a rebuild is a new id (`m2-cpp-r2`).
+Each M2 corpus is immutable once published like M1, and a rebuild is a new id (`m2-cpp-r2`). `corpus/m2-rust/`
+likewise states that it is not yet qualified.
 
 ## Immutability
 

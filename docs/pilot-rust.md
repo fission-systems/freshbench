@@ -6,21 +6,18 @@ edited. Neither the diagnostic corpus nor a fixture is `m2-rust` qualification.
 No corpus executable is run. Production Rust scoring/leaderboard support
 remains disabled (`lang::rust::SUPPORTED = false`).
 
-## Frozen selection proposal
+## Selection rule and qualification
 
-`selection/m2-rust/rule.json` fixes the candidate window, permissive licences,
-exclusions, project count and stopping condition before qualification:
-first 20 qualifying projects in the first 200 candidates in the existing
-hash ordering, 30–400 eligible source functions per project at O0, at least
-one at O2/Os, all six architecture/configuration builds, and at most 150
-rows per project/build. Counts before the cap are distinct source sites,
-not DIE instances. The selected representative is the minimum hash of
-source selection key, binary name, entry and DIE offset; the population
-cap takes the lowest source selection keys. The rule is independent of
-tool output. The `decide.py` gate rejects missing architectures, missing
-identity/verification evidence, diagnostic linkers and out-of-order
-verdicts; infrastructure failures block advancement rather than skipping.
-The new build image must be pinned before any actual candidate verdict.
+`selection/m2-rust/rule.json` is the proposed rule of `m2-rust` (status `proposed`; each undecided
+item is listed under `open_decisions` with its RFC decision, docs/rfc-m2-corpus.md 6.3 and 12). It
+replaces the earlier proposal (first 20 qualifiers of the first 200 candidates, 30-400 eligible
+functions at O0, `decide.py`): the candidates are `selection/m2-rust/candidates.json`, qualified
+in hash order by `.github/workflows/qualify-m2-rust.yml` and `build/m2_qualify_rust.py`, which
+refuses to plan a window until the rule is decided. See `corpus/m2-rust/README.md`. Its O0 gate
+counts with `freshbench pilot count-rust`, the selection `pilot rust-prepare` runs (the same code,
+`select_binary`), so the minimum is a minimum on what preparation selects from; the smoke below
+checks that the two agree on every build. The row cap (`max_rows_per_project_build`, 150) is the
+lowest source selection keys; counts before the cap are distinct source sites, not DIE instances.
 
 ## Rebuilding the raw pilot
 
@@ -144,13 +141,13 @@ A linker other than the image's makes that build diagnostic. `build.json`
 records it as `diagnostic_linker`, and the smoke reports those builds as
 `diagnostic_linker_builds`. In CI the smoke runs with
 `--require-pinned-linkers` and fails on any such build. The smoke tests clean build
-reproducibility, prepare, independent verify, tampered artifacts,
+reproducibility, prepare, the qualification count against prepare, independent verify, tampered artifacts,
 ineligible generated/closure bodies, and the production gate. A separately installed adapter can run the static diagnostic command
 above against preserved smoke artifacts (`--directory`). No binary is
 executed.
 
-The old raw pilot is not downloaded or rebuilt here. A real candidate
-snapshot, the owner's frozen selection rule (`selection/m2-rust/rule.json` is
-still a proposal, with no build image pinned) and independent tool
-qualification are required before publishing `m2-rust` or enabling Rust in the
-production scorer. M1 remains immutable.
+The old raw pilot is not downloaded or rebuilt here. The candidate snapshot
+exists (`selection/m2-rust/candidates.json`). The owner's decision on the
+selection rule (`selection/m2-rust/rule.json` is still a proposal), qualification
+and independent tool qualification are required before publishing `m2-rust` or
+enabling Rust in the production scorer. M1 remains immutable.

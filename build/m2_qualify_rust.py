@@ -1,0 +1,593 @@
+#!/usr/bin/env python3
+"""Qualification of the candidates of the M2 Rust corpus `m2-rust` (docs/rfc-m2-corpus.md 6.3, 12).
+
+The rule is `selection/m2-rust/rule.json`; the ordered, pinned candidates are
+`selection/m2-rust/candidates.json` (selection/enumerate_created.py). The steps and their arguments
+are `build/m2_qualify.py`'s, each one job of `.github/workflows/qualify-m2-rust.yml`:
+
+  plan   <rule> <candidates> <count> [--prior q.jsonl]
+         as m2_qualify, and refused while the rule's `status` is not "decided": a proposed rule
+         never gets a verdict (a verdict fixes the rule).
+  stale  <q.jsonl or -> <runs.json>           as m2_qualify
+  screen <rule> <candidates> <index> <out> <tree-dir> [<licence-dir>]
+         no build: the rule re-checks, the root commits (CPP-2's fetch), the clone at the pin with
+         submodules, the Cargo gates (a root `Cargo.toml`, a committed `Cargo.lock` (M2-D14),
+         `rust-version` the pinned rustc can build, a `fn main`), the repository licence (for a
+         `license:other` candidate, M2-D21 (b): the root manifest's SPDX expression), the licence
+         files of the project's own tree (build/m2_license.py, as CPP-7), then the only step with a
+         network: `cargo vendor --locked` in the pinned image, and the dependency gate on what
+         `cargo metadata` resolves for both targets. Writes <out>/screen.json; a candidate that
+         passes leaves the vendored tree in <tree-dir>/src.tar.gz.
+  passed <screen-dir>                          as m2_qualify
+  build  <rule> <candidates> <index> <arch> <out> <tree.tar.gz> <screen.json>
+         the three builds (`rustc` at O0, O2, Os) of one architecture in the pinned image with
+         `build_rust` (offline, confined), `.rela.text`, the O0 eligibility count with
+         `freshbench pilot count-rust` (the selection `rust-prepare` runs), then the pinned
+         llvm-strip and its verification. Writes <out>/verdict.json.
+  decide <rule> <candidates> <verdict-dir> --out <dir> --window <window.json> [--prior q.jsonl]
+         as m2_qualify (the same fold, the same walk in hash order, the same infrastructure cap).
+
+build/m2_qualify.py is imported, not changed: git, the root-commit fetch, the clone, the confined
+`docker run`, the no-follow snapshot, the strip verification and the decide machinery are its own.
+What is Rust's is here. The infrastructure results this adds (`vendor_fetch_failed`,
+`image_mismatch`) join m2_qualify's INFRASTRUCTURE for this process, so they are retried and capped
+like its own.
+
+Execution. On the runner nothing the candidate built is executed. `cargo vendor` and `cargo metadata`
+run no build script; the project's own `.cargo/config*` is removed before them (it could name a
+rustc or a wrapper) and replaced by the vendoring source configuration, as the Rust pilot did. In
+the build container (`--network none`) the project's build scripts and proc-macros run, as cargo
+runs them. Environment: m2_qualify's, plus FB_VENDOR_NETWORK (the vendoring container's docker
+network, default `bridge`).
+"""
+import json, os, re, shutil, struct, subprocess, sys, time, tomllib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import m2_license  # noqa: E402
+import m2_qualify as mq  # noqa: E402
+
+RUST_INFRA = {"vendor_fetch_failed", "image_mismatch"}
+mq.INFRASTRUCTURE = mq.INFRASTRUCTURE | RUST_INFRA
+MAIN_RE = re.compile(r"\bfn\s+main\s*\(")
+MAIN_SKIP = {"vendor", "target", "tests", "test", "benches", "examples", "third_party", "thirdparty"}
+MACHINE = {"x86_64": 0x3E, "aarch64": 0xB7}
+# cargo's own words for a failed transfer (curl, the registry, git); anything else is the candidate's
+NETWORK = re.compile(
+    r"spurious network error|could(?:n't| not) resolve host|timeout was reached|could(?:n't| not) connect"
+    r"|connection (?:refused|reset|timed out|closed)|operation timed out|network is unreachable"
+    r"|temporary failure in name resolution|ssl|tls handshake|failed to get 200 response .* got (?:5\d\d|429)"
+    r"|http2 framing layer|recv failure|send failure|early eof", re.I)
+SHA1 = re.compile(r"[0-9a-f]{40}")
+SEMVER = re.compile(r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?$")
+
+
+# ---- SPDX expressions -------------------------------------------------------------------------
+
+def spdx_all(expr, ids, exceptions=()):
+    """True when every licence of the SPDX expression `expr` is in `ids`, whatever its operators.
+
+    The grammar and the rule of `rust_prepare::permissive` (the check `rust-prepare` and
+    `pilot count-rust` apply to every vendored crate): AND, OR and cargo's legacy `/` all need every
+    operand allowed, so the gate never depends on which alternative a licensee would pick; `WITH`
+    only as `Apache-2.0 WITH <exception>` for an exception in `exceptions`. Fails closed: empty input,
+    a lower-case operator, an unknown id, a `LicenseRef`, a `+`, unbalanced parentheses."""
+    if not isinstance(expr, str):
+        return False
+    toks = expr.replace("(", " ( ").replace(")", " ) ").replace("/", " / ").split()
+    pos = 0
+
+    def atom(depth):
+        nonlocal pos
+        if depth > 32 or pos >= len(toks):
+            return False
+        word = toks[pos]
+        pos += 1
+        if word == "(":
+            if not expr_(depth + 1) or pos >= len(toks) or toks[pos] != ")":
+                return False
+            pos += 1
+            return True
+        if word not in ids:
+            return False
+        if pos < len(toks) and toks[pos] == "WITH":
+            pos += 1
+            if word != "Apache-2.0" or pos >= len(toks) or toks[pos] not in exceptions:
+                return False
+            pos += 1
+        return True
+
+    def expr_(depth):
+        nonlocal pos
+        if not atom(depth):
+            return False
+        while pos < len(toks) and toks[pos] in ("AND", "OR", "/"):
+            pos += 1
+            if not atom(depth):
+                return False
+        return True
+
+    return expr_(0) and pos == len(toks)
+
+
+# ---- Cargo manifests --------------------------------------------------------------------------
+
+def read_toml(src, rel):
+    """The parsed TOML at `rel` of the tree (a regular file reached without a link), or None if it
+    is absent; raises ValueError when it does not parse."""
+    try:
+        data = mq.read_under(src, rel, 16 << 20)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise ValueError(f"{rel}: {e}") from e
+    try:
+        return tomllib.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+        raise ValueError(f"{rel}: {e}") from e
+
+
+def package_field(manifest, key):
+    """`package.<key>`, following `{ workspace = true }` to `workspace.package.<key>`; for a virtual
+    manifest, `workspace.package.<key>`. None when absent."""
+    pkg = manifest.get("package")
+    ws = (manifest.get("workspace") or {}).get("package") or {}
+    if isinstance(pkg, dict):
+        v = pkg.get(key)
+        if isinstance(v, dict) and v.get("workspace") is True:
+            return ws.get(key)
+        return v
+    return ws.get(key)
+
+
+def version_tuple(v):
+    m = SEMVER.match(v.strip()) if isinstance(v, str) else None
+    return tuple(int(x or 0) for x in m.groups()) if m else None
+
+
+def has_main(src):
+    """A `fn main(` in a regular `.rs` file outside vendored, target, test, bench and example
+    directories (the Rust pilot's gate; `cargo build --bins` builds no example), never through a
+    link."""
+    for r, ds, fs in os.walk(src, followlinks=False):
+        ds[:] = [d for d in ds if d not in MAIN_SKIP and not d.startswith(".")
+                 and not os.path.islink(os.path.join(r, d))]
+        for f in fs:
+            p = os.path.join(r, f)
+            if not f.endswith(".rs") or not mq.regular(p):
+                continue
+            try:
+                with open(p, errors="replace") as fh:
+                    if MAIN_RE.search(fh.read()):
+                        return True
+            except OSError:
+                continue
+    return False
+
+
+def cargo_gates(rule, c, src):
+    """The Cargo gates of the screen, in order; (verdict or None, what was recorded)."""
+    rec = {}
+    try:
+        manifest = read_toml(src, "Cargo.toml")
+    except ValueError as e:
+        return "cargo_toml_invalid", {"why": str(e)[-500:]}
+    if manifest is None:
+        return "no_root_cargo_toml", rec
+    if rule.get("require_cargo_lock") and not mq.regular(os.path.join(src, "Cargo.lock")):
+        return "no_cargo_lock", rec
+    rv = package_field(manifest, "rust-version")
+    if rv is not None:
+        rec["rust_version"] = rv
+        want, have = version_tuple(rv), version_tuple(rule["rustc_release"])
+        if want is None or want > have:
+            return "rust_version_unsupported", rec
+    if c["license"] in rule.get("manifest_license", []):
+        lic = package_field(manifest, "license")
+        rec["manifest_license"] = lic
+        if not spdx_all(lic, set(rule["permissive"])):
+            return "license_not_permissive", rec
+    if not has_main(src):
+        return "no_main", rec
+    return None, rec
+
+
+# ---- vendoring --------------------------------------------------------------------------------
+
+def pull(rule, image):
+    """Pull the pinned image (bounded attempts, as the build job's pull); False when every attempt
+    failed."""
+    for _ in range(3):
+        try:
+            r = subprocess.run([os.environ.get("FB_DOCKER", "docker"), "pull", "-q", image],
+                               capture_output=True, text=True, timeout=rule["budget_s"]["pull"])
+            if r.returncode == 0:
+                return True
+        except subprocess.TimeoutExpired:
+            pass
+        time.sleep(min(10.0, float(os.environ.get("FB_RETRY_SLEEP", "15"))))
+    return False
+
+
+VENDOR_SCRIPT = """set -eu
+cd /src
+cargo vendor --locked vendor > /tmp/vendor-config.toml
+mkdir -p .cargo
+cp /tmp/vendor-config.toml .cargo/config.toml
+for t in "$@"; do
+  cargo metadata --format-version 1 --offline --locked --filter-platform "$t" > "/src/.fb-metadata-$t.json"
+done
+"""
+
+
+def vendor_cmd(rule, image, src, name, triples):
+    """`docker run` with the network (vendoring), otherwise confined like m2_qualify.docker_cmd."""
+    cmd = mq.docker_cmd(rule, image, [f"{src}:/src"],
+                        ["env", "CARGO_HOME=/tmp/cargo-home", "CARGO_NET_RETRY=3", "sh", "-c", VENDOR_SCRIPT,
+                         "vendor", *triples], name)
+    i = cmd.index("--network")
+    cmd[i + 1] = os.environ.get("FB_VENDOR_NETWORK", "bridge")
+    return cmd
+
+
+def vendor(rule, image, src, deadline):
+    """`cargo vendor --locked` and `cargo metadata` for every target triple of the rule, retried
+    with backoff. Returns (result or None, record)."""
+    rec = {"cargo_config_replaced": []}
+    for rel in (".cargo/config", ".cargo/config.toml"):  # the project's own may name a rustc
+        p = os.path.join(src, rel)
+        if os.path.lexists(p):
+            rec["cargo_config_replaced"].append(rel)
+            if os.path.isdir(p) and not os.path.islink(p):
+                shutil.rmtree(p)
+            else:
+                os.remove(p)
+    triples = [rule["targets"][a] for a in rule["arches"]]
+    pause = float(os.environ.get("FB_RETRY_SLEEP", "15"))
+    last = ""
+    for i in range(rule["vendor_attempts"]):
+        name = f"m2q-{os.getpid()}-vendor-{i}"
+        try:
+            p = subprocess.run(vendor_cmd(rule, image, src, name, triples), capture_output=True, text=True,
+                               timeout=deadline.left(rule["budget_s"]["screen"]))
+        except subprocess.TimeoutExpired:
+            mq.docker_kill(name)
+            return "vendor_fetch_failed", {**rec, "why": "vendoring ran past the screen budget"}
+        if p.returncode in (125, 126, 127):
+            return "docker_error", {**rec, "why": p.stderr[-1500:]}
+        if p.returncode == 0:
+            rec["vendor_attempts"] = i + 1
+            return None, rec
+        last = (p.stdout[-500:] + "\n" + p.stderr[-2500:]).strip()
+        if not NETWORK.search(last):  # the candidate's: a stale lock, a missing crate, a bad manifest
+            return "vendor_failed", {**rec, "vendor_attempts": i + 1, "why": last[-1500:]}
+        if i + 1 < rule["vendor_attempts"]:
+            deadline.sleep(pause * (2 ** i))
+    return "vendor_fetch_failed", {**rec, "vendor_attempts": rule["vendor_attempts"], "why": last[-1500:]}
+
+
+def dependency_gate(rule, src):
+    """Every package `cargo metadata` resolved for a target: a vendored crate's `license` must name
+    only the rule's dependency licences (spdx_all, as rust_prepare checks it); a project package
+    may omit `license` (its tree's licence files are scanned), and a declared one is held to the
+    same rule. A package whose manifest is outside the tree is refused, as rust_prepare refuses it.
+    Returns (result or None, record); the metadata files are removed from the tree."""
+    ids = set(rule["dependency_licenses"])
+    exc = set(rule["dependency_license_exceptions"])
+    bad, crates, outside = set(), set(), set()
+    for arch in rule["arches"]:
+        rel = f".fb-metadata-{rule['targets'][arch]}.json"
+        try:
+            meta = json.loads(mq.read_under(src, rel, 256 << 20))
+        except (OSError, ValueError):
+            return "infrastructure_error", {"why": f"{rel}: no metadata"}
+        finally:
+            if os.path.lexists(os.path.join(src, rel)):
+                os.remove(os.path.join(src, rel))
+        for p in meta.get("packages", []):
+            path = p.get("manifest_path") or ""
+            if not path.startswith("/src/"):
+                outside.add(f"{p.get('name')}@{p.get('version')}")
+                continue
+            vendored = path[len("/src/"):].startswith("vendor/")
+            lic = p.get("license")
+            if vendored:
+                crates.add(f"{p.get('name')}@{p.get('version')}")
+            if (vendored or lic is not None) and not spdx_all(lic, ids, exc):
+                bad.add(f"{p.get('name')}@{p.get('version')}:{lic}")
+    rec = {"vendored_crates": len(crates)}
+    if outside:
+        return "dependency_outside_tree", {**rec, "why": sorted(outside)[:20]}
+    if bad:
+        return "dependency_license_failed", {**rec, "why": sorted(bad)[:20]}
+    return None, rec
+
+
+# ---- screen -----------------------------------------------------------------------------------
+
+def screen(rule, c, lic_dir, work, tree_dir=None):
+    """The first failure is the verdict."""
+    v = mq.base_record(c)
+    if c["license"] not in rule["candidates"]["licenses"].values():
+        return {**v, "result": "license_not_permissive"}
+    if not c["commit"]:
+        return {**v, "result": "no_head"}
+    if mq.utc(c["created_at"]) < mq.utc(rule["candidates"]["created_on_or_after"]):
+        return {**v, "result": "created_before_cutoff"}
+    if not SHA1.fullmatch(c["commit"]):
+        # a SHA-256 repository: m2_qualify's fetch and clone and the corpus manifest
+        # (`source_commit`, 40 hex digits in rust_prepare) are SHA-1 only. Deterministic, so a final
+        # verdict of its own, never an infrastructure retry.
+        return {**v, "result": "unsupported_object_format"}
+    deadline = mq.Deadline(rule["budget_s"]["screen"])
+    try:
+        flt, roots = mq.fetch_roots(c["full_name"], c["commit"], work, deadline)
+    except (RuntimeError, subprocess.TimeoutExpired) as e:
+        return {**v, "result": "root_fetch_failed", "why": str(e)[-500:]}
+    ok, first = mq.root_verdict(roots, rule["root_commit_on_or_after"])
+    v.update(root_commits=[r for r, _ in roots], root_commit_dates=[d for _, d in roots],
+             root_commit_at=first, root_fetch_filter=flt)
+    if not ok:
+        return {**v, "result": "root_commit_before_cutoff"}
+    src = os.path.join(work, "src")
+    ok, subs, why = mq.clone(c["full_name"], c["commit"], src, deadline)
+    if not ok:
+        return {**v, "result": "clone_failed", "why": why}
+    v["submodules"] = subs
+    res, rec = cargo_gates(rule, c, src)
+    v.update(rec)
+    if res:
+        return {**v, "result": res}
+    # the project's own licence files; vendor/ is the vendoring's, checked by the dependency gate
+    texts = [t for t in mq.license_texts(src) if not t.startswith("vendor/")]
+    v["license_files"] = texts
+    for rel in texts:  # licence files ship with the corpus
+        dst = os.path.join(lic_dir, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(os.path.join(src, rel), dst, follow_symlinks=False)
+    bad = m2_license.scan(src, texts, set(rule["permissive"]))
+    if bad:
+        return {**v, "result": "license_scan_failed", "why": bad[:20]}
+    if not [t for t in texts if m2_license.counts_as_license(src, t)]:
+        return {**v, "result": "no_license_text"}
+    image = os.environ.get("FB_IMAGE", "")
+    if not mq.DIGEST_IMAGE.match(image):
+        raise SystemExit(f"FB_IMAGE must be pinned by digest, not {image!r}")
+    if not pull(rule, image):
+        return {**v, "result": "docker_error", "why": "image pull failed"}
+    if os.path.lexists(os.path.join(src, "vendor")):  # cargo vendor writes it anew
+        v["committed_vendor_replaced"] = True
+        shutil.rmtree(os.path.join(src, "vendor"))
+    res, rec = vendor(rule, image, src, deadline)
+    v.update(rec)
+    if res:
+        return {**v, "result": res}
+    res, rec = dependency_gate(rule, src)
+    v.update(rec)
+    if res:
+        return {**v, "result": res}
+    v["cargo_lock_sha256"] = mq.sha256_file(os.path.join(src, "Cargo.lock"))
+    if tree_dir:
+        v["tree_sha256"] = mq.pack_tree(src, os.path.join(tree_dir, "src.tar.gz"))
+    return {**v, "result": "screened"}
+
+
+# ---- build ------------------------------------------------------------------------------------
+
+def build_names(rule, arch):
+    """rows::build_name: rustc-O0 ... (x86_64), aarch64-rustc-O0 ... (others)."""
+    pre = "" if arch == "x86_64" else f"{arch}-"
+    return [(f"{pre}{comp}-{cfg}", cfg) for comp in rule["compilers"] for cfg in rule["configs"]]
+
+
+def run_build(rule, image, src, builds_dir, name, cfg, triple, logs):
+    """One `build_rust` in the image, with a fresh `builds_dir/name` of its own as /out and its log
+    outside every mount: (`ok`, `timeout`, `docker_error` or `no_record`, build.json)."""
+    os.makedirs(builds_dir, exist_ok=True)
+    d = mq.fresh_dir(os.path.join(builds_dir, name))
+    os.makedirs(logs, exist_ok=True)
+    budget = rule["budget_s"]["build"]
+    cname = f"m2q-{os.getpid()}-{name}"
+    fd = os.open(os.path.join(logs, f"{name}.log"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "w") as log:
+        try:
+            p = subprocess.run(mq.docker_cmd(rule, image, [f"{src}:/src:ro", f"{d}:/out"],
+                                             ["timeout", str(budget), "env", f"FB_RUST_TARGET={triple}",
+                                              "build_rust", "/src", cfg, "/out"], cname),
+                               stdout=log, stderr=subprocess.STDOUT, timeout=budget + 120)
+        except subprocess.TimeoutExpired:
+            mq.docker_kill(cname)
+            return "timeout", None
+    bj = mq.read_record(os.path.join(d, "build.json"), dict)
+    if bj is not None:
+        return "ok", bj
+    if p.returncode == 124:
+        return "timeout", None
+    if p.returncode in (125, 126, 127):
+        return "docker_error", None
+    return "no_record", None
+
+
+def used(path):
+    n = 0
+    for r, _, fs in os.walk(path):
+        n += sum(os.lstat(os.path.join(r, f)).st_size for f in fs)
+    return n
+
+
+def copy_dir_under(root, rel, dest, limit, max_files, deadline):
+    """Copy the regular files of the directory `rel` under `root` (recursively) to `dest`, every
+    path component opened without following a link; links, FIFOs and devices are skipped. At most
+    `limit` bytes and `max_files` entries. None, or `output_too_large` / `build_timeout`."""
+    total, count = 0, 0
+    stack = [rel]
+    while stack:
+        d = stack.pop()
+        try:
+            dfd = mq.open_under(root, d, mq.DIR_FLAGS)
+        except OSError:
+            continue
+        try:
+            with os.scandir(dfd) as it:
+                entries = []
+                for e in it:
+                    entries.append((e.name, e.is_dir(follow_symlinks=False), e.is_file(follow_symlinks=False)))
+                    count += 1
+                    if count > max_files:
+                        return "output_too_large"
+        finally:
+            os.close(dfd)
+        os.makedirs(os.path.join(dest, d), exist_ok=True)
+        for n, is_dir, is_file in sorted(entries):
+            if time.monotonic() > deadline.end:
+                return "build_timeout"
+            if is_dir:
+                stack.append(f"{d}/{n}")
+            elif is_file:
+                try:
+                    data = mq.read_under(root, f"{d}/{n}", limit - total)
+                except mq.TooLarge:
+                    return "output_too_large"
+                except OSError:
+                    continue
+                total += len(data)
+                with open(os.path.join(dest, d, n), "xb") as f:
+                    f.write(data)
+    return None
+
+
+def elf_machine(path):
+    try:
+        with open(path, "rb") as f:
+            h = f.read(20)
+        return struct.unpack("<H", h[18:20])[0] if h[:4] == b"\x7fELF" and len(h) == 20 else None
+    except OSError:
+        return None
+
+
+def image_problem(bj, snap, arch, triple):
+    """Why a successful build is not what the pinned image builds for `arch` (an infrastructure
+    failure: the image or the runner, never the candidate), or None."""
+    if bj.get("arch") != arch or bj.get("target") != triple:
+        return f"build.json is for {bj.get('arch')}/{bj.get('target')}"
+    if bj.get("diagnostic_linker") is not False:
+        return "not the image's pinned linker"
+    for b in bj.get("binaries", []):
+        if elf_machine(os.path.join(snap, "bin", b["file"])) != MACHINE[arch]:
+            return f"{b['file']}: not an {arch} ELF"
+    return None
+
+
+def eligible(rule, snap, tree):
+    """`freshbench pilot count-rust` on one build's snapshot: (eligible source functions, record)."""
+    p = subprocess.run([os.environ["FRESHBENCH_BIN"], "pilot", "count-rust", snap, "--tree", tree],
+                       capture_output=True, text=True, timeout=rule["budget_s"]["count"])
+    if p.returncode:
+        raise RuntimeError(f"pilot count-rust {snap}: {p.stderr[-500:]}")
+    rec = json.loads(p.stdout)
+    return int(rec["eligible_source_functions"]), rec
+
+
+def build(rule, c, arch, out, work, tree, tree_sha):
+    """The builds of one architecture on the screened (vendored) tree."""
+    image = os.environ.get("FB_IMAGE", "")
+    if not mq.DIGEST_IMAGE.match(image):
+        raise SystemExit(f"FB_IMAGE must be pinned by digest, not {image!r}")
+    if arch not in rule["arches"]:
+        raise SystemExit(f"{arch} is not an architecture of {rule['corpus']}")
+    if not mq.outside(os.environ["FRESHBENCH_BIN"], [out, work]):
+        raise SystemExit("freshbench is inside a directory a build container can write")
+    triple = rule["targets"][arch]
+    v = {**mq.base_record(c), "arch": arch, "image": image, "builds": {}}
+    src = os.path.join(work, "src")
+    if not tree_sha or not mq.unpack_tree(tree, tree_sha, src):
+        return {**v, "result": "tree_missing"}
+    bdir, sdir, ldir = (os.path.join(out, n) for n in ("builds", "snap", "logs"))
+    os.makedirs(sdir, exist_ok=True)
+    limit = rule["max_build_output_bytes"]
+    names = build_names(rule, arch)
+    for name, cfg in sorted(names, key=lambda n: n[1] != "O0"):  # the O0 gate first
+        deadline = mq.Deadline(rule["budget_s"]["build"] + 120)
+        status, bj = run_build(rule, image, src, bdir, name, cfg, triple, ldir)
+        rec = {"success": bool(bj and bj.get("success") is True), "status": status}
+        v["builds"][name] = rec
+        if status == "docker_error":
+            return {**v, "result": "docker_error", "failed_build": name}
+        if status == "timeout":
+            return {**v, "result": "build_timeout", "failed_build": name}
+        if bj is None or bj.get("success") is not True:
+            return {**v, "result": "build_failed", "failed_build": name}
+        snap = os.path.join(sdir, name)
+        why = mq.snapshot(os.path.join(bdir, name), snap, bj, limit, rule["max_build_output_files"], deadline)
+        if not why:
+            why = copy_dir_under(os.path.join(bdir, name), "mir", snap, limit - used(snap),
+                                 rule["max_build_output_files"], deadline)
+        why = why or mq.check_build(bj, snap, rule["require_rela_text"])
+        if why:
+            return {**v, "result": why, "failed_build": name}
+        problem = image_problem(bj, snap, arch, triple)
+        if problem:
+            return {**v, "result": "image_mismatch", "failed_build": name, "why": problem}
+        rec["binaries"] = len(bj["binaries"])
+        if cfg == "O0":
+            try:
+                n, full = eligible(rule, snap, src)
+            except (RuntimeError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
+                return {**v, "result": "count_failed", "failed_build": name, "why": str(e)[-500:]}
+            rec["eligible"] = n
+            rec["rows"] = full.get("rows")
+            rec["count_stats"] = full.get("stats", {})
+            if n < rule["o0_min_eligible_functions"]:
+                return {**v, "result": "too_few_functions", "failed_build": name}
+    for name, _ in names:
+        infra, problems = mq.strip_and_verify(rule, image, os.path.join(sdir, name), os.path.join(work, "strip"))
+        if infra:
+            return {**v, "result": infra, "failed_build": name}
+        if problems:
+            return {**v, "result": "strip_failed", "failed_build": name, "why": problems[:10]}
+        v["builds"][name]["stripped"] = True
+    return {**v, "result": "qualifies"}
+
+
+# ---- commands ---------------------------------------------------------------------------------
+
+def plan_allowed(rule):
+    """A window is planned only under a decided rule: a verdict fixes the rule it was made under."""
+    if rule.get("status") != "decided":
+        raise SystemExit(f"{rule['corpus']}: the rule is {rule.get('status')!r}, not \"decided\"; "
+                         "no qualification window runs under an undecided rule")
+
+
+def main(argv):
+    cmd = argv[0]
+    work = os.environ.get("FB_WORK") or os.environ.get("RUNNER_TEMP") or "/tmp"
+    if cmd in ("stale", "passed", "decide"):
+        return mq.main(argv)
+    if cmd == "plan":
+        plan_allowed(mq.load(argv[1]))
+        return mq.main(argv)
+    if cmd == "screen":
+        rule, cands, i, out = mq.load(argv[1]), mq.load(argv[2]), int(argv[3]), argv[4]
+        tree_dir = argv[5] if len(argv) > 5 else None
+        lic_dir = argv[6] if len(argv) > 6 else os.path.join(out, "license")
+        c = mq.candidate(cands, i)
+        v = mq.guarded(f"screen-{i}", lambda: screen(rule, c, lic_dir, os.path.join(work, "screen"), tree_dir))
+        v = {**mq.base_record(c), **v}
+        mq.write_json(os.path.join(out, "screen.json"), v)
+        print(json.dumps({"index": i, "result": v["result"]}))
+    elif cmd == "build":
+        rule, cands, i, arch, out = mq.load(argv[1]), mq.load(argv[2]), int(argv[3]), argv[4], argv[5]
+        tree, screen_json = argv[6], argv[7]
+        c = mq.candidate(cands, i)
+        s = mq.read_record(screen_json, dict) or {}
+        v = mq.guarded(f"build-{i}-{arch}", lambda: build(rule, c, arch, out, os.path.join(work, "build"),
+                                                           tree, s.get("tree_sha256")))
+        v = {**mq.base_record(c), "arch": arch, **v}
+        mq.write_json(os.path.join(out, "verdict.json"), v)
+        print(json.dumps({"index": i, "arch": arch, "result": v["result"]}))
+    else:
+        raise SystemExit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

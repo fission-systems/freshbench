@@ -57,6 +57,12 @@ CPP-8, decided 2026-12-04):
   order, whichever job finished first; candidates are never skipped (a job that did not finish has
   no verdict and is in the next window) and never added by hand.
 
+`selection/m2-rust/` is `m2-rust`'s, the same way: `rule.json` (status `proposed` until the owner
+decides; `build/m2_qualify_rust.py plan` refuses a window under any other status, so no verdict is made
+under an undecided rule), the snapshot from `enumerate_created.py` (with `license:other`, M2-D21 (b),
+admitted only through a permissive root `Cargo.toml`), and the windowed `qualify-m2-rust.yml`, which reuses
+`build/m2_qualify.py`'s fold, walk and infrastructure cap.
+
 ## Dynamic corpus `d1`
 
 `selection/d1/rule.json` is the rule of the dynamic track's corpus (docs/rfc-dynamic-analysis.md 4.1,
