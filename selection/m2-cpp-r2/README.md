@@ -71,27 +71,27 @@ release) is not met by this corpus.
 ## Candidates
 
 `selection/enumerate_created.py` (`build_open`, the open-rule path) on the proposed rule; snapshot
-2026-12-21T12:24:28Z. The search has no licence qualifier: each result's licence is checked against
+2026-12-21T14:19:18Z. The search has no licence qualifier: each result's licence is checked against
 the rule, so the counts below also give the candidates under any licence. Star ranges and, where
 needed, creation-date ranges keep every query inside the search API's 1,000 results
 (`selection/m2-cpp-r2/queries.jsonl.gz` has every query and page; no slice fell short of its
-`total_count`; no response had `incomplete_results`). 43,179 distinct repositories were found.
+`total_count`; no response had `incomplete_results`). 43,181 distinct repositories were found.
 
 Per band (measured; "any licence" is every search result that passes every rule check except the
 licence; "over 200 MB" counts candidates above the old cap):
 
 | band (stars) | share | any licence | OSI or `other` | after `exclude.py` and M1 | of which `other` | over 200 MB | pinned prefix | pinned |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 50-499 | 10 | 36,924 | 26,250 | 25,823 | 4,263 | 1,583 | 1,000 | 1,000 |
-| 500-4999 | 10 | 5,614 | 4,846 | 4,769 | 961 | 573 | 1,000 | 1,000 |
+| 50-499 | 10 | 36,925 | 26,253 | 25,826 | 4,263 | 1,584 | 1,000 | 1,000 |
+| 500-4999 | 10 | 5,615 | 4,847 | 4,770 | 961 | 572 | 1,000 | 1,000 |
 | >=5000 | 10 | 576 | 547 | 528 | 143 | 134 | 1,000 | 528 |
-| all | 30 | 43,114 | 31,643 | 31,120 | 5,367 | 2,290 | | 2,528 |
+| all | 30 | 43,116 | 31,647 | 31,124 | 5,367 | 2,290 | | 2,528 |
 
-The licence check dropped 11,274 repositories without a licence, and 138 CC0-1.0, 33 WTFPL, 20
+The licence check dropped 11,272 repositories without a licence, and 138 CC0-1.0, 33 WTFPL, 20
 CC-BY-4.0, 20 CC-BY-SA-4.0, 10 BSD-3-Clause-Clear, 4 BSD-4-Clause (not OSI-approved); the other rule
 checks dropped 37 (36 with no or another primary language, 1 over the size cap);
-`selection/exclude.py` dropped 523 by name or owner. Candidates by licence: MIT 10,777, GPL-3.0
-5,386, `other` 5,367, Apache-2.0 3,269, BSD-3-Clause 1,732, GPL-2.0 1,601, AGPL-3.0 512, LGPL-3.0
+`selection/exclude.py` dropped 523 by name or owner. Candidates by licence: MIT 10,780, GPL-3.0
+5,387, `other` 5,367, Apache-2.0 3,269, BSD-3-Clause 1,732, GPL-2.0 1,601, AGPL-3.0 512, LGPL-3.0
 507, BSD-2-Clause 477, LGPL-2.1 368, BSL-1.0 325, MPL-2.0 267, and 21 other licences.
 
 **Pinning** (proposed, `popularity_strata.pin_prefix`). The first 100 x share candidates of each
