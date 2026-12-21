@@ -16,8 +16,9 @@ are `build/m2_qualify.py`'s, each one job of `.github/workflows/qualify-m2-rust.
          `license:other` candidate, M2-D21 (b): the root manifest's SPDX expression), the licence
          files of the project's own tree (build/m2_license.py, as CPP-7), then the only step with a
          network: `cargo vendor --locked` in the pinned image, and the dependency gate on what
-         `cargo metadata` resolves for both targets. Writes <out>/screen.json; a candidate that
-         passes leaves the vendored tree in <tree-dir>/src.tar.gz.
+         `cargo metadata` resolves for both targets. Writes <out>/screen.json; every licence file,
+         the vendored crates' too, goes to <licence-dir>; a candidate that passes leaves the vendored
+         tree in <tree-dir>/src.tar.gz.
   passed <screen-dir>                          as m2_qualify
   build  <rule> <candidates> <index> <arch> <out> <tree.tar.gz> <screen.json>
          the three builds (`rustc` at O0, O2, Os) of one architecture in the pinned image with
@@ -362,6 +363,12 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     v.update(rec)
     if res:
         return {**v, "result": res}
+    vtexts = [t for t in mq.license_texts(src) if t.startswith("vendor/")]
+    v["vendored_license_files"] = len(vtexts)
+    for rel in vtexts:  # the vendored crates' licence texts ship with the corpus too
+        dst = os.path.join(lic_dir, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(os.path.join(src, rel), dst, follow_symlinks=False)
     res, rec = dependency_gate(rule, src)
     v.update(rec)
     if res:

@@ -1,6 +1,6 @@
 name: qualify-m2-rust
 # Qualification of the m2-rust candidates (docs/rfc-m2-corpus.md 6.3 and 12; build/m2_qualify_rust.py,
-# which reuses build/m2_qualify_rust.py). One dispatch is one window: the next `count` candidates of
+# which reuses build/m2_qualify.py). One dispatch is one window: the next `count` candidates of
 # selection/m2-rust/candidates.json, in hash order, without a final verdict in
 # selection/m2-rust/qualification.jsonl. `decide` folds this run's attempts into that file and says
 # whether the corpus is complete (the first `projects` qualifiers in hash order), needs another

@@ -137,6 +137,7 @@ if "vendor" in a and a[0] == "env" and "sh" in a:  # the vendoring container
         sys.exit(101)
     os.makedirs(os.path.join(src, "vendor", "dep"), exist_ok=True)
     open(os.path.join(src, "vendor", "dep", "Cargo.toml"), "w").write("[package]\n")
+    open(os.path.join(src, "vendor", "dep", "LICENSE-MIT"), "w").write("MIT\n")
     os.makedirs(os.path.join(src, ".cargo"), exist_ok=True)
     open(os.path.join(src, ".cargo", "config.toml"), "w").write('[source.vendored-sources]\ndirectory = "vendor"\n')
     pkgs = json.loads(os.environ.get("FAKE_PACKAGES", "[]"))
@@ -416,6 +417,8 @@ class ScreenTest(Case):
         self.assertEqual(v["result"], "screened", v)
         self.assertEqual(v["cargo_config_replaced"], [".cargo/config.toml"])
         self.assertEqual((v["vendored_crates"], v["vendor_attempts"], v["license_files"]), (1, 1, ["LICENSE"]))
+        self.assertEqual(v["vendored_license_files"], 1)
+        self.assertTrue((self.out / "ok" / "vendor" / "dep" / "LICENSE-MIT").is_file())
         dest = self.work / "unpacked"
         self.assertTrue(mq.unpack_tree(str(self.out / "ok-tree" / "src.tar.gz"), v["tree_sha256"], str(dest)))
         self.assertTrue((dest / "vendor" / "dep" / "Cargo.toml").is_file())

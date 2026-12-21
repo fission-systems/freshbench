@@ -80,7 +80,8 @@ A candidate qualifies when, in this order (the first failure is its verdict):
    LLVM-exception`), whatever its operators, so the gate never depends on which alternative a licensee
    picks (`dependency_license_failed`; a crate with only `license-file` fails too). A project package
    that declares a licence is held to the same list. A package outside the tree (a path dependency
-   pointing out of it) is `dependency_outside_tree`;
+   pointing out of it) is `dependency_outside_tree`. The vendored crates' licence files ship in
+   `license-<index>` too;
 8. on each of x86-64 and AArch64, on the screened tree (the build jobs do not fetch again), the three
    builds (`build_rust` at `O0`, `O2`, `Os`, `FB_RUST_TARGET` per architecture) succeed in the pinned
    image, offline and confined like `m2-cpp`'s (`build_failed`, `build_timeout`, `bad_binary_record`,
