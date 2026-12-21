@@ -261,6 +261,33 @@ class RiderTest(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(named(line + "\n\n" + body), "MIT")
 
+    def test_a_list_of_holder_names_is_a_holder(self):
+        # the m2-cpp audit: r1 failed MIT, BSD and Apache texts whose copyright line names several
+        # holders separated by commas (the shapes of "Lua.org, PUC-Rio" and "CWI, TU Munich")
+        body = TEXT["MIT"].split("\n\n", 1)[1]
+        for line in ("Copyright (c) 1994-2026 Example.org, PUC-Example.",
+                     "Copyright (c) 2018-2020, CWI, TU Example, FSU Example",
+                     "Copyright (c) 2026 Jane Doe, John Roe, Zo\u00eb M\u00fcller",
+                     "Copyright (c) 2025 Jane Doe, John Roe, and Max Mustermann",
+                     "Copyright (c) 2026 Jane Doe and John Roe, and the Example contributors",
+                     "Copyright (c) 2018-2025 Example Corporation, Jane Doe"):
+            with self.subTest(line):
+                self.assertEqual(named(line + "\n\n" + body), "MIT")
+        # every item is held to the name rules: a list cannot carry a condition
+        for line in ("Copyright (c) 2026 Foo, Resale Disallowed",
+                     "Copyright (c) 2026 Foo, Bar, no military use",
+                     "Copyright (c) 2026 Foo, Hobbyists Exclusively, Bar",
+                     "Copyright (c) 2026 Foo, , Bar",
+                     "Copyright (c) 2026 Foo, Bar (Baz)",
+                     "Copyright (c) 2026 Foo, Bar. Commercial users pay a fee"):
+            with self.subTest(line):
+                self.assertIsNone(named(line + "\n\n" + body))
+        # a name slot may take one name of the list, never a part of the list with a rider
+        bsd = TEXT["BSD-3-Clause"].split("\n\n", 1)[1]
+        own = "Copyright (c) 2026 Example Org, Jane Doe\n\n"
+        self.assertEqual(named(own + bsd.replace("the copyright holder nor", "Example Org nor")), "BSD-3-Clause")
+        self.assertIsNone(named(own + bsd.replace("the copyright holder nor", "Example Org, Resale Disallowed nor")))
+
     def test_a_copyright_line_is_at_most_160_characters(self):
         body = TEXT["MIT"].split("\n\n", 1)[1]
         holder = "The " + "Example " * 19 + "Foundation"

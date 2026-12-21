@@ -251,9 +251,10 @@ REFERENCE = re.compile(r"\s*see (?:the )?(?:authors|contributors|copyright|notic
 
 
 def holder_ok(h):
-    """A holder looks like a name: letters (any script), digits and `.&'-+/_@`, an e-mail address in
-    `<>` or `()`, a URL in `()`, a corporate suffix after a comma (`, Inc.`); no other comma, no other
-    parenthesis, no spaced dash, no sentence break, no word of FUNCTION_WORDS."""
+    """A holder looks like a name, or a list of names separated by commas (`CWI, Jane Doe, and John
+    Roe`): letters (any script), digits and `.&'-+/_@`, an e-mail address in `<>` or `()`, a URL in
+    `()`, a corporate suffix after a comma (`, Inc.`); no empty list item, no other parenthesis, no
+    spaced dash, no sentence break, no word of FUNCTION_WORDS anywhere in it."""
     h = CORPORATE.sub(" ", h.strip().rstrip("."))
     # an e-mail address is a name too: its local part, split on `-`, `_` and `.`, holds no such word
     for local in re.findall(r"([^<>()\s@]+)@[^<>()\s]+", h):
@@ -265,7 +266,17 @@ def holder_ok(h):
         return True
     if sentence_break(h) or FUNCTION_WORDS.search(h) or re.search(r"\s-+\s|\s-+$|^-", h):
         return False  # a spaced dash starts a tail ("Foo - Redistribution Disallowed"); "Jean-Luc" is a name
-    return bool(re.fullmatch(r"[\w .&'@/+-]+", h))
+    # every item of a comma-separated list is a name by the same rule (the m2-cpp audit: holder
+    # lists such as "Lua.org, PUC-Rio" or "CWI, TU Munich, FSU Jena" failed whole licence texts)
+    return all(re.fullmatch(r"[\w .&'@/+-]+", item) and item.strip()
+               for item in (re.sub(r"^\s*and\s+", "", p) for p in h.split(",")))
+
+
+def holder_names(h):
+    """A holder and, for a list, each of its comma-separated names: the names a slot may take."""
+    h = OPEN_TAIL.sub("", h).strip()
+    items = [re.sub(r"^and\s+", "", p.strip()).strip().rstrip(".") for p in CORPORATE.sub("", h).split(",")]
+    return {h} | ({i for i in items if i} if len(items) > 1 else set())
 
 
 # the canonical texts' own unfilled placeholders
@@ -394,7 +405,7 @@ def _preamble_ok(lines, spdx):
         if h is not None:
             state = is_open(h)
             if h:
-                holders.add(OPEN_TAIL.sub("", h).strip())
+                holders |= holder_names(h)
             continue
         ok, state = continuation(s, state)
         if ok:
