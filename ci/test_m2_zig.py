@@ -4,7 +4,11 @@ Everything runs offline, as ci/test_m2_qualify.py does: repositories are local g
 served over file://, the Zig toolchain of the screen is a stub inside a tarball whose size and sha256
 stand in for the rule's, and the image is a stub `docker` that prints what Zig 0.17.1's `zig build
 --verbose` prints (the fragments below were captured from the real toolchain on 2026-12-21).
+The screen runs under the open rule as build/m2_qualify.py reads it (#289): its effective budgets,
+no cutoff, the osi-v1 gate on the project and on every package in `zig-pkg/`.
 """
+import collections
+import copy
 import importlib.util
 import io
 import json
@@ -22,19 +26,6 @@ SEL = ROOT / "selection" / "m2-zig"
 RULE = json.loads((SEL / "rule.json").read_text())
 
 
-def pre_scope(rule):
-    """The rule with the window values the owner's candidate-scope decisions of 2026-12-21 superseded
-    (kept in the rule under `superseded`). build/m2_zig_qualify.py and build/m2_qualify.py do not read
-    the open rule yet (no cutoff keys, licence gate osi-v1, the compressed snapshot, the band-aware
-    plan: the follow-ups in corpus/m2-zig/README.md), so their screen is exercised with these."""
-    old = rule["superseded"]["values"]
-    r = json.loads(json.dumps(rule))
-    r["candidates"]["created_on_or_after"] = old["candidates.created_on_or_after"]
-    r["candidates"]["licenses"] = {v.lower(): v for v in old["candidates.licenses"]}
-    r["root_commit_on_or_after"] = old["root_commit_on_or_after"]
-    return r
-
-
 def load(path, name):
     spec = importlib.util.spec_from_file_location(name, path)
     m = importlib.util.module_from_spec(spec)
@@ -47,6 +38,8 @@ mz = load(ROOT / "build" / "m2_zig_qualify.py", "m2_zig_qualify")
 mq = mz.mq
 measure_mod = load(ROOT / "build" / "m2_zig_measure.py", "m2_zig_measure")
 tq = load(ROOT / "ci" / "test_m2_qualify.py", "test_m2_qualify_helpers")  # its repo and env helpers
+tos = load(ROOT / "ci" / "test_m2_license_osi.py", "zig_test_m2_license_osi")  # whole licence texts
+te = load(ROOT / "ci" / "test_enumerate_created.py", "zig_test_enumerate_created")  # search stub
 en = tq.en
 
 MIT = tq.MIT
@@ -101,6 +94,9 @@ for k in ("ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR"):
     assert not os.environ[k].startswith(os.getcwd()), "a cache inside the tree"
 assert "ZIG_LOCAL_PKG_DIR" not in os.environ
 mode = os.environ.get("FAKE_FETCH", "ok")
+if mode == "slow":
+    import time
+    time.sleep(60)
 msgs = {"404": "./build.zig.zon:1:105: error: bad HTTP response code: '404 Not Found'",
         "hash": "./build.zig.zon:1:204: error: hash mismatch: manifest declares N-V-a but the fetched package has N-V-b",
         "net": "./build.zig.zon:1:105: error: server connection failed: UnknownHostName",
@@ -114,7 +110,12 @@ open(os.path.join(pkg, "build.zig"), "w").write("// package\n")
 if mode == "ok":
     open(os.path.join(pkg, "LICENSE"), "w").write(open(os.environ["FAKE_MIT"]).read())
 elif mode == "gpl":
-    open(os.path.join(pkg, "COPYING"), "w").write("GNU GENERAL PUBLIC LICENSE Version 3\n")
+    open(os.path.join(pkg, "COPYING"), "w").write(open(os.environ["FAKE_GPL"]).read())
+elif mode == "closed":
+    open(os.path.join(pkg, "LICENSE"), "w").write("Server Side Public License\nVERSION 1, OCTOBER 16, 2018\n")
+elif mode == "stray":
+    open(os.path.join(pkg, "LICENSE"), "w").write(open(os.environ["FAKE_MIT"]).read())
+    open(os.path.join("zig-pkg", "LICENSE"), "w").write(open(os.environ["FAKE_MIT"]).read())
 '''
 
 
@@ -132,11 +133,13 @@ class ZigCase(tq.RepoCase):
         super().setUp()
         t = Path(self.tmp.name)
         self.tarball = zig_tarball(t / "zig.tar.xz")
-        self.rule = pre_scope(RULE)
+        # the rule as the driver runs it: checked, with its effective (large-repository) budgets
+        self.rule = mq.effective_rule(mq.check_rule(copy.deepcopy(RULE)))
         self.rule["zig"].update(size=os.path.getsize(self.tarball), sha256=mq.sha256_file(self.tarball))
         (t / "MIT.txt").write_text(MIT)
+        (t / "GPL.txt").write_text(tos.GPL3)
         self.calls = t / "zig-calls"
-        self.env3 = tq.mock_env(FAKE_MIT=str(t / "MIT.txt"), FAKE_ZIG_CALLS=str(self.calls))
+        self.env3 = tq.mock_env(FAKE_MIT=str(t / "MIT.txt"), FAKE_GPL=str(t / "GPL.txt"), FAKE_ZIG_CALLS=str(self.calls))
         self.env3.__enter__()
 
     def tearDown(self):
@@ -144,10 +147,11 @@ class ZigCase(tq.RepoCase):
         os.environ.pop("FAKE_FETCH", None)
         super().tearDown()
 
-    def screen(self, name, files, fetch="ok", tarball=None, **kw):
+    def screen(self, name, files, fetch="ok", tarball=None, rule=None, date="2026-02-01T00:00:00+00:00", **kw):
         os.environ["FAKE_FETCH"] = fetch
-        head = tq.make_repo(self.base, name, files)
-        return mz.screen(self.rule, cand(0, name, head, **kw), str(self.out / name), str(self.work / name),
+        head = tq.make_repo(self.base, name, files, date=date)
+        c = {**cand(0, name, head, **kw), "band": "50-499", "band_index": 0}
+        return mz.screen(rule or self.rule, c, str(self.out / name), str(self.work / name),
                          str(self.out / f"{name}-tree"), str(tarball or self.tarball))
 
 
@@ -166,7 +170,14 @@ class ScreenTest(ZigCase):
         self.assertEqual(v["zon"], {"minimum_zig_version": "0.17.0", "fit": "ok", "url_dependencies": 1,
                                     "path_dependencies": 0, "lazy_dependencies": 0})
         self.assertEqual(v["packages"], ["N-V-__8AApkg"])
-        self.assertEqual(v["package_licenses"], {"N-V-__8AApkg": ["zig-pkg/N-V-__8AApkg/LICENSE"]})
+        self.assertEqual((v["band"], v["band_index"]), ("50-499", 0))
+        # osi-v1 (#289): the project's licence files, then every package's through dependency_licenses
+        self.assertEqual(v["license_record"]["expressions"], {"LICENSE": ["MIT"]})
+        dep = v["dependency_license_record"]
+        self.assertEqual(dep["dependencies"]["N-V-__8AApkg"]["dir"], "zig-pkg/N-V-__8AApkg")
+        self.assertEqual(dep["dependencies"]["N-V-__8AApkg"]["files"], ["zig-pkg/N-V-__8AApkg/LICENSE"])
+        self.assertEqual((dep["copyleft"], dep["copyleft_dependencies"]), ([], []))
+        self.assertNotIn("package_licenses", v)
         self.assertIn("zig-pkg/N-V-__8AApkg/LICENSE", v["license_files"])
         # the build jobs get the tree with the packages in Zig's own place, zig-pkg/
         dest = self.work / "unpacked"
@@ -176,9 +187,20 @@ class ScreenTest(ZigCase):
     def test_package_failures(self):
         v = self.screen("nolic", project(), fetch="nolicense")
         self.assertEqual((v["result"], v["why"]), ("dependency_license_missing", ["N-V-__8AApkg"]))
+        # osi-v1: a copyleft package passes and is recorded (the source to ship, M2-D24)
         v = self.screen("gpl", project(), fetch="gpl")
-        self.assertEqual(v["result"], "license_scan_failed")
-        self.assertEqual(v["why"], ["zig-pkg/N-V-__8AApkg/COPYING:nonpermissive-GPL"])
+        self.assertEqual(v["result"], "screened", v)
+        dep = v["dependency_license_record"]
+        self.assertEqual((dep["copyleft"], dep["copyleft_dependencies"]),
+                         (["GPL-3.0-only", "GPL-3.0-or-later"], ["N-V-__8AApkg"]))
+        self.assertEqual(v["license_record"]["copyleft"], [])  # the project's own record holds no package
+        # a package under a licence that is not OSI-approved is the dependency gate's verdict
+        v = self.screen("closed", project(), fetch="closed")
+        self.assertEqual((v["result"], v["why"]),
+                         ("dependency_license_failed", ["N-V-__8AApkg:zig-pkg/N-V-__8AApkg/LICENSE:not_osi-SSPL"]))
+        # nothing fetched into zig-pkg/ escapes the gate
+        v = self.screen("stray", project(), fetch="stray")
+        self.assertEqual((v["result"], v["why"]), ("dependency_license_failed", ["zig-pkg/LICENSE:outside_every_dependency"]))
         # what Zig attributes to the manifest is the candidate's, decided at once
         for mode, msg in (("404", FETCH_404), ("hash", FETCH_HASH)):
             self.calls.write_text("")
@@ -212,6 +234,29 @@ class ScreenTest(ZigCase):
         self.assertEqual((v["result"], v["zon"], v["packages"]), ("screened", None, []))
         self.assertEqual(self.calls.read_text(), "")
 
+    def test_the_open_scope_no_cutoff_and_the_osi_keys(self):
+        # created and root-committed long before the superseded 2026-01-01 cutoff: screened, dated
+        v = self.screen("old", project(), date="2010-03-01T00:00:00+00:00", created="2009-12-01T00:00:00Z")
+        self.assertEqual(v["result"], "screened", v)
+        self.assertEqual((v["repo_created_at"], v["root_commit_at"]), ("2009-12-01T00:00:00Z", "2010-03-01T00:00:00Z"))
+        # a GitHub licence that is not one of the rule's OSI ids
+        self.assertEqual(self.screen("cc0", project(), lic="CC0-1.0")["result"], "license_not_osi")
+        # a copyleft project passes osi-v1 with its record; a project without a licence text does not
+        v = self.screen("gplproj", project(LICENSE=tos.GPL3), lic="GPL-3.0")
+        self.assertEqual((v["result"], v["license_record"]["copyleft"]), ("screened", ["GPL-3.0-only", "GPL-3.0-or-later"]))
+        files = project()
+        del files["LICENSE"]
+        self.assertEqual(self.screen("nolicence", files)["result"], "no_license_text")
+
+    def test_a_package_fetch_over_the_screen_budget_is_the_candidates_verdict(self):
+        # M2-D23: the fetch ran out of the screen budget (the clone took far less than it)
+        rule = copy.deepcopy(self.rule)
+        rule["budget_s"].update(screen=3, fetch=1)
+        v = self.screen("slow", project(), fetch="slow", rule=rule)
+        self.assertEqual((v["result"], mq.kind(v["result"]), v["budget"], v["stage"]),
+                         ("budget_exceeded", "candidate", "screen", "package_fetch"))
+        # inside the budget, a network failure stays infrastructure (test_package_failures)
+
     def test_the_toolchain_must_be_the_rules(self):
         self.work.mkdir(parents=True, exist_ok=True)
         other = zig_tarball(self.work / "other.tar.xz")
@@ -222,29 +267,67 @@ class ScreenTest(ZigCase):
         self.assertIn("size", v["why"])
         self.assertIsNone(mz.check_tarball(self.rule, str(self.tarball)))
 
-    def test_the_screen_command_records_a_crash_and_the_decide_keeps_the_zig_measurements(self):
-        head = tq.make_repo(self.base, "cmd", project())
-        cands = {"repos": [cand(0, "cmd", head)]}
+    def open_snapshot(self, d, heads):
+        """An open snapshot of three Zig repositories, one per band, written as enumerate_created.py
+        writes one, each pinned to the local repository's head `heads[name]`."""
+        repos = []
+        for i, (name, stars) in enumerate((("owner/small", 60), ("owner/mid", 600), ("owner/big", 6000))):
+            repos.append({"full_name": name, "stargazers_count": stars, "license": {"key": "mit", "spdx_id": "MIT"},
+                          "created_at": "2012-01-01T00:00:00Z", "pushed_at": "2026-11-01T00:00:00Z", "size": 1000,
+                          "default_branch": "main", "language": "Zig", "html_url": "https://github.com/x",
+                          "fork": False, "archived": False, "is_template": False})
+
+        def lookup(names):
+            return {n: {"nameWithOwner": n, "defaultBranchRef": {"name": "main", "target": {
+                "oid": heads.get(n, "0" * 40), "committedDate": "2026-12-01T00:00:00Z"}}} for n in names}
+
+        now = "2026-12-21T00:00:00Z"
+        final, excluded, log, counts, per = en.build_open(copy.deepcopy(self.rule), te.Search(repos), lookup, te.M1, now)
+        head = {"corpus": self.rule["corpus"], "snapshot": now, "rule": "selection/m2-zig/rule.json",
+                "window": self.rule["candidates"], "popularity_strata": self.rule["popularity_strata"], "api": "stub",
+                "counts": counts, "bands": per}
+        en.write_open(str(d), head, final, excluded, log)
+
+    def test_the_commands_read_the_audited_snapshot_and_decide_keeps_the_zig_measurements(self):
+        head = tq.make_repo(self.base, "small", project())
         d = Path(self.tmp.name)
+        self.open_snapshot(d / "snap", {"owner/small": head})
         (d / "rule.json").write_text(json.dumps(self.rule))
-        (d / "c.json").write_text(json.dumps(cands))
         env = dict(os.environ, GITHUB_RUN_ID="11", FB_WORK=str(self.work / "w"), FB_ZIG_TARBALL=str(self.tarball),
                    FAKE_FETCH="ok")
-        p = subprocess.run([sys.executable, str(ROOT / "build" / "m2_zig_qualify.py"), "screen", str(d / "rule.json"),
-                            str(d / "c.json"), "0", str(d / "v" / "screen-0"), str(d / "tree")],
-                           capture_output=True, text=True, env=env)
+
+        def run(*a):
+            return subprocess.run([sys.executable, str(ROOT / "build" / "m2_zig_qualify.py"), *a],
+                                  capture_output=True, text=True, env=env)
+
+        i = next(r["index"] for r in mq.load_candidates(str(d / "snap"), self.rule)["repos"] if r["full_name"] == "owner/small")
+        # a candidate list that is not the rule's audited open snapshot is refused (fail closed)
+        (d / "c.json").write_text(json.dumps({"repos": [cand(0, "small", head)]}))
+        p = run("screen", str(d / "rule.json"), str(d / "c.json"), "0", str(d / "v" / "screen-0"), str(d / "tree"))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("not an open snapshot", p.stderr)
+        p = run("screen", str(d / "rule.json"), str(d / "snap"), str(i), str(d / "v" / f"screen-{i}"), str(d / "tree"))
         self.assertEqual(p.returncode, 0, p.stderr)
-        (d / "w.json").write_text(json.dumps([{"index": 0, "repo": "owner/cmd"}]))
-        p = subprocess.run([sys.executable, str(ROOT / "build" / "m2_zig_qualify.py"), "decide", str(d / "rule.json"),
-                            str(d / "c.json"), str(d / "v"), "--out", str(d / "o"), "--window", str(d / "w.json")],
-                           capture_output=True, text=True, env=env)
+        s = json.loads((d / "v" / f"screen-{i}" / "screen.json").read_text())
+        self.assertEqual((s["result"], s["band"]), ("screened", "50-499"), s)
+        (d / "w.json").write_text(json.dumps([{"index": i, "repo": "owner/small", "band": "50-499"}]))
+        p = run("decide", str(d / "rule.json"), str(d / "snap"), str(d / "v"), "--out", str(d / "o"),
+                "--window", str(d / "w.json"))
         self.assertEqual(p.returncode, 0, p.stderr)
         rec = json.loads((d / "o" / "qualification.jsonl").read_text())
         # screened, no build record of this run: an unfinished build is infrastructure, retried
         self.assertEqual((rec["final"], rec["attempts"][0]["result"]), (False, "unfinished"))
+        self.assertEqual((rec["band"], rec["band_index"]), ("50-499", 0))
         self.assertEqual(rec["zon"]["minimum_zig_version"], "0.17.0")
         self.assertEqual(rec["packages"], ["N-V-__8AApkg"])
         self.assertTrue(rec["build_zig"])
+        self.assertIn("N-V-__8AApkg", rec["dependency_license_record"]["dependencies"])
+        dec = json.loads((d / "o" / "decision.json").read_text())
+        self.assertEqual((dec["state"], list(dec["bands"])), ("needs_more", ["50-499", "500-4999", ">=5000"]))
+        # plan is the shared driver's: a proposed rule opens no window
+        p = run("plan", str(d / "rule.json"), str(d / "snap"), "3")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("proposed", p.stderr)
 
 
 # ---- the stub image of the builds ---------------------------------------------------------------------
@@ -598,15 +681,39 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(RULE["max_infrastructure_attempts"], 2)
         self.assertEqual(mz.modes_in_order(RULE)[0], RULE["function_count_mode"])
 
-    def test_the_build_job_fits_its_timeout(self):
+    def test_every_job_fits_its_timeout_under_the_effective_budgets(self):
+        # the driver runs on mq.effective_rule(rule): large_repository_budgets (M2-D23) when the rule has them
         import yaml
         wf = yaml.safe_load((ROOT / ".github" / "workflows" / "qualify-m2-zig.yml").read_text())
-        b = RULE["budget_s"]
-        modes = len(RULE["modes"])
-        worst = modes * (b["build"] + 120) + modes * b["measure"] + modes * b["strip"] + b["pack"] \
-            + b["build_job_overhead"]
-        self.assertLessEqual(worst, wf["jobs"]["build"]["timeout-minutes"] * 60)
-        self.assertLessEqual(b["fetch"] * 3, b["screen"])
+        jobs = wf["jobs"]
+        for rule in (RULE, mq.effective_rule(RULE)):
+            b = rule["budget_s"]
+            modes = len(rule["modes"])
+            worst = modes * (b["build"] + 120) + modes * b["measure"] + modes * b["strip"] + b["pack"] \
+                + b["build_job_overhead"]
+            self.assertLessEqual(worst, jobs["build"]["timeout-minutes"] * 60)
+            self.assertLessEqual(mq.screen_job_seconds(rule), jobs["screen"]["timeout-minutes"] * 60)
+            self.assertLessEqual(b["fetch"] * 3, b["screen"])
+        self.assertEqual(mq.effective_rule(RULE)["budget_s"]["screen"], RULE["large_repository_budgets"]["budget_s"]["screen"])
+        for name, job in jobs.items():
+            self.assertLessEqual(job["timeout-minutes"], 360, name)  # a hosted job's 6 hours
+
+    def test_the_shared_driver_accepts_the_rule_and_its_snapshot(self):
+        # #289: check_rule, effective_rule and the fail-closed audit of load_candidates
+        rule = mq.effective_rule(mq.check_rule(json.loads(json.dumps(RULE))))
+        cands = mq.load_candidates(str(SEL), rule)
+        self.assertEqual(cands["prefix"], RULE["popularity_strata"]["pin_prefix"]["per_band"])
+        self.assertEqual(collections.Counter(r["band"] for r in cands["repos"]),
+                         {"50-499": 506, "500-4999": 85, ">=5000": 9})
+        # the first window of 30 (plan, once the rule is decided): the bands take one candidate each
+        # in turn, so the >=5000 band's nine are all in it
+        d = mq.decide(rule, cands, {})
+        w = mq.window(cands, {}, 30, d)
+        self.assertEqual(collections.Counter(cands["repos"][i]["band"] for i in w),
+                         {"50-499": 11, "500-4999": 10, ">=5000": 9})
+        # under osi-v1 the packages go through the shared dependency gate, in Zig's package directory
+        self.assertEqual(mz.PKG_DIR, "zig-pkg")
+        self.assertIn("dependency_licenses", RULE["open_decisions"]["ZIG-8 package licences"])
 
 
 class SnapshotTest(unittest.TestCase):
@@ -634,7 +741,8 @@ class WorkflowTest(unittest.TestCase):
 
     def test_manual_one_window_at_a_time_and_its_own_image_pin(self):
         self.assertEqual(list(self.wf[True]), ["workflow_dispatch"])
-        self.assertEqual(self.wf["concurrency"], {"group": "qualify-m2-zig", "cancel-in-progress": False})
+        # the one lock of every qualify-m2-* workflow (ci/test_m2_qualify_open.py checks the plan's guard)
+        self.assertEqual(self.wf["concurrency"], {"group": "qualify-m2", "cancel-in-progress": False})
         run = self.jobs["plan"]["steps"][-1]["run"]
         self.assertIn('"${BUILD_IMAGE_ZIG:-}" =~ ^ghcr\\.io/fission-systems/freshbench-build-lang@sha256:[0-9a-f]{64}$', run)
         for wf in ("sweep.yml", "evaluate.yml", "qualify-m2-zig.yml/runs"):
@@ -643,6 +751,13 @@ class WorkflowTest(unittest.TestCase):
     def test_every_step_runs_the_zig_driver(self):
         for cmd in ("plan", "stale", "toolchain", "screen", "passed", "build", "decide"):
             self.assertIn(f"build/m2_zig_qualify.py {cmd} ", self.text)
+        # the snapshot directory, read with load_candidates and audited against the rule
+        self.assertEqual(self.wf["env"]["SNAPSHOT"], "selection/m2-zig")
+        self.assertNotIn("CANDIDATES", self.text)
+        for cmd in ("plan", "screen", "build", "decide"):
+            self.assertRegex(self.text, rf'build/m2_zig_qualify\.py {cmd} "\$RULE" "\$SNAPSHOT"')
+        lic = next(s for s in self.jobs["screen"]["steps"] if "license-" in str(s.get("with", {}).get("name")))
+        self.assertTrue(lic["with"]["include-hidden-files"])
         self.assertNotIn("build/m2_qualify.py", self.text.replace("build/m2_qualify.py for", ""))
         self.assertEqual(self.jobs["screen"]["needs"], ["plan", "toolchain"])
         screen = next(s for s in self.jobs["screen"]["steps"] if s.get("name") == "screen")["run"]

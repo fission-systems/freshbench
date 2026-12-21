@@ -1,34 +1,44 @@
 name: qualify-m2-zig
 # Qualification of the m2-zig candidates (selection/m2-zig/rule.json, PROPOSED: do not dispatch before
 # the owner decides the rule; build/m2_zig_qualify.py, which calls build/m2_qualify.py for everything
-# that is not Zig). One dispatch is one window: the next `count` candidates of
-# selection/m2-zig/candidates.json, in hash order, without a final verdict in
-# selection/m2-zig/qualification.jsonl. `decide` folds this run's attempts into that file and says
-# whether the corpus is complete (the first `projects` qualifiers in hash order), needs another window
-# (and where it starts), or is exhausted (the shortfall). Its qualification.jsonl replaces the committed
-# one in a reviewed change before the next window; `plan` refuses to start while a finished run's
-# results are not committed.
+# that is not Zig). One dispatch is one window: the next `count` candidates of the open snapshot
+# selection/m2-zig (audited against the rule) without a final verdict in
+# selection/m2-zig/qualification.jsonl, the popularity bands taking one candidate each in turn, each
+# in hash order inside its pinned prefix. `decide` folds this run's attempts into that file and says,
+# per band and for the corpus, whether it is complete (each band's share of qualifiers), needs another
+# window (and where each band starts), ran out of its pinned prefix, or is exhausted (the shortfall;
+# a short band is never filled from another). Its qualification.jsonl replaces the committed one in a
+# reviewed change before the next window; `plan` refuses to start while a finished run's results are
+# not committed.
 #   toolchain: the rule's Zig tarball, size and sha256 checked, once per window
 #   screen:    no image; root commits, clone, build.zig, build.zig.zon's minimum_zig_version, main,
-#              the packages fetched with the pinned Zig (fetch only: no build script runs), the licence
-#              gate over the tree and every package; the screened tree, packages included, is kept
+#              the packages fetched with the pinned Zig (fetch only: no build script runs) into
+#              zig-pkg/, osi-v1 over the project and every package; the screened tree, packages
+#              included, is kept
 #   build:     one job per (candidate, arch) that passed the screen, on that tree; every mode offline
 #              and confined in the pinned image (`zig build install -Dtarget -Doptimize`, nothing else
 #              imposed), the mode and target checked on every installed executable, the measurements
 #              (backend, DWARF, .rela.text, project functions), the strip verification
 # An infrastructure failure is retried in a later window, at most rule.json's
-# max_infrastructure_attempts times; every attempt carries its run id. `plan` refuses while a sweep or
-# an evaluation runs. max-parallel stays below the org's 40-job cap. Manual only; nothing here publishes.
+# max_infrastructure_attempts times; every attempt carries its run id.
+# Never run while a sweep or another M2 qualification runs (CPP-5): the `qualify-m2` lock is every
+# qualify-m2-* workflow's, `plan` refuses when an evaluate, sweep or other qualify-m2-* run is active,
+# and sweep.yml refuses to start while any qualify-m2-* runs. max-parallel stays below the org's
+# 40-job cap. Manual only; nothing here publishes.
 on:
   workflow_dispatch:
     inputs:
       count: { description: "candidates in this window (1-128)", required: true, default: "100" }
       max_parallel: { description: "concurrent jobs (1-30)", default: "24" }
 permissions: { contents: read }
-concurrency: { group: qualify-m2-zig, cancel-in-progress: false }
+# one lock for every qualify-m2-* workflow: the runners are shared, so two qualifications never run
+# at once (a second dispatch waits; ci/test_m2_qualify_open.py checks every qualify-m2-* takes it)
+concurrency: { group: qualify-m2, cancel-in-progress: false }
 env:
   RULE: selection/m2-zig/rule.json
-  CANDIDATES: selection/m2-zig/candidates.json
+  # the open snapshot directory (header and files), read with m2_qualify's load_candidates and
+  # audited against the rule before any window
+  SNAPSHOT: selection/m2-zig
   PRIOR: selection/m2-zig/qualification.jsonl
 jobs:
   plan:
@@ -61,8 +71,17 @@ jobs:
           for wf in sweep.yml evaluate.yml; do
             for st in queued in_progress; do
               n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$wf" --status "$st" --json databaseId -q length)
-              if [ "$n" != 0 ]; then echo "$wf has $n $st run(s): no qualification during a sweep" >&2; exit 1; fi
+              if [ "$n" != 0 ]; then echo "$wf has $n $st run(s): no qualification during a sweep (CPP-5)" >&2; exit 1; fi
             done
+          done
+          # the shared lock serialises the qualify-m2-* workflows; any other run in progress stops this
+          # one too, this workflow's own included: a run dispatched from a ref whose workflow predates
+          # the lock holds another concurrency group and may still be building
+          for f in .github/workflows/qualify-m2-*.yml; do
+            wf=$(basename "$f")
+            n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$wf" --status in_progress --json databaseId \
+              -q "[.[] | select(.databaseId != $GITHUB_RUN_ID)] | length")
+            if [ "$n" != 0 ]; then echo "$wf has $n run(s) in progress: one M2 qualification at a time" >&2; exit 1; fi
           done
           # every finished run that left a `qualification` artifact must be in the committed file
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/qualify-m2-zig.yml/runs?status=completed&per_page=100" \
@@ -73,7 +92,7 @@ jobs:
           done < runs.txt | jq -s . > runs.json
           prior=(); if [ -f "$PRIOR" ]; then prior=(--prior "$PRIOR"); fi
           python3 build/m2_zig_qualify.py stale "$( [ -f "$PRIOR" ] && echo "$PRIOR" || echo - )" runs.json
-          w=$(python3 build/m2_zig_qualify.py plan "$RULE" "$CANDIDATES" "$COUNT" "${prior[@]}")
+          w=$(python3 build/m2_zig_qualify.py plan "$RULE" "$SNAPSHOT" "$COUNT" "${prior[@]}")
           {
             echo "window=$w"
             echo "arches=$(jq -c .arches "$RULE")"
@@ -94,8 +113,9 @@ jobs:
   screen:
     needs: [plan, toolchain]
     runs-on: ubuntu-24.04
-    # rule.json budget_s.screen (45 min) plus checkout and upload
-    timeout-minutes: 60
+    # the effective screen budget (large_repository_budgets.budget_s.screen, 90 min) plus checkout and
+    # upload: m2_qualify's screen_job_seconds; ci/test_m2_zig.py checks it fits
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       max-parallel: ${{ fromJSON(inputs.max_parallel) }}
@@ -111,19 +131,21 @@ jobs:
           INDEX: ${{ matrix.cand.index }}
         run: |
           FB_ZIG_TARBALL="$RUNNER_TEMP/zig-toolchain/zig.tar.xz" \
-            python3 build/m2_zig_qualify.py screen "$RULE" "$CANDIDATES" "$INDEX" "$RUNNER_TEMP/screen" "$RUNNER_TEMP/tree" "$RUNNER_TEMP/license"
+            python3 build/m2_zig_qualify.py screen "$RULE" "$SNAPSHOT" "$INDEX" "$RUNNER_TEMP/screen" "$RUNNER_TEMP/tree" "$RUNNER_TEMP/license"
           cat "$RUNNER_TEMP/screen/screen.json"
       # screen-<i> holds screen.json alone: decide reads it at that fixed path and nothing else
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: "screen-${{ matrix.cand.index }}", path: "${{ runner.temp }}/screen/screen.json", retention-days: 90 }
-      # the candidate's and its packages' licence files (they ship with the corpus), never read by decide
+      # the candidate's and its packages' licence files (they ship with the corpus), never read by
+      # decide; those under dot-directories (.github/, .circleci/) too
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: "license-${{ matrix.cand.index }}"
           path: "${{ runner.temp }}/license"
           retention-days: 90
           if-no-files-found: ignore
+          include-hidden-files: true
       # the screened tree with its fetched packages, for this run's build jobs only
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -154,9 +176,10 @@ jobs:
     needs: [plan, gather]
     if: ${{ !cancelled() && needs.gather.result == 'success' && needs.gather.outputs.passed != '[]' }}
     runs-on: ubuntu-24.04
-    # rule.json budget_s: 3 modes x (25 + 2) min + 3 measures x 15 min + 3 strips x 10 min + pack
-    # 10 min + 30 min (setup, image pull) = 196 min; ci/test_m2_zig.py checks the sum fits
-    timeout-minutes: 210
+    # the effective budgets (large_repository_budgets.budget_s): 3 modes x (75 + 2) min + 3 measures x
+    # 15 min + 3 strips x 10 min + pack 10 min + 30 min (setup, image pull) = 346 min, inside a hosted
+    # job's 6 hours; ci/test_m2_zig.py checks the sum fits
+    timeout-minutes: 350
     permissions: { contents: read, packages: read }
     strategy:
       fail-fast: false
@@ -196,7 +219,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
           FB_IMAGE: ${{ needs.plan.outputs.image }}
         run: |
-          python3 build/m2_zig_qualify.py build "$RULE" "$CANDIDATES" "$INDEX" "$ARCH" "$RUNNER_TEMP/q" \
+          python3 build/m2_zig_qualify.py build "$RULE" "$SNAPSHOT" "$INDEX" "$ARCH" "$RUNNER_TEMP/q" \
             "$RUNNER_TEMP/tree/src.tar.gz" "$RUNNER_TEMP/screen/screen.json"
           cat "$RUNNER_TEMP/q/verdict.json"
       - name: pack
@@ -246,12 +269,12 @@ jobs:
           set -euo pipefail
           printf '%s' "$WINDOW" > "$RUNNER_TEMP/window.json"
           prior=(); if [ -f "$PRIOR" ]; then prior=(--prior "$PRIOR"); fi
-          python3 build/m2_zig_qualify.py decide "$RULE" "$CANDIDATES" "$RUNNER_TEMP/v" --out "$RUNNER_TEMP/q" \
+          python3 build/m2_zig_qualify.py decide "$RULE" "$SNAPSHOT" "$RUNNER_TEMP/v" --out "$RUNNER_TEMP/q" \
             --window "$RUNNER_TEMP/window.json" "${prior[@]}"
           {
             echo "## m2-zig qualification"
             echo '```json'
-            jq '{state, want, next_start, last_index, shortfall, verdicts, results, unfinished, run_id, qualifiers: (.qualifiers | length)}' "$RUNNER_TEMP/q/decision.json"
+            jq '{state, want, shortfall, short_bands, verdicts, results, unfinished, run_id, qualifiers: (.qualifiers | length), bands: (.bands | map_values({state, share, qualifiers, next_start, prefix, shortfall}))}' "$RUNNER_TEMP/q/decision.json"
             echo '```'
             echo "Commit qualification.jsonl as selection/m2-zig/qualification.jsonl before the next window."
           } >> "$GITHUB_STEP_SUMMARY"

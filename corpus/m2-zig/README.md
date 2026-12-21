@@ -11,7 +11,7 @@ Face. FreshBench has no Zig scorer yet (see [Before truth](#before-truth-scorer-
 | corpus id | `m2-zig` (a rebuild is `m2-zig-r2`, never an edit) |
 | rule | [`selection/m2-zig/rule.json`](../../selection/m2-zig/rule.json), `"status": "proposed"`; its `open_decisions` are the owner's |
 | candidates | [`selection/m2-zig/candidates.json`](../../selection/m2-zig/candidates.json) (header) and `candidates.jsonl.gz`: 600 in three star bands, ordered, every one pinned (each band is shorter than its pinned prefix), no verdict |
-| qualification | `.github/workflows/qualify-m2-zig.yml`, `build/m2_zig_qualify.py` (calls `build/m2_qualify.py` and `build/m2_license.py`), `build/m2_zig_measure.py` |
+| qualification | `.github/workflows/qualify-m2-zig.yml`, `build/m2_zig_qualify.py` (calls `build/m2_qualify.py`, the shared driver of #289, and `build/m2_license_osi.py`), `build/m2_zig_measure.py` |
 | toolchain | Zig 0.17.1, the newest stable release on 2026-12-21: `zig-x86_64-linux-0.17.1.tar.xz`, 57,411,036 bytes, sha256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a` (`ziglang.org/download/index.json`; its minisign signature verified against ziglang.org's key on 2026-12-21), in `build/Dockerfile.lang` at `/opt/zig` |
 | build image | not built. `image-lang.yml` builds `build/Dockerfile.lang` and, before the push, the Zig smoke (`build/m2_zig_smoke/`); the digest is then committed as `BUILD_IMAGE_ZIG` (its own pin, so `BUILD_IMAGE_LANG` of the other corpora does not move) |
 | dataset | not chosen (one dataset repository per corpus, as M2-D19 decided for `m2-cpp`) |
@@ -117,12 +117,14 @@ likely larger (not measured).
 The screen (no image) and the build (the pinned image) of `build/m2_zig_qualify.py`. The first
 failure is the verdict.
 
-1. As `m2-cpp`: the licence is re-checked against the rule; the root commits reachable from the pin
-   are fetched and their dates recorded (no cutoff applies under the open rule); it clones at the pin
-   with submodules (one protocol, symlinks as plain files, no LFS). The code still implements the
-   superseded checks (the licence among the ten, `created_before_cutoff`,
-   `root_commit_before_cutoff`) and does not yet read the open rule: see
-   [Before qualification](#before-qualification-the-open-rule).
+1. As the shared open-rule screen of `build/m2_qualify.py` (#289): the candidate comes from the
+   snapshot directory, read with `load_candidates` and audited against the rule (fail closed), and
+   only from inside its band's pinned prefix; the repository's licence must be one of the rule's
+   OSI ids or `other` (`license_not_osi`); the root commits reachable from the pin are fetched and
+   their dates recorded, as is the creation date (no cutoff applies); it clones at the pin with
+   submodules (one protocol, symlinks as plain files, no LFS). A fetch or clone that runs out of the
+   screen budget is `budget_exceeded` (M2-D23), a verdict; one that fails inside it stays an
+   infrastructure failure. The budgets are the rule's effective ones (`large_repository_budgets`).
 2. A `build.zig` at the root (`no_build_zig`).
 3. `build.zig.zon`'s `minimum_zig_version`, compared as a semantic version with the pinned 0.17.1: a
    newer one is `zig_version_mismatch`. An older or missing one is recorded (`zon.fit`) and the build
@@ -136,12 +138,19 @@ failure is the verdict.
    packages land in `zig-pkg/<hash>/`, where Zig 0.17 looks for them, and travel with the tree to the
    offline builds. A failure Zig reports at a `build.zig.zon` location (an HTTP 404, a hash mismatch,
    an invalid manifest) is `dependency_unavailable`; a network failure (connection, timeout, HTTP 408,
-   429 or 5xx) is tried three times, then `dependency_fetch_failed`, an infrastructure result.
-6. The licence gate (`build/m2_license.py`, fail closed; `osi-v1` under the open rule, `m2-cpp`'s
-   permissive gate in the code today) over the tree and every package (`license_scan_failed`), the
-   project's own licence text (`no_license_text`), and a licence text in
-   every fetched package (`dependency_license_missing`): Zig keeps only the files a package lists in
-   its `paths`, so a package can arrive without one.
+   429 or 5xx) is tried three times, then `dependency_fetch_failed`, an infrastructure result; a
+   fetch that runs out of the screen budget is `budget_exceeded`.
+6. The licence gate `osi-v1` (`build/m2_license_osi.py`, fail closed), in two parts. The project's
+   own licence files (every one outside `zig-pkg/`) must be whole OSI texts or standard headers
+   (`license_scan_failed`) and include at least one licence text (`no_license_text`); their SPDX
+   expressions and copyleft ids are recorded (`license_record`). Then every fetched package goes
+   through the shared dependency gate, `dependency_licenses` of `build/m2_qualify.py`, with each
+   package's directory `zig-pkg/<hash>` and `within="zig-pkg"`, the directory `zig build --fetch`
+   fills: each package's licence files are held to `osi-v1` (`dependency_license_failed`), each
+   package needs a licence text (`dependency_license_missing`: Zig keeps only the files a package
+   lists in its `paths`, so a package can arrive without one), and a licence file in `zig-pkg/` that
+   is no package's fails too. Copyleft passes; the packages that carry it are recorded
+   (`dependency_license_record`, the source to ship under M2-D24).
 7. Per architecture (x86_64, aarch64), per mode (`debug` first, then `safe`, `fast`), offline and
    confined (no network, no capabilities, non-root, memory and process limits; the tree read-only, the
    caches and the install prefix in a fresh directory of the build's own):
@@ -159,30 +168,26 @@ failure is the verdict.
    * the pinned `llvm-strip` and its verification (`strip_failed`).
 8. The corpus would be, in each popularity band, the first qualifiers of the band in hash order up to
    its share (7, 7, 6), or all of the band's qualifiers when its candidates run out; a short band is
-   reported and never filled from another band. `decide` of `build/m2_qualify.py` still walks one
-   hash order for all candidates: see [Before qualification](#before-qualification-the-open-rule).
+   reported and never filled from another band. `plan` and `decide` are `build/m2_qualify.py`'s
+   (#289): a window takes one candidate from each band that needs more in turn, so the first window
+   of 30 holds 11, 10 and 9 candidates (the 5,000-or-more band has only 9); a band that reaches the
+   end of its pinned prefix stops the corpus until a committed `extend` record pins more.
 
 What each build records (`qualification.jsonl` through the build records): the mode and target every
 installed executable was compiled with, its machine, type, `.interp`, `.rela.text`, `.comment`, the
 DWARF compile units with their `DW_AT_language` and producer, the backend of the project's code
 (`self_hosted`, `llvm`), the project-owned Zig and other functions, the build's seconds; the
-screen records `build.zig.zon` (minimum version, URL, path and lazy dependencies) and the packages
-with their licence files.
+screen records `build.zig.zon` (minimum version, URL, path and lazy dependencies), the packages, and
+the licence records of the project and of every package.
 
-## Before qualification: the open rule
+## Before qualification
 
-The qualification code predates the scope decision. Before the first window:
-
-* the screen of `build/m2_zig_qualify.py` (and `build/m2_qualify.py`, shared) must read a rule
-  without `created_on_or_after` and `root_commit_on_or_after` as having no cutoff, still recording
-  `root_commit_at`, and must check the licence against the rule's OSI list and `other`;
-* the project's licence gate is `osi-v1` (#286); whether every fetched package is held to it is
-  ZIG-8;
-* `plan` and `decide` must read the compressed snapshot (`enumerate_created.load_open`) and walk the
-  popularity bands: each band in hash order up to its share, only within its pinned prefix, with a
-  short band reported (the shared follow-up of the scope change).
-
-Until then `qualify-m2-zig.yml` refuses to start (the rule is proposed).
+The code reads the open rule (#289: the audited snapshot, the bands, no cutoff, `osi-v1` on the
+project and on every package, the large-repository budgets in the workflow's timeouts). What is still
+open before the first window is the owner's: the rule's `open_decisions` (among them the share
+remainder, 7/7/6, and ZIG-8), the size strata (S1-S7), a measured large build to replace the paper
+budgets, then `"status": "decided"`, the image and its `BUILD_IMAGE_ZIG` digest. Until then
+`qualify-m2-zig.yml` refuses to start (the rule is proposed).
 
 ## Zig 0.17.1 facts this rule rests on (measured 2026-12-21)
 

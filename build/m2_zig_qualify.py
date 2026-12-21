@@ -1,33 +1,43 @@
 #!/usr/bin/env python3
 """Qualification of the candidates of `m2-zig` (selection/m2-zig/rule.json, proposed; docs/rfc-m2-corpus.md
-6.5, M2-D1 as superseded on 2026-12-21, M2-D13).
+6.5, section 8.0 (the candidate scope of 2026-12-21), M2-D13, M2-D21 to M2-D24).
 
-What is not Zig is build/m2_qualify.py's, called, not copied: the window (`plan`), the uncommitted-run
-check (`stale`), the build matrix (`passed`), the root-commit check, the confined clone, the licence
-gate (build/m2_license.py), the tree packing, the confined `docker run`, the reads that never follow
-a candidate's link, the strip verification and the verdict folding (`decide`). Steps, each one job
-of .github/workflows/qualify-m2-zig.yml:
+What is not Zig is build/m2_qualify.py's, called, not copied: the rule check and its effective budgets
+(`check_rule`, `effective_rule`), the candidates (`load_candidates`: the open snapshot directory
+selection/m2-zig, audited against the rule, fail closed, with each band's pinned prefix), the window
+per popularity band (`plan`), the uncommitted-run check (`stale`), the build matrix (`passed`), the
+root-commit fetch, the confined clone, the osi-v1 licence gate (build/m2_license_osi.py) and the
+dependency gate (`dependency_licenses`), the tree packing, the confined `docker run`, the reads that
+never follow a candidate's link, the strip verification and the verdict folding per band (`decide`).
+<candidates> is the snapshot directory (or its `candidates.json` header). Steps, each one job of
+.github/workflows/qualify-m2-zig.yml:
 
   toolchain <rule> <out-dir>
          the rule's Zig tarball from ziglang.org, size and sha256 checked against the rule, written to
          <out-dir>/zig.tar.xz (one download per window; the screen jobs take it as an artifact).
   screen <rule> <candidates> <index> <out> <tree-dir> [<licence-dir>]      (FB_ZIG_TARBALL: that file)
-         no image: the licence, creation and root-commit checks and the clone of m2_qualify; a
-         `build.zig` at the root (`no_build_zig`); `build.zig.zon`'s `minimum_zig_version` against the
-         pinned Zig (`zig_version_mismatch` when it asks for a newer one); a Zig source outside
-         vendored and generated directories defining `main` (`no_main`); the packages of the manifest
-         fetched with the pinned Zig (`zig build --fetch=all`, which fetches and exits before the
-         build script is compiled: nothing of the candidate runs) into `zig-pkg/`, Zig's own package
-         directory; the licence gate over the tree and the packages, and a licence text in every
-         package (`dependency_license_missing`). Writes <out>/screen.json, the licence files to
-         <licence-dir> and the tree, packages included, to <tree-dir>/src.tar.gz.
+         no image: m2_qualify's open-rule screen (the repository's licence one of the rule's OSI ids,
+         `license_not_osi`; no cutoff, the creation and root-commit dates recorded; the clone; a fetch
+         or clone that runs out of the screen budget is `budget_exceeded`); a `build.zig` at the root
+         (`no_build_zig`); `build.zig.zon`'s `minimum_zig_version` against the pinned Zig
+         (`zig_version_mismatch` when it asks for a newer one); a Zig source outside vendored and
+         generated directories defining `main` (`no_main`); the packages of the manifest fetched with
+         the pinned Zig (`zig build --fetch=all`, which fetches and exits before the build script is
+         compiled: nothing of the candidate runs) into `zig-pkg/`, Zig's own package directory (a
+         fetch that runs out of the screen budget is `budget_exceeded` too); osi-v1 over the
+         project's licence files (`license_scan_failed`, `no_license_text`, `license_record`); then
+         `dependency_licenses` over every package `zig-pkg/<hash>` with `within="zig-pkg"`
+         (`dependency_license_failed`, `dependency_license_missing`, `dependency_license_record` with
+         the copyleft packages, M2-D24). Writes <out>/screen.json, the licence files to <licence-dir>
+         and the tree, packages included, to <tree-dir>/src.tar.gz.
   build  <rule> <candidates> <index> <arch> <out> <tree.tar.gz> <screen.json>
          every mode of one architecture in the pinned image, offline and confined: `zig build install
          -Dtarget=<target> -Doptimize=<mode>` and nothing else imposed (M2-D13 (c), see below); the
          installed executables, the mode and target each was compiled with (from `--verbose`), and
          the measurements of build/m2_zig_measure.py (run in the image); the strip verification.
   decide <rule> <candidates> <verdict-dir> --out <dir> --window <window.json> [--prior q.jsonl]
-         m2_qualify's decide, keeping the Zig screen measurements in each candidate's record.
+         m2_qualify's decide (per popularity band), keeping the Zig screen measurements in each
+         candidate's record.
   smoke  <rule> <project-dir>
          the image check of image-lang.yml: the image's Zig is the rule's, and a tiny project builds in
          every mode on every architecture with the qualification's own steps.
@@ -50,24 +60,25 @@ that does not compile or run with the pinned Zig (an older build API, for instan
 another compiler.
 
 Verdicts of the candidate: no_build_zig, zig_version_mismatch, no_main, dependency_unavailable,
-dependency_license_missing, flags_not_applicable, build_script_failed, build_failed, build_timeout,
-no_exe_artifact, no_dwarf, too_few_functions, output_too_large, strip_failed, and m2_qualify's screen
-verdicts. Infrastructure (retried, then infrastructure_failed_twice): m2_qualify's, plus
-dependency_fetch_failed (a network failure fetching a package), measure_failed and
-toolchain_failed. Environment: m2_qualify's, plus FB_ZIG_TARBALL (screen).
+dependency_license_failed, dependency_license_missing, flags_not_applicable, build_script_failed,
+build_failed, build_timeout, no_exe_artifact, no_dwarf, too_few_functions, output_too_large,
+strip_failed, and m2_qualify's screen verdicts (budget_exceeded among them). Infrastructure
+(retried, then infrastructure_failed_twice): m2_qualify's, plus dependency_fetch_failed (a network
+failure fetching a package), measure_failed and toolchain_failed. Environment: m2_qualify's, plus
+FB_ZIG_TARBALL (screen).
 """
 import json, os, re, shutil, subprocess, sys, tarfile, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import m2_license  # noqa: E402
+import m2_license_osi  # noqa: E402
 import m2_qualify as mq  # noqa: E402
 
 # Zig's infrastructure results join m2_qualify's set in this process only (kind() reads it)
 ZIG_INFRASTRUCTURE = {"dependency_fetch_failed", "measure_failed", "toolchain_failed"}
 mq.INFRASTRUCTURE.update(ZIG_INFRASTRUCTURE)
 # what the screen measured, kept in the candidate's record by decide
-SCREEN_KEYS = ("build_zig", "zon", "packages", "package_licenses")
+SCREEN_KEYS = ("build_zig", "zon", "packages")  # m2_qualify keeps license_record and dependency_license_record
 MEASURE = os.path.join(HERE, "m2_zig_measure.py")
 ZIG_IN_IMAGE = "/opt/zig/zig"
 PKG_DIR = "zig-pkg"  # where `zig build --fetch` puts a project's packages (Zig 0.17: the build root's)
@@ -276,20 +287,37 @@ def packages(src):
 # ---- screen -------------------------------------------------------------------------------------------
 
 def screen(rule, c, lic_dir, work, tree_dir=None, tarball=None):
+    """m2_qualify's screen (its open-rule path: no cutoff unless the rule has one, the dates recorded,
+    `budget_exceeded`) with the Zig steps between the clone and the licence gate; osi-v1 over the
+    project's licence files, then `package_licenses` over every package in `zig-pkg/`. The first
+    failure is the verdict."""
     v = mq.base_record(c)
-    cut = rule["candidates"]["created_on_or_after"]
+    cut = rule["candidates"].get("created_on_or_after")  # an open rule has no cutoff (RFC 8.0)
+    root_cut = rule.get("root_commit_on_or_after")
     if c["license"] not in rule["candidates"]["licenses"].values():
-        return {**v, "result": "license_not_permissive"}
+        return {**v, "result": "license_not_osi"}
     if not c["commit"]:
         return {**v, "result": "no_head"}
-    if mq.utc(c["created_at"]) < mq.utc(cut):
+    if cut is not None and mq.utc(c["created_at"]) < mq.utc(cut):
         return {**v, "result": "created_before_cutoff"}
     deadline = mq.Deadline(rule["budget_s"]["screen"])
+
+    def over_budget(stage, why):
+        """M2-D23: an open rule's candidate that used up the screen budget gets a verdict."""
+        if mq.is_open(rule) and deadline.expired():
+            return {**v, "result": "budget_exceeded", "budget": "screen", "stage": stage, "why": str(why)[-500:]}
+        return None
+
     try:
         flt, roots = mq.fetch_roots(c["full_name"], c["commit"], work, deadline)
     except (RuntimeError, subprocess.TimeoutExpired) as e:
-        return {**v, "result": "root_fetch_failed", "why": str(e)[-500:]}
-    ok, first = mq.root_verdict(roots, rule["root_commit_on_or_after"])
+        return over_budget("root_fetch", e) or {**v, "result": "root_fetch_failed", "why": str(e)[-500:]}
+    if root_cut is None:  # recorded as metadata, never a gate
+        if not roots:
+            return {**v, "result": "root_fetch_failed", "why": f"no root commit reachable from {c['commit']}"}
+        ok, first = True, mq.earliest_root(roots)
+    else:
+        ok, first = mq.root_verdict(roots, root_cut)
     v.update(root_commits=[r for r, _ in roots], root_commit_dates=[d for _, d in roots],
              root_commit_at=first, root_fetch_filter=flt)
     if not ok:
@@ -297,7 +325,7 @@ def screen(rule, c, lic_dir, work, tree_dir=None, tarball=None):
     src = os.path.join(work, "src")
     ok, subs, why = mq.clone(c["full_name"], c["commit"], src, deadline)
     if not ok:
-        return {**v, "result": "clone_failed", "why": why}
+        return over_budget("clone", why) or {**v, "result": "clone_failed", "why": why}
     v["submodules"] = subs
     v["build_zig"] = mq.regular(os.path.join(src, "build.zig"))
     if not v["build_zig"]:
@@ -316,28 +344,59 @@ def screen(rule, c, lic_dir, work, tree_dir=None, tarball=None):
         bad = fetch_packages(rule, src, work, zig, deadline)
         v["packages"] = packages(src)
         if bad:
+            if bad["result"] == "dependency_fetch_failed":
+                return over_budget("package_fetch", bad["why"]) or {**v, **bad}
             return {**v, **bad}
     else:
         v["packages"] = packages(src)
     texts = mq.license_texts(src)
     v["license_files"] = texts
-    for rel in texts:  # licence files ship with the corpus
+    for rel in texts:  # licence files ship with the corpus, the packages' included
         dst = os.path.join(lic_dir, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copyfile(os.path.join(src, rel), dst, follow_symlinks=False)
-    bad = m2_license.scan(src, texts, set(rule["candidates"]["licenses"].values()))
-    if bad:
-        return {**v, "result": "license_scan_failed", "why": bad[:20]}
-    counted = [t for t in texts if m2_license.counts_as_license(src, t)]
-    v["package_licenses"] = {p: [t for t in counted if t.startswith(f"{PKG_DIR}/{p}/")] for p in v["packages"]}
-    missing = [p for p, ts in v["package_licenses"].items() if not ts]
-    if missing:
-        return {**v, "result": "dependency_license_missing", "why": missing[:20]}
-    if not [t for t in counted if not t.startswith(f"{PKG_DIR}/")]:
-        return {**v, "result": "no_license_text"}
+    # the project's licence files are the rule's gate's; the packages' are the dependency gate's
+    own = [t for t in texts if not t.startswith(f"{PKG_DIR}/")]
+    result, bad, record = m2_license_osi.check(rule, src, own)
+    v["license_record"] = record  # the SPDX expressions found and the copyleft ids (M2-D24)
+    if result == "license_scan_failed":
+        return {**v, "result": result, "why": bad[:20]}
+    if result:
+        return {**v, "result": result}
+    result, bad = package_licenses(rule, src, v)
+    if result:
+        return {**v, "result": result, "why": bad[:20]}
     if tree_dir:
         v["tree_sha256"] = mq.pack_tree(src, os.path.join(tree_dir, "src.tar.gz"))
     return {**v, "result": "screened"}
+
+
+def package_licenses(rule, src, v):
+    """The osi-v1 gate of the fetched packages: m2_qualify's `dependency_licenses` with each package's
+    directory `zig-pkg/<hash>` and `within="zig-pkg"` (Zig 0.17's package directory in the build
+    root, where `zig build --fetch` puts every package: a licence file there that is no package's
+    fails too). The record is the screen's `dependency_license_record`. Returns (result or None,
+    problems): `dependency_license_failed` or `dependency_license_missing`."""
+    deps = {p: f"{PKG_DIR}/{p}" for p in v["packages"]}
+    result, bad, record = mq.dependency_licenses(rule, src, deps, within=PKG_DIR)
+    v["dependency_license_record"] = record
+    return result, bad
+
+
+def check_rule(rule):
+    """m2_qualify's `check_rule`, and the osi-v1 gate: the packages Zig fetches have no gate under any
+    other (`dependency_licenses` is osi-v1's), so a rule naming another is refused, never half applied."""
+    mq.check_rule(rule)
+    if m2_license_osi.gate(rule) != "osi-v1":
+        raise SystemExit(f"{rule.get('corpus')}: the Zig screen applies the osi-v1 gate to the project and its "
+                         f"packages; this rule's gate is {m2_license_osi.gate(rule)}")
+    return rule
+
+
+def rule_and_candidates(rule_path, cands_path):
+    """The rule (checked, with its effective budgets) and its audited candidates (`load_candidates`)."""
+    rule = mq.effective_rule(check_rule(load(rule_path)))
+    return rule, mq.load_candidates(cands_path, rule)
 
 
 # ---- build --------------------------------------------------------------------------------------------
@@ -662,12 +721,14 @@ def decide_run(rule, cands, vdir, window_idx, prior, run_id):
 def main(argv):
     cmd = argv[0]
     work = os.environ.get("FB_WORK") or os.environ.get("RUNNER_TEMP") or "/tmp"
+    if cmd == "plan":
+        check_rule(load(argv[1]))
     if cmd in ("plan", "stale", "passed"):
         return mq.main(argv)
     if cmd == "toolchain":
-        print(toolchain(load(argv[1]), argv[2]))
+        print(toolchain(mq.effective_rule(check_rule(load(argv[1]))), argv[2]))
     elif cmd == "screen":
-        rule, cands, i, out = load(argv[1]), load(argv[2]), int(argv[3]), argv[4]
+        (rule, cands), i, out = rule_and_candidates(argv[1], argv[2]), int(argv[3]), argv[4]
         tree_dir = argv[5] if len(argv) > 5 else None
         lic_dir = argv[6] if len(argv) > 6 else os.path.join(out, "license")
         c = mq.candidate(cands, i)
@@ -677,7 +738,7 @@ def main(argv):
         mq.write_json(os.path.join(out, "screen.json"), v)
         print(json.dumps({"index": i, "result": v["result"]}))
     elif cmd == "build":
-        rule, cands, i, arch, out = load(argv[1]), load(argv[2]), int(argv[3]), argv[4], argv[5]
+        (rule, cands), i, arch, out = rule_and_candidates(argv[1], argv[2]), int(argv[3]), argv[4], argv[5]
         tree, screen_json = argv[6], argv[7]
         c = mq.candidate(cands, i)
         s = mq.read_record(screen_json, dict) or {}
@@ -687,7 +748,7 @@ def main(argv):
         mq.write_json(os.path.join(out, "verdict.json"), v)
         print(json.dumps({"index": i, "arch": arch, "result": v["result"]}))
     elif cmd == "decide":
-        rule, cands, vdir = load(argv[1]), load(argv[2]), argv[3]
+        (rule, cands), vdir = rule_and_candidates(argv[1], argv[2]), argv[3]
         opts = mq.opts_of(argv[4:])
         win = {w["index"] if isinstance(w, dict) else w for w in load(opts["--window"])}
         prior = mq.prior_verdicts(opts.get("--prior"), cands)
@@ -701,7 +762,7 @@ def main(argv):
         mq.write_json(os.path.join(out, "decision.json"), d)
         print(json.dumps({k: d[k] for k in d if k != "qualifiers"}))
     elif cmd == "smoke":
-        probs = smoke(load(argv[1]), argv[2])
+        probs = smoke(mq.effective_rule(check_rule(load(argv[1]))), argv[2])
         for p in probs:
             print(p)
         if probs:
