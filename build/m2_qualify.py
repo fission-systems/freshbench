@@ -2,8 +2,9 @@
 """Qualification of the candidates of an M2 corpus (docs/rfc-m2-corpus.md, CPP-1 to CPP-7).
 
 The rule is `selection/<corpus>/rule.json`; the ordered, pinned candidates are
-`selection/<corpus>/candidates.json` (selection/enumerate_created.py). Steps, each one job of
-`.github/workflows/qualify-m2-cpp.yml` (C++) or `qualify-m2-c.yml` (C):
+`selection/<corpus>/candidates.json` (selection/enumerate_created.py); <candidates> is that file or
+its directory (an open rule's snapshot: "The candidate scope of 2026-12-21" below). Steps, each one
+job of `.github/workflows/qualify-m2-cpp.yml` (C++) or `qualify-m2-c.yml` (C):
 
   plan   <rule> <candidates> <count> [--prior q.jsonl]
          the next window: the first <count> candidates, in hash order, without a final verdict.
@@ -50,6 +51,31 @@ What a rule may change (each key absent means the C++ behaviour above; m2-c sets
   status               "proposed": `plan` refuses to open a window (nothing is dispatched before
                        the rule's decisions are taken); `smoke` and the other steps still run
 
+The candidate scope of 2026-12-21 (docs/rfc-m2-corpus.md 8.0, M2-D21 to M2-D23). A rule with
+`popularity_strata` (an "open" rule) reads an open snapshot: <candidates> is the snapshot directory
+or its `candidates.json` header, read with `selection/enumerate_created.py` `load_open` and refused
+unless `audit_open` finds it to be the rule's (`load_candidates`). Then:
+  plan/decide          per band (M2-D22): the band's candidates in hash order (`band_index`), only
+                       inside its pinned prefix (the rule's `pin_prefix` plus the snapshot's checked
+                       `extend` records), the first `share` qualifiers of the band. A band whose
+                       candidates all have a verdict and that has fewer qualifiers is short: it is
+                       reported (`short_bands`) and never filled from another band. A band that
+                       reaches the end of its prefix stops the corpus (`prefix_exhausted`) until a
+                       committed `enumerate_created.py extend` record pins more; nothing extends by
+                       itself. The window takes the bands that need more in turn. Every record
+                       carries the candidate's `band` and `band_index`.
+  screen               no cutoff unless the rule has one (`candidates.created_on_or_after`,
+                       `root_commit_on_or_after`); `repo_created_at` and `root_commit_at` are still
+                       recorded, and nothing selects on them. A fetch or clone that runs out of the
+                       screen budget is the candidate's `budget_exceeded` (M2-D23: a verdict, never a
+                       silent drop); one that fails inside it stays an infrastructure failure.
+  large_repository_budgets  replaces `budget_s` and the output caps (`effective_rule`, M2-D23); the
+                       workflows' `timeout-minutes` hold `screen_job_seconds` and `build_job_seconds`
+                       (ci/test_m2_qualify_open.py fails when they drift).
+  osi-v1               a rule may not keep M2-D21's `manifest_license` (superseded); a language's
+                       fetched dependencies go through `dependency_licenses`.
+A rule without `popularity_strata` (m2-cpp r1) plans and decides exactly as before.
+
 Verdicts. A result is the candidate's own (a gate it fails, or `qualifies`) or an infrastructure
 failure (`INFRASTRUCTURE`: a fetch, the count, docker, a missing tree, a crash, a job that did not
 finish). Every attempt is recorded with its run id. An infrastructure failure is retried in the
@@ -85,8 +111,115 @@ MAIN_SKIP = ("vendor", "third_party", "thirdparty", "external", "deps", "test", 
 
 
 def load(path):
+    """A JSON file; a candidate snapshot (a directory, or an open snapshot's header) as
+    `load_candidates` reads it, so a language's driver that loads its candidates here reads either."""
+    if os.path.isdir(path):
+        return load_candidates(path)
     with open(path) as f:
-        return json.load(f)
+        obj = json.load(f)
+    if isinstance(obj, dict) and isinstance(obj.get("files"), dict) and "candidates.jsonl.gz" in obj["files"]:
+        return load_candidates(path)
+    return obj
+
+
+# ---- the candidate scope of 2026-12-21: open rules ------------------------------------------------
+
+MAX_SIZE_KB = 2097152  # M2-D23: 2 GiB
+_EN = []
+
+
+def enumerate_created():
+    """selection/enumerate_created.py, loaded once (`load_open`, `audit_open`, `allowed_prefix`)."""
+    if not _EN:
+        import importlib.util
+        path = os.path.join(HERE, "..", "selection", "enumerate_created.py")
+        spec = importlib.util.spec_from_file_location("m2_enumerate_created", path)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        _EN.append(m)
+    return _EN[0]
+
+
+def is_open(rule):
+    """A rule of the candidate scope of 2026-12-21: popularity strata, no cutoff (M2-D22)."""
+    return "popularity_strata" in rule
+
+
+def check_rule(rule):
+    """Refuse a rule the driver cannot apply as written: an unknown licence gate; under osi-v1,
+    M2-D21's manifest licence (superseded: the gate reads the licence files); an open rule whose
+    strata do not check or whose size cap is past M2-D23's."""
+    gate = m2_license_osi.gate(rule)
+    if gate == "osi-v1" and "manifest_license" in rule:
+        raise SystemExit(f"{rule.get('corpus')}: `manifest_license` is M2-D21's path, superseded on "
+                         "2026-12-21; under osi-v1 the licence files decide")
+    if is_open(rule):
+        enumerate_created().check_strata(rule)
+        if not 0 < rule["candidates"]["max_size_kb"] <= MAX_SIZE_KB:
+            raise SystemExit(f"max_size_kb {rule['candidates']['max_size_kb']} is past M2-D23's {MAX_SIZE_KB}")
+    return rule
+
+
+def effective_rule(rule):
+    """The rule with `large_repository_budgets` (M2-D23) in place of `budget_s` and the build output
+    caps; the rule itself when it has none (m2-cpp r1). The large budgets must name exactly the
+    rule's budgets: one that only one of them names is refused, never ignored or half applied."""
+    big = rule.get("large_repository_budgets")
+    if big is None:
+        return rule
+    if set(big["budget_s"]) != set(rule["budget_s"]):
+        raise SystemExit(f"large_repository_budgets.budget_s names {sorted(big['budget_s'])}, budget_s "
+                         f"{sorted(rule['budget_s'])}: they must name the same budgets")
+    out = dict(rule)
+    out["budget_s"] = dict(big["budget_s"])
+    for k in ("max_build_output_bytes", "max_build_output_files"):
+        out[k] = big[k]
+    return out
+
+
+def screen_job_seconds(rule):
+    """The screen job's worst case: the screen budget, then checkout and uploads (600 s)."""
+    return rule["budget_s"]["screen"] + 600
+
+
+def build_job_seconds(rule):
+    """The build job's worst case under `rule`'s budgets: every build of one arch with its outer
+    120 s, the O0 count of each compiler, every strip, the pack and the job's overhead."""
+    b = rule["budget_s"]
+    builds = len(rule["compilers"]) * len(rule["configs"])
+    return builds * (b["build"] + 120) + len(rule["compilers"]) * b["count"] + builds * b["strip"] \
+        + b["pack"] + b["build_job_overhead"]
+
+
+def load_candidates(path, rule=None):
+    """The candidates of a snapshot as {"repos": [...]}: a cutoff rule's `candidates.json` as it is,
+    or an open snapshot (a directory or its header) through `load_open`, with each band's pinned
+    prefix. With `rule`, the snapshot must be of the rule's kind, and an open one must pass
+    `audit_open` (the files, the window, every row, exclusion, extension and count): fail closed."""
+    d = path if os.path.isdir(path) else os.path.dirname(os.path.abspath(path))
+    header = os.path.join(path, "candidates.json") if os.path.isdir(path) else path
+    with open(header) as f:
+        obj = json.load(f)
+    if not (isinstance(obj.get("files"), dict) and "candidates.jsonl.gz" in obj["files"]):
+        if rule is not None and is_open(rule):
+            raise SystemExit(f"{header} is not an open snapshot; {rule.get('corpus')} has popularity strata")
+        return obj
+    en = enumerate_created()
+    head, files = en.load_open(d)
+    rows = files["candidates.jsonl.gz"]
+    for i, r in enumerate(rows):
+        if r.get("index") != i:
+            raise SystemExit(f"{d}: candidate rows out of order at {i}")
+    out = {"repos": rows, "open": head, "dir": d}
+    if rule is None:
+        return out
+    if not is_open(rule):
+        raise SystemExit(f"{d} is an open snapshot; {rule.get('corpus')} has no popularity strata")
+    bad = en.audit_open(rule, d)
+    if bad:
+        raise SystemExit(f"{d} is not {rule.get('corpus')}'s snapshot: " + "; ".join(bad[:10]))
+    out["prefix"] = en.allowed_prefix(rule, head, rows, bad)
+    return out
 
 
 def write_json(path, obj):
@@ -136,6 +269,9 @@ class Deadline:
 
     def sleep(self, s):
         time.sleep(min(s, max(0.0, self.end - time.monotonic())))
+
+    def expired(self):
+        return time.monotonic() >= self.end
 
 
 # ---- git, confined ----------------------------------------------------------------------------
@@ -223,13 +359,16 @@ def fetch_roots(repo, pin, work, deadline):
     return flt, out
 
 
+def earliest_root(roots):
+    """The earliest root commit date as UTC ISO."""
+    return min(utc(d) for _, d in roots).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def root_verdict(roots, cutoff):
     """(passes, earliest root date as UTC ISO). Every root must be on or after the cutoff."""
     if not roots:
         return False, None
-    dates = [utc(d) for _, d in roots]
-    first = min(dates)
-    return all(d >= utc(cutoff) for d in dates), first.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return all(utc(d) >= utc(cutoff) for _, d in roots), earliest_root(roots)
 
 
 # ---- clone ------------------------------------------------------------------------------------
@@ -340,31 +479,52 @@ def candidate(cands, index):
     c = cands["repos"][index]
     if c["index"] != index:
         raise SystemExit(f"candidate list out of order at {index}")
+    prefix = cands.get("prefix")
+    if prefix is not None and ("commit" not in c or c["band_index"] >= prefix[c["band"]]):
+        raise SystemExit(f"candidate {index} is outside band {c['band']}'s pinned prefix "
+                         f"({prefix[c['band']]}): it is never qualified before an `extend` record pins it")
     return c
 
 
 def base_record(c):
-    return {"index": c["index"], "repo": c["full_name"], "hash": c["hash"], "license": c["license"],
-            "stars": c["stars"], "repo_created_at": c["created_at"], "commit": c["commit"]}
+    """The candidate's identity in every record; its popularity band when the snapshot has bands."""
+    rec = {"index": c["index"], "repo": c["full_name"], "hash": c["hash"], "license": c["license"],
+           "stars": c["stars"], "repo_created_at": c["created_at"], "commit": c["commit"]}
+    if "band" in c:
+        rec.update(band=c["band"], band_index=c["band_index"])
+    return rec
 
 
 def screen(rule, c, lic_dir, work, tree_dir=None):
     """CPP-2's root-commit check, then CPP-4 items 1-3 and CPP-7. The first failure is the verdict."""
     v = base_record(c)
-    cut = rule["candidates"]["created_on_or_after"]
+    cut = rule["candidates"].get("created_on_or_after")  # an open rule has no cutoff (RFC 8.0)
+    root_cut = rule.get("root_commit_on_or_after")
     gate = m2_license_osi.gate(rule)  # "cpp7" (CPP-7, m2-cpp r1) or "osi-v1" (build/m2_license_osi.py)
     if c["license"] not in rule["candidates"]["licenses"].values():
         return {**v, "result": "license_not_permissive" if gate == "cpp7" else "license_not_osi"}
     if not c["commit"]:
         return {**v, "result": "no_head"}
-    if utc(c["created_at"]) < utc(cut):
+    if cut is not None and utc(c["created_at"]) < utc(cut):
         return {**v, "result": "created_before_cutoff"}
     deadline = Deadline(rule["budget_s"]["screen"])
+
+    def over_budget(stage, e):
+        """M2-D23: an open rule's candidate that used up the screen budget gets a verdict."""
+        if is_open(rule) and deadline.expired():
+            return {**v, "result": "budget_exceeded", "budget": "screen", "stage": stage, "why": str(e)[-500:]}
+        return None
+
     try:
         flt, roots = fetch_roots(c["full_name"], c["commit"], work, deadline)
     except (RuntimeError, subprocess.TimeoutExpired) as e:
-        return {**v, "result": "root_fetch_failed", "why": str(e)[-500:]}
-    ok, first = root_verdict(roots, rule["root_commit_on_or_after"])
+        return over_budget("root_fetch", e) or {**v, "result": "root_fetch_failed", "why": str(e)[-500:]}
+    if root_cut is None:  # recorded as metadata, never a gate
+        if not roots:
+            return {**v, "result": "root_fetch_failed", "why": f"no root commit reachable from {c['commit']}"}
+        ok, first = True, earliest_root(roots)
+    else:
+        ok, first = root_verdict(roots, root_cut)
     v.update(root_commits=[r for r, _ in roots], root_commit_dates=[d for _, d in roots],
              root_commit_at=first, root_fetch_filter=flt)
     if not ok:
@@ -372,7 +532,7 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     src = os.path.join(work, "src")
     ok, subs, why = clone(c["full_name"], c["commit"], src, deadline)
     if not ok:
-        return {**v, "result": "clone_failed", "why": why}
+        return over_budget("clone", why) or {**v, "result": "clone_failed", "why": why}
     v["submodules"] = subs
     if rule.get("require_main", True) and not has_main(src, rule.get("main_extensions", MAIN_EXT)):
         return {**v, "result": "no_main"}
@@ -392,6 +552,59 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     if tree_dir:
         v["tree_sha256"] = pack_tree(src, os.path.join(tree_dir, "src.tar.gz"))
     return {**v, "result": "screened"}
+
+
+# ---- the fetched dependencies of a language under osi-v1 ------------------------------------------
+
+def dependency_texts(src, deps, within=None):
+    """({dependency: its licence files}, the licence files under `within` that are no dependency's):
+    every licence file under a dependency's directory (`deps`: {name: directory relative to `src`}),
+    each given to the deepest dependency directory holding it, so a nested module's licence
+    (`vendor/m/v2/LICENSE`) is never its parent's."""
+    dirs = sorted(((n, d.strip("/")) for n, d in deps.items()), key=lambda x: -len(x[1]))
+    out, stray = {n: [] for n in deps}, []
+    for rel in license_texts(src):
+        for n, d in dirs:
+            if rel.startswith(d + "/"):
+                out[n].append(rel)
+                break
+        else:
+            if within is not None and rel.startswith(within.strip("/") + "/"):
+                stray.append(rel)
+    return out, stray
+
+
+def dependency_licenses(rule, src, deps, within=None):
+    """The osi-v1 gate on a language's fetched dependencies (Go modules, Rust crates, Zig packages,
+    Swift packages): every licence file of every dependency through the same check as the project's
+    (`m2_license_osi.scan`), and at least one whole licence text or standard header per dependency.
+    Returns (result or None when it passes, problems, record): `dependency_license_failed` with
+    "<dependency>:<path>:<reason>", or `dependency_license_missing` with the dependencies that have
+    no licence text. The record has each dependency's directory, files, expressions, ids and
+    copyleft ids, and the copyleft ids of them all with the dependencies that carry them (the source
+    to ship, M2-D24). With `within` (the directory the dependencies were fetched into, `vendor`), a
+    licence file there that is no listed dependency's fails too (`<path>:outside_every_dependency`):
+    nothing fetched escapes the gate. Only an osi-v1 rule uses it; under any other gate the language
+    keeps its own."""
+    if m2_license_osi.gate(rule) != "osi-v1":
+        raise SystemExit(f"{rule.get('corpus')}: dependency_licenses is the osi-v1 gate; this rule's "
+                         f"gate is {m2_license_osi.gate(rule)}")
+    texts, stray = dependency_texts(src, deps, within)
+    bad, missing, record, copyleft = [f"{t}:outside_every_dependency" for t in stray], [], {}, set()
+    for name in sorted(deps):
+        problems, rec = m2_license_osi.scan(src, texts[name])
+        bad += [f"{name}:{p}" for p in problems]
+        record[name] = {"dir": deps[name], "files": texts[name], **rec}
+        copyleft.update(rec["copyleft"])
+        if not problems and not [t for t in texts[name] if m2_license_osi.counts_as_license(src, t)]:
+            missing.append(name)
+    out = {"dependencies": record, "copyleft": sorted(copyleft),
+           "copyleft_dependencies": sorted(n for n in record if record[n]["copyleft"])}
+    if bad:
+        return "dependency_license_failed", bad, out
+    if missing:
+        return "dependency_license_missing", missing, out
+    return None, [], out
 
 
 # ---- build ------------------------------------------------------------------------------------
@@ -873,9 +1086,12 @@ def check_identity(rec, cands, what):
     if not isinstance(i, int) or not 0 <= i < len(cands["repos"]):
         raise SystemExit(f"{what}: index {i!r} is not a candidate")
     c = cands["repos"][i]
-    if rec.get("repo") != c["full_name"] or rec.get("commit") != c["commit"]:
+    if rec.get("repo") != c["full_name"] or rec.get("commit") != c.get("commit"):
         raise SystemExit(f"{what}: index {i} names {rec.get('repo')}@{rec.get('commit')}, "
-                         f"the candidate is {c['full_name']}@{c['commit']}")
+                         f"the candidate is {c['full_name']}@{c.get('commit')}")
+    if "band" in c and (rec.get("band"), rec.get("band_index")) != (c["band"], c["band_index"]):
+        raise SystemExit(f"{what}: index {i} is in band {rec.get('band')}[{rec.get('band_index')}], "
+                         f"the candidate in {c['band']}[{c['band_index']}]")
 
 
 def attempt_of(rule, cands, index, screen_rec, arch_recs, run):
@@ -884,6 +1100,8 @@ def attempt_of(rule, cands, index, screen_rec, arch_recs, run):
         return {**run, "result": "unfinished", "kind": "infrastructure", "stage": "screen"}, None
     a = {**run, "result": screen_rec["result"], "kind": kind(screen_rec["result"]), "stage": "screen"}
     if screen_rec["result"] != "screened":
+        if "budget" in screen_rec:  # M2-D23: which budget ran out, and in which screen step
+            a.update(budget=screen_rec["budget"], budget_stage=screen_rec["stage"])
         return a, screen_rec
     arches, cand_fail, infra = {}, None, None
     for arch in rule["arches"]:
@@ -917,7 +1135,7 @@ def fold(rule, prior, index, attempt, screen_rec, cands):
     rec["attempts"] = list(rec.get("attempts", [])) + [attempt]
     if screen_rec:
         for k in ("root_commits", "root_commit_dates", "root_commit_at", "root_fetch_filter", "submodules",
-                  "license_files", "license_record", "why", "tree_sha256"):
+                  "license_files", "license_record", "dependency_license_record", "why", "tree_sha256"):
             if k in screen_rec:
                 rec[k] = screen_rec[k]
     infra = sum(1 for a in rec["attempts"] if a["kind"] == "infrastructure")
@@ -932,7 +1150,10 @@ def fold(rule, prior, index, attempt, screen_rec, cands):
 
 def decide(rule, cands, verdicts):
     """CPP-1: walk the candidates in hash order and take the first `projects` qualifiers.
-    Only final verdicts count; a candidate without one stops the walk."""
+    Only final verdicts count; a candidate without one stops the walk. An open rule's walk is per
+    popularity band (`decide_bands`)."""
+    if is_open(rule):
+        return decide_bands(rule, cands, verdicts)
     want, got = rule["projects"], []
     n = len(cands["repos"])
     for i in range(n):
@@ -947,12 +1168,100 @@ def decide(rule, cands, verdicts):
             "candidates": n}
 
 
+def band_rows(rule, cands):
+    """{band: its candidates in hash order (band_index 0, 1, ...)}, in the rule's band order."""
+    out = {b["name"]: [] for b in rule["popularity_strata"]["bands"]}
+    for r in cands["repos"]:
+        out[r["band"]].append(r)
+    for name, rows in out.items():
+        if [r["band_index"] for r in rows] != list(range(len(rows))):
+            raise SystemExit(f"band {name}: band indexes are not 0..{len(rows) - 1} in hash order")
+    return out
+
+
+def decide_bands(rule, cands, verdicts):
+    """M2-D22: each band of the rule walked on its own, in hash order, inside its pinned prefix,
+    taking the band's `share`. Per band: `complete` (its share), `needs_more` (`next_start`, a band
+    index, and `next_index`), `prefix_exhausted` (the pinned prefix ran out first: the corpus stops
+    there until a committed `extend` record pins more) or `exhausted` (every candidate of the band
+    has a verdict: a short band). The corpus is `needs_more` while a band is, then
+    `prefix_exhausted`, `complete` when every band is, else `exhausted`. A short band's places are
+    never given to another band: a band's qualifiers past its share do not count."""
+    if "prefix" not in cands:
+        raise SystemExit("an open rule decides on an audited open snapshot (load_candidates with the rule)")
+    share = rule["popularity_strata"]["share"]["per_band"]
+    bands, got_all = {}, []
+    for name, rows in band_rows(rule, cands).items():
+        want, pre, got, state, info, results = share[name], cands["prefix"][name], [], None, {}, {}
+        for r in rows:
+            v = verdicts.get(r["index"])
+            if v:
+                key = v["result"] if v.get("final") else "pending_retry"
+                results[key] = results.get(key, 0) + 1
+        if want == 0:
+            state = "complete"
+        for r in rows:
+            if state:
+                break
+            if r["band_index"] >= pre:
+                state = "prefix_exhausted"
+                break
+            v = verdicts.get(r["index"])
+            if not v or not v.get("final"):
+                state, info = "needs_more", {"next_start": r["band_index"], "next_index": r["index"]}
+                break
+            if v["result"] == "qualifies":
+                got.append({"index": r["index"], "repo": v["repo"], "commit": v["commit"], "band": name})
+                if len(got) == want:
+                    state, info = "complete", {"last_index": r["index"], "last_band_index": r["band_index"]}
+        state = state or "exhausted"
+        b = {"state": state, "share": want, "qualifiers": len(got), "prefix": pre, "candidates": len(rows),
+             "results": dict(sorted(results.items())), **info}
+        if state in ("exhausted", "prefix_exhausted"):
+            b["shortfall"] = want - len(got)
+        bands[name] = b
+        got_all += got
+    states = [b["state"] for b in bands.values()]
+    if "needs_more" in states:
+        state = "needs_more"
+    elif "prefix_exhausted" in states:
+        state = "prefix_exhausted"
+    elif all(s == "complete" for s in states):
+        state = "complete"
+    else:
+        state = "exhausted"
+    d = {"state": state, "want": rule["projects"], "qualifiers": sorted(got_all, key=lambda q: q["index"]),
+         "bands": bands}
+    short = {n: b["shortfall"] for n, b in bands.items() if b.get("shortfall")}
+    if short:
+        d["short_bands"] = short
+    if state in ("exhausted", "prefix_exhausted"):
+        d["shortfall"] = sum(short.values())
+    return d
+
+
 def window(cands, verdicts, count, decision):
-    """The next `count` candidates without a final verdict, in hash order, from the decision's start."""
+    """The next `count` candidates without a final verdict, in hash order, from the decision's start.
+    Under popularity bands: each band that needs more, from its `next_start` to the end of its
+    pinned prefix, the bands taking one candidate each in turn (the rule's band order)."""
     if decision["state"] != "needs_more":
         return []
-    return [r["index"] for r in cands["repos"][decision["next_start"]:]
-            if not verdicts.get(r["index"], {}).get("final")][:count]
+    if "bands" not in decision:
+        return [r["index"] for r in cands["repos"][decision["next_start"]:]
+                if not verdicts.get(r["index"], {}).get("final")][:count]
+    queues = []
+    for name, b in decision["bands"].items():
+        if b["state"] != "needs_more":
+            continue
+        queues.append([r["index"] for r in cands["repos"]
+                       if r["band"] == name and b["next_start"] <= r["band_index"] < b["prefix"]
+                       and not verdicts.get(r["index"], {}).get("final")])
+    out = []
+    while len(out) < count and any(queues):
+        for q in queues:
+            if q and len(out) < count:
+                out.append(q.pop(0))
+    return out
 
 
 def prior_verdicts(path, cands):
@@ -975,8 +1284,10 @@ def stale(prior_path, runs):
 def identity_problem(rec, cands, index, run_id, arch=None):
     """Why a record of this run is not the one its fixed path promises, or None."""
     c = cands["repos"][index]
-    if rec.get("index") != index or rec.get("repo") != c["full_name"] or rec.get("commit") != c["commit"]:
+    if rec.get("index") != index or rec.get("repo") != c["full_name"] or rec.get("commit") != c.get("commit"):
         return f"names {rec.get('repo')}@{rec.get('commit')} at {rec.get('index')}"
+    if "band" in c and (rec.get("band"), rec.get("band_index")) != (c["band"], c["band_index"]):
+        return f"is in band {rec.get('band')}[{rec.get('band_index')}]"
     if str((rec.get("run") or {}).get("run_id")) != str(run_id):
         return f"is from run {rec.get('run')}"
     if arch is not None and rec.get("arch") != arch:
@@ -1049,19 +1360,33 @@ def guarded(job, fn):
     return v
 
 
+def rule_and_candidates(rule_path, cands_path):
+    """The rule (checked, with its effective budgets) and its candidates (`load_candidates`)."""
+    rule = effective_rule(check_rule(load(rule_path)))
+    return rule, load_candidates(cands_path, rule)
+
+
+def window_entry(cands, i):
+    c = cands["repos"][i]
+    return {"index": i, "repo": c["full_name"], **({"band": c["band"]} if "band" in c else {})}
+
+
 def main(argv):
     cmd = argv[0]
     work = os.environ.get("FB_WORK") or os.environ.get("RUNNER_TEMP") or "/tmp"
     if cmd == "plan":
-        rule, cands, count = load(argv[1]), load(argv[2]), int(argv[3])
+        rule, count = load(argv[1]), int(argv[3])
         if rule.get("status") == "proposed":
             raise SystemExit(f"{argv[1]} is proposed, not decided: no window is opened")
+        rule, cands = rule_and_candidates(argv[1], argv[2])
         prior = prior_verdicts(opts_of(argv[4:]).get("--prior"), cands)
         d = decide(rule, cands, prior)
         idx = window(cands, prior, count, d)
         if not idx:
-            raise SystemExit(f"nothing to qualify: {json.dumps({k: d[k] for k in d if k != 'qualifiers'})}")
-        print(json.dumps([{"index": i, "repo": cands["repos"][i]["full_name"]} for i in idx]))
+            hint = ("; a band ran out of its pinned prefix: only a committed `selection/enumerate_created.py "
+                    "extend` record pins more" if d["state"] == "prefix_exhausted" else "")
+            raise SystemExit(f"nothing to qualify: {json.dumps({k: d[k] for k in d if k != 'qualifiers'})}{hint}")
+        print(json.dumps([window_entry(cands, i) for i in idx]))
     elif cmd == "stale":
         bad = stale(argv[1], load(argv[2]))
         if bad:
@@ -1078,7 +1403,7 @@ def main(argv):
                 idx.append(rec["index"])
         print(json.dumps(sorted(idx)))
     elif cmd == "screen":
-        rule, cands, i, out = load(argv[1]), load(argv[2]), int(argv[3]), argv[4]
+        (rule, cands), i, out = rule_and_candidates(argv[1], argv[2]), int(argv[3]), argv[4]
         tree_dir = argv[5] if len(argv) > 5 else None
         lic_dir = argv[6] if len(argv) > 6 else os.path.join(out, "license")
         c = candidate(cands, i)
@@ -1087,7 +1412,7 @@ def main(argv):
         write_json(os.path.join(out, "screen.json"), v)
         print(json.dumps({"index": i, "result": v["result"]}))
     elif cmd == "build":
-        rule, cands, i, arch, out = load(argv[1]), load(argv[2]), int(argv[3]), argv[4], argv[5]
+        (rule, cands), i, arch, out = rule_and_candidates(argv[1], argv[2]), int(argv[3]), argv[4], argv[5]
         tree, screen_json = argv[6], argv[7]
         c = candidate(cands, i)
         s = read_record(screen_json, dict) or {}
@@ -1097,7 +1422,7 @@ def main(argv):
         write_json(os.path.join(out, "verdict.json"), v)
         print(json.dumps({"index": i, "arch": arch, "result": v["result"]}))
     elif cmd == "decide":
-        rule, cands, vdir = load(argv[1]), load(argv[2]), argv[3]
+        (rule, cands), vdir = rule_and_candidates(argv[1], argv[2]), argv[3]
         opts = opts_of(argv[4:])
         win = {w["index"] if isinstance(w, dict) else w for w in load(opts["--window"])}
         prior = prior_verdicts(opts.get("--prior"), cands)
@@ -1111,7 +1436,7 @@ def main(argv):
         write_json(os.path.join(out, "decision.json"), d)
         print(json.dumps({k: d[k] for k in d if k != "qualifiers"}))
     elif cmd == "smoke":
-        probs = smoke(load(argv[1]), argv[2])
+        probs = smoke(effective_rule(check_rule(load(argv[1]))), argv[2])
         for p in probs:
             print(p)
         if probs:

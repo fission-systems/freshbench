@@ -60,6 +60,14 @@ CPP-8, decided 2026-12-04):
   re-applied (the rule on the fields each rule exclusion records, `exclude.py`, M1), every extension
   against the prefix before it, and every published count recomputed from the files. Writes are
   staged and committed by replacing the header last; `recover` finishes or undoes an interrupted one.
+- Qualification of such a rule (`build/m2_qualify.py`, M2-D22): `plan`, `screen`, `build` and `decide`
+  take the snapshot directory and refuse it unless `verify`'s audit passes against the rule. Each
+  band is walked on its own in hash order, only inside its pinned prefix (the rule's plus the checked
+  `extend` records), and takes its share; a short band is reported and never filled from another
+  band. When a band's prefix runs out first, `plan` stops (`prefix_exhausted`) until a committed
+  `extend` record pins more: the prefix is never extended by the qualification itself. Every
+  qualification record carries the candidate's `band` and `band_index`. A rule without
+  `popularity_strata` (`m2-cpp` r1) plans and decides exactly as before.
 - `qualification.jsonl` is every attempt at every candidate tried (with its run id) and the final
   verdict when there is one, written by the `decide` job of `qualify-m2-cpp.yml` and committed between
   windows; `plan` refuses a new window while a finished run's file is not committed, and `decide`
