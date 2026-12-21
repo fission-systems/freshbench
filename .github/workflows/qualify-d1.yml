@@ -107,9 +107,10 @@ jobs:
           set -euo pipefail
           chmod +x "$RUNNER_TEMP/fb/freshbench"
           dirs=()
-          for d in "$RUNNER_TEMP"/hosts/*/; do [ -f "$d/host.jsonl" ] && dirs+=("$d"); done
-          if [ "${#dirs[@]}" = 0 ]; then echo "no shard left a result" >&2; exit 1; fi
+          for d in "$RUNNER_TEMP"/hosts/*/; do if [ -f "$d/host.jsonl" ]; then dirs+=("$d"); fi; done
+          # no result at all still gives every candidate of the rule a verdict (infrastructure)
+          echo "${#dirs[@]} shard result(s)" | tee -a "$GITHUB_STEP_SUMMARY"
           python3 ci/dynamic/qualify.py decide --rule "$RULE" --freshbench "$RUNNER_TEMP/fb/freshbench" \
-            --out "$RUNNER_TEMP/qualification" "${dirs[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+            --out "$RUNNER_TEMP/qualification" ${dirs[@]+"${dirs[@]}"} | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: qualification, path: "${{ runner.temp }}/qualification", retention-days: 90 }

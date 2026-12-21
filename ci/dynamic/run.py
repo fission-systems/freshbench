@@ -135,6 +135,8 @@ def stage(binary, inputs, dest):
         with open(p, "rb") as f:
             sums[n] = hashlib.sha256(f.read()).hexdigest()
     os.chmod(os.path.join(dest, "in"), 0o555)
+    # the program runs as nobody: /w must be traversable whatever the caller's umask
+    os.chmod(dest, 0o555)
     return sums
 
 

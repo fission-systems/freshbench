@@ -303,7 +303,8 @@ def main(argv=None):
     d = sub.add_parser("decide")
     for k in ("rule", "freshbench", "out"):
         d.add_argument("--" + k, required=True)
-    d.add_argument("dirs", nargs="+")
+    # none: no shard left a result; every candidate still gets a verdict
+    d.add_argument("dirs", nargs="*")
     a = ap.parse_args(argv)
     return cmd_run(a) if a.cmd == "run" else cmd_decide(a)
 

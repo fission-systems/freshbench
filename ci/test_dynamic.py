@@ -9,9 +9,11 @@ crates/freshbench/tests/dynamic_run.rs tests.
 
 Run from the repository root: python -m unittest ci.test_dynamic
 """
+import gzip
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import struct
 import sys
@@ -141,6 +143,17 @@ class Runner(unittest.TestCase):
         self.assertEqual(sums, {"a.wav": hashlib.sha256(b"RIFF").hexdigest()})
         with self.assertRaises(SystemExit):
             run.stage(str(d / "prog"), [str(d / "a.wav"), str(d / "a.wav")], str(d / "stage2"))
+
+    def test_the_staged_directory_is_readable_under_a_private_umask(self):
+        # the program runs as nobody: /w itself must be traversable whatever the caller's umask
+        d = Path(tempfile.mkdtemp())
+        (d / "prog").write_bytes(b"\x7fELF")
+        old = os.umask(0o077)
+        try:
+            run.stage(str(d / "prog"), [], str(d / "stage"))
+        finally:
+            os.umask(old)
+        self.assertEqual((d / "stage").stat().st_mode & 0o777, 0o555)
 
     def test_aarch64_runs_on_a_core_without_pointer_authentication(self):
         self.assertEqual(run.ARCHES["aarch64"][2], "cortex-a57")
@@ -336,6 +349,19 @@ class Qualify(unittest.TestCase):
         # a result for a key the rule does not have is refused
         with self.assertRaises(SystemExit):
             qualify.decide_rows(hosts, cands[:1], {"a": {"h1": row}, "z": {"h1": row}}, lambda x, y: None)
+
+    def test_a_run_where_no_shard_left_a_result_still_gives_every_verdict(self):
+        d = Path(tempfile.mkdtemp())
+        m = [self.entry("stripped", "gcc-O0", "a", "1" * 64), self.entry("binary", "gcc-O0", "a", "2" * 64)]
+        with gzip.open(d / "m.jsonl.gz", "wt") as f:
+            f.write("".join(json.dumps(e) + "\n" for e in m))
+        rule = d / "rule.json"
+        rule.write_text(json.dumps(dict(self.rule, hosts=["h1", "h2"], argv=[], inputs=[], budget=1, n=1,
+                                        source={"manifest": str(d / "m.jsonl.gz")})))
+        qualify.main(["decide", "--rule", str(rule), "--freshbench", "fb", "--out", str(d / "o")])
+        rows = [json.loads(x) for x in (d / "o" / "qualification.jsonl").read_text().splitlines()]
+        self.assertEqual([r["verdict"] for r in rows], ["infrastructure:no_result_from_h1"])
+        self.assertEqual((d / "o" / "workloads.jsonl").read_text(), "")
 
     def test_a_trial_run_is_never_decided(self):
         d = Path(tempfile.mkdtemp())
