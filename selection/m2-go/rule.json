@@ -1,46 +1,162 @@
 {
  "corpus": "m2-go",
  "status": "proposed",
+ "candidate_scope": "2026-12-21, owner, second set (docs/rfc-m2-corpus.md revision 4: status, section 8.0, M2-D10 and M2-D21 superseded, M2-D22 decided, M2-D23 decided in direction, section 13 row \"Candidate scope\")",
  "proposed": "2026-12-21, from docs/rfc-m2-corpus.md sections 6.2, 6 (table), 10 and 12 (recommendations) and docs/rfc-multilang-corpus.md 6.2 (approved 2026-12-03); not decided. qualify-m2-go.yml refuses to plan a window until status is \"decided\"",
- "open_decisions": {
-  "candidates.created_on_or_after": "M2-D10: (a) 2026-01-01, recommended for Go",
-  "projects": "M2-D3: (a) 30, recommended (the 2026-12-09 proposal had 20)",
-  "arches": "M2-D6: (a) x86_64 and aarch64, recommended (restates docs/rfc-multilang-corpus.md 6.2; the 2026-12-09 proposal had x86_64 only)",
-  "o0_min_eligible_functions": "RFC section 6 table: 50 in every Nl build (the 2026-12-09 proposal had 40, and a maximum of 600 that the RFC does not have)",
-  "max_rows_per_project_build": "RFC section 6 table: 150",
-  "candidates.max_size_kb": "RFC section 10 counted with size:<=204800 (200 MB, CPP-4's cap); the 2026-12-09 proposal had the pilot's 50 MB",
-  "dependency_license_gate": "RFC 6.2 names the pilot's scan; recommended: build/m2_license.py (CPP-7's fail-closed gate) on the project's and every vendored module's licence files, dispatched only after the shared gate stops refusing ordinary licence texts: on a 31-candidate sample it refused at least one vendored file in each of the 14 candidates that reached the gate (see corpus/m2-go/README.md)",
-  "budget_s": "paper estimate (RFC 11.1: 1-3 min per Go build, assumption); not measured"
- },
  "language": "Go",
  "candidates": {
   "github_language": "Go",
   "licenses": {
-   "mit": "MIT",
-   "apache-2.0": "Apache-2.0",
-   "bsd-2-clause": "BSD-2-Clause",
-   "bsd-3-clause": "BSD-3-Clause",
-   "isc": "ISC",
-   "zlib": "Zlib",
-   "unlicense": "Unlicense",
    "0bsd": "0BSD",
+   "afl-3.0": "AFL-3.0",
+   "agpl-3.0": "AGPL-3.0",
+   "apache-2.0": "Apache-2.0",
+   "artistic-2.0": "Artistic-2.0",
+   "blueoak-1.0.0": "BlueOak-1.0.0",
+   "bsd-2-clause": "BSD-2-Clause",
+   "bsd-2-clause-patent": "BSD-2-Clause-Patent",
+   "bsd-3-clause": "BSD-3-Clause",
    "bsl-1.0": "BSL-1.0",
-   "mit-0": "MIT-0"
+   "cecill-2.1": "CECILL-2.1",
+   "cern-ohl-p-2.0": "CERN-OHL-P-2.0",
+   "cern-ohl-s-2.0": "CERN-OHL-S-2.0",
+   "cern-ohl-w-2.0": "CERN-OHL-W-2.0",
+   "ecl-2.0": "ECL-2.0",
+   "epl-1.0": "EPL-1.0",
+   "epl-2.0": "EPL-2.0",
+   "eupl-1.1": "EUPL-1.1",
+   "eupl-1.2": "EUPL-1.2",
+   "gpl-2.0": "GPL-2.0",
+   "gpl-3.0": "GPL-3.0",
+   "isc": "ISC",
+   "lgpl-2.1": "LGPL-2.1",
+   "lgpl-3.0": "LGPL-3.0",
+   "lppl-1.3c": "LPPL-1.3c",
+   "mit": "MIT",
+   "mit-0": "MIT-0",
+   "mpl-2.0": "MPL-2.0",
+   "ms-pl": "MS-PL",
+   "ms-rl": "MS-RL",
+   "mulanpsl-2.0": "MulanPSL-2.0",
+   "ncsa": "NCSA",
+   "ofl-1.1": "OFL-1.1",
+   "osl-3.0": "OSL-3.0",
+   "other": "NOASSERTION",
+   "postgresql": "PostgreSQL",
+   "unlicense": "Unlicense",
+   "upl-1.0": "UPL-1.0",
+   "zlib": "Zlib"
   },
   "stars": [
    50,
-   3000
+   null
   ],
-  "max_size_kb": 204800,
-  "created_on_or_after": "2026-01-01T00:00:00Z",
+  "max_size_kb": 2097152,
   "qualifiers": "fork:false archived:false template:false",
   "exclude": [
    "selection/exclude.py",
    "selection/m1/m1.json"
   ],
-  "order": "sha256(\"freshbench-v1/\" + full_name.lower())"
+  "order": "sha256(\"freshbench-v1/\" + full_name.lower())",
+  "licenses_from": "GitHub's licence keys (github/choosealicense.com _licenses at 08dc3d0e0dee10cdfb7af4720bd992c918cbe738, each spdx_id read from GET /licenses/<key> on 2026-12-21) whose SPDX id has isOsiApproved in SPDX license-list-data v3.29.0 (json/licenses.json, sha256 47d1cc681abe31166b342b6cc4aab13a6ba8ea5c48794697fe3bf8b1dbaf509a), plus other (NOASSERTION). Not OSI-approved, so not candidates: BSD-3-Clause-Clear, BSD-4-Clause, CC-BY-4.0, CC-BY-SA-4.0, CC0-1.0, GFDL-1.3, ODbL-1.0, Vim, WTFPL; a repository with no licence is not a candidate. The repository's GitHub licence only narrows the population: the licence gate (osi-v1) reads the licence files",
+  "license_query": "none: each search has no licence qualifier and each result's licence is checked against licenses (fail closed), so every band also counts its candidates under any licence"
  },
- "root_commit_on_or_after": "2026-01-01T00:00:00Z",
+ "license_gate": "osi-v1",
+ "popularity_strata": {
+  "decided": "2026-12-21, owner: M2-D22 (b), as recommended (docs/rfc-m2-corpus.md M2-D22)",
+  "measure": "stargazers_count of the search result at enumeration, pinned in the candidate snapshot; a candidate's band never changes",
+  "bands": [
+   {
+    "name": "50-499",
+    "stars": [
+     50,
+     499
+    ]
+   },
+   {
+    "name": "500-4999",
+    "stars": [
+     500,
+     4999
+    ]
+   },
+   {
+    "name": ">=5000",
+    "stars": [
+     5000,
+     null
+    ]
+   }
+  ],
+  "share": {
+   "rule": "equal: projects / bands",
+   "per_band": {
+    "50-499": 10,
+    "500-4999": 10,
+    ">=5000": 10
+   }
+  },
+  "order": "the candidates' order, sha256(\"freshbench-v1/\" + full_name.lower()), within the band",
+  "short_band": "a band with fewer qualifiers than its share is reported with its count; its places are never filled from another band",
+  "pin_prefix": {
+   "status": "proposed (open_decisions)",
+   "rule": "the first 100 x share candidates of each band, in hash order within the band, are pinned to their default branch's head at enumeration; a later candidate of the band is reached only by `selection/enumerate_created.py extend`, which pins the next ones and records the extension in the snapshot",
+   "multiple": 100,
+   "per_band": {
+    "50-499": 1000,
+    "500-4999": 1000,
+    ">=5000": 1000
+   }
+  }
+ },
+ "snapshot": {
+  "header": "selection/m2-go/candidates.json",
+  "taken": "2026-12-21T12:39:11Z",
+  "files": {
+   "candidates.jsonl.gz": "05af139cc29fb6676e31c07c012e925311910d9f7f35adea7817f3137d55b5db",
+   "excluded.jsonl.gz": "d589760b8819414d012f1da1bda2bc7cf7e95781477978061f48ac24eb61f56f",
+   "queries.jsonl.gz": "b35c574a74efe2b34e7994fd36a59e979dd40586275d9675d18812c90d046179"
+  },
+  "candidates": 27207,
+  "made_by": "selection/enumerate_created.py selection/m2-go/rule.json selection/m2-go (verify: enumerate_created.py verify selection/m2-go selection/m2-go/rule.json)"
+ },
+ "strata": {
+  "status": "proposed: docs/rfc-stratification.md section 8 (PR #281); S1-S7 of its section 10 are not decided",
+  "size_measure": "project_code_bytes",
+  "reference_build": {
+   "config": "Nl",
+   "arch": "x86_64",
+   "compiler": "gc"
+  },
+  "size_bands": [
+   [
+    "small",
+    0,
+    32767
+   ],
+   [
+    "medium",
+    32768,
+    131071
+   ],
+   [
+    "large",
+    131072,
+    262143
+   ],
+   [
+    "huge",
+    262144,
+    null
+   ]
+  ],
+  "size_bands_from": "placeholder: the example of docs/rfc-stratification.md section 8; no pilot or prior-corpus measurement of project code bytes exists for this language. Set by S3's method before the rule is fixed",
+  "reserve": 6,
+  "min_projects_per_band": 3,
+  "row_cap_by_function_band": true,
+  "sample_rule": "m2-go-sample-v2",
+  "min_cell_rows": 30
+ },
  "projects": 30,
  "arches": [
   "x86_64",
@@ -83,5 +199,59 @@
   "pids_limit": 4096
  },
  "max_build_output_bytes": 2147483648,
- "max_build_output_files": 100000
+ "max_build_output_files": 100000,
+ "large_repository_budgets": {
+  "status": "proposed, paper estimate (M2-D23: decided in direction, numbers proposed); replaced by one measured build of a candidate in the top size band before the rule is fixed",
+  "assumption": "repositories up to 2 GiB (10 times the old cap); 2 builds in one job per (candidate, architecture), so build_job_overhead + 2 x build = 10800 s stays inside the 6-hour limit of a GitHub-hosted job; disk on a hosted runner is not measured for these sizes",
+  "budget_s": {
+   "screen": 5400,
+   "pull": 480,
+   "build": 4500,
+   "count": 900,
+   "strip": 600,
+   "build_job_overhead": 1800,
+   "pack": 600
+  },
+  "max_build_output_bytes": 8589934592,
+  "max_build_output_files": 400000,
+  "applies": "replaces budget_s and the output caps above when the rule is fixed; budgets bound runner time only and never enter a score; a project over a budget gets a verdict, never a silent drop; the row cap per (project, build) is unchanged"
+ },
+ "open_decisions": {
+  "projects": "M2-D3: (a) 30, recommended (the 2026-12-09 proposal had 20)",
+  "arches": "M2-D6: (a) x86_64 and aarch64, recommended (restates docs/rfc-multilang-corpus.md 6.2; the 2026-12-09 proposal had x86_64 only)",
+  "o0_min_eligible_functions": "RFC section 6 table: 50 in every Nl build (the 2026-12-09 proposal had 40, and a maximum of 600 that the RFC does not have)",
+  "max_rows_per_project_build": "RFC section 6 table: 150",
+  "dependency_license_gate": "RFC 6.2 names the pilot's scan; recommended: build/m2_license.py (CPP-7's fail-closed gate) on the project's and every vendored module's licence files, dispatched only after the shared gate stops refusing ordinary licence texts: on a 31-candidate sample it refused at least one vendored file in each of the 14 candidates that reached the gate (see corpus/m2-go/README.md); under the 2026-12-21 scope the project's gate is osi-v1, and whether vendored modules are held to osi-v1 (copyleft modules making the binary copyleft, M2-D24) or to the permissive set is open; recommended: osi-v1 for both",
+  "budget_s": "paper estimate (RFC 11.1: 1-3 min per Go build, assumption); not measured",
+  "license_gate": "osi-v1 (decided in scope: every OSI-approved licence, copyleft included). The gate version is built in its own change (branch selection/m2-license-audit); this rule cannot be fixed before it lands",
+  "popularity_strata.pin_prefix": "proposed 100 x the band's share. (a) 100 x, recommended: m2-cpp's observed yield was about 1 % (9 of 915), so a prefix of 100 x share holds about one share of qualifiers at that yield, and a shortfall is met by a recorded extension; (b) 30 x; (c) pin every candidate (one GraphQL request per 50 candidates)",
+  "strata": "S1-S7 of docs/rfc-stratification.md (PR #281), proposed; size_bands are placeholders",
+  "strata.reserve with popularity_strata": "proposed: the size reserve applies within each popularity band, floor(20 % of the band's share) places, so it never moves a place between popularity bands; docs/rfc-stratification.md 6.4 predates the bands",
+  "large_repository_budgets": "M2-D23 numbers: paper estimate, to be replaced by one measured build",
+  "corresponding_source": "M2-D24, proposed: for a copyleft project the corpus also holds the built source tree (with its vendored or fetched dependencies), the build scripts and every licence text; no copyleft binary is uploaded before its archive"
+ },
+ "superseded": {
+  "by": "2026-12-21, owner, second set (docs/rfc-m2-corpus.md revision 4: status, section 8.0, M2-D10 and M2-D21 superseded, M2-D22 decided, M2-D23 decided in direction, section 13 row \"Candidate scope\")",
+  "values": {
+   "candidates.licenses": [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unlicense",
+    "Zlib"
+   ],
+   "candidates.stars": [
+    50,
+    3000
+   ],
+   "candidates.max_size_kb": 204800,
+   "candidates.created_on_or_after": "2026-01-01T00:00:00Z",
+   "root_commit_on_or_after": "2026-01-01T00:00:00Z"
+  }
+ }
 }
