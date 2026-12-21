@@ -603,7 +603,8 @@ class DecideTest(unittest.TestCase):
     def test_plan_and_decide_on_disk(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
-            rule = {**RULE, "projects": 1}
+            # build/m2_qualify.py plan refuses a proposed rule (main, #278); the fixture is a decided one
+            rule = {**RULE, "projects": 1, "status": "decided"}
             (d / "rule.json").write_text(json.dumps(rule))
             (d / "c.json").write_text(json.dumps(cands(2)))
 
