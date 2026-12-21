@@ -4,7 +4,8 @@
 usage: enumerate_created.py <selection/<corpus>/rule.json> <out-dir>
        enumerate_created.py recheck <rule.json> <dir>   (re-apply the rule to a snapshot, no API)
        enumerate_created.py extend <dir> <band> <to>    (open rules: pin a band up to index <to>)
-       enumerate_created.py verify <dir>                (open rules: check the files against the header)
+       enumerate_created.py verify <dir> [<rule.json>]  (open rules: check the files against the header,
+                                                         and the rows against the rule)
 
 A rule with `popularity_strata` (the open M2 rules: no cutoff, no star cap) is enumerated by
 `build_open`; see the comment above `check_strata`. What follows describes the cutoff rules.
@@ -29,7 +30,7 @@ verdict.
 Writes <out-dir>/candidates.json (ordered, pinned), <out-dir>/excluded.json (every drop with its
 reason) and <out-dir>/queries.json (each exact query, its page count and total_count).
 """
-import datetime, hashlib, json, os, subprocess, sys, tempfile, time
+import datetime, hashlib, json, os, re, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HASH_PREFIX = "freshbench-v1/"
@@ -516,6 +517,61 @@ def load_open(d):
     return head, rows
 
 
+def audit_open(rule, d, m1_path=os.path.join(HERE, "m1", "m1.json")):
+    """Every way the open snapshot in `d` departs from `rule`, as a list of strings ([] when it is the
+    rule's): the files against the header, the header against the rule, and each row against the
+    window, the hash order, its band and the pinned prefix (extensions included)."""
+    head, rows = load_open(d)
+    cands, bad = rows["candidates.jsonl.gz"], []
+    c, s = rule["candidates"], rule["popularity_strata"]
+    bands = check_strata(rule)
+    if head["corpus"] != rule["corpus"]:
+        bad.append(f"corpus {head['corpus']}")
+    if head["window"] != c:
+        bad.append("the header's window is not the rule's candidates")
+    if head["popularity_strata"] != s:
+        bad.append("the header's popularity_strata are not the rule's")
+    m1 = m1_names(m1_path)
+    prefix = {n: b["pin_prefix"] for n, b in head["bands"].items()}
+    for n in prefix:
+        if prefix[n] < s["pin_prefix"]["per_band"][n]:
+            bad.append(f"band {n}: prefix {prefix[n]} below the rule's")
+    seen = {b["name"]: 0 for b in bands}
+    for i, r in enumerate(cands):
+        it = {"license": {"spdx_id": r["license"]}, "size": r["size_kb"], "created_at": r["created_at"],
+              "stargazers_count": r["stars"], "language": r.get("language")}
+        why = rule_reason(rule, it)
+        if why:
+            bad.append(f"{r['full_name']}: {why}")
+        if r["index"] != i or r["hash"] != selection_hash(r["full_name"]):
+            bad.append(f"{r['full_name']}: index or hash")
+        if i and cands[i - 1]["hash"] >= r["hash"]:
+            bad.append(f"{r['full_name']}: not in hash order")
+        if r["full_name"].lower() in m1:
+            bad.append(f"{r['full_name']}: an M1 repository")
+        band = band_of(bands, r["stars"])
+        if r["band"] != band or r["band_index"] != seen.get(band):
+            bad.append(f"{r['full_name']}: band {r['band']}/{r['band_index']}")
+        if band in seen:
+            seen[band] += 1
+        pinned = "commit" in r
+        if pinned != (r["band_index"] < prefix.get(r["band"], 0)):
+            bad.append(f"{r['full_name']}: pinned {pinned} at band index {r['band_index']}")
+        if pinned and r["commit"] is not None and not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", r["commit"]):
+            bad.append(f"{r['full_name']}: commit {r['commit']!r}")
+    for n, k in seen.items():
+        b = head["bands"][n]
+        if b["candidates"] != k:
+            bad.append(f"band {n}: {k} rows, the header says {b['candidates']}")
+        rs = [r for r in cands if r["band"] == n and "commit" in r]
+        if (b["pinned"], b["no_default_branch"]) != (sum(r["commit"] is not None for r in rs),
+                                                     sum(r["commit"] is None for r in rs)):
+            bad.append(f"band {n}: pinned counts")
+    if head["counts"]["after_m1"] != len(cands) or head["count"] != len(cands):
+        bad.append("the header's counts")
+    return bad
+
+
 def extend(d, band, to, lookup, now):
     """Pin the candidates of `band` up to band index `to` (exclusive), and record the extension in
     the header. The rows, their order and their bands do not change; only pins are added."""
@@ -586,8 +642,10 @@ if __name__ == "__main__":
         now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         h = extend(sys.argv[2], sys.argv[3], int(sys.argv[4]), gh_graphql, now)
         print(json.dumps(h["extensions"][-1]), file=sys.stderr)
-    elif sys.argv[1] == "verify":  # verify <dir>: the files of an open snapshot match its header
+    elif sys.argv[1] == "verify":  # verify <dir> [<rule.json>]: the files match the header (and the rule)
         h, rows = load_open(sys.argv[2])
-        print(json.dumps({k: v["rows"] for k, v in h["files"].items()}), file=sys.stderr)
+        bad = audit_open(read(sys.argv[3]), sys.argv[2]) if len(sys.argv) > 3 else []
+        print(json.dumps({k: v["rows"] for k, v in h["files"].items()}), *bad[:20], sep="\n", file=sys.stderr)
+        sys.exit(1 if bad else 0)
     else:
         main(sys.argv[1], sys.argv[2])
