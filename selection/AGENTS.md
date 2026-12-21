@@ -89,7 +89,8 @@ candidate cutoff, the evidence for the cutoff decision; regenerate it, never edi
 `selection/m2-swift/` (docs/rfc-m2-swift.md) is the same machinery for Swift, under a rule that is
 still `"status": "proposed"`: its snapshot was enumerated by `enumerate_created.py` from that rule (the
 open rule of 2026-12-21: no cutoff, popularity strata) and has no verdict. `build/m2_swift.py` (`qualify-m2-swift.yml`) is `build/m2_qualify.py` with Swift's
-screen and build; the windows, attempts, retries and decision are m2_qualify's own. Do not dispatch it
+screen and build; the rule check, snapshot audit, windows, attempts, retries, band decision and
+dependency licence gate (`dependency_licenses`) are m2_qualify's own. Do not dispatch it
 before the owner decides the rule; a changed window is a new snapshot, taken before any verdict.
 
 ### The licence gate of an M2 rule

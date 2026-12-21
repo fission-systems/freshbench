@@ -19,22 +19,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RULE = json.loads((ROOT / "selection" / "m2-swift" / "rule.json").read_text())
-
-
-def pre_scope(rule):
-    """The rule with the window values the owner's candidate-scope decisions of 2026-12-21 superseded
-    (kept in the rule under `superseded`). The qualification code does not read the open rule yet (no
-    cutoff keys, licence gate osi-v1, the compressed snapshot, the band-aware plan: the follow-ups in
-    corpus/m2-swift/README.md), so its screen is exercised with these values."""
-    old = rule["superseded"]["values"]
-    r = json.loads(json.dumps(rule))
-    r["candidates"]["created_on_or_after"] = old["candidates.created_on_or_after"]
-    r["candidates"]["licenses"] = {v.lower(): v for v in old["candidates.licenses"]}
-    r["root_commit_on_or_after"] = old["root_commit_on_or_after"]
-    return r
-
-
-PRE = pre_scope(RULE)
 FIX = ROOT / "ci" / "fixtures" / "m2_licenses"
 
 
@@ -49,6 +33,18 @@ sys.path.insert(0, str(ROOT / "build"))
 ms = load(ROOT / "build" / "m2_swift.py", "m2_swift")
 mq = ms.mq  # the build/m2_qualify.py m2_swift runs on
 en = load(ROOT / "selection" / "enumerate_created.py", "enumerate_created")
+# the open snapshot fixture and the osi-v1 licence texts of the shared driver's tests
+top = load(ROOT / "ci" / "test_m2_qualify_open.py", "swift_test_m2_qualify_open")
+tos = top.tos
+# the rule as the driver applies it: checked, with the large-repository budgets in place (#289)
+ERULE = mq.effective_rule(mq.check_rule(json.loads(json.dumps(RULE))))
+# an open rule small enough to plan and decide on disk: the shared tests' strata, licences and
+# snapshot, with m2-swift's qualification keys
+SWIFT_KEYS = ("arches", "runners", "compilers", "configs", "toolchain", "swiftpm", "min_tools_version",
+              "onone_min_project_functions", "max_rows_per_project_build", "require_rela_text",
+              "apple_only_modules", "max_infrastructure_attempts", "budget_s", "container",
+              "max_build_output_bytes", "max_build_output_files", "max_dependencies")
+OPEN = {**json.loads(json.dumps(top.RULE)), **{k: json.loads(json.dumps(RULE[k])) for k in SWIFT_KEYS}}
 
 GIT_ID = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
           "-c", "init.defaultBranch=main"]
@@ -212,7 +208,7 @@ class RepoCase(unittest.TestCase):
 
 
 class ScreenTest(RepoCase):
-    def screen(self, name, files, rule=PRE, **kw):
+    def screen(self, name, files, rule=ERULE, **kw):
         head = make_repo(self.base, name, files)
         return ms.screen(rule, cand(0, name, head, **kw), str(self.out / name / "lic"), str(self.work / name),
                          str(self.out / name / "tree"))
@@ -230,7 +226,14 @@ class ScreenTest(RepoCase):
         self.assertEqual((v["manifest_file"], v["tools_version"], v["package_resolved"]), ("Package.swift", "5.9.0", True))
         self.assertEqual(v["sources"], {"swift": 3})  # Package.swift is Swift too
         self.assertEqual(v["apple_imports"], {"SwiftUI": {"files": 1, "guarded_files": 1}})
-        self.assertEqual(v["dependency_license_files"], {"dep": ["LICENSE"]})
+        # osi-v1 on the package (its record) and on every fetched dependency (#289's shared gate,
+        # over the screened tree's deps/, the checkouts SwiftPM is mirrored to)
+        self.assertEqual(v["license_record"]["ids"], ["MIT"])
+        rec = v["dependency_license_record"]
+        self.assertEqual(rec["dependencies"]["dep"]["dir"], "deps/000/dep")
+        self.assertEqual(rec["dependencies"]["dep"]["files"], ["deps/000/dep/LICENSE"])
+        self.assertEqual((rec["copyleft"], rec["copyleft_dependencies"]), ([], []))
+        self.assertNotIn("dependency_license_files", v)  # the pre-osi-v1 record, superseded
         self.assertTrue((self.out / "ok" / "lic" / "package" / "LICENSE").is_file())
         self.assertTrue((self.out / "ok" / "lic" / "dependencies" / "000" / "dep" / "LICENSE").is_file())
         dest = self.work / "unpacked"
@@ -239,6 +242,20 @@ class ScreenTest(RepoCase):
                          [{"identity": "dep", "location": dep["location"], "dir": "000/dep"}])
         self.assertEqual(git(dest / "deps" / "000" / "dep", "rev-parse", "HEAD"), dep["revision"])
         self.assertTrue((dest / "src" / "Package.swift").is_file())
+
+    def test_no_cutoff_but_the_dates_are_recorded(self):
+        # the candidate scope of 2026-12-21: neither the creation date nor the root commit gates
+        v = self.screen("old", {"Package.swift": MANIFEST, "LICENSE": MIT}, created="2015-06-01T00:00:00Z")
+        self.assertEqual(v["result"], "screened", v)
+        self.assertEqual((v["repo_created_at"], v["root_commit_at"]), ("2015-06-01T00:00:00Z", "2026-02-01T00:00:00Z"))
+        # a rule that keeps a cutoff still applies it (the shared screen's rule keys)
+        cut = json.loads(json.dumps(ERULE))
+        cut["candidates"]["created_on_or_after"] = "2026-01-01T00:00:00Z"
+        v = self.screen("old-cut", {"Package.swift": MANIFEST, "LICENSE": MIT}, rule=cut, created="2015-06-01T00:00:00Z")
+        self.assertEqual(v["result"], "created_before_cutoff")
+        cut = {**ERULE, "root_commit_on_or_after": "2026-03-01T00:00:00Z"}
+        self.assertEqual(self.screen("root-cut", {"Package.swift": MANIFEST, "LICENSE": MIT}, rule=cut)["result"],
+                         "root_commit_before_cutoff")
 
     def test_each_screen_gate_is_the_verdict_it_names(self):
         base = {"Sources/app/main.swift": MAIN, "LICENSE": MIT}
@@ -270,20 +287,61 @@ class ScreenTest(RepoCase):
             v = self.screen(f"odd{n}", {**pkg, "Package.resolved": resolved([odd])})
             self.assertEqual(v["result"], "bad_package_resolved", ident)
         dep = self.dep("d1")
+        # one identity pinned twice would be one dependency to the licence gate: refused, never merged
+        v = self.screen("twice", {**pkg, "Package.resolved": resolved([dep, dep])})
+        self.assertEqual((v["result"], v["why"]), ("bad_package_resolved", "identity d1 pinned twice"))
         self.assertEqual(self.screen("many", {**pkg, "Package.resolved": resolved([dep])},
-                                     rule={**PRE, "max_dependencies": 0})["result"], "too_many_dependencies")
+                                     rule={**ERULE, "max_dependencies": 0})["result"], "too_many_dependencies")
         self.assertEqual(self.screen("bare", {"Package.swift": MANIFEST})["result"], "no_license_text")
-        self.assertEqual(self.screen("lic", pkg, lic="GPL-3.0")["result"], "license_not_permissive")
-        self.assertEqual(self.screen("early", pkg, created="2025-12-31T23:59:59Z")["result"], "created_before_cutoff")
+        # the repository's licence: every OSI id and `other` (osi-v1), so copyleft is a candidate
+        self.assertEqual(self.screen("gpl", pkg, lic="GPL-3.0")["result"], "screened")
+        self.assertEqual(self.screen("cc0", pkg, lic="CC0-1.0")["result"], "license_not_osi")
 
-    def test_a_dependency_licence_is_scanned_like_the_packages(self):
-        gpl = self.dep("gpldep", {"Sources/D/d.swift": "public let d = 1\n", "COPYING": GPL})
+    def test_only_the_osi_v1_gate(self):
+        # m2-swift's dependency gate is #289's osi-v1 one; a rule under another gate is refused, never
+        # screened with a gate that does not hold its dependencies
+        cpp7 = {k: v for k, v in ERULE.items() if k != "license_gate"}
+        with self.assertRaises(SystemExit):
+            self.screen("cpp7", {"Package.swift": MANIFEST, "LICENSE": MIT}, rule=cpp7)
+
+    def test_every_dependency_is_held_to_osi_v1(self):
+        # copyleft passes and is recorded (M2-D24: its source ships with the corpus)
+        gpl = self.dep("gpldep", {"Sources/D/d.swift": "public let d = 1\n", "COPYING": tos.GPL3})
         v = self.screen("gpl", {"Package.swift": MANIFEST, "LICENSE": MIT, "Package.resolved": resolved([gpl])})
-        self.assertEqual(v["result"], "license_scan_failed")
-        self.assertEqual(v["why"], ["dependencies/gpldep/COPYING:nonpermissive-GPL"])
+        self.assertEqual(v["result"], "screened", v)
+        rec = v["dependency_license_record"]
+        self.assertEqual((rec["copyleft"], rec["copyleft_dependencies"]), (["GPL-3.0-only", "GPL-3.0-or-later"], ["gpldep"]))
+        # a dependency licence outside OSI fails, with the dependency and the file named
+        sspl = self.dep("sspldep", {"Sources/D/d.swift": "public let d = 1\n",
+                                    "LICENSE": "Server Side Public License\nVERSION 1, OCTOBER 16, 2018\n"})
+        v = self.screen("sspl", {"Package.swift": MANIFEST, "LICENSE": MIT, "Package.resolved": resolved([sspl])})
+        self.assertEqual((v["result"], v["why"]), ("dependency_license_failed", ["sspldep:deps/000/sspldep/LICENSE:not_osi-SSPL"]))
+        self.assertEqual(mq.kind(v["result"]), "candidate")
+        self.assertIn("dependency_license_record", v)
+        # a dependency without a licence text
         none = self.dep("nolicdep", {"Sources/D/d.swift": "public let d = 1\n"})
-        v = self.screen("nolic", {"Package.swift": MANIFEST, "LICENSE": MIT, "Package.resolved": resolved([none])})
-        self.assertEqual((v["result"], v["why"]), ("license_scan_failed", ["dependencies/nolicdep:no_license_text"]))
+        v = self.screen("nolic", {"Package.swift": MANIFEST, "LICENSE": MIT, "Package.resolved": resolved([gpl, none])})
+        self.assertEqual((v["result"], v["why"]), ("dependency_license_missing", ["nolicdep"]))
+        # the package's own gate comes first: a package without a licence text is its own verdict
+        v = self.screen("both", {"Package.swift": MANIFEST, "Package.resolved": resolved([none])})
+        self.assertEqual(v["result"], "no_license_text")
+
+    def test_a_dependency_fetch_over_the_screen_budget_is_the_candidates(self):
+        # M2-D23: an open rule's candidate that used up the screen budget gets a verdict, here while
+        # its dependencies are fetched; a fetch that fails inside the budget stays infrastructure
+        dep = self.dep("slowdep")
+        real = ms.fetch_dependency
+
+        def slow(url, rev, dest, deadline):
+            deadline.end = 0  # the budget runs out during this fetch
+            raise subprocess.TimeoutExpired("budget", 0)
+        ms.fetch_dependency = slow
+        try:
+            v = self.screen("slow", {"Package.swift": MANIFEST, "LICENSE": MIT, "Package.resolved": resolved([dep])})
+        finally:
+            ms.fetch_dependency = real
+        self.assertEqual((v["result"], mq.kind(v["result"]), v["budget"], v["stage"]),
+                         ("budget_exceeded", "candidate", "screen", "dependency_fetch"))
 
     def test_a_dependency_with_submodules_is_its_own_verdict(self):
         sub = self.dep("subdep", {"Sources/D/d.swift": "public let d = 1\n", "LICENSE": MIT,
@@ -431,7 +489,7 @@ class BuildBase(RepoCase):
                 os.environ.pop(k, None)
         super().tearDown()
 
-    def build(self, arch="aarch64", rule=RULE, tree=None, sha=None):
+    def build(self, arch="aarch64", rule=ERULE, tree=None, sha=None):
         self.n = getattr(self, "n", 0) + 1
         out, work = self.out / f"job{self.n}", self.work / f"job{self.n}"
         return ms.build(rule, cand(0, "p", "c" * 40), arch, str(out), str(work), str(tree or self.tree), sha or self.sha)
@@ -546,17 +604,21 @@ class BuildTest(BuildBase):
         self.assertIn(["rm", "-f"], [c[:2] for c in self.calls()])
 
     def test_the_build_job_fits_its_timeout(self):
+        # the budgets the driver applies: the large-repository ones (M2-D23) when the rule has them
         import yaml
         wf = yaml.safe_load((ROOT / ".github" / "workflows" / "qualify-m2-swift.yml").read_text())
-        b = RULE["budget_s"]
-        n = len(RULE["compilers"]) * len(RULE["configs"])
-        worst = (b["manifest"] + 120) + n * (b["build"] + 120) + n * (b["count"] + 120) + n * b["strip"] \
-            + b["pack"] + b["build_job_overhead"]
-        self.assertLessEqual(worst, wf["jobs"]["build"]["timeout-minutes"] * 60)
-        self.assertLessEqual(wf["jobs"]["build"]["timeout-minutes"], 360)
-        self.assertLessEqual(b["screen"] + 600, wf["jobs"]["screen"]["timeout-minutes"] * 60)
+        self.assertIn("large_repository_budgets", RULE)
+        for rule in (ERULE, RULE):
+            b = rule["budget_s"]
+            n = len(rule["compilers"]) * len(rule["configs"])
+            worst = (b["manifest"] + 120) + n * (b["build"] + 120) + n * (b["count"] + 120) + n * b["strip"] \
+                + b["pack"] + b["build_job_overhead"]
+            self.assertLessEqual(worst, wf["jobs"]["build"]["timeout-minutes"] * 60)
+            self.assertLessEqual(mq.screen_job_seconds(rule), wf["jobs"]["screen"]["timeout-minutes"] * 60)
+        for job in wf["jobs"].values():
+            self.assertLessEqual(job.get("timeout-minutes", 360), 360)  # a hosted job's 6 hours
         pack = next(s for s in wf["jobs"]["build"]["steps"] if s.get("name") == "pack")["run"]
-        self.assertIn(f"timeout {b['pack']}", pack)
+        self.assertIn(f"timeout {ERULE['budget_s']['pack']}", pack)
         self.assertIn("snap", pack)
 
 
@@ -564,70 +626,138 @@ def cands(n):
     return {"repos": [cand(i, f"r{i}", "c" * 40) for i in range(n)]}
 
 
-def write_screen(d, i, result, run="7", **extra):
-    p = Path(d) / f"screen-{i}"
+def write_screen(d, c, result, run="7", **extra):
+    p = Path(d) / f"screen-{c['index']}"
     p.mkdir(parents=True)
-    rec = {**mq.base_record(cand(i, f"r{i}", "c" * 40)), "result": result, "run": {"run_id": run}}
+    rec = {**mq.base_record(c), "result": result, "run": {"run_id": run}}
     rec.update(extra)
     (p / "screen.json").write_text(json.dumps(rec))
 
 
-def write_build(d, i, arch, result, run="7", **extra):
-    p = Path(d) / f"build-{i}-{arch}"
+def write_build(d, c, arch, result, run="7", **extra):
+    p = Path(d) / f"build-{c['index']}-{arch}"
     p.mkdir(parents=True)
-    (p / "verdict.json").write_text(json.dumps({**mq.base_record(cand(i, f"r{i}", "c" * 40)), "arch": arch,
+    (p / "verdict.json").write_text(json.dumps({**mq.base_record(c), "arch": arch,
                                                 "result": result, "run": {"run_id": run}, **extra}))
 
 
 class DecideTest(unittest.TestCase):
+    """Plan and decide of the open rule: the shared driver's popularity bands (#289)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.snap = Path(self.tmp.name) / "snap"
+        top.write_snapshot(self.snap, OPEN)
+        self.rule = mq.effective_rule(mq.check_rule(json.loads(json.dumps(OPEN))))
+        self.cands = mq.load_candidates(str(self.snap), self.rule)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def first(self, band, n):
+        return [r for r in self.cands["repos"] if r["band"] == band][:n]
+
     def test_measurements_are_kept_in_the_attempts_and_the_record(self):
-        c = cands(3)
+        c0, c1, c2 = self.first("50-499", 3)
         with tempfile.TemporaryDirectory() as d:
-            write_screen(d, 0, "no_package_swift", sources={"swift": 3})
-            write_screen(d, 1, "screened", tree_sha256="ab", tools_version="6.0.0", dependencies=[],
-                         apple_imports={"UIKit": {"files": 1, "guarded_files": 0}})
-            write_build(d, 1, "x86_64", "apple_only_framework", missing_modules=["UIKit"],
+            write_screen(d, c0, "no_package_swift", sources={"swift": 3})
+            write_screen(d, c1, "screened", tree_sha256="ab", tools_version="6.0.0", dependencies=[],
+                         apple_imports={"UIKit": {"files": 1, "guarded_files": 0}},
+                         dependency_license_record={"dependencies": {}, "copyleft": [], "copyleft_dependencies": []})
+            write_build(d, c1, "x86_64", "apple_only_framework", missing_modules=["UIKit"],
                         manifest={"executables": ["app"]})
-            write_build(d, 1, "aarch64", "apple_only_framework", missing_modules=["UIKit"],
+            write_build(d, c1, "aarch64", "apple_only_framework", missing_modules=["UIKit"],
                         manifest={"executables": ["app"]})
-            allv, dec = ms.decide_run(RULE, c, d, {0, 1, 2}, {}, "7")
-        self.assertEqual((allv[0]["result"], allv[0]["sources"]), ("no_package_swift", {"swift": 3}))
-        self.assertEqual((allv[1]["result"], allv[1]["final"], allv[1]["tools_version"]),
-                         ("apple_only_framework", True, "6.0.0"))
-        a = allv[1]["attempts"][0]
+            win = {c0["index"], c1["index"], c2["index"]}
+            allv, dec = ms.decide_run(self.rule, self.cands, d, win, {}, "7")
+        r0, r1 = allv[c0["index"]], allv[c1["index"]]
+        self.assertEqual((r0["result"], r0["sources"], r0["band"]), ("no_package_swift", {"swift": 3}, "50-499"))
+        self.assertEqual((r1["result"], r1["final"], r1["tools_version"]), ("apple_only_framework", True, "6.0.0"))
+        self.assertEqual(r1["dependency_license_record"]["copyleft"], [])
+        a = r1["attempts"][0]
         self.assertEqual(a["arches"]["aarch64"]["missing_modules"], ["UIKit"])
         self.assertEqual(a["arches"]["x86_64"]["manifest"], {"executables": ["app"]})
-        self.assertEqual(dec["unfinished"], [2])
-        self.assertEqual((dec["state"], dec["next_start"]), ("needs_more", 2))
+        self.assertEqual(dec["unfinished"], [c2["index"]])
+        # the decision is the shared one, per band
+        self.assertEqual(dec["state"], "needs_more")
+        self.assertEqual((dec["bands"]["50-499"]["next_start"], dec["bands"]["50-499"]["next_index"]), (2, c2["index"]))
 
-    def test_plan_and_decide_on_disk(self):
+    def test_the_shared_decision_and_swifts_records_agree(self):
+        # the Swift decide is the shared one with Swift's measurements added: the same verdicts, the
+        # same decision
+        c0, c1 = self.first("500-4999", 2)
         with tempfile.TemporaryDirectory() as d:
-            d = Path(d)
-            # build/m2_qualify.py plan refuses a proposed rule (main, #278); the fixture is a decided one
-            rule = {**RULE, "projects": 1, "status": "decided"}
-            (d / "rule.json").write_text(json.dumps(rule))
-            (d / "c.json").write_text(json.dumps(cands(2)))
+            write_screen(d, c0, "screened", tree_sha256="ab", tools_version="5.9.0")
+            for arch in self.rule["arches"]:
+                write_build(d, c0, arch, "qualifies", manifest={"executables": ["app"]})
+            write_screen(d, c1, "dependency_license_missing", why=["x"])
+            win = {c0["index"], c1["index"]}
+            allv, dec = ms.decide_run(self.rule, self.cands, d, win, {}, "7")
+            sv, sd = mq.decide_run(self.rule, self.cands, d, win, {}, "7")
+        self.assertEqual(dec, sd)
+        for i in win:
+            self.assertEqual({k: allv[i][k] for k in sv[i] if k != "attempts"}, {k: v for k, v in sv[i].items() if k != "attempts"})
+        self.assertEqual(allv[c0["index"]]["tools_version"], "5.9.0")
+        self.assertNotIn("tools_version", sv[c0["index"]])
+        self.assertEqual((allv[c1["index"]]["result"], allv[c1["index"]]["final"]), ("dependency_license_missing", True))
 
-            def run(*a, rid="7"):
-                return subprocess.run([sys.executable, str(ROOT / "build" / "m2_swift.py"), *a],
-                                      capture_output=True, text=True, env=dict(os.environ, GITHUB_RUN_ID=rid))
+    def test_plan_and_decide_on_disk_with_the_snapshot_directory(self):
+        d = Path(self.tmp.name)
+        (d / "rule.json").write_text(json.dumps({**OPEN, "status": "proposed"}))
 
-            p = run("plan", str(d / "rule.json"), str(d / "c.json"), "2")
-            self.assertEqual(p.returncode, 0, p.stderr)
-            (d / "w.json").write_text(p.stdout)
-            write_screen(d / "v", 0, "no_package_swift")
-            write_screen(d / "v", 1, "screened", tree_sha256="ab")
-            for arch in RULE["arches"]:
-                write_build(d / "v", 1, arch, "qualifies")
-            p = run("passed", str(d / "v"))
-            self.assertEqual(json.loads(p.stdout), [1])
-            p = run("decide", str(d / "rule.json"), str(d / "c.json"), str(d / "v"), "--out", str(d / "o"),
-                    "--window", str(d / "w.json"))
-            self.assertEqual(p.returncode, 0, p.stderr)
-            dec = json.loads((d / "o" / "decision.json").read_text())
-            self.assertEqual((dec["state"], dec["last_index"]), ("complete", 1))
-            p = run("plan", str(d / "rule.json"), str(d / "c.json"), "2", "--prior", str(d / "o" / "qualification.jsonl"))
-            self.assertNotEqual(p.returncode, 0)
+        def run(*a, rid="7"):
+            return subprocess.run([sys.executable, str(ROOT / "build" / "m2_swift.py"), *a],
+                                  capture_output=True, text=True, env=dict(os.environ, GITHUB_RUN_ID=rid))
+
+        p = run("plan", str(d / "rule.json"), str(self.snap), "3")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("proposed", p.stderr)  # a proposed rule never opens a window
+        (d / "rule.json").write_text(json.dumps(OPEN))
+        p = run("plan", str(d / "rule.json"), str(self.snap), "3")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        w = json.loads(p.stdout)
+        self.assertEqual([x["band"] for x in w], ["50-499", "500-4999", ">=5000"])
+        (d / "w.json").write_text(p.stdout)
+        c0, c1 = (self.cands["repos"][x["index"]] for x in w[:2])
+        write_screen(d / "v", c0, "no_package_swift")
+        write_screen(d / "v", c1, "screened", tree_sha256="ab")
+        for arch in OPEN["arches"]:
+            write_build(d / "v", c1, arch, "qualifies")
+        p = run("passed", str(d / "v"))
+        self.assertEqual(json.loads(p.stdout), [c1["index"]])
+        p = run("decide", str(d / "rule.json"), str(self.snap), str(d / "v"), "--out", str(d / "o"),
+                "--window", str(d / "w.json"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        dec = json.loads((d / "o" / "decision.json").read_text())
+        self.assertEqual((dec["state"], dec["unfinished"]), ("needs_more", [w[2]["index"]]))
+        self.assertEqual(dec["bands"]["500-4999"]["qualifiers"], 1)
+        lines = [json.loads(l) for l in (d / "o" / "qualification.jsonl").read_text().splitlines()]
+        self.assertTrue(all("band" in l and "band_index" in l for l in lines))
+        # a plain candidate list is not the open rule's snapshot: refused before any window
+        (d / "c.json").write_text(json.dumps(cands(2)))
+        p = run("plan", str(d / "rule.json"), str(d / "c.json"), "2")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("not an open snapshot", p.stderr)
+
+    def test_every_step_reads_the_audited_snapshot_and_its_pinned_prefix(self):
+        # screen, build and decide load the candidates as plan does (load_candidates with the rule):
+        # a candidate past its band's pinned prefix is refused before anything is fetched
+        d = Path(self.tmp.name)
+        (d / "rule.json").write_text(json.dumps(OPEN))
+        past = next(r for r in self.cands["repos"] if r["band_index"] >= self.cands["prefix"][r["band"]])
+        for cmd in (["screen", str(d / "rule.json"), str(self.snap), str(past["index"]), str(d / "s"), str(d / "t")],
+                    ["build", str(d / "rule.json"), str(self.snap), str(past["index"]), "x86_64", str(d / "b"),
+                     str(d / "t" / "src.tar.gz"), str(d / "s" / "screen.json")]):
+            p = subprocess.run([sys.executable, str(ROOT / "build" / "m2_swift.py"), *cmd], capture_output=True, text=True)
+            self.assertNotEqual(p.returncode, 0, cmd[0])
+            self.assertIn("pinned prefix", p.stderr, cmd[0])
+        # a snapshot whose files do not match the rule's is refused (audit_open, fail closed)
+        bad = {**OPEN, "corpus": "m2-other"}
+        (d / "bad.json").write_text(json.dumps(bad))
+        p = subprocess.run([sys.executable, str(ROOT / "build" / "m2_swift.py"), "screen", str(d / "bad.json"),
+                            str(self.snap), "0", str(d / "s2")], capture_output=True, text=True)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("is not m2-other's snapshot", p.stderr)
 
 
 class RuleTest(unittest.TestCase):
@@ -694,6 +824,11 @@ class RuleTest(unittest.TestCase):
         leaves = [q for q in rows["queries.jsonl.gz"] if q.get("leaf")]
         self.assertEqual(head["counts"]["search_shortfall"], sum(q["shortfall"] for q in leaves))
         self.assertFalse(os.path.exists(os.path.join(sel, "qualification.jsonl")))  # no verdict yet
+        # and as every step of the driver loads them (#289): checked, effective, audited, prefixed
+        rule, cands = mq.rule_and_candidates(str(ROOT / "selection" / "m2-swift" / "rule.json"), sel)
+        self.assertEqual(rule["budget_s"], RULE["large_repository_budgets"]["budget_s"])
+        self.assertEqual(len(cands["repos"]), RULE["snapshot"]["candidates"])
+        self.assertEqual(cands["prefix"], RULE["popularity_strata"]["pin_prefix"]["per_band"])
 
 
 class WorkflowTest(unittest.TestCase):
@@ -705,8 +840,17 @@ class WorkflowTest(unittest.TestCase):
 
     def test_manual_only_one_window_at_a_time(self):
         self.assertEqual(list(self.wf[True]), ["workflow_dispatch"])
-        self.assertEqual(self.wf["concurrency"]["cancel-in-progress"], False)
+        # the one lock of every qualify-m2-* workflow (#289; ci/test_m2_qualify_open.py checks the
+        # plan guard over all of them)
+        self.assertEqual(self.wf["concurrency"], {"group": "qualify-m2", "cancel-in-progress": False})
         self.assertEqual(self.wf["permissions"], {"contents": "read"})
+
+    def test_every_step_reads_the_snapshot_directory(self):
+        # the open snapshot (header and compressed files), audited by load_candidates in every step
+        self.assertEqual(self.wf["env"]["SNAPSHOT"], "selection/m2-swift")
+        self.assertNotIn("CANDIDATES", self.text)
+        for cmd in ("plan", "screen", "build", "decide"):
+            self.assertRegex(self.text, rf'build/m2_swift\.py {cmd} "\$RULE" "\$SNAPSHOT"')
 
     def test_plan_refuses_unpinned_images_a_running_sweep_and_uncommitted_results(self):
         run = self.jobs["plan"]["steps"][-1]["run"]
@@ -728,8 +872,10 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("!cancelled()", self.jobs["decide"]["if"])
 
     def test_a_sweep_refuses_to_start_during_qualification_and_the_image_is_smoked(self):
+        # sweep.yml's guard covers every qualify-m2-*.yml, this one included (#289)
         sweep = (ROOT / ".github" / "workflows" / "sweep.yml").read_text()
-        self.assertIn("--workflow qualify-m2-swift.yml", sweep)
+        self.assertIn("for f in .github/workflows/qualify-m2-*.yml; do", sweep)
+        self.assertTrue((ROOT / ".github" / "workflows" / "qualify-m2-swift.yml").is_file())
         image = (ROOT / ".github" / "workflows" / "image-swift.yml").read_text()
         self.assertIn("build/m2_swift.py smoke", image)
         self.assertLess(image.index("m2_swift.py smoke"), image.index('docker push "$img"'))

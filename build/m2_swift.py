@@ -1,40 +1,46 @@
 #!/usr/bin/env python3
 """Qualification of the candidates of the proposed Swift corpus `m2-swift` (docs/rfc-m2-swift.md,
-sections 4 and 5). The C++ qualification (build/m2_qualify.py) with Swift's screen and build; the
-window, the attempts, the retry of infrastructure failures and the decision are its own, reused.
+sections 4 and 5). The shared M2 qualification (build/m2_qualify.py, #289) with Swift's screen and
+build; the rule check, the snapshot, the window, the attempts, the retry of infrastructure failures
+and the decision (per popularity band) are the shared driver's.
 
-The rule is `selection/m2-swift/rule.json`; the ordered, pinned candidates are
-`selection/m2-swift/candidates.json` (selection/enumerate_created.py). Steps, each one job of
+The rule is `selection/m2-swift/rule.json`; the candidates are the open snapshot in
+`selection/m2-swift/` (its `candidates.json` header and compressed files, selection/enumerate_created.py),
+which every step loads with `mq.rule_and_candidates`: the rule checked (`check_rule`) and with its
+effective budgets (`effective_rule`, M2-D23's large-repository budgets), the snapshot audited
+against it and each band's pinned prefix (`load_candidates`, fail closed). Steps, each one job of
 `.github/workflows/qualify-m2-swift.yml`:
 
   plan | stale | passed     as build/m2_qualify.py (delegated to it unchanged).
-  screen <rule> <candidates> <index> <out> <tree-dir> [<licence-dir>]
-         no image, no candidate code run: the root-commit check, a clone at the pin with
-         submodules, the manifest (`Package.swift`, or the version-specific manifest SwiftPM
-         would pick) and its swift-tools-version, Package.resolved and a fetch of every pinned
-         dependency at its pinned revision, the licence gate (build/m2_license.py) on the package
-         and on every dependency. Measures the sources and their imports of Apple-only modules.
-         Writes <out>/screen.json and, when the candidate passes, the tree (package and
-         dependencies) to <tree-dir>/src.tar.gz.
-  build  <rule> <candidates> <index> <arch> <out> <tree.tar.gz> <screen.json>
+  screen <rule> <snapshot> <index> <out> <tree-dir> [<licence-dir>]
+         no image, no candidate code run: the root commits (dates recorded; a cutoff only when the
+         rule has one), a clone at the pin with submodules, the manifest (`Package.swift`, or the
+         version-specific manifest SwiftPM would pick) and its swift-tools-version, Package.resolved
+         and a fetch of every pinned dependency at its pinned revision into the tree's `deps/`, then
+         the licence gate osi-v1 (build/m2_license_osi.py) on the package and the shared dependency
+         gate (`mq.dependency_licenses`, within `deps/`) on every fetched dependency. Measures the
+         sources and their imports of Apple-only modules. Writes <out>/screen.json and, when the
+         candidate passes, the tree (package and dependencies) to <tree-dir>/src.tar.gz.
+  build  <rule> <snapshot> <index> <arch> <out> <tree.tar.gz> <screen.json>
          on a runner of that architecture (native builds only, no emulation), in the image of
          that architecture pinned by digest, offline and confined: the manifest
          (`swift package dump-package`) and its executables, then one build per configuration
          with the rule's flags (`swift build`, SwiftPM's own), `.rela.text` in every binary, the
          DWARF, relocation and linkage measurements (swift_analyze), the -Onone minimum, then the
          strip and its verification (fb_postbuild). Writes <out>/verdict.json.
-  decide <rule> <candidates> <verdict-dir> --out <dir> --window <window.json> [--prior q.jsonl]
-         as build/m2_qualify.py, keeping Swift's measurements in every attempt.
+  decide <rule> <snapshot> <verdict-dir> --out <dir> --window <window.json> [--prior q.jsonl]
+         build/m2_qualify.py's decide_run, with Swift's measurements added to the records.
   smoke  <rule> <package-dir> <arch>
          the image check of image-swift.yml: the package through every configuration on <arch>
          with the qualification's own docker invocation, snapshot, analysis and strip.
 
-Verdicts. The candidate's own: every gate of build/m2_qualify.py that applies (`no_head`,
-`created_before_cutoff`, `root_commit_before_cutoff`, `license_scan_failed`, `no_license_text`,
-`build_failed`, `build_timeout`, `no_binaries`, `no_rela_text`, `bad_binary_record`,
-`output_too_large`, `too_few_functions`, `strip_failed`) and Swift's (`SWIFT_VERDICTS`). An
+Verdicts. The candidate's own: every gate of build/m2_qualify.py that applies (`license_not_osi`,
+`no_head`, `budget_exceeded`, `license_scan_failed`, `no_license_text`, `dependency_license_failed`,
+`dependency_license_missing`, `build_failed`, `build_timeout`, `no_binaries`, `no_rela_text`,
+`bad_binary_record`, `output_too_large`, `too_few_functions`, `strip_failed`; `created_before_cutoff`
+and `root_commit_before_cutoff` only under a rule with cutoffs) and Swift's (`SWIFT_VERDICTS`). An
 infrastructure failure is one of build/m2_qualify.py's INFRASTRUCTURE results: a dependency that
-cannot be fetched is `clone_failed`, a failed analysis is `count_failed`.
+cannot be fetched inside the screen budget is `clone_failed`, a failed analysis is `count_failed`.
 
 Execution. On the runner nothing the candidate wrote is executed. Inside the build container
 (`--network none`, no capabilities, a non-root user, memory and process limits) SwiftPM runs the
@@ -46,7 +52,7 @@ import json, os, platform, re, shutil, subprocess, sys, urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import m2_license  # noqa: E402
+import m2_license_osi  # noqa: E402
 import m2_qualify as mq  # noqa: E402
 
 # the candidate's own results that only Swift has (every result outside mq.INFRASTRUCTURE and
@@ -71,6 +77,7 @@ SWIFT_VERDICTS = (
     "analysis_failed",                  # swift_analyze could not read a built binary
 )
 PKG_ROOT = "/work/pkg"  # where swift_build puts the package inside the container
+DEPS = "deps"  # the screened tree's directory of dependency checkouts (swift_build mirrors SwiftPM to them)
 NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$")
 REV = re.compile(r"^[0-9a-f]{40}$")
 IDENTITY = re.compile(r"^[a-z0-9_][a-z0-9_.-]{0,99}$")
@@ -257,21 +264,41 @@ def copy_licences(root, texts, dest):
 
 
 def screen(rule, c, lic_dir, work, tree_dir=None):
-    """The first failure is the verdict (docs/rfc-m2-swift.md, 4.1 and 4.5)."""
+    """The first failure is the verdict (docs/rfc-m2-swift.md, 4.1 and 4.5). The steps the C++
+    screen shares (build/m2_qualify.py `screen`) follow it exactly: the repository's licence against
+    the rule's ids, the cutoffs only when the rule has them (the open rule has none; the dates are
+    recorded), and under an open rule a fetch that runs out of the screen budget is the candidate's
+    `budget_exceeded` (M2-D23), in the root fetch, the clone or a dependency's fetch."""
+    if m2_license_osi.gate(rule) != "osi-v1":  # the dependency gate below is osi-v1's alone
+        raise SystemExit(f"{rule.get('corpus')}: the Swift screen holds every dependency to osi-v1; "
+                         f"this rule's gate is {m2_license_osi.gate(rule)}")
     v = mq.base_record(c)
-    cut = rule["candidates"]["created_on_or_after"]
+    cut = rule["candidates"].get("created_on_or_after")  # an open rule has no cutoff (RFC 8.0)
+    root_cut = rule.get("root_commit_on_or_after")
     if c["license"] not in rule["candidates"]["licenses"].values():
-        return {**v, "result": "license_not_permissive"}
+        return {**v, "result": "license_not_osi"}
     if not c["commit"]:
         return {**v, "result": "no_head"}
-    if mq.utc(c["created_at"]) < mq.utc(cut):
+    if cut is not None and mq.utc(c["created_at"]) < mq.utc(cut):
         return {**v, "result": "created_before_cutoff"}
     deadline = mq.Deadline(rule["budget_s"]["screen"])
+
+    def over_budget(stage, e):
+        """M2-D23: an open rule's candidate that used up the screen budget gets a verdict."""
+        if mq.is_open(rule) and deadline.expired():
+            return {**v, "result": "budget_exceeded", "budget": "screen", "stage": stage, "why": str(e)[-500:]}
+        return None
+
     try:
         flt, roots = mq.fetch_roots(c["full_name"], c["commit"], work, deadline)
     except (RuntimeError, subprocess.TimeoutExpired) as e:
-        return {**v, "result": "root_fetch_failed", "why": str(e)[-500:]}
-    ok, first = mq.root_verdict(roots, rule["root_commit_on_or_after"])
+        return over_budget("root_fetch", e) or {**v, "result": "root_fetch_failed", "why": str(e)[-500:]}
+    if root_cut is None:  # recorded as metadata, never a gate
+        if not roots:
+            return {**v, "result": "root_fetch_failed", "why": f"no root commit reachable from {c['commit']}"}
+        ok, first = True, mq.earliest_root(roots)
+    else:
+        ok, first = mq.root_verdict(roots, root_cut)
     v.update(root_commits=[r for r, _ in roots], root_commit_dates=[d for _, d in roots],
              root_commit_at=first, root_fetch_filter=flt)
     if not ok:
@@ -281,7 +308,7 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     src = os.path.join(tree, "src")
     ok, subs, why = mq.clone(c["full_name"], c["commit"], src, deadline)
     if not ok:
-        return {**v, "result": "clone_failed", "why": why}
+        return over_budget("clone", why) or {**v, "result": "clone_failed", "why": why}
     v["submodules"] = subs
     man = manifest_file(src, rule["toolchain"]["swift"])
     if man is None:
@@ -303,6 +330,7 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     if len(pins) > rule["max_dependencies"]:
         return {**v, "result": "too_many_dependencies"}
     proto = os.environ.get("FB_GIT_PROTOCOL", "https")
+    seen = set()
     for p in pins:
         if p["kind"] == "registry":
             return {**v, "result": "unsupported_dependency_kind", "why": p["identity"]}
@@ -314,6 +342,10 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
             return {**v, "result": "unsupported_dependency_url", "why": p["identity"]}
         if not p["revision"] or not REV.match(p["revision"]):
             return {**v, "result": "bad_package_resolved", "why": f"{p['identity']}: no revision"}
+        # the licence gate keys every dependency by its identity: one pinned twice is refused, never merged
+        if p["identity"] in seen:
+            return {**v, "result": "bad_package_resolved", "why": f"identity {p['identity'][:100]} pinned twice"}
+        seen.add(p["identity"])
     deps = []
     for n, p in enumerate(q for q in pins if q["kind"] == "remoteSourceControl"):
         # SwiftPM names a mirrored package by its mirror's last path component, so the checkout's
@@ -322,33 +354,38 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
             return {**v, "result": "bad_package_resolved", "why": f"identity {p['identity'][:100]!r}"}
         d = f"{n:03d}/{mirror_name(p)}"
         try:
-            fetch_dependency(p["location"], p["revision"], os.path.join(tree, "deps", d), deadline)
+            fetch_dependency(p["location"], p["revision"], os.path.join(tree, DEPS, d), deadline)
         except (RuntimeError, subprocess.TimeoutExpired) as e:
-            return {**v, "result": "clone_failed", "why": f"dependency {p['identity']}: {str(e)[-400:]}"}
+            return over_budget("dependency_fetch", e) or \
+                {**v, "result": "clone_failed", "why": f"dependency {p['identity']}: {str(e)[-400:]}"}
         # SwiftPM updates a dependency's submodules from their own URLs, which the offline build
         # cannot reach (measured with 6.4.4: "Couldn't update repository submodules")
-        if os.path.lexists(os.path.join(tree, "deps", d, ".gitmodules")):
+        if os.path.lexists(os.path.join(tree, DEPS, d, ".gitmodules")):
             return {**v, "result": "unsupported_dependency_submodules", "why": f"dependency {p['identity']}"}
         deps.append({"identity": p["identity"], "location": p["location"], "dir": d})
+    # the package's licence files: osi-v1 (build/m2_license_osi.py), with its record
     texts = mq.license_texts(src)
     v["license_files"] = texts
     copy_licences(src, texts, os.path.join(lic_dir, "package"))
-    allowed = set(rule["candidates"]["licenses"].values())
-    bad = m2_license.scan(src, texts, allowed)
-    dep_files = {}
+    result, bad, record = m2_license_osi.check(rule, src, texts)
+    if record is not None:
+        v["license_record"] = record
+    if result == "license_scan_failed":
+        return {**v, "result": result, "why": bad[:20]}
+    if result:
+        return {**v, "result": result}
+    # every fetched dependency: the shared osi-v1 gate (build/m2_qualify.py dependency_licenses) over
+    # the screened tree's deps/, the checkouts the build mirrors SwiftPM to; a licence file there that
+    # is no dependency's fails too
+    result, bad, record = mq.dependency_licenses(rule, tree, {d["identity"]: f"{DEPS}/{d['dir']}" for d in deps},
+                                                 within=DEPS)
+    v["dependency_license_record"] = record
     for d in deps:
-        root = os.path.join(tree, "deps", d["dir"])
-        dt = mq.license_texts(root)
-        dep_files[d["identity"]] = dt
-        copy_licences(root, dt, os.path.join(lic_dir, "dependencies", d["dir"]))
-        bad += [f"dependencies/{d['identity']}/{b}" for b in m2_license.scan(root, dt, allowed)]
-        if not [t for t in dt if m2_license.counts_as_license(root, t)]:
-            bad.append(f"dependencies/{d['identity']}:no_license_text")
-    v["dependency_license_files"] = dep_files
-    if bad:
-        return {**v, "result": "license_scan_failed", "why": bad[:20]}
-    if not [t for t in texts if m2_license.counts_as_license(src, t)]:
-        return {**v, "result": "no_license_text"}
+        files = record["dependencies"][d["identity"]]["files"]
+        copy_licences(os.path.join(tree, DEPS, d["dir"]), [os.path.relpath(f, f"{DEPS}/{d['dir']}") for f in files],
+                      os.path.join(lic_dir, "dependencies", d["dir"]))
+    if result:
+        return {**v, "result": result, "why": bad[:20]}
     mq.write_json(os.path.join(tree, "deps.json"), deps)
     if tree_dir:
         v["tree_sha256"] = mq.pack_tree(tree, os.path.join(tree_dir, "src.tar.gz"))
@@ -589,53 +626,28 @@ def smoke(rule, project, arch):
 # ---- decide -----------------------------------------------------------------------------------
 
 ARCH_KEYS = ("manifest", "missing_modules", "missing_headers", "binary_targets")
-SCREEN_KEYS = ("manifest_file", "tools_version", "sources", "apple_imports", "package_resolved",
-               "dependencies", "dependency_license_files")
-
-
-def attempt_of(rule, cands, index, screen_rec, arch_recs, run):
-    a, s = mq.attempt_of(rule, cands, index, screen_rec, arch_recs, run)
-    for arch, b in (arch_recs or {}).items():
-        if arch in a.get("arches", {}):
-            a["arches"][arch].update({k: b[k] for k in ARCH_KEYS if k in b})
-    return a, s
-
-
-def fold(rule, prior, index, attempt, screen_rec, cands):
-    rec = mq.fold(rule, prior, index, attempt, screen_rec, cands)
-    for k in SCREEN_KEYS:
-        if screen_rec and k in screen_rec:
-            rec[k] = screen_rec[k]
-    return rec
+# the screen's Swift measurements; `license_record` and `dependency_license_record` are kept by the
+# shared fold itself
+SCREEN_KEYS = ("manifest_file", "tools_version", "sources", "apple_imports", "package_resolved", "dependencies")
 
 
 def decide_run(rule, cands, vdir, window_idx, prior, run_id):
-    """build/m2_qualify.py's decide_run with Swift's measurements kept."""
-    screens, builds = {}, {}
+    """build/m2_qualify.py's decide_run (the attempts, the retries and the decision, per popularity
+    band under an open rule), with Swift's measurements added to this run's attempts and records:
+    the screen's (SCREEN_KEYS) and each architecture's (ARCH_KEYS). Only the window's fixed paths
+    are read, through the same identity checks; nothing here changes a verdict or the decision."""
+    allv, d = mq.decide_run(rule, cands, vdir, window_idx, prior, run_id)
     for i in sorted(window_idx):
         s = mq.job_record(vdir, f"screen-{i}/screen.json", cands, i, run_id)
-        if s is not None:
-            screens[i] = s
-        for arch in rule["arches"]:
+        if s is None:
+            continue
+        rec = allv[i]
+        rec.update({k: s[k] for k in SCREEN_KEYS if k in s})
+        arches = rec["attempts"][-1].get("arches") or {}
+        for arch in arches:
             b = mq.job_record(vdir, f"build-{i}-{arch}/verdict.json", cands, i, run_id, arch)
             if b is not None:
-                builds.setdefault(i, {})[arch] = b
-    allv = dict(prior)
-    unfinished = []
-    run = {"run_id": str(run_id), "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", "1")}
-    for i in sorted(window_idx):
-        a, s = attempt_of(rule, cands, i, screens.get(i), builds.get(i, {}), run)
-        if a["kind"] == "infrastructure":
-            unfinished.append(i)
-        allv[i] = fold(rule, prior.get(i), i, a, s, cands)
-    d = mq.decide(rule, cands, allv)
-    d["results"] = {}
-    for v in allv.values():
-        key = v["result"] if v.get("final") else "pending_retry"
-        d["results"][key] = d["results"].get(key, 0) + 1
-    d["verdicts"] = sum(1 for v in allv.values() if v.get("final"))
-    d["unfinished"] = unfinished
-    d["run_id"] = str(run_id)
+                arches[arch].update({k: b[k] for k in ARCH_KEYS if k in b})
     return allv, d
 
 
@@ -647,7 +659,8 @@ def main(argv):
     if cmd in ("plan", "stale", "passed"):
         return mq.main(argv)
     if cmd == "screen":
-        rule, cands, i, out = mq.load(argv[1]), mq.load(argv[2]), int(argv[3]), argv[4]
+        # the rule checked and with its effective budgets, the snapshot audited against it (#289)
+        (rule, cands), i, out = mq.rule_and_candidates(argv[1], argv[2]), int(argv[3]), argv[4]
         tree_dir = argv[5] if len(argv) > 5 else None
         lic_dir = argv[6] if len(argv) > 6 else os.path.join(out, "license")
         c = mq.candidate(cands, i)
@@ -656,7 +669,7 @@ def main(argv):
         mq.write_json(os.path.join(out, "screen.json"), v)
         print(json.dumps({"index": i, "result": v["result"]}))
     elif cmd == "build":
-        rule, cands, i, arch, out = mq.load(argv[1]), mq.load(argv[2]), int(argv[3]), argv[4], argv[5]
+        (rule, cands), i, arch, out = mq.rule_and_candidates(argv[1], argv[2]), int(argv[3]), argv[4], argv[5]
         tree, screen_json = argv[6], argv[7]
         c = mq.candidate(cands, i)
         s = mq.read_record(screen_json, dict) or {}
@@ -666,7 +679,7 @@ def main(argv):
         mq.write_json(os.path.join(out, "verdict.json"), v)
         print(json.dumps({"index": i, "arch": arch, "result": v["result"]}))
     elif cmd == "decide":
-        rule, cands, vdir = mq.load(argv[1]), mq.load(argv[2]), argv[3]
+        (rule, cands), vdir = mq.rule_and_candidates(argv[1], argv[2]), argv[3]
         opts = mq.opts_of(argv[4:])
         win = {w["index"] if isinstance(w, dict) else w for w in mq.load(opts["--window"])}
         prior = mq.prior_verdicts(opts.get("--prior"), cands)
@@ -680,7 +693,7 @@ def main(argv):
         mq.write_json(os.path.join(out, "decision.json"), d)
         print(json.dumps({k: d[k] for k in d if k != "qualifiers"}))
     elif cmd == "smoke":
-        probs = smoke(mq.load(argv[1]), argv[2], argv[3])
+        probs = smoke(mq.effective_rule(mq.check_rule(mq.load(argv[1]))), argv[2], argv[3])
         for p in probs:
             print(p)
         if probs:

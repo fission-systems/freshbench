@@ -11,7 +11,7 @@ section 8), so even a frozen `m2-swift` would have no table until that work land
 | corpus id | `m2-swift` (a rebuild is `m2-swift-r2`, never an edit) |
 | rule | [`selection/m2-swift/rule.json`](../../selection/m2-swift/rule.json), `"status": "proposed"` |
 | candidates | [`selection/m2-swift/candidates.json`](../../selection/m2-swift/candidates.json) (header) and `candidates.jsonl.gz`: 10,912 in three star bands, ordered; a prefix of each band pinned; no verdicts |
-| qualification | `.github/workflows/qualify-m2-swift.yml`, `build/m2_swift.py` (on `build/m2_qualify.py` and `build/m2_license.py`) |
+| qualification | `.github/workflows/qualify-m2-swift.yml`, `build/m2_swift.py` (on the shared `build/m2_qualify.py`, #289, and `build/m2_license_osi.py`) |
 | build image | `build/Dockerfile.swift` on `swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64`, built per architecture by `.github/workflows/image-swift.yml`; **not built yet**, so `BUILD_IMAGE_SWIFT_X86_64` and `BUILD_IMAGE_SWIFT_AARCH64` are not in `ci/pins.env` and `qualify-m2-swift.yml` refuses to start |
 | dataset | none yet (one dataset repository per corpus, M2-D19) |
 
@@ -29,7 +29,10 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
   with no licence is not a candidate.
 * **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets and output caps for large
   repositories are a paper estimate (`large_repository_budgets`, M2-D23), replaced by one measured
-  build before the rule is fixed.
+  build before the rule is fixed. Its build budget is 4,800 s (5,400 s until 2026-12-22): with the
+  manifest, analyses, strips, pack and setup counted, a build job's worst case is then 21,540 s,
+  inside a hosted job's 6 hours (21,600 s); at 5,400 s it was 23,340 s, and a long build would have
+  been cut by the job's timeout as an unfinished attempt instead of getting `build_timeout`.
 * **Popularity strata (M2-D22, decided).** Bands of 50-499, 500-4,999 and 5,000 or more stars,
   recorded at enumeration and pinned in the snapshot. Each band gets an equal share of the 30
   projects (10 each), filled in hash order within the band. A short band is reported and never
@@ -88,21 +91,28 @@ more or less often than the sample did (not measured).
 
 A candidate qualifies when, in this order (the first failure is its verdict; `build/m2_swift.py`):
 
-1. the licence and pin re-checked (`license_not_permissive`, `no_head`), and the root commits
-   fetched with their dates recorded, as `m2-cpp`; no cutoff applies under the open rule (the code
-   still applies the superseded `created_before_cutoff` and `root_commit_before_cutoff`; see
-   [Before qualification](#before-qualification-the-open-rule));
-2. a clone at the pin with submodules (one protocol, no symlinks, no LFS), as `m2-cpp`;
+1. the repository's licence re-checked against the rule's OSI ids and `other` (`license_not_osi`) and
+   its pin (`no_head`), and the root commits fetched with their dates recorded, as the shared screen
+   does; no cutoff applies under the open rule (`created_before_cutoff` and
+   `root_commit_before_cutoff` only under a rule that has cutoffs);
+2. a clone at the pin with submodules (one protocol, no symlinks, no LFS), as `m2-cpp`; a root fetch,
+   clone or dependency fetch that runs out of the screen budget is the candidate's `budget_exceeded`
+   (M2-D23), one that fails inside it is infrastructure;
 3. a `Package.swift` at the root (`no_package_swift`), and the swift-tools-version of the manifest
    SwiftPM would read within [4.0, 6.4.4], what the pinned SwiftPM accepts
    (`swift_tools_version_unsupported`);
 4. `Package.resolved`, when present, a pin list (`bad_package_resolved`) of at most 64 pins
    (`too_many_dependencies`), none from a registry (`unsupported_dependency_kind`), each fetchable over
-   https (`unsupported_dependency_url`); every pin fetched at its pinned revision (a failed fetch is
-   `clone_failed`, infrastructure), and none with submodules (`unsupported_dependency_submodules`);
-5. the licence gate (`build/m2_license.py`, fail closed; `osi-v1` under the open rule, `m2-cpp`'s
-   permissive gate in the code today) on the package and on every dependency
-   (`license_scan_failed`, `no_license_text`);
+   https (`unsupported_dependency_url`), no identity pinned twice (`bad_package_resolved`); every pin
+   fetched at its pinned revision into the screened tree's `deps/` (a failed fetch is `clone_failed`,
+   infrastructure), and none with submodules (`unsupported_dependency_submodules`);
+5. the licence gate `osi-v1` (`build/m2_license_osi.py`, fail closed) on the package
+   (`license_scan_failed`, `no_license_text`; its SPDX expressions and copyleft ids in
+   `license_record`), then on every fetched dependency through the shared
+   `build/m2_qualify.py dependency_licenses` over `deps/`, the checkouts the offline build mirrors
+   SwiftPM to (`dependency_license_failed`, `dependency_license_missing`; a licence file under
+   `deps/` that is no dependency's fails too; each dependency's files, expressions and copyleft ids
+   in `dependency_license_record`, M2-D24);
 6. on each architecture, natively, offline and confined in the pinned image: SwiftPM evaluates the
    manifest (`manifest_failed`), the root package has an executable product or target
    (`no_executable_product`), and a package with remote dependencies has a `Package.resolved`
@@ -122,22 +132,27 @@ kind, imports of Apple-only modules (guarded or not), the dependencies, the exec
 build the DWARF versions, project functions by kind (closure, witness, thunk, specialisation, async
 partial function), `.rela.text` entries and the Swift runtime's linkage.
 
-## Before qualification: the open rule
+## The open rule in the code (#289)
 
-The qualification code predates the scope decision and does not read the open rule yet. Before the
-first window:
+`build/m2_swift.py` runs on the shared driver of #289 (`build/m2_qualify.py`):
 
-* the screen (`build/m2_swift.py`, and `build/m2_qualify.py` where shared) must read a rule without
-  `created_on_or_after` and `root_commit_on_or_after` as having no cutoff, still recording
-  `root_commit_at`, and check the repository's licence against the rule's OSI list and `other`;
-* the package's licence gate is `osi-v1` (#286); whether every dependency is held to it is open
-  (SW-D8 becomes an `osi-v1` question);
-* `plan` and `decide` must read the compressed snapshot (`enumerate_created.load_open`) and walk the
-  popularity bands: each band in hash order up to its share, only within its pinned prefix, with a
-  short band reported and never filled from another band;
-* the size-strata reserve and the large-repository budgets apply once decided.
+* every step loads the rule and the snapshot with `rule_and_candidates`: the rule checked
+  (`check_rule`: the osi-v1 gate, the strata, the 2 GiB cap) and with its effective budgets
+  (`effective_rule`: `large_repository_budgets` in place of `budget_s` and the output caps), the
+  open snapshot audited against the rule (`audit_open`, fail closed), and a candidate past its
+  band's pinned prefix refused;
+* `plan` and `decide` walk the popularity bands (`decide_bands`, `window`): each band in hash order
+  up to its share, only within its pinned prefix, a short band reported and never filled from
+  another band; Swift's `decide` is the shared `decide_run` with the Swift measurements added;
+* the screen has no cutoff under the open rule and records the dates; the package and every fetched
+  dependency go through osi-v1. Apple's `Apache-2.0 WITH Swift-exception` `LICENSE.txt` passes
+  `osi-v1` as it landed (measured 2026-12-22 on one such file from the local sample: no problem,
+  ids `Apache-2.0` and `Swift-exception`), which bears on SW-D8; SW-D8 itself stays open;
+* the workflow takes the one `qualify-m2` lock and its `plan` refuses while any qualify-m2-* run is
+  in progress; its job timeouts hold the effective budgets (`ci/test_m2_swift.py`).
 
-Until then nothing is dispatched: the rule is proposed, and the workflow refuses it.
+Not in the code: the size-strata reserve (S1-S7 of `docs/rfc-stratification.md`, not decided).
+Nothing is dispatched: the rule is proposed, and `plan` refuses it.
 
 ## Before truth exists
 

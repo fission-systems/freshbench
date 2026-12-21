@@ -16,6 +16,12 @@ Status:
 * **Everything else in this RFC is proposed, not decided.** The rule
   (`selection/m2-swift/rule.json`) carries `"status": "proposed"`, and the decisions of
   [section 12](#12-decisions) carry a recommendation each, not an answer.
+* **Code on the shared driver (2026-12-22).** `build/m2_swift.py` now runs on #289's
+  `build/m2_qualify.py`: the open rule and snapshot (no cutoff, popularity bands, pinned prefixes),
+  the effective large-repository budgets, the one `qualify-m2` workflow lock, and `osi-v1` on the
+  package and on every fetched dependency (`dependency_licenses` over the screened tree's `deps/`).
+  Where this RFC describes the code with the superseded window or `build/m2_license.py`,
+  `corpus/m2-swift/README.md` ("The open rule in the code") describes it as it is.
 * **Dispatched: nothing.** No image was built or pushed, no workflow was dispatched, no candidate
   has a qualification verdict, nothing was uploaded. The measurements below were made on a
   developer machine (Apple silicon, Docker Desktop, `linux/arm64` only), with a locally built copy
