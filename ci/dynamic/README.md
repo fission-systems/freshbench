@@ -1,0 +1,68 @@
+# The dynamic track's instrument
+
+`docs/rfc-dynamic-analysis.md` sections 4.2 to 4.7. These files run one workload of
+the dynamic track in the sandbox and leave its records behind; `freshbench dynamic b1`
+scores them. Nothing here runs outside `run.py`'s containers, and no static track
+reads anything it writes.
+
+| file | what it is |
+|---|---|
+| `Dockerfile`, `build_image.sh` | the image: qemu-user built from source with plugins, the plugin, the guest sysroots, GDB and LLDB. Every input is pinned in `ci/pins.env` (`DYN_*`): the base image by digest, every Debian package by version from one snapshot, QEMU by the SHA-256 of its release tarball. |
+| `qemu/*.patch` | FreshBench's patches to QEMU; each one says why. `getrandom-seed.patch` answers a guest `getrandom(2)` from `-seed` instead of the host. |
+| `plugin/shadow.c` | the truth: a read-only TCG plugin that keeps a shadow call stack and writes the record. |
+| `run.py` | one run in the sandbox, with or without a debugger. |
+
+## Build and run
+
+```bash
+ci/dynamic/build_image.sh freshbench-dyn:dev
+# the debugger-free reference run, then one run per debugger
+ci/dynamic/run.py --image freshbench-dyn:dev --binary B --arch x86_64 \
+    --stops 0x401250,0x401240 --budget 50000000 --out out/ref
+ci/dynamic/run.py --image freshbench-dyn:dev --binary B --arch x86_64 \
+    --stops 0x401250,0x401240 --budget 50000000 --tool gdb --out out/gdb
+freshbench dynamic b1 --reference out/ref/truth.rec --run out/gdb/truth.rec \
+    --tool out/gdb/tool/tool.jsonl --main 0x1080,0x1147
+```
+
+`B` is the stripped file the debugger sees; the stops are virtual addresses of `B`'s ELF
+file, chosen before any tool runs (RFC 4.4); `--main` is `main`'s `[start, end)` offsets
+in the program, from the unstripped twin. `run.py` and `freshbench dynamic` refuse to
+start while `FRESHBENCH_SENTRY`, `FISSION_SENTRY` or `SENTRY_DSN` is set.
+
+## What a run pins
+
+* qemu-user with `-one-insn-per-tb`, a CPU model per architecture (`run.py` `ARCHES`;
+  AArch64 runs on `cortex-a57`, a core without pointer authentication, because QEMU's
+  gdbstub reports the PAC masks differently from a Linux kernel), `-seed 1` for
+  `AT_RANDOM` and `getrandom(2)`, `env -i LD_BIND_NOW=1`, the program read-only, stdin
+  from `/dev/null`.
+* The sandbox: no network, no capabilities, no privilege gain, a read-only root, an
+  unprivileged user, PID and memory limits. The plugin writes the record to a FIFO it
+  opens before the guest starts and then unlinks; a reader container streams it out,
+  and a guest syscall that names the record's descriptor ends the run as untrusted.
+* A guest instruction budget bounds the program; `--wall-timeout` only guards the
+  infrastructure.
+* Addresses are stored module-relative and stack values relative to the initial SP (RFC
+  D8 (a)), so host address randomisation stays on.
+
+## The record
+
+One event per line; `plugin/shadow.c` documents the format (`V freshbench-shadow 1`).
+`S` is a stop with the shadow stack, `K` a return the shadow stack did not predict
+(every later stop is a truth conflict), `N` a workload that is not measured (threads, a
+signal handler, network, an unpinned time source, an exhausted budget), `G` a record that
+cannot be trusted, `X` the module map, `E` the end. A record without `E` is incomplete
+and refused.
+
+## Known limits
+
+* `time`, `gettimeofday` and `clock_gettime` are not answered with fixed values: a
+  workload that calls them is `not_measured`. Only `getrandom` is pinned, because glibc
+  calls it at startup.
+* On 32-bit ARM, glibc's `longjmp` returns through `bx lr` to `setjmp`'s caller, which
+  the shadow stack cannot predict: the stops after it are truth conflicts.
+* B3 (step and `finish`) is not driven yet: a `finish` can be cut short by another stop's
+  breakpoint and needs its own design.
+* A workload enters the corpus `d1` only after runs on two host architectures give
+  identical normalised truth (`AGENTS.md`); that gate and the corpus come later.

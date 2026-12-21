@@ -8,6 +8,16 @@ executes programs at all) and approves the replacement wording in section 6. Thi
 no scoring code, adapter, registry entry, workflow, `AGENTS.md` or `SECURITY.md` text.
 Repository facts are as of `origin/main` at `da222e6` (2026-12-16).
 
+Update (2026-12-21): `AGENTS.md` now carries the dynamic track's rules and `dynamic.rs` scores
+B1 and B3. The B1 instrument is in `ci/dynamic/` (its README), with the drivers
+`adapters/gdb/dyn` and `adapters/lldb/dyn` and the command `freshbench dynamic b1`. Where the
+probe settled a question differently from this text: `getrandom` is pinned by a QEMU patch
+(`ci/dynamic/qemu/getrandom-seed.patch`), because a plugin that wrote the guest's buffer would
+break the read-only plugin of 4.3; `time`, `gettimeofday` and `clock_gettime` stay
+`not_measured`; addresses follow D8 (a), with host address randomisation on; the budget is the
+plugin's own instruction count; AArch64 runs on `cortex-a57`, without pointer authentication.
+The corpus `d1`, its two-host gate, a page and B3 are not built.
+
 Related: [`rfc-debug-tracks.md`](rfc-debug-tracks.md), the companion RFC in a separate pull
 request, measures without executing anything the analyses a debugger relies on (unwind
 information and variable locations). This RFC measures the debuggers themselves, which requires
