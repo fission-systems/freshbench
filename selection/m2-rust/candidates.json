@@ -1,6 +1,6 @@
 {
  "corpus": "m2-rust",
- "snapshot": "2026-12-21T12:31:56Z",
+ "snapshot": "2026-12-21T14:19:18Z",
  "rule": "selection/m2-rust/rule.json",
  "window": {
   "github_language": "Rust",
@@ -108,10 +108,10 @@
  },
  "api": "gh api -X GET search/repositories -f q=<query> -f per_page=100 -f page=<n> -f sort=stars -f order=desc",
  "counts": {
-  "search_unique": 25194,
-  "after_rule": 22585,
-  "after_exclude_py": 22266,
-  "after_m1": 22266,
+  "search_unique": 25199,
+  "after_rule": 22590,
+  "after_exclude_py": 22271,
+  "after_m1": 22271,
   "pinned": 2566,
   "no_default_branch": 0,
   "search_shortfall": 0,
@@ -119,11 +119,11 @@
  },
  "bands": {
   "50-499": {
-   "search_unique": 20779,
-   "any_licence": 20776,
-   "after_rule": 18361,
-   "after_exclude_py": 18124,
-   "candidates": 18124,
+   "search_unique": 20782,
+   "any_licence": 20779,
+   "after_rule": 18364,
+   "after_exclude_py": 18127,
+   "candidates": 18127,
    "over_200mb": 495,
    "license_other": 2600,
    "share": 10,
@@ -132,11 +132,11 @@
    "no_default_branch": 0
   },
   "500-4999": {
-   "search_unique": 3824,
-   "any_licence": 3824,
-   "after_rule": 3647,
-   "after_exclude_py": 3576,
-   "candidates": 3576,
+   "search_unique": 3826,
+   "any_licence": 3826,
+   "after_rule": 3649,
+   "after_exclude_py": 3578,
+   "candidates": 3578,
    "over_200mb": 221,
    "license_other": 312,
    "share": 10,
@@ -158,19 +158,19 @@
    "no_default_branch": 0
   }
  },
- "count": 22266,
+ "count": 22271,
  "files": {
   "candidates.jsonl.gz": {
-   "rows": 22266,
-   "sha256": "c3448820cc2c54390c4f5d1c3a62da47c787c1c06428c78ed58e49f75ba087df"
+   "rows": 22271,
+   "sha256": "1e6cf7078bcae90598c94646856dec34f0ca1b77b18aa3590cd65c003d952a78"
   },
   "excluded.jsonl.gz": {
    "rows": 2928,
-   "sha256": "e8a8f17ff5275e7812b41f27cbeb047c48621d44d26788a68ee0b7047833117f"
+   "sha256": "5867747ebfefa2e01830d0114bf53cb8e076a5d5891efdfc0bf55318b0e18c88"
   },
   "queries.jsonl.gz": {
-   "rows": 348,
-   "sha256": "bd2fa3322fcd492064fbce04c3dfefbf7c7d143100902a82ccd2e4fb3a841843"
+   "rows": 369,
+   "sha256": "325d8265b747f53b0b1570ab1ff55a5897358c05ffc84fcb8986839fd5298099"
   }
  }
 }

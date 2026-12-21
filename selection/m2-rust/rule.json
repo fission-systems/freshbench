@@ -111,13 +111,13 @@
  },
  "snapshot": {
   "header": "selection/m2-rust/candidates.json",
-  "taken": "2026-12-21T12:31:56Z",
+  "taken": "2026-12-21T14:19:18Z",
   "files": {
-   "candidates.jsonl.gz": "c3448820cc2c54390c4f5d1c3a62da47c787c1c06428c78ed58e49f75ba087df",
-   "excluded.jsonl.gz": "e8a8f17ff5275e7812b41f27cbeb047c48621d44d26788a68ee0b7047833117f",
-   "queries.jsonl.gz": "bd2fa3322fcd492064fbce04c3dfefbf7c7d143100902a82ccd2e4fb3a841843"
+   "candidates.jsonl.gz": "1e6cf7078bcae90598c94646856dec34f0ca1b77b18aa3590cd65c003d952a78",
+   "excluded.jsonl.gz": "5867747ebfefa2e01830d0114bf53cb8e076a5d5891efdfc0bf55318b0e18c88",
+   "queries.jsonl.gz": "325d8265b747f53b0b1570ab1ff55a5897358c05ffc84fcb8986839fd5298099"
   },
-  "candidates": 22266,
+  "candidates": 22271,
   "made_by": "selection/enumerate_created.py selection/m2-rust/rule.json selection/m2-rust (verify: enumerate_created.py verify selection/m2-rust selection/m2-rust/rule.json)"
  },
  "strata": {

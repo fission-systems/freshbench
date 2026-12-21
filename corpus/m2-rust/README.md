@@ -10,7 +10,7 @@ untouched.
 |---|---|
 | corpus id | `m2-rust` (a rebuild is `m2-rust-r2`, never an edit) |
 | rule | [`selection/m2-rust/rule.json`](../../selection/m2-rust/rule.json), proposed; its `open_decisions` name the RFC decision behind each undecided item |
-| candidates | [`selection/m2-rust/candidates.json`](../../selection/m2-rust/candidates.json) (header) and `candidates.jsonl.gz`: 22,266 in three star bands, ordered; a prefix of each band pinned |
+| candidates | [`selection/m2-rust/candidates.json`](../../selection/m2-rust/candidates.json) (header) and `candidates.jsonl.gz`: 22,271 in three star bands, ordered; a prefix of each band pinned |
 | qualification | `.github/workflows/qualify-m2-rust.yml`, `build/m2_qualify_rust.py` (reuses `build/m2_qualify.py` and `build/m2_license.py` unchanged), `freshbench pilot count-rust` |
 | build image | `BUILD_IMAGE_LANG` in `ci/pins.env` (the image `m2-cpp` uses: rustc and cargo 1.100.1 with the AArch64 std, pinned by sha256 in `build/Dockerfile.lang`) |
 | dataset | one dataset repository for this corpus (M2-D19), at a revision this README will pin |
@@ -49,26 +49,26 @@ release) is not met by this corpus.
 ## Candidates
 
 `selection/enumerate_created.py` (`build_open`, the open-rule path) on the proposed rule; snapshot
-2026-12-21T12:31:56Z. The search has no licence qualifier: each result's licence is checked against
+2026-12-21T14:19:18Z. The search has no licence qualifier: each result's licence is checked against
 the rule, so the counts below also give the candidates under any licence. Star ranges and, where
 needed, creation-date ranges keep every query inside the search API's 1,000 results
 (`selection/m2-rust/queries.jsonl.gz` has every query and page; no slice fell short of its
-`total_count`; no response had `incomplete_results`). 25,194 distinct repositories were found.
+`total_count`; no response had `incomplete_results`). 25,199 distinct repositories were found.
 
 Per band (measured; "any licence" is every search result that passes every rule check except the
 licence; "over 200 MB" counts candidates above the old cap):
 
 | band (stars) | share | any licence | OSI or `other` | after `exclude.py` and M1 | of which `other` | over 200 MB | pinned prefix | pinned |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 50-499 | 10 | 20,776 | 18,361 | 18,124 | 2,600 | 495 | 1,000 | 1,000 |
-| 500-4999 | 10 | 3,824 | 3,647 | 3,576 | 312 | 221 | 1,000 | 1,000 |
+| 50-499 | 10 | 20,779 | 18,364 | 18,127 | 2,600 | 495 | 1,000 | 1,000 |
+| 500-4999 | 10 | 3,826 | 3,649 | 3,578 | 312 | 221 | 1,000 | 1,000 |
 | >=5000 | 10 | 591 | 577 | 566 | 59 | 119 | 1,000 | 566 |
-| all | 30 | 25,191 | 22,585 | 22,266 | 2,971 | 835 | | 2,566 |
+| all | 30 | 25,196 | 22,590 | 22,271 | 2,971 | 835 | | 2,566 |
 
 The licence check dropped 2,477 repositories without a licence, and 75 CC0-1.0, 35 WTFPL, 9
 CC-BY-4.0, 9 CC-BY-SA-4.0, 2 BSD-4-Clause (not OSI-approved); the other rule checks dropped 2 (2
 with no or another primary language); `selection/exclude.py` dropped 319 by name or owner.
-Candidates by licence: MIT 8,620, Apache-2.0 6,531, `other` 2,971, GPL-3.0 2,012, AGPL-3.0 762,
+Candidates by licence: MIT 8,622, Apache-2.0 6,532, `other` 2,971, GPL-3.0 2,013, AGPL-3.0 763,
 MPL-2.0 410, BSD-3-Clause 272, GPL-2.0 157, Unlicense 128, BSD-2-Clause 90, LGPL-3.0 80, ISC 77, and
 17 other licences. 1 pinned candidate is a SHA-256 repository (a 64-digit pin).
 
