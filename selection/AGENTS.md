@@ -66,9 +66,9 @@ CPP-8, decided 2026-12-04):
   no verdict and is in the next window) and never added by hand.
 
 `selection/m2-zig/` holds the proposed rule (`"status": "proposed"`; its `open_decisions` are the
-owner's) and the candidate snapshot of `m2-zig`, made by the same `enumerate_created.py`. `supply.json`
-and `zon-census.json` are measured evidence for the open decisions; no script reads them and neither is
-a verdict. `qualify-m2-zig.yml` refuses to start until the rule is decided.
+owner's) and the candidate snapshot of `m2-zig`, made by the same `enumerate_created.py` under the open
+rule of 2026-12-21 (no cutoff, popularity strata). `supply.json` and `zon-census.json` are measured
+evidence of the superseded window and snapshot; no script reads them and neither is a verdict. `qualify-m2-zig.yml` refuses to start until the rule is decided.
 
 ## Dynamic corpus `d1`
 

@@ -10,38 +10,75 @@ Face. FreshBench has no Zig scorer yet (see [Before truth](#before-truth-scorer-
 |---|---|
 | corpus id | `m2-zig` (a rebuild is `m2-zig-r2`, never an edit) |
 | rule | [`selection/m2-zig/rule.json`](../../selection/m2-zig/rule.json), `"status": "proposed"`; its `open_decisions` are the owner's |
-| candidates | [`selection/m2-zig/candidates.json`](../../selection/m2-zig/candidates.json): 306, ordered and pinned, no verdict |
+| candidates | [`selection/m2-zig/candidates.json`](../../selection/m2-zig/candidates.json) (header) and `candidates.jsonl.gz`: 599 in three star bands, ordered, every one pinned (each band is shorter than its pinned prefix), no verdict |
 | qualification | `.github/workflows/qualify-m2-zig.yml`, `build/m2_zig_qualify.py` (calls `build/m2_qualify.py` and `build/m2_license.py`), `build/m2_zig_measure.py` |
 | toolchain | Zig 0.17.1, the newest stable release on 2026-12-21: `zig-x86_64-linux-0.17.1.tar.xz`, 57,411,036 bytes, sha256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a` (`ziglang.org/download/index.json`; its minisign signature verified against ziglang.org's key on 2026-12-21), in `build/Dockerfile.lang` at `/opt/zig` |
 | build image | not built. `image-lang.yml` builds `build/Dockerfile.lang` and, before the push, the Zig smoke (`build/m2_zig_smoke/`); the digest is then committed as `BUILD_IMAGE_ZIG` (its own pin, so `BUILD_IMAGE_LANG` of the other corpora does not move) |
 | dataset | not chosen (one dataset repository per corpus, as M2-D19 decided for `m2-cpp`) |
 
+## Candidate scope (owner, 2026-12-21)
+
+The owner's second set of decisions of 2026-12-21 (`docs/rfc-m2-corpus.md` revision 4: status,
+section 8.0, M2-D22 to M2-D24) applies to this rule:
+
+* **No freshness cutoff and no star cap.** No creation-date or root-commit cutoff; stars 50 or more
+  (the proposed floor of 10 of ZIG-1 is superseded by the decided 50). Creation and root-commit
+  dates are still recorded as metadata; no selection rule and no score reads them.
+* **Every OSI-approved licence, copyleft included, and `other`.** The repository's GitHub licence
+  key only narrows the population (`candidates.licenses_from` in the rule names the sources); the
+  licence gate `osi-v1`, built in its own change, decides on the licence files.
+* **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets for large repositories are a
+  paper estimate (`large_repository_budgets`, M2-D23).
+* **Popularity strata (M2-D22, decided).** Bands of 50-499, 500-4,999 and 5,000 or more stars,
+  pinned at enumeration. Each band gets an equal share of the 20 projects (7, 7 and 6: how the
+  remainder is placed is proposed, `open_decisions`), filled in hash order within the band. A short
+  band is reported and never filled from another band.
+* **Size strata** (`strata`, `docs/rfc-stratification.md` section 8, PR #281): proposed; S1-S7 are
+  not decided and the size bands are placeholders, since no Zig project code bytes are measured.
+
+**No claim of freshness.** This population includes code that predates the training data of
+LLM-based decompilers and code tool developers may have tuned against. Contamination is a
+hypothesis, never a measured claim: no report may call these rows fresh, unseen or uncontaminated,
+and a difference between popularity bands is not evidence of contamination. #111's revisit
+condition (rows newer than every registered release) is not met by this corpus.
+
 ## Candidates
 
-`selection/enumerate_created.py`, unchanged, on the proposed rule; snapshot 2026-12-21T10:27:52Z. Ten
-queries, one per permissive licence, each `language:"Zig" stars:10..3000 created:>=2026-01-01
-fork:false archived:false template:false size:<=204800 license:<id>`
-(`selection/m2-zig/queries.json` has every query and page).
+`selection/enumerate_created.py` (`build_open`, the open-rule path) on the proposed rule; snapshot
+2026-12-21T12:12:05Z. The search has no licence qualifier: each result's licence is checked against
+the rule, so the counts below also give the candidates under any licence. Star ranges and, where
+needed, creation-date ranges keep every query inside the search API's 1,000 results
+(`selection/m2-zig/queries.jsonl.gz` has every query and page; no slice fell short of its
+`total_count`, and no response had `incomplete_results`).
 
-| stage | candidates | dropped |
-|---|---:|---|
-| search results (union of the ten licences) | 311 | |
-| the rule re-checked on each result | 311 | 0 |
-| `selection/exclude.py` | 306 | 5 `name` (`git` twice, `sqlite`, `zstd`, `lua`) |
-| M1's 20 repositories | 306 | 0 |
-| pinned to the default branch's head | 306 | 0 without a default branch |
+Per band (measured; "any licence" is every search result that passes every rule check but the
+licence; "over 200 MB" counts candidates above the old cap):
 
-The ten `total_count`s are MIT 238, Apache-2.0 69, BSD-3-Clause 4 and 0 for the other seven. One
-candidate (`bybrooklyn/Zinc`, index 302) is a SHA-256 repository: its pin has 64 hex digits.
-`build/m2_qualify.py` on main initialises every fetch as SHA-1, which cannot fetch such a pin, so it
-would end as `infrastructure_failed_twice`. The fix (initialise the pin's object format) is in the
-open m2-c pull request (#278) and must be merged before `m2-zig` is qualified; measured here with the
-same change, a SHA-256 repository is fetched and cloned at its pin.
+| band (stars) | share | any licence | OSI or `other` | after `exclude.py` and M1 | of which `other` | over 200 MB | pinned prefix | pinned |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 50-499 | 7 | 602 | 520 | 505 | 42 | 10 | 700 | 505 |
+| 500-4999 | 7 | 92 | 86 | 85 | 7 | 5 | 700 | 85 |
+| >=5000 | 6 | 10 | 9 | 9 | 0 | 2 | 600 | 9 |
+| all | 20 | 704 | 615 | 599 | 49 | 17 | | 599 |
 
-### Supply (measured 2026-12-21, `selection/m2-zig/supply.json`)
+The licence check dropped 86 repositories without a licence, 2 WTFPL and 1 CC0-1.0 (neither is
+OSI-approved); `selection/exclude.py` dropped 16 by name. Candidates by licence: MIT 407, `other`
+49, Apache-2.0 46, GPL-3.0 38, 0BSD 11, Unlicense 10, AGPL-3.0 7, MPL-2.0 7, BSD-3-Clause 7,
+GPL-2.0 4, EUPL-1.2 3, UPL-1.0 2, BSD-2-Clause 2, and one each of ISC, BlueOak-1.0.0, LGPL-3.0,
+Zlib, EPL-2.0 and MIT-0. The band of 5,000 or more stars holds 9 candidates for a share of 6, so it
+is likely to be short; it is reported, never filled from another band.
 
-`language:"Zig"`, the same qualifiers, `total_count` per query. "Permissive" is the sum of the ten
-licences; `other` is GitHub's `license:other`, which the rule does not take.
+**Pinning.** The first 100 x share candidates of each band, in hash order within the band, are
+pinned to their default branch's head at enumeration (proposed, `popularity_strata.pin_prefix`).
+Every Zig band is shorter than its prefix, so every candidate is pinned. A later candidate of a
+longer band is reached only by `enumerate_created.py extend`, recorded in the snapshot. The files'
+sha256 are in the rule (`snapshot`) and in the header; `enumerate_created.py verify
+selection/m2-zig selection/m2-zig/rule.json` checks the files and every row against the rule.
+
+### Superseded evidence (measured 2026-12-21, `selection/m2-zig/supply.json`)
+
+Search counts at four creation cutoffs and two star floors, the evidence for ZIG-1, which the scope
+decision superseded. Kept as measured; no script reads it.
 
 | created on or after | stars 50..3000: all / permissive / `other` | stars 10..3000: all / permissive / `other` |
 |---|---:|---:|
@@ -50,15 +87,16 @@ licences; `other` is GitHub's `license:other`, which the rule does not take.
 | 2025-10-03 | 164 / 117 / 16 | 606 / 414 / 47 |
 | 2026-01-01 | 127 / 90 / 16 | 465 / 311 / 39 |
 
-The RFC's counts of 2026-12-03 (`docs/rfc-m2-corpus.md` section 10: 119 / 84 and 432 / 286 at
-2026-01-01) have grown as repositories gained stars. No Zig yield is measured: no Zig candidate has
-ever been built by FreshBench.
+No Zig yield is measured: no Zig candidate has ever been built by FreshBench.
 
 ### Zig versions the candidates declare (measured 2026-12-21, `selection/m2-zig/zon-census.json`)
 
-`build.zig` and `build.zig.zon` of each candidate at its pin, read from raw.githubusercontent.com
-(nothing cloned, built or run). This is evidence for the toolchain decision, not a verdict and not
-read by any script; the screen decides each candidate from its own clone.
+`build.zig` and `build.zig.zon` of each of the 306 candidates of the superseded snapshot (created
+on or after 2026-01-01, 10-3,000 stars, permissive licences) at its pin, read from
+raw.githubusercontent.com (nothing cloned, built or run). This is evidence for the toolchain
+decision, not a verdict and not read by any script; the screen decides each candidate from its own
+clone. The open snapshot holds older projects too, so its share of manifests that predate 0.17 is
+likely larger (not measured).
 
 | | candidates |
 |---|---:|
@@ -78,10 +116,12 @@ read by any script; the screen decides each candidate from its own clone.
 The screen (no image) and the build (the pinned image) of `build/m2_zig_qualify.py`. The first
 failure is the verdict.
 
-1. As `m2-cpp`: the licence is one of the ten and the repository was created on or after 2026-01-01
-   (re-checked); every root commit reachable from the pin is on or after 2026-01-01T00:00:00Z
-   (`root_commit_before_cutoff`); it clones at the pin with submodules (one protocol, symlinks as
-   plain files, no LFS).
+1. As `m2-cpp`: the licence is re-checked against the rule; the root commits reachable from the pin
+   are fetched and their dates recorded (no cutoff applies under the open rule); it clones at the pin
+   with submodules (one protocol, symlinks as plain files, no LFS). The code still implements the
+   superseded checks (the licence among the ten, `created_before_cutoff`,
+   `root_commit_before_cutoff`) and does not yet read the open rule: see
+   [Before qualification](#before-qualification-the-open-rule).
 2. A `build.zig` at the root (`no_build_zig`).
 3. `build.zig.zon`'s `minimum_zig_version`, compared as a semantic version with the pinned 0.17.1: a
    newer one is `zig_version_mismatch`. An older or missing one is recorded (`zon.fit`) and the build
@@ -96,8 +136,9 @@ failure is the verdict.
    offline builds. A failure Zig reports at a `build.zig.zon` location (an HTTP 404, a hash mismatch,
    an invalid manifest) is `dependency_unavailable`; a network failure (connection, timeout, HTTP 408,
    429 or 5xx) is tried three times, then `dependency_fetch_failed`, an infrastructure result.
-6. The licence gate of `m2-cpp` (`build/m2_license.py`, fail closed) over the tree and every package
-   (`license_scan_failed`), the project's own licence text (`no_license_text`), and a licence text in
+6. The licence gate (`build/m2_license.py`, fail closed; `osi-v1` under the open rule, `m2-cpp`'s
+   permissive gate in the code today) over the tree and every package (`license_scan_failed`), the
+   project's own licence text (`no_license_text`), and a licence text in
    every fetched package (`dependency_license_missing`): Zig keeps only the files a package lists in
    its `paths`, so a package can arrive without one.
 7. Per architecture (x86_64, aarch64), per mode (`debug` first, then `safe`, `fast`), offline and
@@ -115,8 +156,10 @@ failure is the verdict.
    * the `debug` build has at least 50 distinct project-owned Zig functions with code
      (`too_few_functions`), counted by `build/m2_zig_measure.py` in the image;
    * the pinned `llvm-strip` and its verification (`strip_failed`).
-8. The corpus would be the first 20 qualifiers in hash order, or all qualifiers when the candidates run
-   out (`decide` of `build/m2_qualify.py`).
+8. The corpus would be, in each popularity band, the first qualifiers of the band in hash order up to
+   its share (7, 7, 6), or all of the band's qualifiers when its candidates run out; a short band is
+   reported and never filled from another band. `decide` of `build/m2_qualify.py` still walks one
+   hash order for all candidates: see [Before qualification](#before-qualification-the-open-rule).
 
 What each build records (`qualification.jsonl` through the build records): the mode and target every
 installed executable was compiled with, its machine, type, `.interp`, `.rela.text`, `.comment`, the
@@ -124,6 +167,21 @@ DWARF compile units with their `DW_AT_language` and producer, the backend of the
 (`self_hosted`, `llvm`), the project-owned Zig and other functions, the build's seconds; the
 screen records `build.zig.zon` (minimum version, URL, path and lazy dependencies) and the packages
 with their licence files.
+
+## Before qualification: the open rule
+
+The qualification code predates the scope decision. Before the first window, and after `osi-v1`
+lands (branch `selection/m2-license-audit`):
+
+* the screen of `build/m2_zig_qualify.py` (and `build/m2_qualify.py`, shared) must read a rule
+  without `created_on_or_after` and `root_commit_on_or_after` as having no cutoff, still recording
+  `root_commit_at`, and must check the licence against the rule's OSI list and `other`;
+* the licence gate must be `osi-v1`, for the project and for every fetched package (ZIG-8);
+* `plan` and `decide` must read the compressed snapshot (`enumerate_created.load_open`) and walk the
+  popularity bands: each band in hash order up to its share, only within its pinned prefix, with a
+  short band reported (the shared follow-up of the scope change).
+
+Until then `qualify-m2-zig.yml` refuses to start (the rule is proposed).
 
 ## Zig 0.17.1 facts this rule rests on (measured 2026-12-21)
 

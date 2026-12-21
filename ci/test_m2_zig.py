@@ -18,8 +18,21 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-RULE = json.loads((ROOT / "selection" / "m2-zig" / "rule.json").read_text())
-CANDS = json.loads((ROOT / "selection" / "m2-zig" / "candidates.json").read_text())
+SEL = ROOT / "selection" / "m2-zig"
+RULE = json.loads((SEL / "rule.json").read_text())
+
+
+def pre_scope(rule):
+    """The rule with the window values the owner's candidate-scope decisions of 2026-12-21 superseded
+    (kept in the rule under `superseded`). build/m2_zig_qualify.py and build/m2_qualify.py do not read
+    the open rule yet (no cutoff keys, licence gate osi-v1, the compressed snapshot, the band-aware
+    plan: the follow-ups in corpus/m2-zig/README.md), so their screen is exercised with these."""
+    old = rule["superseded"]["values"]
+    r = json.loads(json.dumps(rule))
+    r["candidates"]["created_on_or_after"] = old["candidates.created_on_or_after"]
+    r["candidates"]["licenses"] = {v.lower(): v for v in old["candidates.licenses"]}
+    r["root_commit_on_or_after"] = old["root_commit_on_or_after"]
+    return r
 
 
 def load(path, name):
@@ -119,7 +132,7 @@ class ZigCase(tq.RepoCase):
         super().setUp()
         t = Path(self.tmp.name)
         self.tarball = zig_tarball(t / "zig.tar.xz")
-        self.rule = json.loads(json.dumps(RULE))
+        self.rule = pre_scope(RULE)
         self.rule["zig"].update(size=os.path.getsize(self.tarball), sha256=mq.sha256_file(self.tarball))
         (t / "MIT.txt").write_text(MIT)
         self.calls = t / "zig-calls"
@@ -542,6 +555,26 @@ class RuleTest(unittest.TestCase):
         wf = (ROOT / ".github" / "workflows" / "qualify-m2-zig.yml").read_text()
         self.assertIn('if [ "$(jq -r .status "$RULE")" != "decided" ]', wf)
 
+    def test_the_candidate_scope_of_2026_12_21(self):
+        # owner, second set (docs/rfc-m2-corpus.md 8.0, M2-D22): no cutoff, no star cap (the star floor
+        # rises from the proposed 10 to the decided 50), every OSI licence and other, 2 GiB, star bands
+        c = RULE["candidates"]
+        self.assertNotIn("created_on_or_after", c)
+        self.assertNotIn("root_commit_on_or_after", RULE)
+        self.assertEqual((c["stars"], c["max_size_kb"], RULE["license_gate"]), ([50, None], 2097152, "osi-v1"))
+        self.assertEqual(len(c["licenses"]), 39)
+        self.assertEqual(c["licenses"]["other"], "NOASSERTION")
+        self.assertIn("gpl-3.0", c["licenses"])
+        self.assertNotIn("cc0-1.0", c["licenses"])  # not OSI-approved
+        s = RULE["popularity_strata"]
+        self.assertEqual([b["stars"] for b in s["bands"]], [[50, 499], [500, 4999], [5000, None]])
+        en.check_strata(RULE)
+        self.assertEqual(s["share"]["per_band"], {"50-499": 7, "500-4999": 7, ">=5000": 6})
+        self.assertEqual(s["pin_prefix"]["per_band"], {k: s["pin_prefix"]["multiple"] * v
+                                                       for k, v in s["share"]["per_band"].items()})
+        self.assertEqual(RULE["strata"]["reference_build"], {"config": "debug", "arch": "x86_64", "compiler": "zig"})
+        self.assertIn("not decided", RULE["strata"]["status"])
+
     def test_the_pinned_zig_is_the_images(self):
         df = (ROOT / "build" / "Dockerfile.lang").read_text()
         z = RULE["zig"]
@@ -578,25 +611,18 @@ class RuleTest(unittest.TestCase):
 
 class SnapshotTest(unittest.TestCase):
     def test_the_snapshot_is_the_rules_window_in_hash_order(self):
-        self.assertEqual(CANDS["corpus"], "m2-zig")
-        self.assertEqual(CANDS["window"], RULE["candidates"])
-        self.assertEqual([r["index"] for r in CANDS["repos"]], list(range(CANDS["count"])))
-        self.assertEqual([r["hash"] for r in CANDS["repos"]], sorted(r["hash"] for r in CANDS["repos"]))
-        for r in CANDS["repos"]:
-            self.assertEqual(r["hash"], en.selection_hash(r["full_name"]))
-            self.assertEqual(r["language"], "Zig")
-            self.assertIn(r["license"], RULE["candidates"]["licenses"].values())
-            self.assertGreaterEqual(r["created_at"], RULE["candidates"]["created_on_or_after"])
-            self.assertRegex(r["commit"], r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")  # SHA-1 or SHA-256
-        self.assertEqual(CANDS["counts"]["pinned"], CANDS["count"])
-        # no verdict yet, and the rule re-applied to the snapshot changes nothing
-        self.assertFalse((ROOT / "selection" / "m2-zig" / "qualification.jsonl").exists())
-        e = json.loads((ROOT / "selection" / "m2-zig" / "excluded.json").read_text())
-        c2, _ = en.recheck(RULE, json.loads(json.dumps(CANDS)), e, "t")
-        self.assertEqual(c2["repos"], CANDS["repos"])
-        q = json.loads((ROOT / "selection" / "m2-zig" / "queries.json").read_text())
-        counts = sum(x["total_count"] for x in q["queries"] if x["role"] == "count")
-        self.assertEqual(counts, CANDS["counts"]["search_unique"])
+        # the open rule: no cutoff, OSI licences and other, star bands, a pinned prefix per band
+        self.assertEqual(en.audit_open(RULE, str(SEL)), [])
+        head, rows = en.load_open(str(SEL))
+        self.assertEqual(head["corpus"], "m2-zig")
+        self.assertEqual(RULE["snapshot"]["files"], {k: v["sha256"] for k, v in head["files"].items()})
+        self.assertEqual((RULE["snapshot"]["taken"], RULE["snapshot"]["candidates"]), (head["snapshot"], head["count"]))
+        self.assertTrue(all(r["language"] == "Zig" for r in rows["candidates.jsonl.gz"]))
+        self.assertEqual((head["counts"]["search_shortfall"], head["counts"]["incomplete_results"]), (0, 0))
+        # every band is shorter than its pinned prefix, so every candidate is pinned
+        self.assertEqual(head["counts"]["pinned"] + head["counts"]["no_default_branch"], head["count"])
+        # no verdict yet
+        self.assertFalse((SEL / "qualification.jsonl").exists())
 
 
 class WorkflowTest(unittest.TestCase):
