@@ -1,24 +1,32 @@
 #!/usr/bin/env python3
 """Qualification of the candidates of the M2 Rust corpus `m2-rust` (docs/rfc-m2-corpus.md 6.3, 12).
 
-The rule is `selection/m2-rust/rule.json`; the ordered, pinned candidates are
-`selection/m2-rust/candidates.json` (selection/enumerate_created.py). The steps and their arguments
-are `build/m2_qualify.py`'s, each one job of `.github/workflows/qualify-m2-rust.yml`:
+The rule is `selection/m2-rust/rule.json`, an open rule (the candidate scope of 2026-12-21:
+popularity strata, no cutoff, `license_gate: "osi-v1"`); <candidates> is its snapshot directory
+`selection/m2-rust` (or the header `candidates.json`), read and audited by `build/m2_qualify.py`
+`load_candidates`. plan, screen, build and decide read the rule through `m2_qualify.check_rule` (M2-D21's
+`manifest_license` is refused under osi-v1) and `effective_rule` (`large_repository_budgets`, M2-D23,
+in place of `budget_s`), and this driver's `check_rust_rule` (osi-v1 is the only dependency gate it
+has). The steps and their arguments are `build/m2_qualify.py`'s, each one job of
+`.github/workflows/qualify-m2-rust.yml`:
 
   plan   <rule> <candidates> <count> [--prior q.jsonl]
-         as m2_qualify, and refused while the rule's `status` is not "decided": a proposed rule
-         never gets a verdict (a verdict fixes the rule).
+         as m2_qualify (per popularity band, inside each band's pinned prefix), and refused while
+         the rule's `status` is not "decided": a proposed rule never gets a verdict (a verdict fixes
+         the rule).
   stale  <q.jsonl or -> <runs.json>           as m2_qualify
   screen <rule> <candidates> <index> <out> <tree-dir> [<licence-dir>]
-         no build: the rule re-checks, the root commits (CPP-2's fetch), the clone at the pin with
-         submodules, the Cargo gates (a root `Cargo.toml`, a committed `Cargo.lock` (M2-D14),
-         `rust-version` the pinned rustc can build, a `fn main`), the repository licence (for a
-         `license:other` candidate, M2-D21 (b): the root manifest's SPDX expression), the licence
-         files of the project's own tree (build/m2_license.py, as CPP-7), then the only step with a
-         network: `cargo vendor --locked` in the pinned image, and the dependency gate on what
-         `cargo metadata` resolves for both targets. Writes <out>/screen.json; every licence file,
-         the vendored crates' too, goes to <licence-dir>; a candidate that passes leaves the vendored
-         tree in <tree-dir>/src.tar.gz.
+         no build: the rule re-checks (the GitHub licence is one of the rule's OSI ids or `other`,
+         `license_not_osi` otherwise), the root commits (CPP-2's fetch; their dates recorded, no
+         cutoff), the clone at the pin with submodules, the Cargo gates (a root `Cargo.toml`, a
+         committed `Cargo.lock` (M2-D14), `rust-version` the pinned rustc can build, a `fn main`), the
+         project's own licence files under the rule's gate (build/m2_license_osi.py `check`, as the
+         shared screen), then the only step with a network: `cargo vendor --locked` in the pinned
+         image, and `m2_qualify.dependency_licenses` on every crate directory cargo vendor wrote
+         (`within="vendor"`). Writes <out>/screen.json; every licence file, the vendored crates' too,
+         goes to <licence-dir>; a candidate that passes leaves the vendored tree in
+         <tree-dir>/src.tar.gz. A fetch or clone that uses up the screen budget is the candidate's
+         `budget_exceeded` (M2-D23), as in the shared screen.
   passed <screen-dir>                          as m2_qualify
   build  <rule> <candidates> <index> <arch> <out> <tree.tar.gz> <screen.json>
          the three builds (`rustc` at O0, O2, Os) of one architecture in the pinned image with
@@ -26,13 +34,22 @@ are `build/m2_qualify.py`'s, each one job of `.github/workflows/qualify-m2-rust.
          `freshbench pilot count-rust` (the selection `rust-prepare` runs), then the pinned
          llvm-strip and its verification. Writes <out>/verdict.json.
   decide <rule> <candidates> <verdict-dir> --out <dir> --window <window.json> [--prior q.jsonl]
-         as m2_qualify (the same fold, the same walk in hash order, the same infrastructure cap).
+         as m2_qualify (the same fold, the same walk per band, the same infrastructure cap).
 
-build/m2_qualify.py is imported, not changed: git, the root-commit fetch, the clone, the confined
-`docker run`, the no-follow snapshot, the strip verification and the decide machinery are its own.
-What is Rust's is here. The infrastructure results this adds (`vendor_fetch_failed`,
-`image_mismatch`) join m2_qualify's INFRASTRUCTURE for this process, so they are retried and capped
-like its own.
+build/m2_qualify.py is imported, not changed: git, the root-commit fetch, the clone, the licence gate,
+the dependency licence gate, the confined `docker run`, the no-follow snapshot, the strip verification
+and the plan/decide machinery are its own. What is Rust's is here. The infrastructure results this adds
+(`vendor_fetch_failed`, `image_mismatch`) join m2_qualify's INFRASTRUCTURE for this process, so they
+are retried and capped like its own.
+
+Dependency licences (osi-v1, #289). Each directory `cargo vendor` writes under `vendor/` is one
+dependency; every one of them, resolved for a target or not (cargo vendors every platform's crates,
+and all of them ship in the screened tree), must hold licence files that pass the same osi-v1 scan as
+the project's and at least one whole licence text or standard header (`dependency_license_missing`
+otherwise: a crate's Cargo.toml `license` field is not a licence text). A licence file under `vendor/`
+outside every crate directory fails too. The record (`dependency_license_record`) has each crate's
+files, expressions and copyleft ids, for M2-D24. `cargo metadata` for each target still refuses a
+package whose manifest is outside the tree (`dependency_outside_tree`) and counts the resolved crates.
 
 Execution. On the runner nothing the candidate built is executed. `cargo vendor` and `cargo metadata`
 run no build script; the project's own `.cargo/config*` is removed before them (it could name a
@@ -45,8 +62,8 @@ import json, os, re, shutil, struct, subprocess, sys, time, tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import m2_license  # noqa: E402
 import m2_qualify as mq  # noqa: E402
+import m2_license_osi  # noqa: E402
 
 RUST_INFRA = {"vendor_fetch_failed", "image_mismatch"}
 mq.INFRASTRUCTURE = mq.INFRASTRUCTURE | RUST_INFRA
@@ -61,54 +78,6 @@ NETWORK = re.compile(
     r"|http2 framing layer|recv failure|send failure|early eof", re.I)
 SHA1 = re.compile(r"[0-9a-f]{40}")
 SEMVER = re.compile(r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?$")
-
-
-# ---- SPDX expressions -------------------------------------------------------------------------
-
-def spdx_all(expr, ids, exceptions=()):
-    """True when every licence of the SPDX expression `expr` is in `ids`, whatever its operators.
-
-    The grammar and the rule of `rust_prepare::permissive` (the check `rust-prepare` and
-    `pilot count-rust` apply to every vendored crate): AND, OR and cargo's legacy `/` all need every
-    operand allowed, so the gate never depends on which alternative a licensee would pick; `WITH`
-    only as `Apache-2.0 WITH <exception>` for an exception in `exceptions`. Fails closed: empty input,
-    a lower-case operator, an unknown id, a `LicenseRef`, a `+`, unbalanced parentheses."""
-    if not isinstance(expr, str):
-        return False
-    toks = expr.replace("(", " ( ").replace(")", " ) ").replace("/", " / ").split()
-    pos = 0
-
-    def atom(depth):
-        nonlocal pos
-        if depth > 32 or pos >= len(toks):
-            return False
-        word = toks[pos]
-        pos += 1
-        if word == "(":
-            if not expr_(depth + 1) or pos >= len(toks) or toks[pos] != ")":
-                return False
-            pos += 1
-            return True
-        if word not in ids:
-            return False
-        if pos < len(toks) and toks[pos] == "WITH":
-            pos += 1
-            if word != "Apache-2.0" or pos >= len(toks) or toks[pos] not in exceptions:
-                return False
-            pos += 1
-        return True
-
-    def expr_(depth):
-        nonlocal pos
-        if not atom(depth):
-            return False
-        while pos < len(toks) and toks[pos] in ("AND", "OR", "/"):
-            pos += 1
-            if not atom(depth):
-                return False
-        return True
-
-    return expr_(0) and pos == len(toks)
 
 
 # ---- Cargo manifests --------------------------------------------------------------------------
@@ -183,11 +152,6 @@ def cargo_gates(rule, c, src):
         want, have = version_tuple(rv), version_tuple(rule["rustc_release"])
         if want is None or want > have:
             return "rust_version_unsupported", rec
-    if c["license"] in rule.get("manifest_license", []):
-        lic = package_field(manifest, "license")
-        rec["manifest_license"] = lic
-        if not spdx_all(lic, set(rule["permissive"])):
-            return "license_not_permissive", rec
     if not has_main(src):
         return "no_main", rec
     return None, rec
@@ -267,15 +231,12 @@ def vendor(rule, image, src, deadline):
     return "vendor_fetch_failed", {**rec, "vendor_attempts": rule["vendor_attempts"], "why": last[-1500:]}
 
 
-def dependency_gate(rule, src):
-    """Every package `cargo metadata` resolved for a target: a vendored crate's `license` must name
-    only the rule's dependency licences (spdx_all, as rust_prepare checks it); a project package
-    may omit `license` (its tree's licence files are scanned), and a declared one is held to the
-    same rule. A package whose manifest is outside the tree is refused, as rust_prepare refuses it.
-    Returns (result or None, record); the metadata files are removed from the tree."""
-    ids = set(rule["dependency_licenses"])
-    exc = set(rule["dependency_license_exceptions"])
-    bad, crates, outside = set(), set(), set()
+def resolved(rule, src):
+    """What `cargo metadata` resolved for each target of the rule: a package whose manifest is outside
+    the tree is refused (`dependency_outside_tree`, as rust_prepare refuses it); the crates under
+    `vendor/` are counted. Returns (result or None, record); the metadata files are removed from the
+    tree."""
+    crates, outside = set(), set()
     for arch in rule["arches"]:
         rel = f".fb-metadata-{rule['targets'][arch]}.json"
         try:
@@ -289,31 +250,64 @@ def dependency_gate(rule, src):
             path = p.get("manifest_path") or ""
             if not path.startswith("/src/"):
                 outside.add(f"{p.get('name')}@{p.get('version')}")
-                continue
-            vendored = path[len("/src/"):].startswith("vendor/")
-            lic = p.get("license")
-            if vendored:
+            elif path[len("/src/"):].startswith("vendor/"):
                 crates.add(f"{p.get('name')}@{p.get('version')}")
-            if (vendored or lic is not None) and not spdx_all(lic, ids, exc):
-                bad.add(f"{p.get('name')}@{p.get('version')}:{lic}")
-    rec = {"vendored_crates": len(crates)}
+    rec = {"resolved_crates": len(crates)}
     if outside:
         return "dependency_outside_tree", {**rec, "why": sorted(outside)[:20]}
-    if bad:
-        return "dependency_license_failed", {**rec, "why": sorted(bad)[:20]}
+    return None, rec
+
+
+def vendored_crates(src):
+    """{directory name: `vendor/<name>`} for every directory `cargo vendor` wrote (one crate each,
+    whatever platform it is for), never through a link."""
+    root = os.path.join(src, "vendor")
+    if not os.path.isdir(root) or os.path.islink(root):
+        return {}
+    with os.scandir(root) as it:
+        return {e.name: f"vendor/{e.name}" for e in sorted(it, key=lambda e: e.name)
+                if e.is_dir(follow_symlinks=False)}
+
+
+def dependency_gate(rule, src):
+    """`resolved` (which also removes the metadata files), then osi-v1 on every vendored crate
+    (`m2_qualify.dependency_licenses`, `within="vendor"`). Returns (result or None, record):
+    `dependency_outside_tree`, or `dependency_license_failed` / `dependency_license_missing` with the
+    shared gate's problems in `why`; the shared gate's record is `dependency_license_record`."""
+    res, rec = resolved(rule, src)
+    if res:
+        return res, rec
+    deps = vendored_crates(src)
+    res, bad, record = mq.dependency_licenses(rule, src, deps, within="vendor")
+    rec.update(vendored_crates=len(deps), dependency_license_record=record)
+    if res:
+        return res, {**rec, "why": bad[:20]}
     return None, rec
 
 
 # ---- screen -----------------------------------------------------------------------------------
 
+def copy_texts(src, texts, lic_dir):
+    """The licence files ship with the corpus (CPP-7), in an artifact decide never reads."""
+    for rel in texts:
+        dst = os.path.join(lic_dir, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(os.path.join(src, rel), dst, follow_symlinks=False)
+
+
 def screen(rule, c, lic_dir, work, tree_dir=None):
-    """The first failure is the verdict."""
+    """The first failure is the verdict. The cutoffs (none under the open rule), the licence step and
+    the budget verdict are the shared screen's (build/m2_qualify.py `screen`); the object format, the
+    Cargo gates, the vendoring and the dependency gate are Rust's."""
     v = mq.base_record(c)
+    cut = rule["candidates"].get("created_on_or_after")  # an open rule has no cutoff (RFC 8.0)
+    root_cut = rule.get("root_commit_on_or_after")
+    gate = m2_license_osi.gate(rule)
     if c["license"] not in rule["candidates"]["licenses"].values():
-        return {**v, "result": "license_not_permissive"}
+        return {**v, "result": "license_not_permissive" if gate == "cpp7" else "license_not_osi"}
     if not c["commit"]:
         return {**v, "result": "no_head"}
-    if mq.utc(c["created_at"]) < mq.utc(rule["candidates"]["created_on_or_after"]):
+    if cut is not None and mq.utc(c["created_at"]) < mq.utc(cut):
         return {**v, "result": "created_before_cutoff"}
     if not SHA1.fullmatch(c["commit"]):
         # a SHA-256 repository: m2_qualify's fetch and clone and the corpus manifest
@@ -321,11 +315,23 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
         # verdict of its own, never an infrastructure retry.
         return {**v, "result": "unsupported_object_format"}
     deadline = mq.Deadline(rule["budget_s"]["screen"])
+
+    def over_budget(stage, e):
+        """M2-D23: an open rule's candidate that used up the screen budget gets a verdict."""
+        if mq.is_open(rule) and deadline.expired():
+            return {**v, "result": "budget_exceeded", "budget": "screen", "stage": stage, "why": str(e)[-500:]}
+        return None
+
     try:
         flt, roots = mq.fetch_roots(c["full_name"], c["commit"], work, deadline)
     except (RuntimeError, subprocess.TimeoutExpired) as e:
-        return {**v, "result": "root_fetch_failed", "why": str(e)[-500:]}
-    ok, first = mq.root_verdict(roots, rule["root_commit_on_or_after"])
+        return over_budget("root_fetch", e) or {**v, "result": "root_fetch_failed", "why": str(e)[-500:]}
+    if root_cut is None:  # recorded as metadata, never a gate
+        if not roots:
+            return {**v, "result": "root_fetch_failed", "why": f"no root commit reachable from {c['commit']}"}
+        ok, first = True, mq.earliest_root(roots)
+    else:
+        ok, first = mq.root_verdict(roots, root_cut)
     v.update(root_commits=[r for r, _ in roots], root_commit_dates=[d for _, d in roots],
              root_commit_at=first, root_fetch_filter=flt)
     if not ok:
@@ -333,42 +339,43 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     src = os.path.join(work, "src")
     ok, subs, why = mq.clone(c["full_name"], c["commit"], src, deadline)
     if not ok:
-        return {**v, "result": "clone_failed", "why": why}
+        return over_budget("clone", why) or {**v, "result": "clone_failed", "why": why}
     v["submodules"] = subs
     res, rec = cargo_gates(rule, c, src)
     v.update(rec)
     if res:
         return {**v, "result": res}
-    # the project's own licence files; vendor/ is the vendoring's, checked by the dependency gate
+    # the project's own licence files under the rule's gate; vendor/ is replaced by cargo vendor and
+    # checked by the dependency gate
     texts = [t for t in mq.license_texts(src) if not t.startswith("vendor/")]
     v["license_files"] = texts
-    for rel in texts:  # licence files ship with the corpus
-        dst = os.path.join(lic_dir, rel)
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copyfile(os.path.join(src, rel), dst, follow_symlinks=False)
-    bad = m2_license.scan(src, texts, set(rule["permissive"]))
-    if bad:
-        return {**v, "result": "license_scan_failed", "why": bad[:20]}
-    if not [t for t in texts if m2_license.counts_as_license(src, t)]:
-        return {**v, "result": "no_license_text"}
+    copy_texts(src, texts, lic_dir)
+    res, bad, record = m2_license_osi.check(rule, src, texts)
+    if record is not None:  # osi-v1: the SPDX expressions found and the copyleft ids (source to ship)
+        v["license_record"] = record
+    if res == "license_scan_failed":
+        return {**v, "result": res, "why": bad[:20]}
+    if res:
+        return {**v, "result": res}
     image = os.environ.get("FB_IMAGE", "")
     if not mq.DIGEST_IMAGE.match(image):
         raise SystemExit(f"FB_IMAGE must be pinned by digest, not {image!r}")
     if not pull(rule, image):
         return {**v, "result": "docker_error", "why": "image pull failed"}
-    if os.path.lexists(os.path.join(src, "vendor")):  # cargo vendor writes it anew
+    committed = os.path.join(src, "vendor")
+    if os.path.lexists(committed):  # cargo vendor writes it anew
         v["committed_vendor_replaced"] = True
-        shutil.rmtree(os.path.join(src, "vendor"))
+        if os.path.isdir(committed) and not os.path.islink(committed):
+            shutil.rmtree(committed)
+        else:
+            os.remove(committed)
     res, rec = vendor(rule, image, src, deadline)
     v.update(rec)
     if res:
         return {**v, "result": res}
     vtexts = [t for t in mq.license_texts(src) if t.startswith("vendor/")]
     v["vendored_license_files"] = len(vtexts)
-    for rel in vtexts:  # the vendored crates' licence texts ship with the corpus too
-        dst = os.path.join(lic_dir, rel)
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copyfile(os.path.join(src, rel), dst, follow_symlinks=False)
+    copy_texts(src, vtexts, lic_dir)  # the vendored crates' licence texts ship with the corpus too
     res, rec = dependency_gate(rule, src)
     v.update(rec)
     if res:
@@ -565,16 +572,46 @@ def plan_allowed(rule):
                          "no qualification window runs under an undecided rule")
 
 
+def check_rust_rule(rule):
+    """The vendored crates' only licence gate here is osi-v1's (`m2_qualify.dependency_licenses`):
+    a rule under another gate is refused before any step, never screened with a gate half applied."""
+    if m2_license_osi.gate(rule) != "osi-v1":
+        raise SystemExit(f"{rule.get('corpus')}: license_gate is {m2_license_osi.gate(rule)!r}; "
+                         "build/m2_qualify_rust.py has only the osi-v1 dependency gate")
+    return rule
+
+
+def rule_and_candidates(rule_path, cands_path):
+    """m2_qualify's (`check_rule`, `effective_rule`, `load_candidates` with its audit), then
+    `check_rust_rule`."""
+    rule, cands = mq.rule_and_candidates(rule_path, cands_path)
+    return check_rust_rule(rule), cands
+
+
+def screen_job_seconds(rule):
+    """The screen job's worst case: m2_qualify's (the screen budget, checkout and uploads) plus the
+    image pull of the vendoring, at most three attempts of `budget_s.pull` with their pauses."""
+    return mq.screen_job_seconds(rule) + 3 * (rule["budget_s"]["pull"] + 10)
+
+
+def build_job_seconds(rule):
+    """The build job's worst case: m2_qualify's sum (every build of one arch with its outer 120 s, the
+    O0 count, every strip, the pack and the job's overhead, which holds the image pull)."""
+    return mq.build_job_seconds(rule)
+
+
 def main(argv):
     cmd = argv[0]
     work = os.environ.get("FB_WORK") or os.environ.get("RUNNER_TEMP") or "/tmp"
-    if cmd in ("stale", "passed", "decide"):
+    if cmd in ("stale", "passed"):
         return mq.main(argv)
-    if cmd == "plan":
-        plan_allowed(mq.load(argv[1]))
+    if cmd in ("plan", "decide"):
+        if cmd == "plan":
+            plan_allowed(mq.load(argv[1]))
+        check_rust_rule(mq.check_rule(mq.load(argv[1])))
         return mq.main(argv)
     if cmd == "screen":
-        rule, cands, i, out = mq.load(argv[1]), mq.load(argv[2]), int(argv[3]), argv[4]
+        (rule, cands), i, out = rule_and_candidates(argv[1], argv[2]), int(argv[3]), argv[4]
         tree_dir = argv[5] if len(argv) > 5 else None
         lic_dir = argv[6] if len(argv) > 6 else os.path.join(out, "license")
         c = mq.candidate(cands, i)
@@ -583,7 +620,7 @@ def main(argv):
         mq.write_json(os.path.join(out, "screen.json"), v)
         print(json.dumps({"index": i, "result": v["result"]}))
     elif cmd == "build":
-        rule, cands, i, arch, out = mq.load(argv[1]), mq.load(argv[2]), int(argv[3]), argv[4], argv[5]
+        (rule, cands), i, arch, out = rule_and_candidates(argv[1], argv[2]), int(argv[3]), argv[4], argv[5]
         tree, screen_json = argv[6], argv[7]
         c = mq.candidate(cands, i)
         s = mq.read_record(screen_json, dict) or {}

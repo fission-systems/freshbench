@@ -1,33 +1,41 @@
 name: qualify-m2-rust
 # Qualification of the m2-rust candidates (docs/rfc-m2-corpus.md 6.3 and 12; build/m2_qualify_rust.py,
-# which reuses build/m2_qualify.py). One dispatch is one window: the next `count` candidates of
-# selection/m2-rust/candidates.json, in hash order, without a final verdict in
-# selection/m2-rust/qualification.jsonl. `decide` folds this run's attempts into that file and says
-# whether the corpus is complete (the first `projects` qualifiers in hash order), needs another
-# window, or is exhausted. Its qualification.jsonl replaces the committed one in a reviewed change
+# which reuses build/m2_qualify.py). One dispatch is one window: the next `count` candidates of the
+# open snapshot selection/m2-rust, taken per popularity band in hash order inside each band's pinned
+# prefix, without a final verdict in selection/m2-rust/qualification.jsonl. `decide` folds this
+# run's attempts into that file and says whether the corpus is complete (each band's share of
+# qualifiers in hash order), needs another window, or is exhausted (a short band is reported, never
+# filled from another band). Its qualification.jsonl replaces the committed one in a reviewed change
 # before the next window; `plan` refuses to start while a finished run's results are not committed,
 # and refuses while selection/m2-rust/rule.json is not "decided" (a verdict fixes the rule).
-#   screen: root commits (commits only), clone with submodules, the Cargo gates, the project's licence
-#           files; then, in the pinned image and with the network (the only step that has one),
-#           `cargo vendor --locked` and the dependency licence gate on `cargo metadata`; the vendored
-#           tree is kept for the builds
+#   screen: root commits (commits only; dates recorded, no cutoff), clone with submodules, the Cargo
+#           gates, the project's licence files (osi-v1); then, in the pinned image and with the network
+#           (the only step that has one), `cargo vendor --locked`, `cargo metadata` and the osi-v1
+#           licence gate on every vendored crate; the vendored tree is kept for the builds
 #   build:  one job per (candidate, arch) that passed the screen, on that tree; `build_rust` at O0,
 #           O2, Os offline and confined in the pinned image, .rela.text, the O0 count
 #           (`freshbench pilot count-rust`), strip verification
 # An infrastructure failure is retried in a later window, at most rule.json's
 # max_infrastructure_attempts times; every attempt carries its run id.
-# Never run while a sweep runs: `plan` refuses when an evaluate or sweep run is active, and
-# sweep.yml refuses to start while this workflow runs. Manual only; nothing here publishes.
+# Never run while a sweep or another M2 qualification runs (CPP-5): the `qualify-m2` lock is every
+# qualify-m2-* workflow's, `plan` refuses when an evaluate, sweep or other qualify-m2-* run is active,
+# and sweep.yml refuses to start while any qualify-m2-* runs. The jobs' timeouts hold the rule's
+# effective budgets (large_repository_budgets, M2-D23; ci/test_m2_qualify_rust.py checks them).
+# Manual only; nothing here publishes.
 on:
   workflow_dispatch:
     inputs:
       count: { description: "candidates in this window (1-128)", required: true, default: "100" }
       max_parallel: { description: "concurrent jobs (1-30)", default: "24" }
 permissions: { contents: read }
-concurrency: { group: qualify-m2-rust, cancel-in-progress: false }
+# one lock for every qualify-m2-* workflow: the runners are shared, so two qualifications never run
+# at once (a second dispatch waits; ci/test_m2_qualify_open.py checks every qualify-m2-* takes it)
+concurrency: { group: qualify-m2, cancel-in-progress: false }
 env:
   RULE: selection/m2-rust/rule.json
-  CANDIDATES: selection/m2-rust/candidates.json
+  # the open snapshot's directory (m2_qualify.load_candidates; audited against the rule before any
+  # step)
+  SNAPSHOT: selection/m2-rust
   PRIOR: selection/m2-rust/qualification.jsonl
 jobs:
   plan:
@@ -60,6 +68,15 @@ jobs:
               if [ "$n" != 0 ]; then echo "$wf has $n $st run(s): no qualification during a sweep (CPP-5, M2-D15)" >&2; exit 1; fi
             done
           done
+          # the shared lock serialises the qualify-m2-* workflows; any other run in progress stops this
+          # one too, this workflow's own included: a run dispatched from a ref whose workflow predates
+          # the lock holds another concurrency group and may still be building
+          for f in .github/workflows/qualify-m2-*.yml; do
+            wf=$(basename "$f")
+            n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$wf" --status in_progress --json databaseId \
+              -q "[.[] | select(.databaseId != $GITHUB_RUN_ID)] | length")
+            if [ "$n" != 0 ]; then echo "$wf has $n run(s) in progress: one M2 qualification at a time" >&2; exit 1; fi
+          done
           # every finished run that left a `qualification` artifact must be in the committed file
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/qualify-m2-rust.yml/runs?status=completed&per_page=100" \
             --jq '.workflow_runs[].id' > runs.txt
@@ -69,7 +86,7 @@ jobs:
           done < runs.txt | jq -s . > runs.json
           prior=(); if [ -f "$PRIOR" ]; then prior=(--prior "$PRIOR"); fi
           python3 build/m2_qualify_rust.py stale "$( [ -f "$PRIOR" ] && echo "$PRIOR" || echo - )" runs.json
-          w=$(python3 build/m2_qualify_rust.py plan "$RULE" "$CANDIDATES" "$COUNT" "${prior[@]}")
+          w=$(python3 build/m2_qualify_rust.py plan "$RULE" "$SNAPSHOT" "$COUNT" "${prior[@]}")
           {
             echo "window=$w"
             echo "arches=$(jq -c .arches "$RULE")"
@@ -79,9 +96,10 @@ jobs:
   screen:
     needs: plan
     runs-on: ubuntu-24.04
-    # rule.json budget_s.screen (45 min) plus three image pulls of at most budget_s.pull (8 min) each,
-    # checkout and upload; ci/test_m2_qualify_rust.py checks the sum fits
-    timeout-minutes: 90
+    # the effective screen budget (large_repository_budgets: 90 min) plus three image pulls of at most
+    # budget_s.pull (8 min) each, checkout and upload: 7470 s (build/m2_qualify_rust.py
+    # screen_job_seconds; ci/test_m2_qualify_rust.py checks the sum fits)
+    timeout-minutes: 130
     permissions: { contents: read, packages: read }
     strategy:
       fail-fast: false
@@ -102,7 +120,7 @@ jobs:
           INDEX: ${{ matrix.cand.index }}
           FB_IMAGE: ${{ needs.plan.outputs.image }}
         run: |
-          python3 build/m2_qualify_rust.py screen "$RULE" "$CANDIDATES" "$INDEX" "$RUNNER_TEMP/screen" "$RUNNER_TEMP/tree" "$RUNNER_TEMP/license"
+          python3 build/m2_qualify_rust.py screen "$RULE" "$SNAPSHOT" "$INDEX" "$RUNNER_TEMP/screen" "$RUNNER_TEMP/tree" "$RUNNER_TEMP/license"
           cat "$RUNNER_TEMP/screen/screen.json"
       - name: registry logout
         if: always()
@@ -164,9 +182,10 @@ jobs:
     needs: [plan, gather, freshbench]
     if: ${{ !cancelled() && needs.gather.result == 'success' && needs.freshbench.result == 'success' && needs.gather.outputs.passed != '[]' }}
     runs-on: ubuntu-24.04
-    # rule.json budget_s: 3 builds x 77 min + 1 count x 15 min + 3 strips x 10 min + pack 10 min
-    # + 30 min (setup, image pull) = 316 min; ci/test_m2_qualify_rust.py checks the sum fits
-    timeout-minutes: 330
+    # the effective budgets (large_repository_budgets): 3 builds x 90 min + 1 count x 15 min + 3 strips
+    # x 10 min + pack 10 min + 30 min (setup, image pull) = 356 min (build/m2_qualify_rust.py
+    # build_job_seconds; ci/test_m2_qualify_rust.py checks the sum fits, and the 6-hour limit)
+    timeout-minutes: 360
     permissions: { contents: read, packages: read }
     strategy:
       fail-fast: false
@@ -214,7 +233,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
           FB_IMAGE: ${{ needs.plan.outputs.image }}
         run: |
-          python3 build/m2_qualify_rust.py build "$RULE" "$CANDIDATES" "$INDEX" "$ARCH" "$RUNNER_TEMP/q" \
+          python3 build/m2_qualify_rust.py build "$RULE" "$SNAPSHOT" "$INDEX" "$ARCH" "$RUNNER_TEMP/q" \
             "$RUNNER_TEMP/tree/src.tar.gz" "$RUNNER_TEMP/screen/screen.json"
           cat "$RUNNER_TEMP/q/verdict.json"
       - name: pack
@@ -266,12 +285,12 @@ jobs:
           set -euo pipefail
           printf '%s' "$WINDOW" > "$RUNNER_TEMP/window.json"
           prior=(); if [ -f "$PRIOR" ]; then prior=(--prior "$PRIOR"); fi
-          python3 build/m2_qualify_rust.py decide "$RULE" "$CANDIDATES" "$RUNNER_TEMP/v" --out "$RUNNER_TEMP/q" \
+          python3 build/m2_qualify_rust.py decide "$RULE" "$SNAPSHOT" "$RUNNER_TEMP/v" --out "$RUNNER_TEMP/q" \
             --window "$RUNNER_TEMP/window.json" "${prior[@]}"
           {
             echo "## m2-rust qualification"
             echo '```json'
-            jq '{state, want, next_start, last_index, shortfall, verdicts, results, unfinished, run_id, qualifiers: (.qualifiers | length)}' "$RUNNER_TEMP/q/decision.json"
+            jq '{state, want, next_start, last_index, shortfall, short_bands, bands, verdicts, results, unfinished, run_id, qualifiers: (.qualifiers | length)}' "$RUNNER_TEMP/q/decision.json"
             echo '```'
             echo "Commit qualification.jsonl as selection/m2-rust/qualification.jsonl before the next window."
           } >> "$GITHUB_STEP_SUMMARY"

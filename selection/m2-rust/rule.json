@@ -157,28 +157,6 @@
   "sample_rule": "m2-rust-sample-v2",
   "min_cell_rows": 30
  },
- "dependency_licenses": [
-  "MIT",
-  "Apache-2.0",
-  "BSD-2-Clause",
-  "BSD-3-Clause",
-  "ISC",
-  "Zlib",
-  "Unlicense",
-  "0BSD",
-  "BSL-1.0",
-  "MIT-0",
-  "Unicode-3.0",
-  "Unicode-DFS-2016",
-  "CC0-1.0",
-  "BSD-3-Clause-Clear",
-  "NCSA",
-  "Python-2.0",
-  "CC-BY-4.0"
- ],
- "dependency_license_exceptions": [
-  "LLVM-exception"
- ],
  "projects": 30,
  "arches": [
   "x86_64",
@@ -221,11 +199,11 @@
  "max_build_output_files": 100000,
  "large_repository_budgets": {
   "status": "proposed, paper estimate (M2-D23: decided in direction, numbers proposed); replaced by one measured build of a candidate in the top size band before the rule is fixed",
-  "assumption": "repositories up to 2 GiB (10 times the old cap); 3 builds in one job per (candidate, architecture), so build_job_overhead + 3 x build = 19800 s stays inside the 6-hour limit of a GitHub-hosted job; disk on a hosted runner is not measured for these sizes",
+  "assumption": "repositories up to 2 GiB (10 times the old cap); 3 builds in one job per (candidate, architecture): 3 x (build + 120) + count + 3 x strip + pack + build_job_overhead = 21360 s stays inside the 6-hour limit of a GitHub-hosted job (build was 6000 s, which with the count, strips, pack and margins came to 23460 s, past it; build/m2_qualify_rust.py build_job_seconds); the screen job: screen + 3 x (pull + 10) + 600 = 7470 s; disk on a hosted runner is not measured for these sizes",
   "budget_s": {
    "screen": 5400,
    "pull": 480,
-   "build": 6000,
+   "build": 5300,
    "count": 900,
    "strip": 600,
    "build_job_overhead": 1800,
@@ -233,7 +211,7 @@
   },
   "max_build_output_bytes": 8589934592,
   "max_build_output_files": 400000,
-  "applies": "replaces budget_s and the output caps above when the rule is fixed; budgets bound runner time only and never enter a score; a project over a budget gets a verdict, never a silent drop; the row cap per (project, build) is unchanged"
+  "applies": "replaces budget_s and the output caps above in every step (build/m2_qualify.py effective_rule, #289; qualify-m2-rust.yml's timeouts hold these); budgets bound runner time only and never enter a score; a project over a budget gets a verdict, never a silent drop; the row cap per (project, build) is unchanged"
  },
  "open_decisions": {
   "projects": "M2-D3: (a) 30, recommended",
@@ -241,7 +219,7 @@
   "o0_min_eligible_functions": "RFC section 6 table: 50 at O0 (the old proposal had 30)",
   "max_rows_per_project_build": "RFC section 6 table: 150",
   "require_cargo_lock": "M2-D14: (a) a committed Cargo.lock is required, recommended",
-  "dependency_licenses": "RFC 6.3: every linked and build-time crate's Cargo.toml license expression satisfiable with these ids (the pilot's set); under the 2026-12-21 scope (every OSI licence for the project), open: (a) keep this list, recommended until osi-v1 defines the dependency side, (b) every OSI id, copyleft crates making the binary copyleft (M2-D24)",
+  "dependency_licenses": "#289 (2026-12-22): qualification holds every crate cargo vendor writes under vendor/ to osi-v1, the project's gate (build/m2_qualify.py dependency_licenses, within=\"vendor\"): its licence files must be whole OSI texts, copyleft included and recorded (M2-D24), and at least one whole text or standard header per crate (dependency_license_missing otherwise; a Cargo.toml `license` field is not a text). The pilot's list (17 ids and Apache-2.0 WITH LLVM-exception, on each resolved crate's Cargo.toml `license` expression; removed from this rule) is no longer read by qualification. Open: (a) align rust_prepare::permissive, which still applies that list at preparation, with osi-v1 before the rule is fixed, recommended (otherwise a crate qualification admits, a copyleft one, fails prepare); (b) keep the list as a second, stricter gate in qualification (every OSI project, permissive crates only); and whether a crate whose only licence statement is its Cargo.toml `license` may pass on that expression (not measured on the candidates)",
   "budget_s": "paper estimate (RFC 11.1: 3-10 min per Rust build, assumption); not measured",
   "license_gate": "osi-v1 (decided in scope: every OSI-approved licence, copyleft included). The gate landed with #286 (build/m2_license_osi.py on the pinned SPDX list build/m2_licenses/spdx-osi-v1.json); candidates.licenses equals m2_license_osi.GITHUB_OSI_LICENSES (BSD-3-Clause-Clear is not OSI-approved there, #286 D-L2)",
   "popularity_strata.pin_prefix": "proposed 100 x the band's share. (a) 100 x, recommended: m2-cpp's observed yield was about 1 % (9 of 915), so a prefix of 100 x share holds about one share of qualifiers at that yield, and a shortfall is met by a recorded extension; (b) 30 x; (c) pin every candidate (one GraphQL request per 50 candidates)",

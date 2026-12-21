@@ -90,7 +90,8 @@ candidate cutoff, the evidence for the cutoff decision; regenerate it, never edi
 decides; `build/m2_qualify_rust.py plan` refuses a window under any other status, so no verdict is made
 under an undecided rule), the snapshot from `enumerate_created.py` (the open rule of 2026-12-21: no
 cutoff, OSI licences and `license:other`, popularity strata; M2-D21 is superseded), and the windowed `qualify-m2-rust.yml`, which reuses
-`build/m2_qualify.py`'s fold, walk and infrastructure cap.
+`build/m2_qualify.py`'s rule check, snapshot audit, per-band plan and decide, infrastructure cap and
+osi-v1 gates (the vendored crates through `dependency_licenses`), under the `qualify-m2` lock.
 
 ### The licence gate of an M2 rule
 

@@ -11,7 +11,7 @@ untouched.
 | corpus id | `m2-rust` (a rebuild is `m2-rust-r2`, never an edit) |
 | rule | [`selection/m2-rust/rule.json`](../../selection/m2-rust/rule.json), proposed; its `open_decisions` name the RFC decision behind each undecided item |
 | candidates | [`selection/m2-rust/candidates.json`](../../selection/m2-rust/candidates.json) (header) and `candidates.jsonl.gz`: 22,271 in three star bands, ordered; a prefix of each band pinned |
-| qualification | `.github/workflows/qualify-m2-rust.yml`, `build/m2_qualify_rust.py` (reuses `build/m2_qualify.py` and `build/m2_license.py` unchanged), `freshbench pilot count-rust` |
+| qualification | `.github/workflows/qualify-m2-rust.yml`, `build/m2_qualify_rust.py` (reuses `build/m2_qualify.py` unchanged: the rule check, the snapshot audit, the per-band plan and decide, the screen's cutoffs and budget verdict, and the osi-v1 gates of `build/m2_license_osi.py` for the project and its crates), `freshbench pilot count-rust` |
 | build image | `BUILD_IMAGE_LANG` in `ci/pins.env` (the image `m2-cpp` uses: rustc and cargo 1.100.1 with the AArch64 std, pinned by sha256 in `build/Dockerfile.lang`) |
 | dataset | one dataset repository for this corpus (M2-D19), at a revision this README will pin |
 
@@ -84,23 +84,23 @@ selection/m2-rust/rule.json` checks the files and every row against the rule.
 
 A candidate qualifies when, in this order (the first failure is its verdict):
 
-1. its GitHub licence is one of the rule's (re-checked; the code still applies the superseded
-   permissive list and creation cutoff, see [Before the first window](#before-the-first-window)); its
+1. its GitHub licence is one of the rule's OSI ids or `other` (re-checked, `license_not_osi`); its
    pin is a SHA-1 commit (`unsupported_object_format` otherwise: the shared fetch and
    clone and the corpus manifest are SHA-1 only; a final verdict, not a retry);
 2. the root commits reachable from the pin are fetched with `m2-cpp`'s commit-only fetch and their
-   dates recorded; no cutoff applies under the open rule (the code still has the superseded
-   `root_commit_before_cutoff`);
-3. it clones at the pin with submodules (`m2-cpp`'s confined clone);
+   dates recorded; no cutoff applies under the open rule;
+3. it clones at the pin with submodules (`m2-cpp`'s confined clone). A fetch or clone that uses up
+   the screen budget is the candidate's `budget_exceeded` (M2-D23, a final verdict); one that fails
+   inside it is an infrastructure failure;
 4. the Cargo gates: a root `Cargo.toml` (`no_root_cargo_toml`) that parses (`cargo_toml_invalid`); a
    committed `Cargo.lock` (`no_cargo_lock`, M2-D14 (a)); a `rust-version` (or the workspace's) no newer
    than the pinned 1.100.1 (`rust_version_unsupported`); a `fn main(` in a `.rs` file outside `vendor`, `target`, test,
    bench and example directories (`no_main`);
 5. the project's own licence files (everything `build/m2_license.py` calls a licence file, outside
-   `vendor/`) pass the fail-closed licence gate (`osi-v1` under the open rule; `m2-cpp`'s permissive
-   gate in the code today) (`license_scan_failed`, `no_license_text`); they ship with the corpus in
-   `license-<index>`. The code also still holds a `NOASSERTION` candidate's root `Cargo.toml` licence
-   to the ten permissive ids (M2-D21 (b), superseded);
+   `vendor/`) pass the fail-closed `osi-v1` gate, as in the shared screen (`license_scan_failed`,
+   `no_license_text`); copyleft passes and is recorded in `license_record`. They ship with the corpus
+   in `license-<index>`. No gate reads the root `Cargo.toml`'s declared licence (M2-D21 is superseded;
+   `build/m2_qualify.py` refuses a rule with `manifest_license` under osi-v1);
 6. the only step with a network, in the pinned image: the project's `.cargo/config*` is removed (it
    could name a rustc or a wrapper; recorded as `cargo_config_replaced`), a committed `vendor/` is
    replaced, `cargo vendor --locked vendor` writes the vendored tree and its source configuration
@@ -112,14 +112,18 @@ A candidate qualifies when, in this order (the first failure is its verdict):
    reached`, `Couldn't resolve host`, a 5xx or 429, ...) is `vendor_fetch_failed` (infrastructure), any
    other is the candidate's `vendor_failed` (a stale lock under `--locked`, a missing crate), with the
    output's tail in `why`;
-7. the dependency gate, the one `rust-prepare` itself applies: every package `cargo metadata` resolves
-   for either target whose manifest is under `vendor/` declares a `license` that names only the rule's
-   `dependency_licenses` (`rust_prepare::permissive`'s seventeen ids; `WITH` only as `Apache-2.0 WITH
-   LLVM-exception`), whatever its operators, so the gate never depends on which alternative a licensee
-   picks (`dependency_license_failed`; a crate with only `license-file` fails too). A project package
-   that declares a licence is held to the same list. A package outside the tree (a path dependency
-   pointing out of it) is `dependency_outside_tree`. The vendored crates' licence files ship in
-   `license-<index>` too;
+7. the dependency gates: a package `cargo metadata` resolves for either target whose manifest is
+   outside the tree (a path dependency pointing out of it) is `dependency_outside_tree`; then every
+   crate directory `cargo vendor` wrote under `vendor/` (resolved for a target or not: cargo vendors
+   every platform's crates, and all of them ship in the screened tree) goes through the shared osi-v1
+   dependency gate (`build/m2_qualify.py` `dependency_licenses`, `within="vendor"`, #289): its licence
+   files must be whole OSI texts (`dependency_license_failed`, also for a licence file under `vendor/`
+   outside every crate), and it must have at least one whole licence text or standard header
+   (`dependency_license_missing`: a crate's Cargo.toml `license` field is not a text). Copyleft
+   crates pass and are recorded in `dependency_license_record` (M2-D24). The vendored crates' licence
+   files ship in `license-<index>` too. Preparation (`rust_prepare::permissive`) still applies the
+   pilot's seventeen-id list to each crate's declared `license`; aligning it is an open decision
+   (`open_decisions.dependency_licenses`);
 8. on each of x86-64 and AArch64, on the screened tree (the build jobs do not fetch again), the three
    builds (`build_rust` at `O0`, `O2`, `Os`, `FB_RUST_TARGET` per architecture) succeed in the pinned
    image, offline and confined like `m2-cpp`'s (`build_failed`, `build_timeout`, `bad_binary_record`,
@@ -139,18 +143,23 @@ minimum, as in `m2-cpp`.
 
 Builds are named as `rows::build_name` names them: `rustc-O0`, `rustc-O2`, `rustc-Os` (x86-64),
 `aarch64-rustc-O0` ... Every limit is in `rule.json` (`budget_s`, `container`,
-`max_build_output_bytes`); the build job's worst case (three builds of 75 min, one count, three strips,
-pack and setup: 316 min) fits its 330-minute timeout. The 75-minute build budget is a paper estimate
-(RFC 11.1 assumes 3-10 min per Rust build); nothing has measured it on these candidates.
+`max_build_output_bytes`). Every step runs under the effective budgets (`build/m2_qualify.py`
+`effective_rule`: `large_repository_budgets`, M2-D23, in place of `budget_s`): the build job's worst
+case (three builds of 88 min plus 2 min each, one count, three strips, pack and setup: 356 min) fits
+its 360-minute timeout, and the screen job's (90 min, three image pulls, checkout and uploads: 125 min)
+its 130 minutes. The large build budget was 6,000 s, whose job came to 391 min, past a hosted job's 6
+hours; it is 5,300 s now. Both are paper estimates (RFC 11.1 assumes 3-10 min per Rust build); nothing
+has measured them on these candidates.
 
 **Infrastructure failures** are `m2-cpp`'s: a fetch that fails after retries, docker itself (a failed
 image pull too), `vendor_fetch_failed`, `image_mismatch`, the count, a missing screened tree, a crash
 or a job that did not finish. Each is retried in a later window; after `max_infrastructure_attempts`
 (2) the final verdict is `infrastructure_failed_twice`. Every attempt is recorded with its run id.
-`decide` is `build/m2_qualify.py`'s: it reads only the fixed paths of the window's candidates. Under
-the open rule it must walk each popularity band in hash order and take the band's first 10
-qualifiers; a band that runs out is every qualifier of the band with its shortfall stated here, never
-filled from another band (today's code walks one hash order; see below).
+`plan` and `decide` are `build/m2_qualify.py`'s: `decide` reads only the fixed paths of the window's
+candidates, and both walk each popularity band in hash order inside its pinned prefix and take the
+band's first 10 qualifiers; a band that runs out is every qualifier of the band with its shortfall
+stated here, never filled from another band, and a band that reaches the end of its prefix stops the
+corpus until a committed `enumerate_created.py extend` record pins more.
 
 **Expected yield (paper estimate).** The Rust pilot qualified 2 of 88 tried (2.3 %, Wilson 95 % lower
 bound 0.6 %; RFC section 10) under weaker, x86-64-only gates. At that rate a pinned prefix of 1,000
@@ -163,19 +172,29 @@ may build less often.
 
 ### The open rule
 
-The qualification code predates the scope decision and does not read the open rule yet. Before the
-first window:
+Done with #289's shared driver (2026-12-22): the screen reads the open rule (no cutoff, dates
+recorded, `license_not_osi`, `budget_exceeded`), the project and its vendored crates go through the
+osi-v1 gates, M2-D21's manifest check is gone, and `plan` and `decide` read the compressed snapshot
+and walk the popularity bands. Still open before the first window:
 
-* the screen (`build/m2_qualify_rust.py`, and `build/m2_qualify.py` where shared) must read a rule
-  without `created_on_or_after` and `root_commit_on_or_after` as having no cutoff, still recording
-  `root_commit_at`, and check the repository's licence against the rule's OSI list and `other`;
-* the project's licence gate is `osi-v1` (#286); whether the dependency list (`dependency_licenses`,
-  which `rust_prepare::permissive` mirrors) follows `osi-v1` is an open decision, and the
-  root-manifest check for `other` (M2-D21 (b)) is removed;
-* `plan` and `decide` must read the compressed snapshot (`enumerate_created.load_open`) and walk the
-  popularity bands: each band in hash order up to its share, only within its pinned prefix, with a
-  short band reported and never filled from another band;
-* the size-strata reserve and the large-repository budgets apply once decided.
+* `rust_prepare::permissive` (preparation) applies the pilot's seventeen ids to each crate's declared
+  licence; qualification now admits every OSI crate (`open_decisions.dependency_licenses`);
+* the size-strata reserve (S1-S7) is not applied by any code yet; the large-repository budgets are
+  applied and are a paper estimate;
+* the shared osi-v1 dependency gate on ordinary crates.io crates. Measured on 2026-12-22 on one
+  lock file that is not a candidate (FreshBench's own `Cargo.lock`: all 257 crates.io packages,
+  each run alone through `dependency_licenses` as `cargo vendor` lays it out): 200 pass, 24 are
+  `dependency_license_missing` (no licence file, only Cargo.toml's `license`: `objc2-*`, `r-efi`,
+  `valuable`, the `winapi-*-gnu` shims ...), and 33 are `dependency_license_failed` on texts the
+  gate does not classify: the Unicode-3.0 licence with ICU4X's attribution after it (`icu_*`,
+  `zerovec`, `yoke`, `litemap` ..., 18), files it leaves unclassified (14 crates; most are short
+  statements that point at the crate's own licence texts: `COPYING` of `memchr`, `aho-corasick`,
+  `walkdir`, `COPYRIGHT` of `rand`, `rustix`), and one ICU text (`tree-sitter`). Crates this common
+  sit in many Rust dependency trees, so under the gate as it is a large share of candidates is likely
+  to fail on a dependency (an inference from one lock file, not measured on the candidates), a
+  property of the gate and not of the candidates.
+  Fail-closed stays; whether the gate learns these forms (the shared licence audit) or the rule
+  accepts something else for crates is an owner decision before the first window.
 
 ### Then
 

@@ -22,21 +22,6 @@ RULE_PATH = ROOT / "selection" / "m2-rust" / "rule.json"
 RULE = json.loads(RULE_PATH.read_text())
 
 
-def pre_scope(rule):
-    """The rule with the window values the owner's candidate-scope decisions of 2026-12-21 superseded
-    (kept in the rule under `superseded`). The qualification code does not read the open rule yet (no
-    cutoff keys, licence gate osi-v1, the compressed snapshot, the band-aware plan: the follow-ups in
-    corpus/m2-rust/README.md), so its screen is exercised with these values."""
-    old = rule["superseded"]["values"]
-    r = json.loads(json.dumps(rule))
-    r["candidates"]["created_on_or_after"] = old["candidates.created_on_or_after"]
-    r["candidates"]["licenses"] = {v.lower(): v for v in old["candidates.licenses"]}
-    r["root_commit_on_or_after"] = old["root_commit_on_or_after"]
-    r["permissive"], r["manifest_license"] = old["permissive"], old["manifest_license"]
-    return r
-
-
-PRE = pre_scope(RULE)
 FIX = ROOT / "ci" / "fixtures" / "m2_licenses"
 WORKFLOW = ROOT / ".github" / "workflows" / "qualify-m2-rust.yml"
 
@@ -52,6 +37,7 @@ sys.path.insert(0, str(ROOT / "build"))
 mr = load(ROOT / "build" / "m2_qualify_rust.py", "m2_qualify_rust")
 mq = mr.mq
 en = load(ROOT / "selection" / "enumerate_created.py", "enumerate_created")
+tos = load(ROOT / "ci" / "test_m2_license_osi.py", "rust_test_m2_license_osi")  # licence texts
 
 GIT_ID = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
           "-c", "init.defaultBranch=main"]
@@ -62,10 +48,12 @@ IMAGE = "ghcr.io/fission-systems/freshbench-build-lang@sha256:" + "a" * 64
 
 
 def decided(**kw):
-    r = pre_scope(RULE)  # the superseded window values the code still reads
+    """The committed (open, osi-v1) rule as the driver reads it once decided: checked, with its
+    effective budgets (build/m2_qualify.py `check_rule`, `effective_rule`)."""
+    r = json.loads(json.dumps(RULE))
     r["status"] = "decided"
     r.update(kw)
-    return r
+    return mq.effective_rule(mq.check_rule(r))
 
 
 def git(cwd, *args, date=None):
@@ -95,7 +83,7 @@ def make_repo(base, name, files, date="2026-02-01T00:00:00+00:00"):
 
 def cand(index, name, commit, created="2026-01-15T00:00:00Z", lic="MIT"):
     return {"index": index, "full_name": f"owner/{name}", "hash": f"{index:064x}", "license": lic,
-            "stars": 100, "created_at": created, "commit": commit}
+            "stars": 100, "created_at": created, "commit": commit, "band": "50-499", "band_index": index}
 
 
 def project(**extra):
@@ -152,9 +140,11 @@ if "vendor" in a and a[0] == "env" and "sh" in a:  # the vendoring container
     if fail:
         sys.stderr.write(fail)
         sys.exit(101)
-    os.makedirs(os.path.join(src, "vendor", "dep"), exist_ok=True)
-    open(os.path.join(src, "vendor", "dep", "Cargo.toml"), "w").write("[package]\n")
-    open(os.path.join(src, "vendor", "dep", "LICENSE-MIT"), "w").write("MIT\n")
+    # what `cargo vendor` writes: {path under vendor/: text}; by default one crate with the MIT text
+    for rel, text in json.loads(open(os.environ["FAKE_VENDOR_FILES"]).read()).items():
+        p = os.path.join(src, "vendor", rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, "w").write(text)
     os.makedirs(os.path.join(src, ".cargo"), exist_ok=True)
     open(os.path.join(src, ".cargo", "config.toml"), "w").write('[source.vendored-sources]\ndirectory = "vendor"\n')
     pkgs = json.loads(os.environ.get("FAKE_PACKAGES", "[]"))
@@ -237,11 +227,17 @@ class Case(unittest.TestCase):
         (t / "x86.elf").write_bytes(elf64(0x3E))
         (t / "a64.elf").write_bytes(elf64(0xB7))
         self.log = t / "docker.log"
+        self.vendor_files({"dep/Cargo.toml": "[package]\n", "dep/LICENSE-MIT": MIT})
         self.env = mock_env(FB_GIT_BASE="file://" + str(self.base), FB_GIT_PROTOCOL="file", FB_RETRY_SLEEP="0",
                             FB_DOCKER=str(t / "docker"), FRESHBENCH_BIN=str(t / "freshbench"), FB_IMAGE=IMAGE,
                             FAKE_LOG=str(self.log), FAKE_ELF_x86_64=str(t / "x86.elf"),
                             FAKE_ELF_aarch64=str(t / "a64.elf"), FAKE_ROWS="80")
         self.env.__enter__()
+
+    def vendor_files(self, files):
+        """The tree the fake `cargo vendor` writes under vendor/ ({path: text})."""
+        (self.t / "vendor.json").write_text(json.dumps(files))
+        os.environ["FAKE_VENDOR_FILES"] = str(self.t / "vendor.json")
 
     def tearDown(self):
         self.env.__exit__(None, None, None)
@@ -286,23 +282,62 @@ class RuleTest(unittest.TestCase):
         # files, so the rule no longer carries the root manifest's permissive list
         self.assertNotIn("manifest_license", RULE)
         self.assertNotIn("permissive", RULE)
-        # the dependency gate is the scorer's own: what qualification admits, prepare admits
-        self.assertEqual(set(RULE["dependency_licenses"]), rust_permissive_ids())
         self.assertEqual(RULE["targets"], {"x86_64": "x86_64-unknown-linux-gnu",
                                            "aarch64": "aarch64-unknown-linux-gnu"})
         self.assertIn('include_bytes!("../../../../selection/m2-rust/rule.json")',
                       (ROOT / "crates/freshbench/src/lang/rust_prepare.rs").read_text())
 
+    def test_the_dependency_gate_is_osi_v1_and_the_scorers_list_is_an_open_decision(self):
+        # #289: the vendored crates go through the shared osi-v1 dependency gate
+        # (build/m2_qualify.py dependency_licenses), so the rule no longer carries the pilot's id list
+        self.assertEqual(RULE["license_gate"], "osi-v1")
+        self.assertNotIn("dependency_licenses", RULE)
+        self.assertNotIn("dependency_license_exceptions", RULE)
+        mq.check_rule(RULE)
+        mr.check_rust_rule(RULE)
+        # preparation still holds every vendored crate to its own list: until that follows osi-v1, a
+        # crate qualification admits (a copyleft one) can fail prepare; the rule says so
+        ids = rust_permissive_ids()
+        self.assertIn("MIT", ids)
+        self.assertNotIn("GPL-3.0-only", ids)
+        note = RULE["open_decisions"]["dependency_licenses"]
+        for word in ("rust_prepare::permissive", "M2-D24", "dependency_license_missing"):
+            self.assertIn(word, note)
+
+    def test_only_the_osi_v1_gate_and_no_manifest_licence(self):
+        # the only dependency gate this driver has is osi-v1's; M2-D21's manifest licence is refused
+        cpp7 = {k: v for k, v in RULE.items() if k != "license_gate"}
+        with self.assertRaises(SystemExit) as e:
+            mr.check_rust_rule(cpp7)
+        self.assertIn("osi-v1", str(e.exception))
+        with tempfile.TemporaryDirectory() as d:
+            bad = dict(RULE, status="decided", manifest_license=["NOASSERTION"])
+            (Path(d) / "r.json").write_text(json.dumps(bad))
+            for cmd in (["screen", str(Path(d) / "r.json"), str(ROOT / "selection" / "m2-rust"), "0", d],
+                        ["plan", str(Path(d) / "r.json"), str(ROOT / "selection" / "m2-rust"), "1"]):
+                p = subprocess.run([sys.executable, str(ROOT / "build" / "m2_qualify_rust.py"), *cmd],
+                                   capture_output=True, text=True)
+                self.assertNotEqual(p.returncode, 0, cmd)
+                self.assertIn("M2-D21", p.stderr, cmd)
+                self.assertFalse((Path(d) / "screen.json").exists())
+
     def test_the_jobs_fit_their_timeouts(self):
+        # the driver runs under the effective budgets (large_repository_budgets, M2-D23), so the
+        # workflow's timeouts hold those, and a hosted job's 6 hours
         import yaml
         wf = yaml.safe_load(WORKFLOW.read_text())
-        b = RULE["budget_s"]
-        n = len(RULE["configs"])
-        build = n * (b["build"] + 120) + b["count"] + n * b["strip"] + b["pack"] + b["build_job_overhead"]
-        self.assertLessEqual(build, wf["jobs"]["build"]["timeout-minutes"] * 60)
-        self.assertLessEqual(wf["jobs"]["build"]["timeout-minutes"], 360)
-        screen = b["screen"] + 3 * (b["pull"] + 10) + 600
-        self.assertLessEqual(screen, wf["jobs"]["screen"]["timeout-minutes"] * 60)
+        for rule in (RULE, mq.effective_rule(RULE)):
+            b = rule["budget_s"]
+            n = len(rule["configs"])
+            build = n * (b["build"] + 120) + b["count"] + n * b["strip"] + b["pack"] + b["build_job_overhead"]
+            self.assertEqual(mr.build_job_seconds(rule), build)
+            self.assertLessEqual(build, wf["jobs"]["build"]["timeout-minutes"] * 60)
+            screen = b["screen"] + 3 * (b["pull"] + 10) + 600
+            self.assertEqual(mr.screen_job_seconds(rule), screen)
+            self.assertLessEqual(screen, wf["jobs"]["screen"]["timeout-minutes"] * 60)
+        for job in wf["jobs"].values():
+            self.assertLessEqual(job.get("timeout-minutes", 360), 360)
+        self.assertEqual(mq.effective_rule(RULE)["budget_s"], RULE["large_repository_budgets"]["budget_s"])
 
 
 class SnapshotTest(unittest.TestCase):
@@ -342,29 +377,10 @@ class SnapshotTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(sel, "qualification.jsonl")))  # no verdict yet
 
 
-# ---- SPDX and the Cargo gates -----------------------------------------------------------------
-
-class SpdxTest(unittest.TestCase):
-    def test_every_licence_must_be_allowed_whatever_the_operator(self):
-        ids = set(RULE["dependency_licenses"])
-        exc = set(RULE["dependency_license_exceptions"])
-        for ok in ("MIT", "MIT OR Apache-2.0", "MIT/Apache-2.0", "(MIT OR Apache-2.0) AND BSD-3-Clause",
-                   "Apache-2.0 WITH LLVM-exception", "Unicode-3.0"):
-            self.assertTrue(mr.spdx_all(ok, ids, exc), ok)
-        # the same cases rust_prepare's own test refuses
-        for bad in ("MIT OR", "MIT GPL-2.0-only", "MIT WITH LLVM-exception", "MIT OR GPL-3.0", "(MIT", "OR MIT",
-                    "", None, "mit", "MIT or Apache-2.0", "LicenseRef-foo", "GPL-2.0+", "Apache-2.0 WITH Foo",
-                    "MIT OR Apache-2.0 OR LGPL-2.1-or-later", "(" * 40 + "MIT" + ")" * 40):
-            self.assertFalse(mr.spdx_all(bad, ids, exc), bad)
-        # the repository's own manifest is held to the ten, without exceptions
-        ten = set(PRE["permissive"])
-        self.assertTrue(mr.spdx_all("MIT OR Apache-2.0", ten))
-        self.assertFalse(mr.spdx_all("Apache-2.0 WITH LLVM-exception", ten))
-        self.assertFalse(mr.spdx_all("CC0-1.0", ten))
-
+# ---- the Cargo gates ------------------------------------------------------------------------
 
 class CargoGateTest(unittest.TestCase):
-    def gate(self, files, lic="MIT", rule=PRE):
+    def gate(self, files, lic="MIT", rule=None):
         with tempfile.TemporaryDirectory() as d:
             for rel, text in files.items():
                 if text is None:
@@ -372,7 +388,7 @@ class CargoGateTest(unittest.TestCase):
                 p = Path(d) / rel
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(text)
-            return mr.cargo_gates(rule, cand(0, "p", "c" * 40, lic=lic), d)
+            return mr.cargo_gates(rule or decided(), cand(0, "p", "c" * 40, lic=lic), d)
 
     def test_each_gate_is_the_verdict_it_names(self):
         self.assertEqual(self.gate(project()), (None, {}))
@@ -394,22 +410,12 @@ class CargoGateTest(unittest.TestCase):
               '[package]\nname = "p"\nversion = "0.1.0"\nrust-version = { workspace = true }\n')
         self.assertEqual(self.gate(project(**{"Cargo.toml": ws}))[0], "rust_version_unsupported")
 
-    def test_license_other_needs_a_permissive_root_manifest(self):
-        dual = CARGO + 'license = "MIT OR Apache-2.0"\n'
-        got = self.gate(project(**{"Cargo.toml": dual}), lic="NOASSERTION")
-        self.assertEqual(got, (None, {"manifest_license": "MIT OR Apache-2.0"}))
-        for toml in (CARGO, CARGO + 'license = "MIT OR GPL-3.0"\n', CARGO + 'license-file = "LICENSE"\n'):
-            self.assertEqual(self.gate(project(**{"Cargo.toml": toml}), lic="NOASSERTION")[0],
-                             "license_not_permissive", toml)
-        virtual = '[workspace]\nmembers = ["a"]\n[workspace.package]\nlicense = "Apache-2.0"\n'
-        self.assertEqual(self.gate(project(**{"Cargo.toml": virtual}), lic="NOASSERTION")[1]["manifest_license"],
-                         "Apache-2.0")
-        inherited = ('[workspace]\n[workspace.package]\nlicense = "GPL-3.0-only"\n'
-                     '[package]\nname = "p"\nversion = "0.1.0"\nlicense.workspace = true\n')
-        self.assertEqual(self.gate(project(**{"Cargo.toml": inherited}), lic="NOASSERTION")[0],
-                         "license_not_permissive")
-        # a candidate GitHub reads as one of the ten is not asked for its manifest's licence
-        self.assertIsNone(self.gate(project(), lic="MIT")[0])
+    def test_no_gate_reads_the_manifests_licence(self):
+        # M2-D21 (b) is superseded: a `license:other` candidate is not held to its root Cargo.toml's
+        # declared licence (osi-v1 reads the licence files), and nothing is recorded from it
+        for toml in (CARGO, CARGO + 'license = "MIT OR GPL-3.0"\n', CARGO + 'license-file = "LICENSE"\n',
+                     CARGO + 'license = "LicenseRef-Proprietary"\n'):
+            self.assertEqual(self.gate(project(**{"Cargo.toml": toml}), lic="NOASSERTION"), (None, {}), toml)
 
     def test_has_main_reads_no_link(self):
         with tempfile.TemporaryDirectory() as d:
@@ -440,8 +446,15 @@ class ScreenTest(Case):
         v = self.screen("ok", project(**{".cargo/config.toml": '[build]\nrustc = "./evil.sh"\n'}))
         self.assertEqual(v["result"], "screened", v)
         self.assertEqual(v["cargo_config_replaced"], [".cargo/config.toml"])
-        self.assertEqual((v["vendored_crates"], v["vendor_attempts"], v["license_files"]), (1, 1, ["LICENSE"]))
+        self.assertEqual((v["vendored_crates"], v["resolved_crates"], v["vendor_attempts"], v["license_files"]),
+                         (1, 1, 1, ["LICENSE"]))
         self.assertEqual(v["vendored_license_files"], 1)
+        # osi-v1 on the project's files and on every vendored crate's, with their records (M2-D24)
+        self.assertEqual(v["license_record"]["copyleft"], [])
+        dep = v["dependency_license_record"]
+        self.assertEqual((dep["copyleft"], dep["copyleft_dependencies"]), ([], []))
+        self.assertEqual(dep["dependencies"]["dep"]["dir"], "vendor/dep")
+        self.assertEqual(dep["dependencies"]["dep"]["files"], ["vendor/dep/LICENSE-MIT"])
         self.assertTrue((self.out / "ok" / "vendor" / "dep" / "LICENSE-MIT").is_file())
         dest = self.work / "unpacked"
         self.assertTrue(mq.unpack_tree(str(self.out / "ok-tree" / "src.tar.gz"), v["tree_sha256"], str(dest)))
@@ -461,12 +474,54 @@ class ScreenTest(Case):
     def test_gates_before_the_network_pull_no_image(self):
         self.assertEqual(self.screen("nolock", project(**{"Cargo.lock": None}))["result"], "no_cargo_lock")
         self.assertEqual(self.screen("bare", project(LICENSE=None))["result"], "no_license_text")
-        gpl = "GNU GENERAL PUBLIC LICENSE Version 3\n"
-        self.assertEqual(self.screen("gpl", project(**{"third_party/COPYING": gpl}))["result"], "license_scan_failed")
-        old = make_repo(self.base, "old", project(), date="2025-06-01T00:00:00+00:00")
-        v = mr.screen(decided(), cand(0, "old", old), str(self.out / "old"), str(self.work / "old"))
-        self.assertEqual(v["result"], "root_commit_before_cutoff")
+        sspl = "Server Side Public License\nVERSION 1, OCTOBER 16, 2018\n"
+        v = self.screen("sspl", project(**{"third_party/LICENSE": sspl}))
+        self.assertEqual(v["result"], "license_scan_failed")
+        self.assertIn("third_party/LICENSE:not_osi-SSPL", v["why"])
+        # a GitHub licence outside the rule's OSI list (re-checked: the snapshot's could be stale)
+        self.assertEqual(self.screen("cc0", project(), lic="CC0-1.0")["result"], "license_not_osi")
         self.assertEqual(self.calls(), [])
+
+    def test_no_cutoff_but_the_dates_are_recorded(self):
+        # the open rule has no creation or root-commit cutoff: both dates stay metadata
+        os.environ["FAKE_PACKAGES"] = json.dumps(GOOD)
+        head = make_repo(self.base, "old", project(), date="2015-06-01T00:00:00+00:00")
+        v = mr.screen(decided(), cand(0, "old", head, created="2014-01-01T00:00:00Z"), str(self.out / "old"),
+                      str(self.work / "old"))
+        self.assertEqual(v["result"], "screened", v)
+        self.assertEqual((v["repo_created_at"], v["root_commit_at"]), ("2014-01-01T00:00:00Z", "2015-06-01T00:00:00Z"))
+        self.assertEqual((v["band"], v["band_index"]), ("50-499", 0))
+
+    def test_copyleft_passes_and_is_recorded(self):
+        # osi-v1: every OSI licence, copyleft included, for the project and for a vendored crate
+        os.environ["FAKE_PACKAGES"] = json.dumps(GOOD)
+        self.vendor_files({"dep/Cargo.toml": "[package]\n", "dep/COPYING": tos.GPL3})
+        v = self.screen("gpl", project(**{"LICENSE": tos.GPL3}), lic="GPL-3.0")
+        self.assertEqual(v["result"], "screened", v)
+        gpl = ["GPL-3.0-only", "GPL-3.0-or-later"]
+        self.assertEqual(v["license_record"]["copyleft"], gpl)
+        self.assertEqual((v["dependency_license_record"]["copyleft"],
+                          v["dependency_license_record"]["copyleft_dependencies"]), (gpl, ["dep"]))
+
+    def test_a_candidate_over_its_screen_budget_gets_a_verdict(self):
+        # M2-D23: under the open rule, a fetch or clone that uses up the screen budget is the
+        # candidate's budget_exceeded, never a silent drop; one that fails inside it stays infrastructure
+        make_repo(self.base, "slow", project())
+        rule = decided()
+        rule["budget_s"]["screen"] = 0
+        v = mr.screen(rule, cand(0, "slow", "f" * 40), str(self.out / "slow"), str(self.work / "slow"))
+        self.assertEqual((v["result"], mq.kind(v["result"]), v["budget"]), ("budget_exceeded", "candidate", "screen"))
+        v = mr.screen(decided(), cand(0, "slow", "f" * 40), str(self.out / "slow2"), str(self.work / "slow2"))
+        self.assertEqual((v["result"], mq.kind(v["result"])), ("root_fetch_failed", "infrastructure"))
+
+    def test_a_committed_vendor_directory_is_replaced_not_scanned(self):
+        # cargo vendor writes vendor/ anew; what the repository committed there never ships
+        os.environ["FAKE_PACKAGES"] = json.dumps(GOOD)
+        sspl = "Server Side Public License\nVERSION 1, OCTOBER 16, 2018\n"
+        v = self.screen("cv", project(**{"vendor/old/LICENSE": sspl, "vendor/old/Cargo.toml": "[package]\n"}))
+        self.assertEqual(v["result"], "screened", v)
+        self.assertTrue(v["committed_vendor_replaced"])
+        self.assertEqual(sorted(v["dependency_license_record"]["dependencies"]), ["dep"])
 
     def test_a_sha256_repository_is_a_final_verdict_not_a_retry(self):
         v = mr.screen(decided(), cand(0, "s", "e" * 64), str(self.out / "s"), str(self.work / "s"))
@@ -494,18 +549,39 @@ class ScreenTest(Case):
                          ("vendor_failed", "candidate", 1))
         self.assertIn("--locked", v["why"])
 
-    def test_the_dependency_gate_is_the_scorers(self):
-        for pkgs, want in (
-                (GOOD + [pkg("g", "/src/vendor/g/Cargo.toml", "MIT OR GPL-3.0")], "dependency_license_failed"),
-                (GOOD + [pkg("n", "/src/vendor/n/Cargo.toml", None)], "dependency_license_failed"),
-                (GOOD + [pkg("m", "/src/crates/m/Cargo.toml", "AGPL-3.0-only")], "dependency_license_failed"),
-                (GOOD + [pkg("o", "/elsewhere/o/Cargo.toml", "MIT")], "dependency_outside_tree"),
-                (GOOD + [pkg("m", "/src/crates/m/Cargo.toml", None)], "screened")):
-            os.environ["FAKE_PACKAGES"] = json.dumps(pkgs)
+    def test_every_vendored_crate_goes_through_the_osi_v1_dependency_gate(self):
+        os.environ["FAKE_PACKAGES"] = json.dumps(GOOD)
+        sspl = "Server Side Public License\nVERSION 1, OCTOBER 16, 2018\n"
+        dep = {"dep/Cargo.toml": "[package]\n", "dep/LICENSE-MIT": MIT}
+        for extra, want, why in (
+                # a crate whose licence file is not OSI
+                ({"s/Cargo.toml": "[package]\n", "s/LICENSE": sspl}, "dependency_license_failed",
+                 ["s:vendor/s/LICENSE:not_osi-SSPL"]),
+                # a crate with no licence text: its Cargo.toml `license` is not a text (osi-v1)
+                ({"n/Cargo.toml": '[package]\nlicense = "MIT"\n'}, "dependency_license_missing", ["n"]),
+                # a licence file cargo vendor put outside every crate directory
+                ({"LICENSE.stray": MIT}, "dependency_license_failed", ["vendor/LICENSE.stray:outside_every_dependency"]),
+                # a crate no target resolves (a Windows-only one) still ships in the tree: held too
+                ({"w/Cargo.toml": "[package]\n", "w/LICENSE": sspl}, "dependency_license_failed",
+                 ["w:vendor/w/LICENSE:not_osi-SSPL"])):
+            self.vendor_files({**dep, **extra})
             name = f"dep{len(self.calls())}"
             v = self.screen(name, project())
-            self.assertEqual(v["result"], want, (pkgs[-1], v))
-            self.assertEqual(mq.kind(v["result"]), "pass" if want == "screened" else "candidate")
+            self.assertEqual((v["result"], v.get("why")), (want, why), extra)
+            self.assertEqual(mq.kind(v["result"]), "candidate")
+            self.assertIn("dependency_license_record", v)
+            self.assertNotIn("tree_sha256", v)
+        # the vendored crates' licence texts ship with the corpus, the failing ones' too
+        self.assertTrue((self.out / name / "vendor" / "w" / "LICENSE").is_file())
+
+    def test_a_package_outside_the_tree_is_refused(self):
+        os.environ["FAKE_PACKAGES"] = json.dumps(GOOD + [pkg("o", "/elsewhere/o/Cargo.toml", "MIT")])
+        v = self.screen("out", project())
+        self.assertEqual((v["result"], v["why"]), ("dependency_outside_tree", ["o@1.0.0"]))
+        # a workspace member is the project's own: its files are the project's licence files
+        os.environ["FAKE_PACKAGES"] = json.dumps(GOOD + [pkg("m", "/src/crates/m/Cargo.toml", "AGPL-3.0-only")])
+        v = self.screen("member", project())
+        self.assertEqual((v["result"], v["resolved_crates"]), ("screened", 1))
 
 
 # ---- build ------------------------------------------------------------------------------------
@@ -586,8 +662,9 @@ class DecideTest(unittest.TestCase):
     def test_rust_infrastructure_results_are_retried_and_capped(self):
         for r in ("vendor_fetch_failed", "image_mismatch", "docker_error", "count_failed", "unfinished"):
             self.assertEqual(mq.kind(r), "infrastructure", r)
-        for r in ("vendor_failed", "dependency_license_failed", "no_cargo_lock", "rust_version_unsupported",
-                  "dependency_outside_tree", "cargo_toml_invalid", "no_root_cargo_toml"):
+        for r in ("vendor_failed", "dependency_license_failed", "dependency_license_missing", "no_cargo_lock",
+                  "rust_version_unsupported", "dependency_outside_tree", "cargo_toml_invalid", "no_root_cargo_toml",
+                  "budget_exceeded", "license_not_osi", "unsupported_object_format"):
             self.assertEqual(mq.kind(r), "candidate", r)
         cands = {"repos": [cand(0, "p", "c" * 40) | {"full_name": "owner/p"}]}
         rec = None
@@ -596,21 +673,46 @@ class DecideTest(unittest.TestCase):
             rec = mq.fold(decided(), rec, 0, a, None, cands)
         self.assertEqual((rec["result"], rec["final"], len(rec["attempts"])), ("infrastructure_failed_twice", True, 2))
 
-    def test_plan_through_the_rust_driver(self):
+    def test_plan_through_the_rust_driver_walks_the_bands_of_the_committed_snapshot(self):
+        sel = ROOT / "selection" / "m2-rust"
+        cands = mq.load_candidates(str(sel), RULE)
         with tempfile.TemporaryDirectory() as d:
-            c = {"repos": [cand(i, f"p{i}", "c" * 40) for i in range(3)]}
-            (Path(d) / "c.json").write_text(json.dumps(c))
-            (Path(d) / "r.json").write_text(json.dumps(decided(projects=2)))
-            (Path(d) / "p.json").write_text(json.dumps(RULE))
+            (Path(d) / "r.json").write_text(json.dumps(dict(RULE, status="decided")))
             drv = [sys.executable, str(ROOT / "build" / "m2_qualify_rust.py")]
-            p = subprocess.run(drv + ["plan", str(Path(d) / "r.json"), str(Path(d) / "c.json"), "2"],
-                               capture_output=True, text=True)
+            p = subprocess.run(drv + ["plan", str(Path(d) / "r.json"), str(sel), "4"], capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stderr)
-            self.assertEqual([w["index"] for w in json.loads(p.stdout)], [0, 1])
-            p = subprocess.run(drv + ["plan", str(Path(d) / "p.json"), str(Path(d) / "c.json"), "2"],
+            w = json.loads(p.stdout)
+            # the bands in turn, each in hash order from its first candidate (build/m2_qualify.py plan)
+            self.assertEqual([x["band"] for x in w], ["50-499", "500-4999", ">=5000", "50-499"])
+            self.assertEqual([cands["repos"][x["index"]]["band_index"] for x in w], [0, 0, 0, 1])
+            # the header file names the same snapshot
+            p = subprocess.run(drv + ["plan", str(Path(d) / "r.json"), str(sel / "candidates.json"), "4"],
+                               capture_output=True, text=True)
+            self.assertEqual(json.loads(p.stdout), w)
+            # a proposed rule opens no window
+            p = subprocess.run(drv + ["plan", str(ROOT / "selection" / "m2-rust" / "rule.json"), str(sel), "2"],
                                capture_output=True, text=True)
             self.assertNotEqual(p.returncode, 0)
             self.assertIn("proposed", p.stderr)
+            # a plain candidate list is not the open rule's snapshot
+            (Path(d) / "c.json").write_text(json.dumps({"repos": [cand(i, f"p{i}", "c" * 40) for i in range(3)]}))
+            p = subprocess.run(drv + ["plan", str(Path(d) / "r.json"), str(Path(d) / "c.json"), "2"],
+                               capture_output=True, text=True)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("not an open snapshot", p.stderr)
+
+    def test_screen_and_build_refuse_a_candidate_outside_its_bands_pinned_prefix(self):
+        sel = ROOT / "selection" / "m2-rust"
+        cands = mq.load_candidates(str(sel), RULE)
+        out = next(c for c in cands["repos"] if "commit" not in c)
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "r.json").write_text(json.dumps(dict(RULE, status="decided")))
+            for cmd in (["screen", str(Path(d) / "r.json"), str(sel), str(out["index"]), d],
+                        ["build", str(Path(d) / "r.json"), str(sel), str(out["index"]), "x86_64", d, "t", "s"]):
+                p = subprocess.run([sys.executable, str(ROOT / "build" / "m2_qualify_rust.py"), *cmd],
+                                   capture_output=True, text=True, env=dict(os.environ, FB_WORK=d))
+                self.assertNotEqual(p.returncode, 0, cmd)
+                self.assertIn("pinned prefix", p.stderr, cmd)
 
 
 # ---- the workflows ----------------------------------------------------------------------------
@@ -621,15 +723,23 @@ class WorkflowTest(unittest.TestCase):
         text = WORKFLOW.read_text()
         wf = yaml.safe_load(text)
         self.assertEqual(list(wf[True]), ["workflow_dispatch"])
-        self.assertEqual(wf["concurrency"]["group"], "qualify-m2-rust")
-        self.assertEqual(wf["env"], {"RULE": "selection/m2-rust/rule.json",
-                                     "CANDIDATES": "selection/m2-rust/candidates.json",
+        # the one lock of every qualify-m2-* workflow (ci/test_m2_qualify_open.py checks the others)
+        self.assertEqual(wf["concurrency"], {"group": "qualify-m2", "cancel-in-progress": False})
+        self.assertEqual(wf["env"], {"RULE": "selection/m2-rust/rule.json", "SNAPSHOT": "selection/m2-rust",
                                      "PRIOR": "selection/m2-rust/qualification.jsonl"})
+        self.assertNotIn("CANDIDATES", text)
         for cmd in ("stale", "plan", "screen", "passed", "build", "decide"):
             self.assertIn(f"python3 build/m2_qualify_rust.py {cmd}", text)
+        for cmd in ("plan", "screen", "build", "decide"):
+            self.assertRegex(text, rf'build/m2_qualify_rust\.py {cmd} "\$RULE" "\$SNAPSHOT"')
         self.assertNotIn("build/m2_qualify.py ", text)
         self.assertNotIn("m2-cpp", text)
         self.assertIn("actions/workflows/qualify-m2-rust.yml/runs", text)
+        # plan refuses while any qualify-m2-* run is in progress, this workflow's older runs included
+        plan = wf["jobs"]["plan"]["steps"][-1]["run"]
+        self.assertIn("for f in .github/workflows/qualify-m2-*.yml; do", plan)
+        self.assertIn("select(.databaseId != $GITHUB_RUN_ID)", plan)
+        self.assertNotIn("&& continue", plan)
         screen = wf["jobs"]["screen"]
         self.assertEqual(screen["permissions"], {"contents": "read", "packages": "read"})
         steps = [s.get("name") for s in screen["steps"]]
@@ -637,9 +747,11 @@ class WorkflowTest(unittest.TestCase):
         self.assertLess(steps.index("screen"), steps.index("registry logout"))
 
     def test_a_sweep_refuses_to_start_during_rust_qualification(self):
+        # sweep.yml's guard globs every qualify-m2-*.yml, so this workflow is one of them
         sweep = (ROOT / ".github" / "workflows" / "sweep.yml").read_text()
-        self.assertIn("--workflow qualify-m2-rust.yml", sweep)
-        self.assertIn("--workflow qualify-m2-cpp.yml", sweep)
+        self.assertIn("for f in .github/workflows/qualify-m2-*.yml; do", sweep)
+        self.assertTrue(WORKFLOW.match("qualify-m2-*.yml"))
+        self.assertNotRegex(sweep, r"--workflow qualify-m2-[a-z0-9-]+\.yml")
 
 
 if __name__ == "__main__":
