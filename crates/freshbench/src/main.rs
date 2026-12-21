@@ -3174,6 +3174,86 @@ fn read_rows_file(p: &std::path::Path) -> Result<Vec<freshbench::rows::Row>> {
     Ok(v)
 }
 
+/// Cost of the requested sample workload, not of the subset that scored.
+/// Never mix imported sweep timings with local sample measurements.
+fn sample_report_speed(
+    work: &std::path::Path,
+    s: &freshbench::sample::Sample,
+    table: &rows::Table,
+    imported: &BTreeMap<String, freshbench::sample::Imported>,
+    notes: &mut Vec<String>,
+) -> Result<Option<freshbench::speed::Summary>> {
+    use freshbench::{adapters::Usage, speed};
+    use std::collections::BTreeSet;
+    let root = work.join("root/results");
+    if !root.is_dir() {
+        return Ok(None);
+    }
+    let mut expected = BTreeMap::new();
+    for row in &s.rows {
+        *expected
+            .entry((row.build(), row.project.clone(), row.binary.clone()))
+            .or_insert(0u64) += 1;
+    }
+    let valid_usage = |u: &Usage| {
+        [u.wall_s, u.cpu_s, u.max_rss_mb]
+            .iter()
+            .all(|v| v.is_finite() && *v >= 0.0)
+    };
+    let mut by_tool: BTreeMap<String, Vec<speed::Timing>> = BTreeMap::new();
+    for t in speed::load(&[root])? {
+        if t.track == "decompile" && !imported.contains_key(&t.tool) {
+            by_tool.entry(t.tool.clone()).or_default().push(t);
+        }
+    }
+    let mut complete = Vec::new();
+    let shown: BTreeSet<_> = table.values().flat_map(|m| m.keys()).collect();
+    for tool in shown {
+        if imported.contains_key(tool) {
+            continue;
+        }
+        let timings = by_tool.remove(tool).unwrap_or_default();
+        let measured: BTreeMap<_, _> = timings
+            .iter()
+            .map(|t| {
+                (
+                    (
+                        rows::build_name(&t.arch, &t.compiler, &t.config),
+                        t.project.clone(),
+                        t.binary.clone(),
+                    ),
+                    t.functions,
+                )
+            })
+            .collect();
+        if measured != expected
+            || timings.len() != expected.len()
+            || timings.iter().any(|t| {
+                t.jobs == 0
+                    || t.reused_from.is_some()
+                    || !valid_usage(&t.usage)
+                    || t.solo_rerun
+                        .as_ref()
+                        .is_some_and(|r| !valid_usage(&r.first_usage))
+            })
+        {
+            notes.push(format!(
+                "Cost for {tool} not reported: missing, reused, invalid or mismatched sample timing measurements."
+            ));
+            continue;
+        }
+        complete.extend(timings);
+    }
+    if complete.is_empty() {
+        return Ok(None);
+    }
+    notes.push(
+        "Cost covers the full requested sample workload, including failed requests and retries, not only scored rows. Imported sweep results are excluded. Wall time is the sum of per-binary elapsed times, not the run's elapsed time; CPU time is process-tree user + system time, not host CPU utilization."
+            .into(),
+    );
+    Ok(Some(speed::summarize(&complete)))
+}
+
 fn sample_report(
     work: &std::path::Path,
     s: &freshbench::sample::Sample,
@@ -3190,21 +3270,29 @@ fn sample_report(
         ));
     }
     // where the other tools' outputs came from (written by `sample run`)
-    if let Ok(b) = std::fs::read(work.join("others.json")) {
-        let others: BTreeMap<String, freshbench::sample::Imported> = serde_json::from_slice(&b)?;
-        if !others.is_empty() {
-            extra.push(format!(
+    let others: BTreeMap<String, freshbench::sample::Imported> =
+        match std::fs::read(work.join("others.json")) {
+            Ok(b) => serde_json::from_slice(&b)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(e) => return Err(e.into()),
+        };
+    if !others.is_empty() {
+        extra.push(format!(
                 "Other tools' outputs were taken from earlier sweep artifacts and rescored by this build's scorer: {}.",
                 others.iter().map(|(t, i)| i.describe(t)).collect::<Vec<_>>().join("; ")
             ));
-            extra.push(
+        extra.push(
                 "Not like for like in one respect: the tool under test was asked only for the sample's addresses (about 20 per binary), while the other tools' outputs come from sweep jobs that asked for every selected function of the binary (up to 300). A tool's output for one function can depend on which others were requested."
                     .to_string(),
             );
-        }
     }
+    let speed = sample_report_speed(work, s, &table, &others, &mut extra)?;
     let meta = freshbench::sample::meta(s, tool_note, extra)?;
-    let mut files = freshbench::report::site_with(&table, &meta, 2000, 5, &Default::default());
+    let extras = freshbench::report::Extras {
+        speed,
+        ..Default::default()
+    };
+    let mut files = freshbench::report::site_with(&table, &meta, 2000, 5, &extras);
     // A holdout run stays one whichever sample file the report is made with
     // (`sample report` without `--sample` reads the pinned one): the mark the
     // run was given is kept, and the report of a holdout is aggregate-only.
@@ -3255,6 +3343,9 @@ fn sample_report(
             d.mean,
             d.median
         );
+    }
+    if let Some(speed) = &extras.speed {
+        println!("{}", freshbench::speed::render(speed));
     }
     println!("report: {}", out.join("index.html").display());
     Ok(())
@@ -3868,6 +3959,99 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sample_report_uses_complete_local_timings() {
+        let mut s = freshbench::sample::Sample::read(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/m1/sample.jsonl"),
+        )
+        .unwrap();
+        s.rows.truncate(1);
+        s.header.rows = 1;
+        s.header.binaries = 1;
+        s.header.builds = 1;
+        s.header.projects = 1;
+        s.header.distinct_functions = 1;
+        let d = tempfile::tempdir().unwrap();
+        let r = &s.rows[0];
+        let unit = d
+            .path()
+            .join("root/results/t")
+            .join(r.build())
+            .join(&r.project);
+        std::fs::create_dir_all(&unit).unwrap();
+        std::fs::write(unit.join("records.jsonl.gz"), b"").unwrap();
+        let rows = d.path().join("rows");
+        std::fs::create_dir_all(&rows).unwrap();
+        let row = serde_json::json!({
+            "project": r.project, "arch": r.arch, "compiler": r.compiler,
+            "config": r.config, "binary": r.binary, "function": r.function,
+            "tool": "t", "outcome": "scored", "scorer": "s",
+            "ged": {"value": 0.0, "exact": true, "source_nodes": 3, "source_edges": 2},
+            "source_graph": {"nodes": 3, "edges": 2}
+        });
+        std::fs::write(rows.join("t.jsonl"), format!("{row}\n")).unwrap();
+        let mut timing = serde_json::json!({
+            "tool": "t", "track": "decompile", "project": r.project,
+            "arch": r.arch, "compiler": r.compiler, "config": r.config,
+            "binary": r.binary, "functions": 1, "calls": 1, "failed_calls": 0,
+            "jobs": 1, "wall_s": 2.0, "cpu_s": 3.0, "max_rss_mb": 10.0
+        });
+        let path = unit.join("timing.jsonl");
+        let report = || {
+            sample_report(d.path(), &s, "local test", &[]).unwrap();
+            serde_json::from_slice::<serde_json::Value>(
+                &std::fs::read(d.path().join("report/summary.json")).unwrap(),
+            )
+            .unwrap()
+        };
+        std::fs::write(&path, format!("{timing}\n")).unwrap();
+        let result = report();
+        let cost = &result["extras"]["speed"]["overall"]["decompile"]["t"];
+        assert_eq!(cost["functions"], 1);
+        assert_eq!(cost["cpu_ms_per_function"], 3000.0);
+        assert_eq!(cost["wall_s"], 2.0);
+        timing["functions"] = 2.into();
+        std::fs::write(&path, format!("{timing}\n")).unwrap();
+        assert!(report()["extras"]["speed"].is_null());
+        timing["functions"] = 1.into();
+        timing["reused_from"] = "old-run".into();
+        std::fs::write(&path, format!("{timing}\n")).unwrap();
+        assert!(report()["extras"]["speed"].is_null());
+        timing.as_object_mut().unwrap().remove("reused_from");
+        timing["wall_s"] = (-1.0).into();
+        std::fs::write(&path, format!("{timing}\n")).unwrap();
+        assert!(report()["extras"]["speed"].is_null());
+        timing["wall_s"] = 2.0.into();
+        timing["binary"] = "unselected-binary".into();
+        std::fs::write(&path, format!("{timing}\n")).unwrap();
+        assert!(report()["extras"]["speed"].is_null());
+        timing["binary"] = r.binary.clone().into();
+        timing["failed_calls"] = 1.into();
+        std::fs::write(&path, format!("{timing}\n")).unwrap();
+        assert_eq!(
+            report()["extras"]["speed"]["overall"]["decompile"]["t"]["failed_calls"],
+            1
+        );
+        std::fs::write(
+            d.path().join("others.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "t": {
+                    "tool_version": "v1",
+                    "evaluate_runs": ["123"],
+                    "freshbench_commits": ["abc"],
+                    "provenance_date": "2026-12-01",
+                    "units": [[r.build(), r.project]]
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(report()["extras"]["speed"].is_null());
+        std::fs::remove_file(d.path().join("others.json")).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(report()["extras"]["speed"].is_null());
+    }
 
     #[test]
     fn freshbench_options_after_adapter_are_refused() {
