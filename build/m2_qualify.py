@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Qualification of the candidates of an M2 C++ corpus (docs/rfc-m2-corpus.md, CPP-1 to CPP-7).
+"""Qualification of the candidates of an M2 corpus (docs/rfc-m2-corpus.md, CPP-1 to CPP-7).
 
 The rule is `selection/<corpus>/rule.json`; the ordered, pinned candidates are
 `selection/<corpus>/candidates.json` (selection/enumerate_created.py). Steps, each one job of
-`.github/workflows/qualify-m2-cpp.yml`:
+`.github/workflows/qualify-m2-cpp.yml` (C++) or `qualify-m2-c.yml` (C):
 
   plan   <rule> <candidates> <count> [--prior q.jsonl]
          the next window: the first <count> candidates, in hash order, without a final verdict.
@@ -32,6 +32,20 @@ The rule is `selection/<corpus>/rule.json`; the ordered, pinned candidates are
   smoke  <rule> <project-dir>
          the image check of image-lang.yml: a tiny project through every compiler at O0 on every
          architecture with the same confined `docker run`, `.rela.text` and strip verification.
+
+What a rule may change (each key absent means the C++ behaviour above; m2-c sets them, RFC 6.1):
+  license_gate         "permissive" (CPP-7, m2_license.scan) or "osi" (M1's rule: the repository's
+                       licence is one of the rule's OSI ids, and every licence file is open source,
+                       fail closed, m2_license.scan_osi; copyleft passes and is recorded)
+  require_main         false: no `main` gate (M1 had none; a library's shared objects are binaries)
+  main_extensions      the source extensions the `main` gate reads
+  count                "pilot" (`freshbench pilot count`, C++) or "prepare" (`freshbench prepare
+                       --count-only`, M1's C count, with the screen's submodules and the rule's
+                       `exclude_fingerprints` left out)
+  relocation_sections  the section every unstripped binary of an arch must carry (.rela.text;
+                       ELF32 i686 and armv7 relocate with REL: .rel.text)
+  status               "proposed": `plan` refuses to open a window (nothing is dispatched before
+                       the rule's decisions are taken); `smoke` and the other steps still run
 
 Verdicts. A result is the candidate's own (a gate it fails, or `qualifies`) or an infrastructure
 failure (`INFRASTRUCTURE`: a fetch, the count, docker, a missing tree, a crash, a job that did not
@@ -155,6 +169,12 @@ def repo_url(repo):
     return f"{os.environ.get('FB_GIT_BASE', 'https://github.com').rstrip('/')}/{repo}"
 
 
+def init_args(pin):
+    """`git init` for a repository whose commits are `pin`'s kind: a SHA-256 repository (a 64-digit
+    pin) cannot be fetched into a SHA-1 one, and that is no infrastructure failure."""
+    return ["init", "-q"] + (["--object-format=sha256"] if len(pin) == 64 else [])
+
+
 # ---- CPP-2: root commits -------------------------------------------------------------------
 
 def fetch_roots(repo, pin, work, deadline):
@@ -166,7 +186,7 @@ def fetch_roots(repo, pin, work, deadline):
     meta = os.path.join(work, "meta")
     shutil.rmtree(meta, ignore_errors=True)
     os.makedirs(meta)
-    for args in (["init", "-q"], ["remote", "add", "origin", repo_url(repo)],
+    for args in (init_args(pin), ["remote", "add", "origin", repo_url(repo)],
                  ["config", "remote.origin.promisor", "true"]):
         r = git(*args, cwd=meta)
         if r.returncode:
@@ -211,7 +231,7 @@ def clone(repo, pin, dest, deadline):
     shutil.rmtree(dest, ignore_errors=True)
     os.makedirs(dest)
     try:
-        r = git("init", "-q", cwd=dest)
+        r = git(*init_args(pin), cwd=dest)
         if r.returncode:
             return False, [], r.stderr[-500:]
         git_retry(["fetch", "-q", "--depth", "1", repo_url(repo), pin], dest, deadline)
@@ -236,14 +256,15 @@ def regular(path):
         return False
 
 
-def has_main(src):
+def has_main(src, exts=MAIN_EXT):
     """The pilot's `main` gate (a C++ source outside vendored and test directories defines main),
-    reading regular files only: a dangling or looping symlink is skipped, never followed."""
+    reading regular files only: a dangling or looping symlink is skipped, never followed. `exts` is
+    the rule's `main_extensions` when it names them."""
     for r, ds, fs in os.walk(src, followlinks=False):
         ds[:] = [d for d in ds if d not in MAIN_SKIP and not os.path.islink(os.path.join(r, d))]
         for f in fs:
             p = os.path.join(r, f)
-            if not f.endswith(MAIN_EXT) or not regular(p):
+            if not f.endswith(tuple(exts)) or not regular(p):
                 continue
             try:
                 with open(p, errors="replace") as fh:
@@ -322,8 +343,11 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     """CPP-2's root-commit check, then CPP-4 items 1-3 and CPP-7. The first failure is the verdict."""
     v = base_record(c)
     cut = rule["candidates"]["created_on_or_after"]
+    gate = rule.get("license_gate", "permissive")  # "osi": M1's rule (m2-c, RFC 6.1)
+    if gate not in ("permissive", "osi"):
+        raise SystemExit(f"unknown license_gate {gate!r}")
     if c["license"] not in rule["candidates"]["licenses"].values():
-        return {**v, "result": "license_not_permissive"}
+        return {**v, "result": "license_not_osi" if gate == "osi" else "license_not_permissive"}
     if not c["commit"]:
         return {**v, "result": "no_head"}
     if utc(c["created_at"]) < utc(cut):
@@ -343,7 +367,7 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     if not ok:
         return {**v, "result": "clone_failed", "why": why}
     v["submodules"] = subs
-    if not has_main(src):
+    if rule.get("require_main", True) and not has_main(src, rule.get("main_extensions", MAIN_EXT)):
         return {**v, "result": "no_main"}
     texts = license_texts(src)
     v["license_files"] = texts
@@ -351,7 +375,10 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
         dst = os.path.join(lic_dir, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copyfile(os.path.join(src, rel), dst, follow_symlinks=False)
-    bad = m2_license.scan(src, texts, set(rule["candidates"]["licenses"].values()))
+    if gate == "osi":
+        bad, v["license_families"] = m2_license.scan_osi(src, texts, set(rule["candidates"]["licenses"].values()))
+    else:
+        bad = m2_license.scan(src, texts, set(rule["candidates"]["licenses"].values()))
     if bad:
         return {**v, "result": "license_scan_failed", "why": bad[:20]}
     if not [t for t in texts if m2_license.counts_as_license(src, t)]:
@@ -612,9 +639,68 @@ def eligible(rule, snap):
     return int(rec["rows"]), rec
 
 
-def check_build(bj, snap, require_rela):
-    """None if the build succeeded and left binaries that all carry .rela.text, else the reason.
-    Reads the snapshot."""
+REPO = os.path.dirname(HERE)
+
+
+def exclusions(rule, dest):
+    """The union of the rule's `exclude_fingerprints` (paths in this repository, e.g. DecBench's
+    token fingerprints) as one sorted JSON list at `dest`; None when the rule names none."""
+    fps = set()
+    for rel in rule.get("exclude_fingerprints", []):
+        v = load(os.path.join(REPO, rel))
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+            raise RuntimeError(f"{rel} is not a list of fingerprints")
+        fps.update(v)
+    if not rule.get("exclude_fingerprints"):
+        return None
+    with open(dest, "w") as f:
+        json.dump(sorted(fps), f)
+    return dest
+
+
+def eligible_prepare(rule, snap, comp, cfg, project, submodules, work):
+    """M1's O0 count (`ci/qualify_arch.sh`'s precheck), for a rule with `"count": "prepare"`:
+    `freshbench prepare --count-only` on one build's snapshot, which is the selection `prepare`
+    runs (C's DWARF and TU rules, the candidate's submodules and the rule's fingerprint exclusions
+    left out). (eligible, {"stats": ...}). The snapshot is linked in as `<comp>-<cfg>`, the name
+    prepare reads; nothing is written beside it."""
+    d = os.path.join(work, f"count-{os.path.basename(snap)}")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(os.path.join(d, "builds"))
+    key = f"{comp}-{cfg}"
+    os.symlink(os.path.abspath(snap), os.path.join(d, "builds", key))
+    cmd = [os.environ["FRESHBENCH_BIN"], "prepare", "--project", project, "--builds", os.path.join(d, "builds"),
+           "--out", os.path.join(d, "out"), "--select", str(rule["o0_min_eligible_functions"]),
+           "--only", key, "--count-only"]
+    if submodules:
+        cmd += ["--submodules", ",".join(submodules)]
+    exc = exclusions(rule, os.path.join(d, "exclude.json"))
+    if exc:
+        cmd += ["--exclude", exc]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=rule["budget_s"]["count"])
+    if p.returncode:
+        raise RuntimeError(f"prepare --count-only {snap}: {p.stderr[-500:]}")
+    rec = (read_record(os.path.join(d, "out", "prepare_summary.json"), dict) or {}).get("builds", {}).get(key)
+    if not isinstance(rec, dict) or "error" in rec or not isinstance(rec.get("eligible"), int):
+        raise RuntimeError(f"prepare --count-only {snap}: no count for {key}: {rec!r}")
+    return rec["eligible"], {"stats": rec.get("stats", {})}
+
+
+def reloc_section(rule, arch):
+    """The section every unstripped binary of `arch` must carry: `.rela.text`, or what the rule's
+    `relocation_sections` names (ELF32 i686 and armv7 relocate with REL: `.rel.text`)."""
+    names = rule.get("relocation_sections")
+    if names is None:
+        return ".rela.text"
+    if arch not in names:
+        raise SystemExit(f"relocation_sections of {rule['corpus']} names no section for {arch}")
+    return names[arch]
+
+
+def check_build(bj, snap, require_rela, section=".rela.text"):
+    """None if the build succeeded and left binaries that all carry `section` (.rela.text; the
+    rule's `relocation_sections` names the ELF32 targets' .rel.text), else the reason. Reads the
+    snapshot."""
     if bj is None or bj.get("success") is not True:
         return "build_failed"
     names = binary_names(bj)
@@ -628,7 +714,7 @@ def check_build(bj, snap, require_rela):
     if require_rela:
         for f in names:
             secs = elf_sections(os.path.join(snap, "bin", f))
-            if secs is None or ".rela.text" not in secs:
+            if secs is None or section not in secs:
                 return "no_rela_text"
     return None
 
@@ -675,13 +761,18 @@ def strip_and_verify(rule, image, snap, work):
     return None, probs
 
 
-def build(rule, c, arch, out, work, tree, tree_sha):
-    """CPP-3, CPP-4 items 4-5 and CPP-6 for one architecture, on the screened tree."""
+def build(rule, c, arch, out, work, tree, tree_sha, submodules=()):
+    """CPP-3, CPP-4 items 4-5 and CPP-6 for one architecture, on the screened tree. `submodules`
+    (the screen's) are left out of a `"count": "prepare"` count, as M1's prepare left them out."""
     image = os.environ.get("FB_IMAGE", "")
     if not DIGEST_IMAGE.match(image):
         raise SystemExit(f"FB_IMAGE must be pinned by digest (CPP-5), not {image!r}")
     if arch not in rule["arches"]:
         raise SystemExit(f"{arch} is not an architecture of {rule['corpus']}")
+    counter = rule.get("count", "pilot")
+    if counter not in ("pilot", "prepare"):
+        raise SystemExit(f"unknown count {counter!r}")
+    section = reloc_section(rule, arch)
     for tool in (os.environ["FRESHBENCH_BIN"],):  # runner tools live outside every mount
         if not outside(tool, [out, work]):
             raise SystemExit(f"{tool} is inside a directory a build container can write")
@@ -708,13 +799,17 @@ def build(rule, c, arch, out, work, tree, tree_sha):
             return {**v, "result": "build_failed", "failed_build": name}
         snap = os.path.join(sdir, name)
         why = snapshot(os.path.join(bdir, name), snap, bj, limit, rule["max_build_output_files"], deadline) \
-            or check_build(bj, snap, rule["require_rela_text"])
+            or check_build(bj, snap, rule["require_rela_text"], section)
         if why:
             return {**v, "result": why, "failed_build": name}
         rec["binaries"] = len(bj["binaries"])
         if cfg == "O0":
             try:
-                n, full = eligible(rule, snap)
+                if counter == "prepare":
+                    n, full = eligible_prepare(rule, snap, comp, cfg, c["full_name"].replace("/", "__"),
+                                               list(submodules), os.path.join(work, "count"))
+                else:
+                    n, full = eligible(rule, snap)
             except (RuntimeError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
                 return {**v, "result": "count_failed", "failed_build": name, "why": str(e)[-500:]}
             rec["eligible"] = n
@@ -748,7 +843,7 @@ def smoke(rule, project):
             snap = os.path.join(sdir, name)
             why = status if status != "ok" else (snapshot(os.path.join(bdir, name), snap, bj, rule["max_build_output_bytes"],
                                                           rule["max_build_output_files"])
-                                                 or check_build(bj, snap, True))
+                                                 or check_build(bj, snap, True, reloc_section(rule, arch)))
             if not why:
                 infra, p = strip_and_verify(rule, image, snap, os.path.join(out, "strip"))
                 why = infra or ("; ".join(p) if p else None)
@@ -816,7 +911,7 @@ def fold(rule, prior, index, attempt, screen_rec, cands):
     rec["attempts"] = list(rec.get("attempts", [])) + [attempt]
     if screen_rec:
         for k in ("root_commits", "root_commit_dates", "root_commit_at", "root_fetch_filter", "submodules",
-                  "license_files", "why", "tree_sha256"):
+                  "license_files", "license_families", "why", "tree_sha256"):
             if k in screen_rec:
                 rec[k] = screen_rec[k]
     infra = sum(1 for a in rec["attempts"] if a["kind"] == "infrastructure")
@@ -953,6 +1048,8 @@ def main(argv):
     work = os.environ.get("FB_WORK") or os.environ.get("RUNNER_TEMP") or "/tmp"
     if cmd == "plan":
         rule, cands, count = load(argv[1]), load(argv[2]), int(argv[3])
+        if rule.get("status") == "proposed":
+            raise SystemExit(f"{argv[1]} is proposed, not decided: no window is opened")
         prior = prior_verdicts(opts_of(argv[4:]).get("--prior"), cands)
         d = decide(rule, cands, prior)
         idx = window(cands, prior, count, d)
@@ -989,7 +1086,7 @@ def main(argv):
         c = candidate(cands, i)
         s = read_record(screen_json, dict) or {}
         v = guarded(f"build-{i}-{arch}", lambda: build(rule, c, arch, out, os.path.join(work, "build"),
-                                                        tree, s.get("tree_sha256")))
+                                                        tree, s.get("tree_sha256"), s.get("submodules") or []))
         v = {**base_record(c), "arch": arch, **v}
         write_json(os.path.join(out, "verdict.json"), v)
         print(json.dumps({"index": i, "arch": arch, "result": v["result"]}))
