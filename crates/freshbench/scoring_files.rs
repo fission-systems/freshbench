@@ -196,6 +196,8 @@ pub const NON_SCORING: &[&str] = &[
     // dynamic track (pilot, docs/rfc-dynamic-analysis.md): scores records the
     // sandboxed emulator and a debugger wrote; its own statuses, not rows.rs
     "dynamic.rs",
+    // reads the dynamic track's run records into dynamic.rs; executes nothing
+    "dynamic_run.rs",
     // RE track R7 (pilot, docs/rfc-debug-tracks.md): as unwind.rs
     "varloc.rs",
 ];

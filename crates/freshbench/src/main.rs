@@ -334,6 +334,12 @@ enum Cmd {
         #[command(subcommand)]
         action: SweepCmd,
     },
+    /// The dynamic track (docs/rfc-dynamic-analysis.md): score the records one
+    /// sandboxed run left (`ci/dynamic/run.py`). Executes nothing.
+    Dynamic {
+        #[command(subcommand)]
+        action: DynamicCmd,
+    },
     /// Internal comparison of a run that carries other tools' results over
     /// from an earlier sweep (`ci/internal_carry.py`). Prints text for the
     /// maintainers; never a site, never a ranking.
@@ -551,6 +557,28 @@ enum Cmd {
         function: String,
         #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
         delta: i64,
+    },
+}
+
+#[derive(Subcommand)]
+enum DynamicCmd {
+    /// B1, backtrace exactness: a debugger's answers against the truth of the
+    /// run it was attached to, audited against the debugger-free reference run.
+    /// Prints a JSON report.
+    B1 {
+        /// the reference run's record (`run.py` without `--tool`)
+        #[arg(long)]
+        reference: PathBuf,
+        /// the debugged run's record
+        #[arg(long)]
+        run: PathBuf,
+        /// the driver's answers in that run (`tool/tool.jsonl`)
+        #[arg(long)]
+        tool: PathBuf,
+        /// the program's unstripped twin: `main` and the DWARF call sites the
+        /// truth is audited against
+        #[arg(long)]
+        twin: PathBuf,
     },
 }
 
@@ -2575,6 +2603,19 @@ fn run() -> Result<ExitCode> {
                 out.display()
             );
         }
+        Cmd::Dynamic { action } => match action {
+            DynamicCmd::B1 {
+                reference,
+                run,
+                tool,
+                twin,
+            } => {
+                // a dynamic-track measurement: never with telemetry on
+                freshbench::adapters::refuse_instrumented_run("dynamic b1")?;
+                let r = freshbench::dynamic_run::b1_files(&reference, &run, &tool, &twin)?;
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            }
+        },
         Cmd::Internal { action } => match action {
             InternalCmd::Compare { run } => print!("{}", freshbench::internal::compare(&run)?),
         },
