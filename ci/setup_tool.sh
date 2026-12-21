@@ -114,16 +114,16 @@ case "$tool" in
     echo "FB_ADAPTER=$(command -v python) $here/adapters/manifold/run" >> "$GITHUB_ENV";;
   b2r2)
     # published once by evaluate.yml's build job from adapters/b2r2; run with the pinned .NET runtime
-    curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors -o "$T/dotnet10.tgz" "$DOTNET10_RUNTIME_URL"
-    echo "$DOTNET10_RUNTIME_SHA512  $T/dotnet10.tgz" | sha512sum -c -
-    mkdir -p "$T/dotnet10"; tar -xzf "$T/dotnet10.tgz" -C "$T/dotnet10"
+    curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors -o "$T/dotnet11.tgz" "$DOTNET11_RUNTIME_URL"
+    echo "$DOTNET11_RUNTIME_SHA512  $T/dotnet11.tgz" | sha512sum -c -
+    mkdir -p "$T/dotnet11"; tar -xzf "$T/dotnet11.tgz" -C "$T/dotnet11"
     b="$RUNNER_TEMP/bins/b2r2-bin"
     # B2R2 has no --version: list the functions of a system binary
-    B2R2_ADAPTER="$b/freshbench-b2r2.dll" B2R2_DOTNET="$T/dotnet10/dotnet" \
+    B2R2_ADAPTER="$b/freshbench-b2r2.dll" B2R2_DOTNET="$T/dotnet11/dotnet" \
       "$here/adapters/b2r2/run" --list-functions --binary /bin/true --elf-base 0x0 --out "$T/b2r2-smoke.jsonl" >/dev/null
     test -s "$T/b2r2-smoke.jsonl"
     echo "B2R2_ADAPTER=$b/freshbench-b2r2.dll" >> "$GITHUB_ENV"
-    echo "B2R2_DOTNET=$T/dotnet10/dotnet" >> "$GITHUB_ENV"
+    echo "B2R2_DOTNET=$T/dotnet11/dotnet" >> "$GITHUB_ENV"
     echo "FB_ADAPTER=$here/adapters/b2r2/run" >> "$GITHUB_ENV";;
   fission) :;;  # built in; see evaluate.yml
   *) echo "unknown tool $tool"; exit 1;;
@@ -150,6 +150,6 @@ record="$RUNNER_TEMP/tool-env.txt"
     r2dec) sha256sum "$p" | cut -d' ' -f1; r2 -v | head -1;;
     radare2) r2 -v | head -1;;
     manifold) (cd "$m" && sha256sum manifold libz3.so);;
-    b2r2) (cd "$b" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum); "$T/dotnet10/dotnet" --list-runtimes | cut -d' ' -f1,2;;
+    b2r2) (cd "$b" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum); "$T/dotnet11/dotnet" --list-runtimes | cut -d' ' -f1,2;;
   esac
 } > "$record"
