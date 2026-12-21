@@ -10,59 +10,97 @@ untouched.
 |---|---|
 | corpus id | `m2-rust` (a rebuild is `m2-rust-r2`, never an edit) |
 | rule | [`selection/m2-rust/rule.json`](../../selection/m2-rust/rule.json), proposed; its `open_decisions` name the RFC decision behind each undecided item |
-| candidates | [`selection/m2-rust/candidates.json`](../../selection/m2-rust/candidates.json): 4,755, ordered and pinned |
+| candidates | [`selection/m2-rust/candidates.json`](../../selection/m2-rust/candidates.json) (header) and `candidates.jsonl.gz`: 22,266 in three star bands, ordered; a prefix of each band pinned |
 | qualification | `.github/workflows/qualify-m2-rust.yml`, `build/m2_qualify_rust.py` (reuses `build/m2_qualify.py` and `build/m2_license.py` unchanged), `freshbench pilot count-rust` |
 | build image | `BUILD_IMAGE_LANG` in `ci/pins.env` (the image `m2-cpp` uses: rustc and cargo 1.100.1 with the AArch64 std, pinned by sha256 in `build/Dockerfile.lang`) |
 | dataset | one dataset repository for this corpus (M2-D19), at a revision this README will pin |
 
+## Candidate scope (owner, 2026-12-21)
+
+The owner's second set of decisions of 2026-12-21 (`docs/rfc-m2-corpus.md` revision 4: status,
+section 8.0, M2-D22 to M2-D24) applies to this rule:
+
+* **No freshness cutoff and no star cap.** No creation-date or root-commit cutoff; 50 or more stars.
+  Creation and root-commit dates are still recorded as metadata; no selection rule and no score
+  reads them. The proposed cutoff 2026-01-01 (M2-D10) and the 3,000-star cap are gone. M2-D21 is
+  superseded: `license:other` is enumerated and `osi-v1` decides on the licence files, not on the
+  root `Cargo.toml`'s declared expression.
+* **Every OSI-approved licence, copyleft included, and `other`.** The repository's GitHub licence
+  key only narrows the population (`candidates.licenses_from` in the rule names the sources); the
+  licence gate `osi-v1`, built in its own change, decides on the licence files. A repository with no
+  licence is not a candidate.
+* **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets and output caps for large
+  repositories are a paper estimate (`large_repository_budgets`, M2-D23), replaced by one measured
+  build before the rule is fixed.
+* **Popularity strata (M2-D22, decided).** Bands of 50-499, 500-4,999 and 5,000 or more stars,
+  recorded at enumeration and pinned in the snapshot. Each band gets an equal share of the 30
+  projects (10 each), filled in hash order within the band. A short band is reported and never
+  filled from another band.
+* **Size strata** (`strata`, `docs/rfc-stratification.md` section 8, PR #281): proposed; S1-S7 are
+  not decided, and the size bands are placeholders: no Rust project code bytes are measured.
+
+**No claim of freshness.** This population includes code that predates the training data of
+LLM-based decompilers and code tool developers may have tuned against. Contamination is a
+hypothesis, never a measured claim: no report may call these rows fresh, unseen or uncontaminated,
+and a difference between popularity bands is not evidence of contamination, because popular projects
+also differ in size, style and age. #111's revisit condition (rows newer than every registered
+release) is not met by this corpus.
+
 ## Candidates
 
-`selection/enumerate_created.py`, snapshot 2026-12-21T10:05:38Z. Eleven queries, one per permissive
-licence plus `license:other` (M2-D21 (b), proposed), each `language:"Rust" stars:50..3000
-created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:<id>`; the larger
-ones are split by star range to fit the search API's 1,000-result window
-(`selection/m2-rust/queries.json` has all 73 requests and every `total_count`).
+`selection/enumerate_created.py` (`build_open`, the open-rule path) on the proposed rule; snapshot
+2026-12-21T12:31:56Z. The search has no licence qualifier: each result's licence is checked against
+the rule, so the counts below also give the candidates under any licence. Star ranges and, where
+needed, creation-date ranges keep every query inside the search API's 1,000 results
+(`selection/m2-rust/queries.jsonl.gz` has every query and page; no slice fell short of its
+`total_count`; no response had `incomplete_results`). 25,194 distinct repositories were found.
 
-| stage | candidates | dropped |
-|---|---:|---|
-| search results (union of the eleven) | 4,786 | |
-| the rule re-checked on each result | 4,785 | 1 `language` (null) |
-| `selection/exclude.py` | 4,755 | 30 `name` |
-| M1's 20 repositories | 4,755 | 0 |
-| pinned to the default branch's head | 4,755 | 0 without a default branch |
+Per band (measured; "any licence" is every search result that passes every rule check except the
+licence; "over 200 MB" counts candidates above the old cap):
 
-The `total_count`s (measured 2026-12-21): MIT 1,969, `other` 1,686, Apache-2.0 1,082, BSD-3-Clause 22,
-ISC 10, Unlicense 6, 0BSD 5, BSD-2-Clause 4, Zlib 2, BSL-1.0 0, MIT-0 0; 4,786 in all. The RFC measured
-2,767 permissive and 749 `other` at this cutoff on 2026-12-03 (section 10); the permissive count grew
-by 333 in 18 days, and `other` is 937 higher. Why `other` more than doubled was not investigated.
+| band (stars) | share | any licence | OSI or `other` | after `exclude.py` and M1 | of which `other` | over 200 MB | pinned prefix | pinned |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 50-499 | 10 | 20,776 | 18,361 | 18,124 | 2,600 | 495 | 1,000 | 1,000 |
+| 500-4999 | 10 | 3,824 | 3,647 | 3,576 | 312 | 221 | 1,000 | 1,000 |
+| >=5000 | 10 | 591 | 577 | 566 | 59 | 119 | 1,000 | 566 |
+| all | 30 | 25,191 | 22,585 | 22,266 | 2,971 | 835 | | 2,566 |
 
-The candidates by GitHub licence: MIT 1,950, `NOASSERTION` (`other`) 1,678, Apache-2.0 1,078,
-BSD-3-Clause 22, ISC 10, Unlicense 6, 0BSD 5, BSD-2-Clause 4, Zlib 2. Two candidates
-(indexes 2 and 3717) are SHA-256 repositories: their pin is 64 hex digits.
+The licence check dropped 2,477 repositories without a licence, and 75 CC0-1.0, 35 WTFPL, 9
+CC-BY-4.0, 9 CC-BY-SA-4.0, 2 BSD-4-Clause (not OSI-approved); the other rule checks dropped 2 (2
+with no or another primary language); `selection/exclude.py` dropped 319 by name or owner.
+Candidates by licence: MIT 8,620, Apache-2.0 6,531, `other` 2,971, GPL-3.0 2,012, AGPL-3.0 762,
+MPL-2.0 410, BSD-3-Clause 272, GPL-2.0 157, Unlicense 128, BSD-2-Clause 90, LGPL-3.0 80, ISC 77, and
+17 other licences. 1 pinned candidate is a SHA-256 repository (a 64-digit pin).
 
-If the owner chooses M2-D21 (a), `enumerate_created.py recheck` with the rule's `other` licence
-removed drops the 1,678 `NOASSERTION` rows and renumbers (allowed while no candidate has a verdict);
-the order of the rest does not change.
+**Pinning** (proposed, `popularity_strata.pin_prefix`). The first 100 x share candidates of each
+band, in hash order within the band, are pinned to their default branch's head at enumeration; a
+band shorter than its prefix is pinned whole. A later candidate of a band is reached only by
+`enumerate_created.py extend <dir> <band> <to>`, which pins the next ones and records the extension
+in the snapshot; nobody chooses which. The files' sha256 are in the rule (`snapshot`) and in the
+header (`candidates.json`); `enumerate_created.py verify selection/m2-rust
+selection/m2-rust/rule.json` checks the files and every row against the rule.
 
 ## Qualification
 
 A candidate qualifies when, in this order (the first failure is its verdict):
 
-1. its GitHub licence is one of the rule's and its repository was created on or after 2026-01-01
-   (re-checked); its pin is a SHA-1 commit (`unsupported_object_format` otherwise: the shared fetch and
+1. its GitHub licence is one of the rule's (re-checked; the code still applies the superseded
+   permissive list and creation cutoff, see [Before the first window](#before-the-first-window)); its
+   pin is a SHA-1 commit (`unsupported_object_format` otherwise: the shared fetch and
    clone and the corpus manifest are SHA-1 only; a final verdict, not a retry);
-2. every root commit reachable from the pin was committed on or after 2026-01-01T00:00:00Z
-   (`root_commit_before_cutoff`), with `m2-cpp`'s commit-only fetch;
+2. the root commits reachable from the pin are fetched with `m2-cpp`'s commit-only fetch and their
+   dates recorded; no cutoff applies under the open rule (the code still has the superseded
+   `root_commit_before_cutoff`);
 3. it clones at the pin with submodules (`m2-cpp`'s confined clone);
 4. the Cargo gates: a root `Cargo.toml` (`no_root_cargo_toml`) that parses (`cargo_toml_invalid`); a
    committed `Cargo.lock` (`no_cargo_lock`, M2-D14 (a)); a `rust-version` (or the workspace's) no newer
-   than the pinned 1.100.1 (`rust_version_unsupported`); for a `NOASSERTION` candidate, the root
-   manifest's `license` (or `workspace.package.license`) names only the ten permissive ids, whatever its
-   operators (`license_not_permissive`); a `fn main(` in a `.rs` file outside `vendor`, `target`, test,
+   than the pinned 1.100.1 (`rust_version_unsupported`); a `fn main(` in a `.rs` file outside `vendor`, `target`, test,
    bench and example directories (`no_main`);
 5. the project's own licence files (everything `build/m2_license.py` calls a licence file, outside
-   `vendor/`) pass `m2-cpp`'s fail-closed gate (`license_scan_failed`, `no_license_text`); they ship with
-   the corpus in `license-<index>`;
+   `vendor/`) pass the fail-closed licence gate (`osi-v1` under the open rule; `m2-cpp`'s permissive
+   gate in the code today) (`license_scan_failed`, `no_license_text`); they ship with the corpus in
+   `license-<index>`. The code also still holds a `NOASSERTION` candidate's root `Cargo.toml` licence
+   to the ten permissive ids (M2-D21 (b), superseded);
 6. the only step with a network, in the pinned image: the project's `.cargo/config*` is removed (it
    could name a rustc or a wrapper; recorded as `cargo_config_replaced`), a committed `vendor/` is
    replaced, `cargo vendor --locked vendor` writes the vendored tree and its source configuration
@@ -109,22 +147,44 @@ pack and setup: 316 min) fits its 330-minute timeout. The 75-minute build budget
 image pull too), `vendor_fetch_failed`, `image_mismatch`, the count, a missing screened tree, a crash
 or a job that did not finish. Each is retried in a later window; after `max_infrastructure_attempts`
 (2) the final verdict is `infrastructure_failed_twice`. Every attempt is recorded with its run id.
-`decide` is `build/m2_qualify.py`'s: it reads only the fixed paths of the window's candidates, walks
-the candidates in hash order and takes the first 30 qualifiers; if the list runs out first, the corpus
-is every qualifier and the shortfall is stated here.
+`decide` is `build/m2_qualify.py`'s: it reads only the fixed paths of the window's candidates. Under
+the open rule it must walk each popularity band in hash order and take the band's first 10
+qualifiers; a band that runs out is every qualifier of the band with its shortfall stated here, never
+filled from another band (today's code walks one hash order; see below).
 
 **Expected yield (paper estimate).** The Rust pilot qualified 2 of 88 tried (2.3 %, Wilson 95 % lower
-bound 0.6 %; RFC section 10) under weaker, x86-64-only gates. On 4,755 candidates that is about 109
-qualifiers, about 29 at the lower bound; without the 1,678 `NOASSERTION` rows (M2-D21 (a)) about 71 and
-about 18. The pilot lost 35 of 88 candidates at fetch; the gates above name those causes separately.
+bound 0.6 %; RFC section 10) under weaker, x86-64-only gates. At that rate a pinned prefix of 1,000
+candidates holds about 23 qualifiers, about 6 at the lower bound, against a share of 10 per band; a
+band that runs short is extended by a recorded `extend`. The pilot lost 35 of 88 candidates at fetch;
+the gates above name those causes separately. No band's yield is measured, and larger repositories
+may build less often.
 
 ## Before the first window
+
+### The open rule
+
+The qualification code predates the scope decision and does not read the open rule yet. Before the
+first window, and after `osi-v1` lands (branch `selection/m2-license-audit`):
+
+* the screen (`build/m2_qualify_rust.py`, and `build/m2_qualify.py` where shared) must read a rule
+  without `created_on_or_after` and `root_commit_on_or_after` as having no cutoff, still recording
+  `root_commit_at`, and check the repository's licence against the rule's OSI list and `other`;
+* the licence gate must be `osi-v1` for the project's licence files; whether the dependency list
+  (`dependency_licenses`, which `rust_prepare::permissive` mirrors) follows `osi-v1` is an open
+  decision, and the root-manifest check for `other` (M2-D21 (b)) is removed;
+* `plan` and `decide` must read the compressed snapshot (`enumerate_created.load_open`) and walk the
+  popularity bands: each band in hash order up to its share, only within its pinned prefix, with a
+  short band reported and never filled from another band;
+* the size-strata reserve and the large-repository budgets apply once decided.
+
+### Then
 
 1. The owner decides the rule (each item of `open_decisions`; the PR that added this README lists
    them with options) and sets `"status": "decided"`. `lang/rust_prepare.rs` embeds the rule
    (`include_bytes!`), so that edit moves the Rust scorer id once; no Rust row exists.
-2. Dispatch `qualify-m2-rust.yml` one window at a time and commit each window's `qualification.jsonl`
-   to `selection/m2-rust/` before the next. Not while a sweep runs (both sides refuse).
+2. Dispatch `qualify-m2-rust.yml` one window at a time and commit each window's
+   `qualification.jsonl` to `selection/m2-rust/` before the next. Not while a sweep runs (both sides
+   refuse).
 
 ## Before truth and publication
 

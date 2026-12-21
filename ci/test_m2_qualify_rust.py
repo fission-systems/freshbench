@@ -5,7 +5,6 @@ image (vendoring, builds, strip) and freshbench are stub programs. What build/m2
 itself (root commits, clone, the licence classifier, the snapshot, decide) is ci/test_m2_qualify.py's
 and ci/test_m2_license.py's; this file tests what the Rust qualifier adds and how it uses them.
 """
-import hashlib
 import importlib.util
 import json
 import os
@@ -21,6 +20,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 RULE_PATH = ROOT / "selection" / "m2-rust" / "rule.json"
 RULE = json.loads(RULE_PATH.read_text())
+
+
+def pre_scope(rule):
+    """The rule with the window values the owner's candidate-scope decisions of 2026-12-21 superseded
+    (kept in the rule under `superseded`). The qualification code does not read the open rule yet (no
+    cutoff keys, licence gate osi-v1, the compressed snapshot, the band-aware plan: the follow-ups in
+    corpus/m2-rust/README.md), so its screen is exercised with these values."""
+    old = rule["superseded"]["values"]
+    r = json.loads(json.dumps(rule))
+    r["candidates"]["created_on_or_after"] = old["candidates.created_on_or_after"]
+    r["candidates"]["licenses"] = {v.lower(): v for v in old["candidates.licenses"]}
+    r["root_commit_on_or_after"] = old["root_commit_on_or_after"]
+    r["permissive"], r["manifest_license"] = old["permissive"], old["manifest_license"]
+    return r
+
+
+PRE = pre_scope(RULE)
 FIX = ROOT / "ci" / "fixtures" / "m2_licenses"
 WORKFLOW = ROOT / ".github" / "workflows" / "qualify-m2-rust.yml"
 
@@ -35,6 +51,7 @@ def load(path, name):
 sys.path.insert(0, str(ROOT / "build"))
 mr = load(ROOT / "build" / "m2_qualify_rust.py", "m2_qualify_rust")
 mq = mr.mq
+en = load(ROOT / "selection" / "enumerate_created.py", "enumerate_created")
 
 GIT_ID = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
           "-c", "init.defaultBranch=main"]
@@ -45,7 +62,7 @@ IMAGE = "ghcr.io/fission-systems/freshbench-build-lang@sha256:" + "a" * 64
 
 
 def decided(**kw):
-    r = json.loads(json.dumps(RULE))
+    r = pre_scope(RULE)  # the superseded window values the code still reads
     r["status"] = "decided"
     r.update(kw)
     return r
@@ -257,21 +274,18 @@ class RuleTest(unittest.TestCase):
             mr.plan_allowed(RULE)
         self.assertIn("not \"decided\"", str(e.exception))
         mr.plan_allowed(decided())
-        for key in ("projects", "arches", "require_cargo_lock", "candidates.licenses.other",
-                    "candidates.created_on_or_after", "o0_min_eligible_functions"):
+        for key in ("projects", "arches", "require_cargo_lock", "o0_min_eligible_functions", "license_gate",
+                    "popularity_strata.pin_prefix", "strata", "large_repository_budgets"):
             self.assertIn(key, RULE["open_decisions"])
 
     def test_the_rule_matches_the_rfc_recommendations_and_the_scorer(self):
         self.assertEqual((RULE["projects"], RULE["arches"], RULE["configs"]),
                          (30, ["x86_64", "aarch64"], ["O0", "O2", "Os"]))
         self.assertEqual((RULE["o0_min_eligible_functions"], RULE["max_rows_per_project_build"]), (50, 150))
-        self.assertEqual(RULE["candidates"]["created_on_or_after"], RULE["root_commit_on_or_after"])
-        self.assertEqual(RULE["candidates"]["max_size_kb"], 204800)
-        # the repository licences: the ten, plus license:other only through the root manifest
-        ten = set(RULE["candidates"]["licenses"].values()) - set(RULE["manifest_license"])
-        self.assertEqual(ten, set(RULE["permissive"]))
-        self.assertEqual(len(ten), 10)
-        self.assertEqual(RULE["manifest_license"], ["NOASSERTION"])
+        # M2-D21 is superseded (2026-12-21): license:other is enumerated and osi-v1 decides on the licence
+        # files, so the rule no longer carries the root manifest's permissive list
+        self.assertNotIn("manifest_license", RULE)
+        self.assertNotIn("permissive", RULE)
         # the dependency gate is the scorer's own: what qualification admits, prepare admits
         self.assertEqual(set(RULE["dependency_licenses"]), rust_permissive_ids())
         self.assertEqual(RULE["targets"], {"x86_64": "x86_64-unknown-linux-gnu",
@@ -292,30 +306,40 @@ class RuleTest(unittest.TestCase):
 
 
 class SnapshotTest(unittest.TestCase):
+    def test_the_candidate_scope_of_2026_12_21(self):
+        # owner, second set (docs/rfc-m2-corpus.md 8.0, M2-D22): no cutoff, no star cap, every OSI
+        # licence and other, 2 GiB, star bands
+        c = RULE["candidates"]
+        self.assertNotIn("created_on_or_after", c)
+        self.assertNotIn("root_commit_on_or_after", RULE)
+        self.assertEqual((c["stars"], c["max_size_kb"], RULE["license_gate"]), ([50, None], 2097152, "osi-v1"))
+        self.assertEqual(len(c["licenses"]), 39)
+        self.assertEqual(c["licenses"]["other"], "NOASSERTION")
+        self.assertIn("gpl-3.0", c["licenses"])
+        self.assertNotIn("cc0-1.0", c["licenses"])  # not OSI-approved
+        s = RULE["popularity_strata"]
+        self.assertEqual([b["stars"] for b in s["bands"]], [[50, 499], [500, 4999], [5000, None]])
+        en.check_strata(RULE)
+        self.assertEqual(s["share"]["per_band"], {'50-499': 10, '500-4999': 10, '>=5000': 10})
+        self.assertEqual(s["pin_prefix"]["per_band"], {k: s["pin_prefix"]["multiple"] * v
+                                                       for k, v in s["share"]["per_band"].items()})
+        self.assertEqual(RULE["strata"]["reference_build"], {'config': 'O0', 'arch': 'x86_64', 'compiler': 'rustc'})
+        self.assertIn("not decided", RULE["strata"]["status"])
+
     def test_the_committed_snapshot_is_rust_in_hash_order_and_its_counts_add_up(self):
-        d = ROOT / "selection" / "m2-rust"
-        c = json.loads((d / "candidates.json").read_text())
-        e = json.loads((d / "excluded.json").read_text())
-        q = json.loads((d / "queries.json").read_text())
-        self.assertEqual((c["corpus"], c["window"]), ("m2-rust", RULE["candidates"]))
-        repos = c["repos"]
-        self.assertEqual(len(repos), c["count"])
-        self.assertEqual([r["index"] for r in repos], list(range(len(repos))))
-        hashes = [r["hash"] for r in repos]
-        self.assertEqual(hashes, sorted(hashes))
-        for r in repos:
-            self.assertEqual(r["hash"], hashlib.sha256(("freshbench-v1/" + r["full_name"].lower()).encode()).hexdigest())
-            self.assertEqual(r["language"], "Rust")
-            self.assertIn(r["license"], RULE["candidates"]["licenses"].values())
-            self.assertGreaterEqual(r["created_at"], RULE["candidates"]["created_on_or_after"])
-            # SHA-1, or a SHA-256 repository (`unsupported_object_format` at the screen)
-            self.assertTrue(r["commit"] is None or re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", r["commit"]))
-        k = c["counts"]
-        self.assertEqual(k["pinned"] + k["no_default_branch"], len(repos))
-        self.assertEqual(k["search_unique"] - k["after_m1"], e["count"])
-        counted = [x for x in q["queries"] if x["role"] == "count"]
-        self.assertEqual({x["query"].rsplit("license:", 1)[1] for x in counted}, set(RULE["candidates"]["licenses"]))
-        self.assertFalse(any(x.get("incomplete_results") for x in q["queries"]))
+        # the open rule: no cutoff, OSI licences and other, star bands, a pinned prefix per band
+        sel = str(ROOT / "selection" / "m2-rust")
+        self.assertEqual(en.audit_open(RULE, sel), [])
+        head, rows = en.load_open(sel)
+        self.assertEqual(head["corpus"], "m2-rust")
+        self.assertEqual(RULE["snapshot"]["files"], {k: v["sha256"] for k, v in head["files"].items()})
+        self.assertEqual((RULE["snapshot"]["taken"], RULE["snapshot"]["candidates"]), (head["snapshot"], head["count"]))
+        self.assertTrue(all(r["language"] == "Rust" for r in rows["candidates.jsonl.gz"]))
+        self.assertEqual(head["counts"]["incomplete_results"], 0)
+        # a slice whose pages held fewer results than its total_count is recorded, never hidden
+        leaves = [q for q in rows["queries.jsonl.gz"] if q.get("leaf")]
+        self.assertEqual(head["counts"]["search_shortfall"], sum(q["shortfall"] for q in leaves))
+        self.assertFalse(os.path.exists(os.path.join(sel, "qualification.jsonl")))  # no verdict yet
 
 
 # ---- SPDX and the Cargo gates -----------------------------------------------------------------
@@ -333,14 +357,14 @@ class SpdxTest(unittest.TestCase):
                     "MIT OR Apache-2.0 OR LGPL-2.1-or-later", "(" * 40 + "MIT" + ")" * 40):
             self.assertFalse(mr.spdx_all(bad, ids, exc), bad)
         # the repository's own manifest is held to the ten, without exceptions
-        ten = set(RULE["permissive"])
+        ten = set(PRE["permissive"])
         self.assertTrue(mr.spdx_all("MIT OR Apache-2.0", ten))
         self.assertFalse(mr.spdx_all("Apache-2.0 WITH LLVM-exception", ten))
         self.assertFalse(mr.spdx_all("CC0-1.0", ten))
 
 
 class CargoGateTest(unittest.TestCase):
-    def gate(self, files, lic="MIT", rule=RULE):
+    def gate(self, files, lic="MIT", rule=PRE):
         with tempfile.TemporaryDirectory() as d:
             for rel, text in files.items():
                 if text is None:
