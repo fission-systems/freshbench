@@ -229,10 +229,30 @@ ids never enter one table; a missing variant makes the report partial and says s
 
 ### 5.7 Recompilation
 
-The recompile metric compiles a tool's output with the compiler of the row's build. For a
-variant row that is the variant compiler; the existing toolchain-identity check (#127) already
-refuses a recompile line whose toolchain is not the build's. No new rule, but the recompile
-image must carry every variant compiler.
+The recompile metric must compile a tool's output with the compiler of the row's build; for a
+variant row that is the variant compiler. Today's code does not guarantee that for a variant:
+
+* `ToolchainSource::for_build` (`crates/freshbench/src/recompile.rs`) selects a toolchain by
+  (arch, compiler) only. It takes no compiler version, so an image with several GCC versions
+  would still hand every GCC build the same `fbcc-gcc`.
+* `identify` records the toolchain's version line in every recompile line (#127), and
+  `load_table` (`crates/freshbench/src/rows.rs`) refuses a table whose recompile lines name two
+  toolchains for one (arch, compiler) build. Nothing compares that version with the build's
+  pinned `compiler_version` in the manifest. A variant consistently recompiled with the
+  primary's compiler passes both checks.
+
+Variants therefore need two changes before any recompile number of a variant is published:
+
+1. **Version-aware selection.** The toolchain for a build is chosen by (arch, compiler,
+   compiler version), the version read from the corpus manifest; a source without that version
+   cannot rebuild the row, which is then not measured with its reason, as an unsupported
+   architecture is today.
+2. **A version check.** A recompile line whose toolchain's version is not the build's pinned
+   `compiler_version` is refused, in the recompile run and again in `load_table`, so a stale
+   or mismatched side file cannot enter a table.
+
+For the primary toolchain this check is also missing today; it holds only because the build
+image carries one version per family. Adding it is a correctness gain independent of variants.
 
 ### 5.8 The dynamic track
 
@@ -360,6 +380,8 @@ After the decisions, each step its own pull request:
 1. `selection/<corpus>/versions.json` (the rule) and the variant compilers in a pinned image.
 2. The probe (section 6) as a manual workflow; its table committed to this RFC.
 3. `prepare`: the version check in `DW_AT_producer`; variant corpus ids in `ci/corpora.py`.
+   Recompile: version-aware toolchain selection and the version check of 5.7, with
+   regression tests (a recompile line of the wrong version is refused).
 4. The matched-population index and `freshbench report --versions` (paired differences, flips,
    tau, binary drift, the scope sentence of 5.9 filled in), deterministic and tested on
    fixtures.
