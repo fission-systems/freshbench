@@ -208,6 +208,137 @@ class OpenEnumerationTest(unittest.TestCase):
             other["candidates"]["max_size_kb"] = 204800
             self.assertIn("the header's window is not the rule's candidates", en.audit_open(other, d, M1))
 
+    def snapshot(self, d, final=None, excluded=None, log=None, counts=None, bands=None, **head):
+        """Write an open snapshot of the stub build (or of the given parts) to `d` with a full header."""
+        if final is None:
+            _, (final, excluded, log, counts, bands) = self.run_build()
+        h = {"corpus": RULE["corpus"], "snapshot": "2026-12-21T00:00:00Z", "window": RULE["candidates"],
+             "popularity_strata": RULE["popularity_strata"], "counts": counts, "bands": bands, **head}
+        en.write_open(d, json.loads(json.dumps(h)), final, excluded, log)
+        return final, excluded, log, counts, bands
+
+    def test_audit_reapplies_the_name_and_owner_exclusions(self):
+        # Greptile on #285: a snapshot holding a name exclude.py drops still passed verify
+        real = en.run_exclude
+        try:
+            en.run_exclude = lambda rows, snapshot: (rows, [])  # a snapshot made without exclude.py
+            _, (final, excluded, log, counts, bands) = self.run_build()
+        finally:
+            en.run_exclude = real
+        self.assertIn("someone/sqlite-port", [r["full_name"] for r in final])
+        with tempfile.TemporaryDirectory() as d:
+            self.snapshot(d, final, excluded, log, counts, bands)
+            bad = en.audit_open(RULE, d, M1)
+            self.assertTrue(any("someone/sqlite-port" in b and "exclude.py" in b for b in bad), bad)
+
+    def test_audit_recomputes_every_published_count(self):
+        # Greptile on #285: counts.pinned or a band's over_200mb could be changed and still pass
+        def tampered(change):
+            with tempfile.TemporaryDirectory() as d:
+                final, excluded, log, counts, bands = self.snapshot(d)
+                self.assertEqual(en.audit_open(RULE, d, M1), [])
+                counts, bands = json.loads(json.dumps(counts)), json.loads(json.dumps(bands))
+                change(counts, bands)
+                self.snapshot(d, final, excluded, log, counts, bands)
+                return en.audit_open(RULE, d, M1)
+        for key in ("search_unique", "after_rule", "after_exclude_py", "after_m1", "pinned",
+                    "no_default_branch", "search_shortfall", "incomplete_results"):
+            bad = tampered(lambda c, b: c.__setitem__(key, c[key] + 1))
+            self.assertTrue(any(f"counts.{key}" in x for x in bad), (key, bad))
+        for key in ("search_unique", "any_licence", "after_rule", "after_exclude_py", "candidates",
+                    "over_200mb", "license_other", "share", "pinned", "no_default_branch"):
+            bad = tampered(lambda c, b: b["500-4999"].__setitem__(key, b["500-4999"][key] + 1))
+            self.assertTrue(any(f"band 500-4999: {key}" in x for x in bad), (key, bad))
+        # an excluded row whose recorded reason is not the rule's
+        with tempfile.TemporaryDirectory() as d:
+            final, excluded, log, counts, bands = self.snapshot(d)
+            excluded = json.loads(json.dumps(excluded))
+            e = next(x for x in excluded if x["stage"] == "rule")
+            e["reason"] = "stars:1"
+            self.snapshot(d, final, excluded, log, counts, bands)
+            self.assertTrue(any(e["full_name"] in x for x in en.audit_open(RULE, d, M1)))
+
+    def test_a_pin_prefix_needs_a_checked_extension_record(self):
+        # Greptile on #285: any larger pin_prefix was accepted without looking at `extensions`
+        with tempfile.TemporaryDirectory() as d:
+            final, excluded, log, counts, bands = self.snapshot(d)
+            final, bands = json.loads(json.dumps(final)), json.loads(json.dumps(bands))
+            band = ">=5000"
+            for r in final:  # pin 5..8 of the band, header consistent, but no extension recorded
+                if r["band"] == band and 5 <= r["band_index"] < 9:
+                    r.update(commit="2" * 40, commit_date="2026-12-01T00:00:00Z", pinned_branch="main",
+                             graphql_name=r["full_name"])
+                    bands[band]["pinned"] += 1
+            bands[band]["pin_prefix"] = 9
+            counts = {**counts, "pinned": sum(b["pinned"] for b in bands.values())}
+            self.snapshot(d, final, excluded, log, counts, bands)
+            bad = en.audit_open(RULE, d, M1)
+            self.assertTrue(any(f"band {band}: pin_prefix 9" in b for b in bad), bad)
+            ext = {"at": "2027-01-01T00:00:00Z", "band": band, "from": 5, "to": 9, "pinned": 4}
+            self.snapshot(d, final, excluded, log, counts, bands, extensions=[ext])
+            self.assertEqual(en.audit_open(RULE, d, M1), [])
+            for forged in ({**ext, "from": 4}, {**ext, "pinned": 3}, {**ext, "band": "nope"},
+                           {**ext, "to": 5}, {**ext, "at": "2026-12-20T00:00:00Z"}):
+                self.snapshot(d, final, excluded, log, counts, bands, extensions=[forged])
+                self.assertTrue(any("extension" in b for b in en.audit_open(RULE, d, M1)), forged)
+
+    def test_an_interrupted_extend_leaves_a_consistent_snapshot(self):
+        # Greptile on #285: extend rewrote the files before their header, so an interruption left new
+        # bytes under old checksums
+        def interrupt(target, after):
+            real, calls = getattr(en, target), []
+
+            def fail(*a, **k):
+                calls.append(a)
+                if len(calls) > after:
+                    raise KeyboardInterrupt
+                return real(*a, **k)
+            return real, fail
+
+        for target, after in (("_gz_jsonl", 1), ("_gz_jsonl", 2), ("_replace", 1), ("_replace", 3)):
+            with tempfile.TemporaryDirectory() as d:
+                self.snapshot(d)
+                before = {n: Path(d, n).read_bytes() for n in os.listdir(d)}
+                real, fail = interrupt(target, after) if hasattr(en, target) else (None, None)
+                self.assertIsNotNone(real, f"no {target} to interrupt")
+                setattr(en, target, fail)
+                try:
+                    with self.assertRaises(KeyboardInterrupt):
+                        en.extend(d, "50-499", 8, lookup, "2027-01-01T00:00:00Z")
+                finally:
+                    setattr(en, target, real)
+                if target == "_gz_jsonl":  # interrupted while staging: the committed files are untouched
+                    en.load_open(d)
+                    self.assertEqual({n: Path(d, n).read_bytes() for n in en.OPEN_FILES + ("candidates.json",)},
+                                     {n: before[n] for n in en.OPEN_FILES + ("candidates.json",)})
+                en.recover_open(d)  # what extend and the CLI do first
+                head, rows = en.load_open(d)
+                self.assertEqual(en.audit_open(RULE, d, M1), [], (target, after))
+                done = head.get("extensions", [])
+                if not done:  # not committed: the previous version, byte for byte, and nothing else
+                    self.assertEqual({n: Path(d, n).read_bytes() for n in os.listdir(d)}, before, (target, after))
+                else:
+                    self.assertEqual(head["bands"]["50-499"]["pin_prefix"], 8)
+                    self.assertEqual(sorted(os.listdir(d)), sorted(before))
+                en.extend(d, "50-499", 9, lookup, "2027-01-02T00:00:00Z")  # and it extends again
+                self.assertEqual(en.audit_open(RULE, d, M1), [])
+
+    def test_exclude_py_runs_with_a_fixed_hash_seed(self):
+        # exclude.py walks a set of names, and `git` and `git-lfs` both match `git-lfs-*`: under a
+        # random hash seed the reason, and for the owner `git-lfs` the verdict, changed between runs
+        rows = [{"full_name": n, "stars": 60} for n in
+                ("git-lfs/lfs-test-server", "someone/git-lfs-ipfs", "lua/x", "a/zlib-ng", "a/b")]
+        seen = set()
+        saved = os.environ.get("PYTHONHASHSEED")
+        try:
+            for seed in ("1", "2", "3", "4", "5", "6", "7", "8"):
+                os.environ["PYTHONHASHSEED"] = seed
+                keep, drop = en.run_exclude(json.loads(json.dumps(rows)), "2026-12-21")
+                seen.add(json.dumps([[r["full_name"] for r in keep], drop], sort_keys=True))
+        finally:
+            os.environ.pop("PYTHONHASHSEED", None) if saved is None else os.environ.__setitem__("PYTHONHASHSEED", saved)
+        self.assertEqual(len(seen), 1, seen)
+
     def test_the_strata_are_checked_fail_closed(self):
         def bad(change):
             r = json.loads(json.dumps(RULE))
