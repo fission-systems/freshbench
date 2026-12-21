@@ -1292,7 +1292,7 @@ State at revision 4 (2026-12-21), checked on `main` at `d0a1149`:
 | step | state |
 |---|---|
 | 2. `m2-cpp` | image built and pinned (`ci/pins.env`, `corpus/m2-cpp/toolchains.txt`); thirteen qualification windows run: 915 of 1,152 candidates tried, 9 qualify. Stopped for the audit and `m2-cpp-r2` (status) |
-| 3. Probes | replaced by per-candidate measurements in each language's qualification gate (M2-D1, superseded) |
+| 3. Probes | Zig's build-only pilot is replaced by the per-candidate measurements of its qualification gate (M2-D1, superseded). Still pending: one pilot binary per language through every registered tool (11.2), the Rust and Zig build-time probes, and the Zig grammar probe |
 | 6. Other workstreams | C, Go, Rust, Zig and Swift started in parallel (M2-D11, decided), each in its own change |
 | Candidate scope (second set of 2026-12-21) | the shared licence gate audit (`osi-v1`) is its own change; every open rule then drops its cutoff and star cap, adopts `osi-v1`, M2-D22's popularity strata, M2-D23's size cap and the `strata` of `rfc-stratification.md`, and regenerates its candidate snapshot before any verdict. Packing of corresponding source (M2-D24) lands before the first copyleft upload |
 
