@@ -49,8 +49,8 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
   1,152 candidates (D1) are gone.
 * **Every OSI-approved licence, copyleft included, and `other`.** The repository's GitHub licence
   key only narrows the population (`candidates.licenses_from` in the rule names the sources); the
-  licence gate `osi-v1`, built in its own change, decides on the licence files. A repository with no
-  licence is not a candidate.
+  licence gate `osi-v1` (#286, `build/m2_license_osi.py`) decides on the licence files. A repository
+  with no licence is not a candidate.
 * **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets and output caps for large
   repositories are a paper estimate (`large_repository_budgets`, M2-D23), replaced by one measured
   build before the rule is fixed.
@@ -122,8 +122,7 @@ Dumb-HTTP submodule servers without shallow fetch: recommended `submodule_unavai
 clone fallback (unbounded size and time).
 
 **D3. Licence policy.** *Superseded 2026-12-21 by the candidate scope:* every OSI-approved licence,
-copyleft included, through the shared gate version `osi-v1`, built in its own change (branch
-`selection/m2-license-audit`). The audit's findings for the permissive gate (§3.2, §3.4: the exact
+copyleft included, through the shared gate version `osi-v1`, which landed with #286 (`build/m2_license_osi.py`). The audit's findings for the permissive gate (§3.2, §3.4: the exact
 templates for `Apache-2.0 WITH LLVM-exception`, CC0-1.0, NCSA, curl, libpng-2.0,
 BSD-3-Clause-Clear and Unicode-3.0; concatenated canonical texts; the prose and formats the gate
 cannot classify exactly) are input to `osi-v1`; fail closed stays.
@@ -151,12 +150,11 @@ source for copyleft binaries (M2-D24).
 ## Before qualification: the open rule
 
 The qualification code predates the scope decision and does not read the open rule yet. Before the
-first window, and after `osi-v1` lands (branch `selection/m2-license-audit`):
+first window:
 
 * the screen (`build/m2_qualify.py`, shared) must read a rule without `created_on_or_after` and
   `root_commit_on_or_after` as having no cutoff, still recording `root_commit_at`, and check the
   repository's licence against the rule's OSI list and `other`;
-* the licence gate must be `osi-v1`;
 * `plan` and `decide` must read the compressed snapshot (`enumerate_created.load_open`) and walk the
   popularity bands: each band in hash order up to its share, only within its pinned prefix, with a
   short band reported and never filled from another band;
