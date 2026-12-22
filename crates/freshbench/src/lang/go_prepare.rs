@@ -75,17 +75,27 @@ fn filename(p: &str) -> bool {
     safe_rel(p) && !p.contains('/') && !p.contains('\\')
 }
 
+/// The GOARCH and its level variable of each architecture a Go build may
+/// target (`build/build_go.py`, `FB_GO_ARCH`).
+fn goarch(arch: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    match arch {
+        "x86_64" => Some(("amd64", "GOAMD64", "v1")),
+        "aarch64" => Some(("arm64", "GOARM64", "v8.0")),
+        _ => None,
+    }
+}
+
 fn validate_build(b: &Build, build: &str) -> Result<()> {
+    let (arch, level, value) = goarch(&b.arch).context("not a supported Go architecture")?;
     ensure!(
         b.input_schema == 1
             && b.language == "go"
             && b.compiler == "gc"
-            && b.arch == "x86_64"
             && b.success
             && !b.binaries.is_empty()
             && b.build_tags.is_empty()
             && b.go_version.starts_with("go version go")
-            && build == format!("gc-{}", b.config)
+            && build == crate::rows::build_name(&b.arch, &b.compiler, &b.config)
             && matches!(
                 (&*b.config, &*b.flags),
                 ("Nl", "-gcflags=all=-N -l") | ("default", "(defaults)")
@@ -99,8 +109,8 @@ fn validate_build(b: &Build, build: &str) -> Result<()> {
     for (k, v) in [
         ("CGO_ENABLED", "0"),
         ("GOOS", "linux"),
-        ("GOARCH", "amd64"),
-        ("GOAMD64", "v1"),
+        ("GOARCH", arch),
+        (level, value),
         ("GOFLAGS", ""),
         ("GOPROXY", "off"),
         ("GOTOOLCHAIN", "local"),
@@ -337,6 +347,184 @@ fn add(stats: &mut BTreeMap<String, u64>, key: &str) {
     *stats.entry(key.to_owned()).or_default() += 1;
 }
 
+/// One eligible instance: its one-instance key (source, line, name), its
+/// rank among the instances of that key, the selected function and the text
+/// of its compiler-selected source file.
+type Instance = ((String, u32, String), String, SelectedFunction, String);
+
+/// The selection `prepare` runs on one binary `bin` (its unstripped bytes
+/// `data`) of one build: every DIE with code is an eligible instance or a
+/// refusal counted in `stats` and listed in `refused`. `prepare` and `count`
+/// share it, so qualification counts the population preparation selects
+/// from.
+#[allow(clippy::too_many_arguments)]
+fn select_binary(
+    project: &str,
+    build: &str,
+    arch: &str,
+    bin: &Binary,
+    data: &[u8],
+    tree: &Path,
+    stats: &mut BTreeMap<String, u64>,
+    refused: &mut Vec<Refusal>,
+) -> Result<Vec<Instance>> {
+    let sources = sources(tree, bin)?;
+    let sites = sites(data)?;
+    let subs = crate::dwarf::subprograms(data)?;
+    let mut addr_count = BTreeMap::new();
+    let mut name_count = BTreeMap::new();
+    for sub in &subs {
+        *addr_count.entry(sub.entry).or_insert(0) += 1;
+        if let Some(n) = &sub.name {
+            *name_count.entry(n.clone()).or_insert(0) += 1;
+        }
+    }
+    let symbols = crate::identity::function_symbols(data)?;
+    let mut out = Vec::new();
+    for sub in subs {
+        add(stats, "dies_with_code");
+        let result = (|| -> Result<(SelectedFunction, String), String> {
+            let (path, line) = sites.get(&sub.die_offset).ok_or("no_direct_declaration")?;
+            let src = sources
+                .get(path)
+                .ok_or("not_compiler_selected_project_file")?;
+            let name = sub.name.as_ref().ok_or("no_name")?;
+            if addr_count[&sub.entry] != 1 || name_count[name] != 1 || sub.entry == 0 {
+                return Err("ambiguous_entry_or_name".into());
+            }
+            if !symbols.get(&sub.entry).is_some_and(|v| v.contains(name)) {
+                return Err("no_exact_entry_symbol".into());
+            }
+            if sub.ranges.len() != 1 || sub.ranges[0].0 != sub.entry {
+                return Err("split_or_non_entry_range".into());
+            }
+            crate::lang::go::function(&src.text, path, *line, name)?;
+            let source_path = format!(
+                "sources/{arch}/{project}/{}.{}.go",
+                src.hash,
+                sha256_bytes(path.as_bytes())
+            );
+            let f = SelectedFunction {
+                name: name.clone(),
+                source: path.clone(),
+                address: sub.entry,
+                high_pc: Some(sub.ranges[0].1),
+                selection_key: crate::prepare::selection_key(
+                    project,
+                    path,
+                    &format!("{line}:{name}"),
+                ),
+                thumb: false,
+                tu_sha256: src.hash.clone(),
+                source_path,
+                die_offset: Some(sub.die_offset),
+                cu_offset: Some(sub.cu_offset),
+                ranges: sub.ranges.clone(),
+                line: Some(*line),
+                qualified_name: Some(name.clone()),
+                linkage_name: sub.linkage_name.clone(),
+            };
+            Ok((f, src.text.clone()))
+        })();
+        match result {
+            Ok((f, text)) => {
+                add(stats, "eligible_instances");
+                let key = (
+                    f.source.clone(),
+                    f.line.context("missing selected line")?,
+                    f.name.clone(),
+                );
+                let hash = sha256_bytes(
+                    format!("{}\0{}\0{}", bin.file, f.address, sub.die_offset).as_bytes(),
+                );
+                out.push((key, hash, f, text));
+            }
+            Err(reason) => {
+                add(stats, &reason);
+                refused.push(Refusal {
+                    binary: format!("{build}/{project}/{}", bin.file),
+                    die: sub.die_offset,
+                    entry: sub.entry,
+                    name: sub.name,
+                    reason,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// What `count` reports for one raw Go build.
+#[derive(Debug, Serialize)]
+pub struct Count {
+    pub build: String,
+    pub arch: String,
+    pub compiler: String,
+    pub config: String,
+    pub binaries: usize,
+    /// distinct source functions (one instance each): the population
+    /// `prepare` makes its rows from
+    pub eligible_source_functions: u64,
+    pub stats: BTreeMap<String, u64>,
+    pub refused: usize,
+}
+
+/// Count the eligible source functions of one raw Go build directory
+/// (`build.json`, `bin/`, as a qualification job snapshots it) built from
+/// `tree` (the source tree with its `vendor/`), with the build checks and the
+/// per-binary selection `prepare` runs. Reads only; writes nothing.
+pub fn count(build_dir: &Path, tree: &Path) -> Result<Count> {
+    let record = std::fs::read(build_dir.join("build.json"))
+        .with_context(|| format!("read {}/build.json", build_dir.display()))?;
+    let meta: Build = serde_json::from_slice(&record)
+        .context("not a compiler-input-recorded Go build (input schema 1)")?;
+    let build = crate::rows::build_name(&meta.arch, &meta.compiler, &meta.config);
+    validate_build(&meta, &build)?;
+    let project = "count";
+    let mut stats = BTreeMap::new();
+    let mut refused = Vec::new();
+    let mut chosen: BTreeMap<(String, u32, String), String> = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for bin in &meta.binaries {
+        ensure!(
+            filename(&bin.file) && seen.insert(&bin.file),
+            "duplicate/unsafe binary name"
+        );
+        let path = build_dir.join("bin").join(&bin.file);
+        let data = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+        for (key, hash, _, _) in select_binary(
+            project,
+            &build,
+            &meta.arch,
+            bin,
+            &data,
+            tree,
+            &mut stats,
+            &mut refused,
+        )? {
+            if chosen.get(&key).is_none_or(|old| hash < *old) {
+                chosen.insert(key, hash);
+            }
+        }
+    }
+    let eligible = chosen.len() as u64;
+    stats.insert("rows".into(), eligible);
+    stats.insert(
+        "duplicate_instances".into(),
+        stats.get("eligible_instances").copied().unwrap_or(0) - eligible,
+    );
+    Ok(Count {
+        build,
+        arch: meta.arch,
+        compiler: meta.compiler,
+        config: meta.config,
+        binaries: meta.binaries.len(),
+        eligible_source_functions: eligible,
+        stats,
+        refused: refused.len(),
+    })
+}
+
 /// Prepare all selected units into a new assembled corpus, retaining explicit
 /// refusal reasons and the exact raw build records. No milestone publication.
 pub fn prepare(
@@ -543,90 +731,20 @@ pub fn prepare(
                 "as-built stripping changed pclntab"
             );
             verify_no_pclntab(&stripped, &boundary)?;
-            let sources = sources(&tree, bin)?;
-            let sites = sites(&data)?;
-            let subs = crate::dwarf::subprograms(&data)?;
-            let mut addr_count = BTreeMap::new();
-            let mut name_count = BTreeMap::new();
-            for sub in &subs {
-                *addr_count.entry(sub.entry).or_insert(0) += 1;
-                if let Some(n) = &sub.name {
-                    *name_count.entry(n.clone()).or_insert(0) += 1;
-                }
-            }
-            let symbols = crate::identity::function_symbols(&data)?;
-            for sub in subs {
-                add(&mut summary.stats, "dies_with_code");
-                let result = (|| -> Result<(SelectedFunction, String), String> {
-                    let (path, line) = sites.get(&sub.die_offset).ok_or("no_direct_declaration")?;
-                    let src = sources
-                        .get(path)
-                        .ok_or("not_compiler_selected_project_file")?;
-                    let name = sub.name.as_ref().ok_or("no_name")?;
-                    if addr_count[&sub.entry] != 1 || name_count[name] != 1 || sub.entry == 0 {
-                        return Err("ambiguous_entry_or_name".into());
-                    }
-                    if !symbols.get(&sub.entry).is_some_and(|v| v.contains(name)) {
-                        return Err("no_exact_entry_symbol".into());
-                    }
-                    if sub.ranges.len() != 1 || sub.ranges[0].0 != sub.entry {
-                        return Err("split_or_non_entry_range".into());
-                    }
-                    crate::lang::go::function(&src.text, path, *line, name)?;
-                    let source_path = format!(
-                        "sources/x86_64/{project}/{}.{}.go",
-                        src.hash,
-                        sha256_bytes(path.as_bytes())
-                    );
-                    let f = SelectedFunction {
-                        name: name.clone(),
-                        source: path.clone(),
-                        address: sub.entry,
-                        high_pc: Some(sub.ranges[0].1),
-                        selection_key: crate::prepare::selection_key(
-                            &project,
-                            path,
-                            &format!("{line}:{name}"),
-                        ),
-                        thumb: false,
-                        tu_sha256: src.hash.clone(),
-                        source_path,
-                        die_offset: Some(sub.die_offset),
-                        cu_offset: Some(sub.cu_offset),
-                        ranges: sub.ranges.clone(),
-                        line: Some(*line),
-                        qualified_name: Some(name.clone()),
-                        linkage_name: sub.linkage_name.clone(),
-                    };
-                    Ok((f, src.text.clone()))
-                })();
-                match result {
-                    Ok((f, text)) => {
-                        add(&mut summary.stats, "eligible_instances");
-                        let key = (
-                            f.source.clone(),
-                            f.line.context("missing selected line")?,
-                            f.name.clone(),
-                        );
-                        let hash = sha256_bytes(
-                            format!("{}\0{}\0{}", bin.file, f.address, sub.die_offset).as_bytes(),
-                        );
-                        write(&root.join(&f.source_path), text.as_bytes())?;
-                        let replace = chosen.get(&key).is_none_or(|(old, _, _)| hash < *old);
-                        if replace {
-                            chosen.insert(key, (hash, f, bin.file.clone()));
-                        }
-                    }
-                    Err(reason) => {
-                        add(&mut summary.stats, &reason);
-                        summary.refused.push(Refusal {
-                            binary: format!("{build}/{project}/{}", bin.file),
-                            die: sub.die_offset,
-                            entry: sub.entry,
-                            name: sub.name,
-                            reason,
-                        });
-                    }
+            for (key, hash, f, text) in select_binary(
+                &project,
+                &build,
+                &prepared.arch,
+                bin,
+                &data,
+                &tree,
+                &mut summary.stats,
+                &mut summary.refused,
+            )? {
+                write(&root.join(&f.source_path), text.as_bytes())?;
+                let replace = chosen.get(&key).is_none_or(|(old, _, _)| hash < *old);
+                if replace {
+                    chosen.insert(key, (hash, f, bin.file.clone()));
                 }
             }
             // Both variants are retained separately, never supplied to the truth builder as source.
@@ -725,6 +843,46 @@ mod tests {
         assert!(sources(dir.path(), &b).is_err());
         b.compilation_inputs[0].files[0].path = "../outside.go".into();
         assert!(sources(dir.path(), &b).is_err());
+    }
+
+    fn record(arch: &str, goarch: &str, level: (&str, &str)) -> Build {
+        let mut env = serde_json::json!({
+            "CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": goarch, "GOFLAGS": "",
+            "GOPROXY": "off", "GOTOOLCHAIN": "local", "GOEXPERIMENT": "", "GOSUMDB": "off",
+            "GOENV": "off", "GOWORK": "off", "GOPRIVATE": "", "GONOPROXY": "none"
+        });
+        env[level.0] = level.1.into();
+        serde_json::from_value(serde_json::json!({
+            "input_schema": 1, "language": "go", "compiler": "gc", "arch": arch,
+            "config": "Nl", "flags": "-gcflags=all=-N -l", "go_version": "go version go1.27.4 linux/amd64",
+            "success": true, "env": env,
+            "fixed_args": "-mod=vendor -trimpath -buildmode=exe -buildvcs=false", "build_tags": [],
+            "binaries": [{"file": "p", "import_path": "example.org/p", "compilation_inputs": []}]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_go_build_record_names_its_architecture_and_its_environment_agrees() {
+        let amd64 = record("x86_64", "amd64", ("GOAMD64", "v1"));
+        assert!(validate_build(&amd64, "gc-Nl").is_ok());
+        assert!(validate_build(&amd64, "aarch64-gc-Nl").is_err());
+        let arm64 = record("aarch64", "arm64", ("GOARM64", "v8.0"));
+        assert!(validate_build(&arm64, "aarch64-gc-Nl").is_ok());
+        assert!(validate_build(&arm64, "gc-Nl").is_err());
+        // an arm64 build recorded with amd64's level, or an architecture
+        // FreshBench does not build Go for, is refused
+        assert!(validate_build(
+            &record("aarch64", "arm64", ("GOAMD64", "v1")),
+            "aarch64-gc-Nl"
+        )
+        .is_err());
+        assert!(validate_build(
+            &record("aarch64", "amd64", ("GOARM64", "v8.0")),
+            "aarch64-gc-Nl"
+        )
+        .is_err());
+        assert!(validate_build(&record("i686", "386", ("GO386", "sse2")), "i686-gc-Nl").is_err());
     }
 
     #[test]

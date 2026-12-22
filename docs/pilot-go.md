@@ -2,7 +2,7 @@
 
 This is the next stage of #158, using the Go source graph and DWARF signature
 work in #156/#157. A prepared Go corpus can use the ordinary truth builder,
-decompile, rescore and report commands. This is **not** M3 qualification or
+decompile, rescore and report commands. This is **not** `m2-go` qualification or
 permission to put a Go tool on the leaderboard.
 
 ## Raw inputs
@@ -130,23 +130,19 @@ test (`[go.shape.` in the subprogram name) also matches closures inside a shape 
 (`f[go.shape.int].func1`), which take no dictionary. Their signatures become not applicable in both
 configurations. That fails closed, and closures are not rows.
 
-## Fixed population rule before qualification
+## Selection rule and qualification
 
-`selection/m3-go/rule.json` proposes the initial rule before any qualification:
-first 20 qualifying projects in the existing SHA-256 candidate order and at
-most 200 candidates, both gc configs with 40–600 eligible Nl functions and a
-nonempty default build. Use the existing pinned snapshot enumeration
-(`selection/enumerate_created.py` with this rule); it requires the existing
-exclusions, permissive licenses, pinned commit and fixed candidate window.
-Before actual qualification, review the proposed rule and pin the build image.
-Then record each candidate's final verdict; evidence for a qualifier includes
-the two independent target counts, raw/prepared manifest SHA-256, truth digest,
-image pin, offline build and dependency-license gate. Every verdict binds the
-rule and candidate snapshot file hashes. `selection/m3-go/decide.py` stops at
-the first pending/infrastructure verdict, never skips a candidate, and returns
-complete or exhausted by the fixed rule. A completed decision alone does not
-publish a milestone. Full qualification, frozen corpus assembly and language
-tool qualification are still separate work.
+`selection/m2-go/rule.json` is the proposed rule of `m2-go` (status `proposed`; each undecided item
+is listed under `open_decisions` with its RFC decision, docs/rfc-m2-corpus.md 6.2 and 12). It
+replaces the earlier proposal (first 20 qualifiers of the first 200 candidates, 40-600 eligible Nl
+functions, x86-64 only, `decide.py`): the candidates are `selection/m2-go/candidates.json`,
+qualified in hash order within each popularity band by `.github/workflows/qualify-m2-go.yml` and `build/m2_qualify_go.py`,
+which refuses to plan a window until the rule is decided. See `corpus/m2-go/README.md`. Its Nl gate
+counts with `freshbench pilot count-go`, the selection `prepare-go` runs on one build (the same
+code, `go_prepare::select_binary`), so the minimum is a minimum on what preparation selects from.
+`build_go` builds for arm64 with `FB_GO_ARCH=arm64` (`GOARM64=v8.0`); its default, amd64 with
+`GOAMD64=v1`, writes the same record as before. A qualification, frozen corpus assembly and
+language tool qualification are separate work; a completed qualification alone publishes nothing.
 
 ## Source CFG differential test
 
