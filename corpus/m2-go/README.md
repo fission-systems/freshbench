@@ -13,7 +13,7 @@ untouched.
 | rule | [`selection/m2-go/rule.json`](../../selection/m2-go/rule.json), proposed; its `open_decisions` name the RFC decision behind each undecided item |
 | candidates | [`selection/m2-go/candidates.json`](../../selection/m2-go/candidates.json) (header) and `candidates.jsonl.gz`: 27,207 in three star bands, ordered; a prefix of each band pinned |
 | qualification | `.github/workflows/qualify-m2-go.yml`, `build/m2_qualify_go.py` (reuses `build/m2_qualify.py` unchanged: the rule and snapshot checks, the band walk of `plan` and `decide`, the licence gates), `freshbench pilot count-go` |
-| build image | `BUILD_IMAGE_GO` in `ci/pins.env` (Go 1.27.4, pinned by sha256 in `build/Dockerfile.lang`), built by `image-lang.yml` run 50988938485 on 2026-12-22; its own pin, so `m2-cpp`'s `BUILD_IMAGE_LANG` does not move; the image is also `BUILD_IMAGE_ZIG`, toolchain record in [`../m2-zig/toolchains.txt`](../m2-zig/toolchains.txt) |
+| build image | `BUILD_IMAGE_GO` in `ci/pins.env` (Go 1.27.4, pinned by sha256 in `build/Dockerfile.lang`), built by `image-lang.yml` run 50988938485 on 2026-12-22; its own pin, so `m2-cpp`'s `BUILD_IMAGE_LANG` does not move; toolchain record in [`toolchains.txt`](toolchains.txt) |
 | dataset | one dataset repository for this corpus (M2-D19), at a revision this README will pin |
 
 ## Candidate scope (owner, 2026-12-21)
