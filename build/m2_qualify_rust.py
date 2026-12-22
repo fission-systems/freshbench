@@ -21,8 +21,8 @@ has). The steps and their arguments are `build/m2_qualify.py`'s, each one job of
          cutoff), the clone at the pin with submodules, the Cargo gates (a root `Cargo.toml`, a
          committed `Cargo.lock` (M2-D14), `rust-version` the pinned rustc can build, a `fn main`), the
          project's own licence files (at least one, none read, as the shared screen), then the only step with a network: `cargo vendor --locked` in the pinned
-         image, and `m2_qualify.dependency_licenses` on every crate directory cargo vendor wrote
-         (`within="vendor"`). Writes <out>/screen.json; every licence file, the vendored crates' too,
+         image, a stub in place of every crate no target of the rule uses (`leave_out`), and
+         `m2_qualify.dependency_licenses` on the crate directories (`within="vendor"`). Writes <out>/screen.json; every licence file, the vendored crates' too,
          goes to <licence-dir>; a candidate that passes leaves the vendored tree in
          <tree-dir>/src.tar.gz. A fetch or clone that uses up the screen budget is the candidate's
          `budget_exceeded` (M2-D23), as in the shared screen.
@@ -38,16 +38,22 @@ has). The steps and their arguments are `build/m2_qualify.py`'s, each one job of
 build/m2_qualify.py is imported, not changed: git, the root-commit fetch, the clone, the licence gate,
 the dependency licence gate, the confined `docker run`, the no-follow snapshot, the strip verification
 and the plan/decide machinery are its own. What is Rust's is here. The infrastructure results this adds
-(`vendor_fetch_failed`, `image_mismatch`) join m2_qualify's INFRASTRUCTURE for this process, so they
+(`vendor_fetch_failed`, `image_mismatch`, `crate_stub_failed`) join m2_qualify's INFRASTRUCTURE for this process, so they
 are retried and capped like its own.
 
-Dependency licences (`m2_qualify.dependency_licenses`). Each directory `cargo vendor` writes under
-`vendor/` is one dependency; every one of them, resolved for a target or not (cargo vendors every
-platform's crates, and all of them ship in the screened tree), must hold a licence file
-(`dependency_license_missing` otherwise: a crate's Cargo.toml `license` field is not one). No file is
-read, so a crate's licence is not known. The record (`dependency_license_record`) has each crate's
-licence files, which ship with the corpus. `cargo metadata` for each target still refuses a
-package whose manifest is outside the tree (`dependency_outside_tree`) and counts the resolved crates.
+Dependency licences (`m2_qualify.dependency_licenses`; docs/rfc-m2-corpus.md M2-D26). `cargo vendor`
+writes every platform's crates. The ones `cargo metadata` resolves for the rule's targets
+(`--filter-platform`, all of them in one call, so a build-time path that mixes two targets counts) must
+each hold a licence file (`dependency_license_missing` otherwise: a crate's Cargo.toml `license` field is
+not one). The others (Windows, macOS, unused optional ones) are not in the builds: their files are removed
+from the tree and are not held to the gate. cargo still needs each locked package's name, version,
+features and dependencies, so `leave_out` puts a stub of FreshBench's own there: those facts, a
+`compile_error!` in place of the source, so that a build that did use one fails instead of passing
+unnoticed, and FreshBench's LICENSE. `excluded_crates` names them; a second `cargo metadata`, offline, must
+resolve the same packages as before (`crate_stub_failed`, infrastructure, otherwise). No licence file is
+read, so a crate's licence is not known. The record (`dependency_license_record`) has each directory's
+licence files, which ship with the corpus. A package whose manifest is outside the tree is still refused
+(`dependency_outside_tree`).
 
 Execution. On the runner nothing the candidate built is executed. `cargo vendor` and `cargo metadata`
 run no build script; the project's own `.cargo/config*` is removed before them (it could name a
@@ -59,10 +65,11 @@ network, default `bridge`).
 import json, os, re, shutil, struct, subprocess, sys, time, tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+OUR_LICENSE = os.path.join(os.path.dirname(HERE), "LICENSE")
 sys.path.insert(0, HERE)
 import m2_qualify as mq  # noqa: E402
 
-RUST_INFRA = {"vendor_fetch_failed", "image_mismatch"}
+RUST_INFRA = {"vendor_fetch_failed", "image_mismatch", "crate_stub_failed"}
 mq.INFRASTRUCTURE = mq.INFRASTRUCTURE | RUST_INFRA
 MAIN_RE = re.compile(r"\bfn\s+main\s*\(")
 MAIN_SKIP = {"vendor", "target", "tests", "test", "benches", "examples", "third_party", "thirdparty"}
@@ -171,30 +178,43 @@ def pull(rule, image):
     return False
 
 
+METADATA = ".fb-metadata.json"
+# every target in one call: a package reached through a build script's dependency of one target on
+# the other's platform is in neither target's own graph
+METADATA_SCRIPT = f"""set -eu
+cd /src
+for t in "$@"; do shift; set -- "$@" --filter-platform "$t"; done
+cargo metadata --format-version 1 --offline --locked "$@" > {METADATA}
+"""
 VENDOR_SCRIPT = """set -eu
 cd /src
 cargo vendor --locked vendor > /tmp/vendor-config.toml
 mkdir -p .cargo
 cp /tmp/vendor-config.toml .cargo/config.toml
-for t in "$@"; do
-  cargo metadata --format-version 1 --offline --locked --filter-platform "$t" > "/src/.fb-metadata-$t.json"
-done
-"""
+""" + METADATA_SCRIPT
 
 
-def vendor_cmd(rule, image, src, name, triples):
+def triples(rule):
+    return [rule["targets"][a] for a in rule["arches"]]
+
+
+def cargo_cmd(rule, image, src, name, script, label):
+    return mq.docker_cmd(rule, image, [f"{src}:/src"],
+                         ["env", "CARGO_HOME=/tmp/cargo-home", "CARGO_NET_RETRY=3", "sh", "-c", script,
+                          label, *triples(rule)], name)
+
+
+def vendor_cmd(rule, image, src, name):
     """`docker run` with the network (vendoring), otherwise confined like m2_qualify.docker_cmd."""
-    cmd = mq.docker_cmd(rule, image, [f"{src}:/src"],
-                        ["env", "CARGO_HOME=/tmp/cargo-home", "CARGO_NET_RETRY=3", "sh", "-c", VENDOR_SCRIPT,
-                         "vendor", *triples], name)
+    cmd = cargo_cmd(rule, image, src, name, VENDOR_SCRIPT, "vendor")
     i = cmd.index("--network")
     cmd[i + 1] = os.environ.get("FB_VENDOR_NETWORK", "bridge")
     return cmd
 
 
 def vendor(rule, image, src, deadline):
-    """`cargo vendor --locked` and `cargo metadata` for every target triple of the rule, retried
-    with backoff. Returns (result or None, record)."""
+    """`cargo vendor --locked` and `cargo metadata` for the target triples of the rule, retried with
+    backoff. Returns (result or None, record)."""
     rec = {"cargo_config_replaced": []}
     for rel in (".cargo/config", ".cargo/config.toml"):  # the project's own may name a rustc
         p = os.path.join(src, rel)
@@ -204,13 +224,12 @@ def vendor(rule, image, src, deadline):
                 shutil.rmtree(p)
             else:
                 os.remove(p)
-    triples = [rule["targets"][a] for a in rule["arches"]]
     pause = float(os.environ.get("FB_RETRY_SLEEP", "15"))
     last = ""
     for i in range(rule["vendor_attempts"]):
         name = f"m2q-{os.getpid()}-vendor-{i}"
         try:
-            p = subprocess.run(vendor_cmd(rule, image, src, name, triples), capture_output=True, text=True,
+            p = subprocess.run(vendor_cmd(rule, image, src, name), capture_output=True, text=True,
                                timeout=deadline.left(rule["budget_s"]["screen"]))
         except subprocess.TimeoutExpired:
             mq.docker_kill(name)
@@ -228,31 +247,30 @@ def vendor(rule, image, src, deadline):
     return "vendor_fetch_failed", {**rec, "vendor_attempts": rule["vendor_attempts"], "why": last[-1500:]}
 
 
-def resolved(rule, src):
-    """What `cargo metadata` resolved for each target of the rule: a package whose manifest is outside
-    the tree is refused (`dependency_outside_tree`, as rust_prepare refuses it); the crates under
-    `vendor/` are counted. Returns (result or None, record); the metadata files are removed from the
-    tree."""
-    crates, outside = set(), set()
-    for arch in rule["arches"]:
-        rel = f".fb-metadata-{rule['targets'][arch]}.json"
-        try:
-            meta = json.loads(mq.read_under(src, rel, 256 << 20))
-        except (OSError, ValueError):
-            return "infrastructure_error", {"why": f"{rel}: no metadata"}
-        finally:
-            if os.path.lexists(os.path.join(src, rel)):
-                os.remove(os.path.join(src, rel))
-        for p in meta.get("packages", []):
-            path = p.get("manifest_path") or ""
-            if not path.startswith("/src/"):
-                outside.add(f"{p.get('name')}@{p.get('version')}")
-            elif path[len("/src/"):].startswith("vendor/"):
-                crates.add(f"{p.get('name')}@{p.get('version')}")
-    rec = {"resolved_crates": len(crates)}
+def resolved(src):
+    """What `cargo metadata` resolved for the rule's targets: (result or None, record, {package: its
+    directory name under `vendor/`, or None for the project's own}). A package whose manifest is outside
+    the tree is refused (`dependency_outside_tree`, as rust_prepare refuses it). The metadata file is
+    removed from the tree."""
+    try:
+        meta = json.loads(mq.read_under(src, METADATA, 256 << 20))
+    except (OSError, ValueError):
+        return "infrastructure_error", {"why": f"{METADATA}: no metadata"}, {}
+    finally:
+        if os.path.lexists(os.path.join(src, METADATA)):
+            os.remove(os.path.join(src, METADATA))
+    packages, outside = {}, set()
+    for p in meta.get("packages", []):
+        path, name = p.get("manifest_path") or "", f"{p.get('name')}@{p.get('version')}"
+        if not path.startswith("/src/"):
+            outside.add(name)
+            continue
+        parts = path[len("/src/"):].split("/")
+        packages[path] = parts[1] if parts[0] == "vendor" and len(parts) > 2 else None
+    rec = {"resolved_crates": sum(1 for d in packages.values() if d is not None)}
     if outside:
-        return "dependency_outside_tree", {**rec, "why": sorted(outside)[:20]}
-    return None, rec
+        return "dependency_outside_tree", {**rec, "why": sorted(outside)[:20]}, packages
+    return None, rec, packages
 
 
 def vendored_crates(src):
@@ -266,12 +284,95 @@ def vendored_crates(src):
                 if e.is_dir(follow_symlinks=False)}
 
 
-def dependency_gate(rule, src):
-    """`resolved` (which also removes the metadata files), then a licence file for every vendored crate
-    (`m2_qualify.dependency_licenses`, `within="vendor"`). Returns (result or None, record):
-    `dependency_outside_tree`, or `dependency_license_missing` with the crates that have none in
-    `why`; the shared step's record is `dependency_license_record`."""
-    res, rec = resolved(rule, src)
+def toml_value(v):
+    """`v`, a value `tomllib` read, as TOML on one line."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, str):
+        return json.dumps(v, ensure_ascii=False).replace("\x7f", "\\u007f")
+    if isinstance(v, list):
+        return "[" + ", ".join(toml_value(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{toml_value(k)} = {toml_value(x)}" for k, x in v.items()) + " }" if v else "{}"
+    raise ValueError(f"no TOML for {type(v).__name__}")
+
+
+# dev-dependencies too: cargo refuses a manifest whose feature names a dependency it does not list
+DEP_TABLES = ("dependencies", "build-dependencies", "build_dependencies", "dev-dependencies", "dev_dependencies")
+STUB_NOTE = ("# A stub by FreshBench (build/m2_qualify_rust.py leave_out), not the crate: no target of the corpus "
+             "uses it.\n# cargo needs the name, version, features and dependencies of every locked package.\n")
+STUB_LIB = 'compile_error!("FreshBench left this crate out: no target of the corpus uses it");\n'
+
+
+def leave_out(src, name):
+    """Replace the crate directory `vendor/<name>` with a stub of FreshBench's own: what cargo resolves the
+    lock file with, no source that compiles, and FreshBench's licence."""
+    rel = f"vendor/{name}"
+    manifest = read_toml(src, f"{rel}/Cargo.toml")
+    if manifest is None:
+        raise ValueError(f"{rel}/Cargo.toml: absent")
+    checksum = json.loads(mq.read_under(src, f"{rel}/.cargo-checksum.json", 64 << 20))
+    keep = {"package": {k: manifest["package"][k] for k in ("name", "version")}}
+    keep.update((k, manifest[k]) for k in ("features", *DEP_TABLES) if k in manifest)
+    target = {cfg: {k: t[k] for k in DEP_TABLES if k in t} for cfg, t in (manifest.get("target") or {}).items()}
+    target = {cfg: t for cfg, t in target.items() if t}
+    if target:
+        keep["target"] = target
+    d = os.path.join(src, "vendor", name)
+    text = STUB_NOTE + "".join(f"{k} = {toml_value(v)}\n" for k, v in keep.items())
+    shutil.rmtree(d)
+    os.makedirs(os.path.join(d, "src"))
+    for f, body in (("Cargo.toml", text), ("src/lib.rs", STUB_LIB),
+                    (".cargo-checksum.json", json.dumps({"files": {}, "package": checksum.get("package")}))):
+        with open(os.path.join(d, f), "x", encoding="utf-8") as fh:
+            fh.write(body)
+    shutil.copyfile(OUR_LICENSE, os.path.join(d, "LICENSE"))
+
+
+def leave_out_unused(rule, image, src, packages, deadline):
+    """A stub for every crate directory none of `packages` (`resolved`) is in, then the same resolution,
+    offline: it must give the same packages. Returns (result or None, record)."""
+    used = set(packages.values())
+    unused = [n for n in vendored_crates(src) if n not in used]
+    rec = {"excluded_crates": unused}
+    if not unused:
+        return None, rec
+    try:
+        for n in unused:
+            leave_out(src, n)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        return "crate_stub_failed", {**rec, "why": f"{n}: {e!r}"[-1500:]}
+    name = f"m2q-{os.getpid()}-resolve"
+    try:
+        p = subprocess.run(cargo_cmd(rule, image, src, name, METADATA_SCRIPT, "resolve"), capture_output=True,
+                           text=True, timeout=deadline.left(rule["budget_s"]["screen"]))
+    except subprocess.TimeoutExpired:
+        mq.docker_kill(name)
+        return "crate_stub_failed", {**rec, "why": "the second resolution ran past the screen budget"}
+    if p.returncode in (125, 126, 127):
+        return "docker_error", {**rec, "why": p.stderr[-1500:]}
+    if p.returncode:
+        return "crate_stub_failed", {**rec, "why": p.stderr[-1500:]}
+    res, _, again = resolved(src)
+    if res or again != packages:
+        return "crate_stub_failed", {**rec, "why": f"resolved differently with the stubs: "
+                                                   f"{sorted(set(packages) ^ set(again))[:20]}"}
+    return None, rec
+
+
+def dependency_gate(rule, image, src, deadline):
+    """`resolved`, the stubs of the crates no target uses (`leave_out_unused`), then a licence file for
+    every crate directory (`m2_qualify.dependency_licenses`, `within="vendor"`; a stub has
+    FreshBench's). Returns (result or None, record): `dependency_outside_tree`, `crate_stub_failed`, or
+    `dependency_license_missing` with the crates that have none in `why`; the shared step's record is
+    `dependency_license_record`."""
+    res, rec, packages = resolved(src)
+    if res:
+        return res, rec
+    res, out = leave_out_unused(rule, image, src, packages, deadline)
+    rec.update(out)
     if res:
         return res, rec
     deps = vendored_crates(src)
@@ -366,11 +467,11 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     v.update(rec)
     if res:
         return {**v, "result": res}
+    res, rec = dependency_gate(rule, image, src, deadline)
+    v.update(rec)
     vtexts = [t for t in mq.license_texts(src) if t.startswith("vendor/")]
     v["vendored_license_files"] = len(vtexts)
     copy_texts(src, vtexts, lic_dir)  # the vendored crates' licence texts ship with the corpus too
-    res, rec = dependency_gate(rule, src)
-    v.update(rec)
     if res:
         return {**v, "result": res}
     v["cargo_lock_sha256"] = mq.sha256_file(os.path.join(src, "Cargo.lock"))
