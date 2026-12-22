@@ -49,6 +49,13 @@ What a rule may change (each key absent means the C++ behaviour above; m2-c sets
                        `exclude_fingerprints` left out)
   relocation_sections  the section every unstripped binary of an arch must carry (.rela.text;
                        ELF32 i686 and armv7 relocate with REL: .rel.text)
+  exclude_prebuilt     true: a collected binary whose bytes are an ELF file of the candidate's own
+                       source tree is not build output. build_project collects every ELF left in the
+                       tree, committed ones included; such a file is dropped from the snapshot
+                       before any gate, the count and the strip, and recorded (`prebuilt`)
+  c_relocations        true: the wrapper gives C the relocation-truth flags C++ always gets
+                       (FB_C_RELOC_TRUTH, build/fbcc.py), so a C program or library of a C++ project
+                       carries .rela.text too. Refused when the image's wrapper has no such switch
   status               "proposed": `plan` refuses to open a window (nothing is dispatched before
                        the rule's decisions are taken); `smoke` and the other steps still run
 
@@ -705,9 +712,23 @@ def docker_cmd(rule, image, mounts, args, name):
            "--pids-limit", str(lim["pids_limit"]), "--memory", lim["memory"], "--memory-swap", lim["memory"],
            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
            "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp"]
+    if rule.get("c_relocations"):
+        cmd += ["-e", "FB_C_RELOC_TRUTH=1"]
     for m in mounts:
         cmd += ["-v", m]
     return cmd + [image] + args
+
+
+def check_wrapper(rule, image):
+    """Refuse an image whose wrapper ignores the rule's `c_relocations`: every C link of a candidate
+    would fail the relocation gate, and the verdict would blame the candidate."""
+    if not rule.get("c_relocations"):
+        return
+    p = subprocess.run(docker_cmd(rule, image, [], ["fbcc-gcc", "--fb-version"], f"m2q-{os.getpid()}-wrapper"),
+                       capture_output=True, text=True, timeout=rule["budget_s"]["build_job_overhead"])
+    if p.returncode or "c_reloc_truth=1" not in p.stdout.split():
+        raise SystemExit(f"{rule['corpus']} sets c_relocations, but the wrapper of {image} does not have "
+                         f"FB_C_RELOC_TRUTH (exit {p.returncode}): {(p.stdout + p.stderr).strip()[-300:]}")
 
 
 def docker_kill(name):
@@ -907,6 +928,41 @@ def snapshot(build_dir, snap, bj, limit, max_files=1 << 62, deadline=None):
     return None
 
 
+def source_elfs(src):
+    """The sha256 of every regular ELF file of the screened tree. No link is followed."""
+    out = set()
+    for root, _, files in os.walk(src):
+        for fn in files:
+            try:
+                fd = os.open(os.path.join(root, fn), READ_FLAGS)
+            except OSError:  # a link
+                continue
+            with os.fdopen(fd, "rb") as f:
+                if stat.S_ISREG(os.fstat(fd).st_mode) and f.read(4) == b"\x7fELF":
+                    f.seek(0)
+                    out.add(hashlib.file_digest(f, "sha256").hexdigest())
+    return out
+
+
+def drop_prebuilt(bj, snap, known):
+    """Take the binaries whose bytes are in `known` (the source tree's own ELF files) out of the
+    snapshot: bin/ and build.json, which the count, the strip and the artifact read. The path is not
+    compared, so a copy the build installed elsewhere is found too. Returns the build record without
+    them; `prebuilt` lists them."""
+    keep, pre = [], []
+    for b in bj["binaries"]:
+        path = os.path.join(snap, "bin", b["file"])
+        sha = sha256_file(path)
+        if sha in known:
+            os.remove(path)
+            pre.append({"file": b["file"], "sha256": sha})
+        else:
+            keep.append(b)
+    bj = {**bj, "binaries": keep, "prebuilt": pre}
+    write_json(os.path.join(snap, "build.json"), bj)
+    return bj
+
+
 def eligible(rule, snap):
     """`freshbench pilot count` on one build's snapshot: (rows, the whole count record)."""
     p = subprocess.run([os.environ["FRESHBENCH_BIN"], "pilot", "count", snap],
@@ -1058,6 +1114,8 @@ def build(rule, c, arch, out, work, tree, tree_sha, submodules=()):
     src = os.path.join(work, "src")
     if not tree_sha or not unpack_tree(tree, tree_sha, src):
         return {**v, "result": "tree_missing"}
+    check_wrapper(rule, image)
+    prebuilt = source_elfs(src) if rule.get("exclude_prebuilt") else None
     bdir, sdir, ldir = (os.path.join(out, n) for n in ("builds", "snap", "logs"))
     os.makedirs(sdir, exist_ok=True)
     limit = rule["max_build_output_bytes"]
@@ -1076,8 +1134,11 @@ def build(rule, c, arch, out, work, tree, tree_sha, submodules=()):
         if bj is None or bj.get("success") is not True:
             return {**v, "result": "build_failed", "failed_build": name}
         snap = os.path.join(sdir, name)
-        why = snapshot(os.path.join(bdir, name), snap, bj, limit, rule["max_build_output_files"], deadline) \
-            or check_build(bj, snap, rule["require_rela_text"], section)
+        why = snapshot(os.path.join(bdir, name), snap, bj, limit, rule["max_build_output_files"], deadline)
+        if not why and prebuilt is not None:
+            bj = drop_prebuilt(bj, snap, prebuilt)
+            rec["prebuilt"] = len(bj["prebuilt"])
+        why = why or check_build(bj, snap, rule["require_rela_text"], section)
         if why:
             return {**v, "result": why, "failed_build": name}
         rec["binaries"] = len(bj["binaries"])
@@ -1112,6 +1173,7 @@ def smoke(rule, project):
     shutil.rmtree(out, ignore_errors=True)
     bdir, sdir = os.path.join(out, "builds"), os.path.join(out, "snap")
     os.makedirs(sdir)
+    check_wrapper(rule, image)
     probs = []
     for arch in rule["arches"]:
         for name, comp, cfg in build_names(rule, arch):

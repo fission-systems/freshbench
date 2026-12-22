@@ -175,6 +175,8 @@
  "o0_min_eligible_functions": 50,
  "max_rows_per_project_build": 150,
  "require_rela_text": true,
+ "exclude_prebuilt": true,
+ "c_relocations": true,
  "sample_rule": "m2-cpp-sample-v1",
  "code": {
   "build/m2_license.py": "the commit at which this rule is decided; includes the audit's three gate fixes",
@@ -198,7 +200,7 @@
   "decision": "D5"
  },
  "image": {
-  "BUILD_IMAGE_LANG": "unchanged from m2-cpp (ci/pins.env)",
+  "BUILD_IMAGE_CPP_R2": "ci/pins.env: the compilers, base image and packages of m2-cpp's image, with the wrapper that has FB_C_RELOC_TRUTH (c_relocations, M2-D28)",
   "decision": "D4"
  },
  "budget_s": {
@@ -232,7 +234,7 @@
  },
  "open_decisions": {
   "D2 infrastructure handling": "repository_unavailable and submodule_unavailable as candidate verdicts, a 24 h retry interval, the GitHub ssh-to-https submodule rewrite (recommended); README D2",
-  "D4 build image": "(a) r1's image, recommended; (b) a fixed set of C++ development packages; (c) network fetches during the build, not recommended; README D4",
+  "D4 build image": "(a) r1's compilers and packages, recommended (the wrapper is newer since M2-D28); (b) a fixed set of C++ development packages; (c) network fetches during the build, not recommended; README D4",
   "D5 build failure evidence": "build.json of a failed build in its artifact and a failure_class in the verdict, recommended; README D5",
   "license_gate": "github-osi (owner, 2026-12-22: the licence text gate osi-v1 of #286 is dropped, before any verdict was made under it; build/m2_qualify.py license_refused): the licence GitHub detected for the repository, pinned in the snapshot row, must be one of candidates.licenses (m2_qualify.GITHUB_OSI_LICENSES, copyleft included); NOASSERTION is license_not_osi before anything is fetched. The candidates block, `other` and its osi-v1 remark included, is the text the snapshot was taken with and stays as it was. No licence text is read: a non-OSI licence on code vendored in the repository or on a dependency is not detected. The licence files are collected and ship with the corpus",
   "popularity_strata.pin_prefix": "proposed 100 x the band's share. (a) 100 x, recommended: m2-cpp's observed yield was about 1 % (9 of 915), so a prefix of 100 x share holds about one share of qualifiers at that yield, and a shortfall is met by a recorded extension; (b) 30 x; (c) pin every candidate (one GraphQL request per 50 candidates)",

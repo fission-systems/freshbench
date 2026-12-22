@@ -73,6 +73,7 @@ PACK_TIMEOUT_S = 1080  # inside the workflow's 20-minute pack step
 # the image of each language, read from ci/pins.env as its qualify-m2-<lang> workflow reads it
 IMAGE_RE = {
     "BUILD_IMAGE_LANG": (r"ghcr\.io/fission-systems/freshbench-build-lang@sha256:[0-9a-f]{64}", "image-lang.yml"),
+    "BUILD_IMAGE_CPP_R2": (r"ghcr\.io/fission-systems/freshbench-build-lang@sha256:[0-9a-f]{64}", "image-lang.yml"),
     "BUILD_IMAGE_M2C": (r"ghcr\.io/fission-systems/freshbench-build-c@sha256:[0-9a-f]{64}", "image-c.yml"),
     "BUILD_IMAGE_GO": (r"ghcr\.io/fission-systems/freshbench-build-lang@sha256:[0-9a-f]{64}", "image-lang.yml"),
     "BUILD_IMAGE_ZIG": (r"ghcr\.io/fission-systems/freshbench-build-lang@sha256:[0-9a-f]{64}", "image-lang.yml"),
@@ -84,7 +85,7 @@ IMAGE_RE = {
 LANGUAGES = {
     "c": {"corpus": "m2-c", "workflow": "c", "driver": "m2_qualify", "image": {"*": "BUILD_IMAGE_M2C"},
           "freshbench": True, "screen_image": False, "toolchain": False},
-    "cpp-r2": {"corpus": "m2-cpp-r2", "workflow": "cpp", "driver": "m2_qualify", "image": {"*": "BUILD_IMAGE_LANG"},
+    "cpp-r2": {"corpus": "m2-cpp-r2", "workflow": "cpp", "driver": "m2_qualify", "image": {"*": "BUILD_IMAGE_CPP_R2"},
                "freshbench": True, "screen_image": False, "toolchain": False},
     "go": {"corpus": "m2-go", "workflow": "go", "driver": "m2_qualify_go", "image": {"*": "BUILD_IMAGE_GO"},
            "freshbench": True, "screen_image": True, "toolchain": False},

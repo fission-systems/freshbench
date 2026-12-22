@@ -39,6 +39,10 @@ class RuleTest(unittest.TestCase):
                     "max_rows_per_project_build", "require_rela_text", "budget_s", "container"):
             self.assertEqual(RULE[key], R1[key], key)
         self.assertEqual(RULE["candidates"]["github_language"], "C++")
+        # M2-D28: r2's gate, not r1's, whose verdicts stay as recorded
+        for key in ("exclude_prebuilt", "c_relocations"):
+            self.assertIs(RULE[key], True, key)
+            self.assertNotIn(key, R1)
         # r1 is unchanged by r2
         self.assertEqual(R1["candidates"]["created_on_or_after"], "2026-01-01T00:00:00Z")
         self.assertEqual(R1["candidates"]["stars"], [50, 3000])
