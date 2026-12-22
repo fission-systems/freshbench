@@ -1,0 +1,260 @@
+{
+ "corpus": "m2-zig",
+ "status": "proposed",
+ "candidate_scope": "2026-12-21, owner, second set (docs/rfc-m2-corpus.md revision 4: status, section 8.0, M2-D10 and M2-D21 superseded, M2-D22 decided, M2-D23 decided in direction, section 13 row \"Candidate scope\")",
+ "proposed": "2026-12-21, not decided except the candidate scope (candidate_scope, popularity_strata): every other value is a recommendation (docs/rfc-m2-corpus.md M2-D1 superseded by the owner's 2026-12-21 order, M2-D3, M2-D6, M2-D9, M2-D13; M2-D10 superseded by the scope); open_decisions lists what the owner decides before the first qualification window",
+ "language": "Zig",
+ "candidates": {
+  "github_language": "Zig",
+  "licenses": {
+   "0bsd": "0BSD",
+   "afl-3.0": "AFL-3.0",
+   "agpl-3.0": "AGPL-3.0",
+   "apache-2.0": "Apache-2.0",
+   "artistic-2.0": "Artistic-2.0",
+   "blueoak-1.0.0": "BlueOak-1.0.0",
+   "bsd-2-clause": "BSD-2-Clause",
+   "bsd-2-clause-patent": "BSD-2-Clause-Patent",
+   "bsd-3-clause": "BSD-3-Clause",
+   "bsl-1.0": "BSL-1.0",
+   "cecill-2.1": "CECILL-2.1",
+   "cern-ohl-p-2.0": "CERN-OHL-P-2.0",
+   "cern-ohl-s-2.0": "CERN-OHL-S-2.0",
+   "cern-ohl-w-2.0": "CERN-OHL-W-2.0",
+   "ecl-2.0": "ECL-2.0",
+   "epl-1.0": "EPL-1.0",
+   "epl-2.0": "EPL-2.0",
+   "eupl-1.1": "EUPL-1.1",
+   "eupl-1.2": "EUPL-1.2",
+   "gpl-2.0": "GPL-2.0",
+   "gpl-3.0": "GPL-3.0",
+   "isc": "ISC",
+   "lgpl-2.1": "LGPL-2.1",
+   "lgpl-3.0": "LGPL-3.0",
+   "lppl-1.3c": "LPPL-1.3c",
+   "mit": "MIT",
+   "mit-0": "MIT-0",
+   "mpl-2.0": "MPL-2.0",
+   "ms-pl": "MS-PL",
+   "ms-rl": "MS-RL",
+   "mulanpsl-2.0": "MulanPSL-2.0",
+   "ncsa": "NCSA",
+   "ofl-1.1": "OFL-1.1",
+   "osl-3.0": "OSL-3.0",
+   "other": "NOASSERTION",
+   "postgresql": "PostgreSQL",
+   "unlicense": "Unlicense",
+   "upl-1.0": "UPL-1.0",
+   "zlib": "Zlib"
+  },
+  "stars": [
+   50,
+   null
+  ],
+  "max_size_kb": 2097152,
+  "qualifiers": "fork:false archived:false template:false",
+  "exclude": [
+   "selection/exclude.py",
+   "selection/m1/m1.json"
+  ],
+  "order": "sha256(\"freshbench-v1/\" + full_name.lower())",
+  "licenses_from": "GitHub's licence keys (github/choosealicense.com _licenses at 08dc3d0e0dee10cdfb7af4720bd992c918cbe738, each spdx_id read from GET /licenses/<key> on 2026-12-21) whose SPDX id has isOsiApproved in SPDX license-list-data v3.29.0 (json/licenses.json, sha256 47d1cc681abe31166b342b6cc4aab13a6ba8ea5c48794697fe3bf8b1dbaf509a), plus other (NOASSERTION). Not OSI-approved, so not candidates: BSD-3-Clause-Clear, BSD-4-Clause, CC-BY-4.0, CC-BY-SA-4.0, CC0-1.0, GFDL-1.3, ODbL-1.0, Vim, WTFPL; a repository with no licence is not a candidate. The repository's GitHub licence only narrows the population: the licence gate (osi-v1) reads the licence files",
+  "license_query": "none: each search has no licence qualifier and each result's licence is checked against licenses (fail closed), so every band also counts its candidates under any licence"
+ },
+ "license_gate": "osi-v1",
+ "popularity_strata": {
+  "decided": "2026-12-21, owner: M2-D22 (b), as recommended (docs/rfc-m2-corpus.md M2-D22)",
+  "measure": "stargazers_count of the search result at enumeration, pinned in the candidate snapshot; a candidate's band never changes",
+  "bands": [
+   {
+    "name": "50-499",
+    "stars": [
+     50,
+     499
+    ]
+   },
+   {
+    "name": "500-4999",
+    "stars": [
+     500,
+     4999
+    ]
+   },
+   {
+    "name": ">=5000",
+    "stars": [
+     5000,
+     null
+    ]
+   }
+  ],
+  "share": {
+   "rule": "equal: projects / bands; the remainder of the division one place each to the bands in the order listed (proposed, open_decisions)",
+   "per_band": {
+    "50-499": 7,
+    "500-4999": 7,
+    ">=5000": 6
+   }
+  },
+  "order": "the candidates' order, sha256(\"freshbench-v1/\" + full_name.lower()), within the band",
+  "short_band": "a band with fewer qualifiers than its share is reported with its count; its places are never filled from another band",
+  "pin_prefix": {
+   "status": "proposed (open_decisions)",
+   "rule": "the first 100 x share candidates of each band, in hash order within the band, are pinned to their default branch's head at enumeration; a later candidate of the band is reached only by `selection/enumerate_created.py extend`, which pins the next ones and records the extension in the snapshot",
+   "multiple": 100,
+   "per_band": {
+    "50-499": 700,
+    "500-4999": 700,
+    ">=5000": 600
+   }
+  }
+ },
+ "snapshot": {
+  "header": "selection/m2-zig/candidates.json",
+  "taken": "2026-12-21T14:19:18Z",
+  "files": {
+   "candidates.jsonl.gz": "0c352e6304f96cf3705327dbf47b3873ea11a070788370c531334aea68503dc1",
+   "excluded.jsonl.gz": "1f6b181d3f3c9aaecbaea13f6979851fefb162a916d88076027e8ddb7292cae2",
+   "queries.jsonl.gz": "f6a55a9c6406a2c783db9f17eb616f4c8f659e875a7768562aca25d944cce380"
+  },
+  "candidates": 600,
+  "made_by": "selection/enumerate_created.py selection/m2-zig/rule.json selection/m2-zig (verify: enumerate_created.py verify selection/m2-zig selection/m2-zig/rule.json)"
+ },
+ "strata": {
+  "status": "proposed: docs/rfc-stratification.md section 8 (PR #281); S1-S7 of its section 10 are not decided",
+  "size_measure": "project_code_bytes",
+  "reference_build": {
+   "config": "debug",
+   "arch": "x86_64",
+   "compiler": "zig"
+  },
+  "size_bands": [
+   [
+    "small",
+    0,
+    32767
+   ],
+   [
+    "medium",
+    32768,
+    131071
+   ],
+   [
+    "large",
+    131072,
+    262143
+   ],
+   [
+    "huge",
+    262144,
+    null
+   ]
+  ],
+  "size_bands_from": "placeholder: the example of docs/rfc-stratification.md section 8; no pilot or prior-corpus measurement of project code bytes exists for this language. Set by S3's method before the rule is fixed",
+  "reserve": 4,
+  "min_projects_per_band": 3,
+  "row_cap_by_function_band": true,
+  "sample_rule": "m2-zig-sample-v2",
+  "min_cell_rows": 30
+ },
+ "projects": 20,
+ "arches": [
+  "x86_64",
+  "aarch64"
+ ],
+ "zig": {
+  "version": "0.17.1",
+  "index": "https://ziglang.org/download/index.json",
+  "tarball": "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz",
+  "sha256": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
+  "size": 57411036,
+  "minisign_public_key": "RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U"
+ },
+ "targets": {
+  "x86_64": "x86_64-linux-gnu",
+  "aarch64": "aarch64-linux-gnu"
+ },
+ "modes": [
+  "debug",
+  "safe",
+  "fast"
+ ],
+ "function_count_mode": "debug",
+ "min_project_functions": 50,
+ "max_rows_per_project_build": 150,
+ "require_dwarf": true,
+ "require_rela_text": false,
+ "sample_rule": "m2-zig-sample-v1",
+ "max_infrastructure_attempts": 2,
+ "budget_s": {
+  "screen": 2700,
+  "fetch": 900,
+  "build": 1500,
+  "measure": 900,
+  "strip": 600,
+  "build_job_overhead": 1800,
+  "pack": 600
+ },
+ "container": {
+  "memory": "12g",
+  "pids_limit": 4096
+ },
+ "max_build_output_bytes": 2147483648,
+ "max_build_output_files": 100000,
+ "large_repository_budgets": {
+  "status": "proposed, paper estimate (M2-D23: decided in direction, numbers proposed); replaced by one measured build of a candidate in the top size band before the rule is fixed",
+  "assumption": "repositories up to 2 GiB (10 times the old cap); 3 builds in one job per (candidate, architecture), so build_job_overhead + 3 x build = 15300 s stays inside the 6-hour limit of a GitHub-hosted job; disk on a hosted runner is not measured for these sizes",
+  "budget_s": {
+   "screen": 5400,
+   "fetch": 900,
+   "build": 4500,
+   "measure": 900,
+   "strip": 600,
+   "build_job_overhead": 1800,
+   "pack": 600
+  },
+  "max_build_output_bytes": 8589934592,
+  "max_build_output_files": 400000,
+  "applies": "replaces budget_s and the output caps above when the rule is fixed; budgets bound runner time only and never enter a score; a project over a budget gets a verdict, never a silent drop; the row cap per (project, build) is unchanged"
+ },
+ "open_decisions": {
+  "ZIG-2 toolchain": "one pinned Zig, 0.17.1, the newest stable release on 2026-12-21; a project that does not build with it fails with a named verdict and never gets another compiler",
+  "ZIG-3 modes": "debug, safe and fast; small is left out because its binaries carry no DWARF unless build.zig says otherwise (measured)",
+  "ZIG-4 build control (M2-D13)": "(c): only -Dtarget and -Doptimize, which a build.zig declares itself through standardTargetOptions and standardOptimizeOption; no wrapper, no build.zig edit; backend and relocations are recorded, not imposed",
+  "ZIG-5 relocations (M2-D9)": "not required: zig build has no flag that adds --emit-relocs; a build without .rela.text has R1-R3 not_measured, as Go",
+  "ZIG-6 size": "20 projects (M2-D3 a), at least 50 project-owned Zig functions in each debug build, at most 150 rows per project build",
+  "ZIG-7 image pin": "its own BUILD_IMAGE_ZIG digest in ci/pins.env (recommended), so committing the image for m2-zig never moves BUILD_IMAGE_LANG of the other corpora, versus moving BUILD_IMAGE_LANG",
+  "ZIG-8 package licences": "under osi-v1 (#289): every package build.zig.zon fetches, in zig-pkg/<hash>, goes through build/m2_qualify.py dependency_licenses with within=\"zig-pkg\" (Zig 0.17's package directory in the build root): each package's licence files are held to osi-v1 like the project's, each package needs a whole licence text or standard header, and a licence file in zig-pkg/ that is no package's fails (dependency_license_failed, dependency_license_missing; copyleft packages recorded in dependency_license_record for M2-D24); recommended, fail closed, versus the root project's licence only. Supersedes the m2-cpp (cpp7) package check of the first proposal",
+  "license_gate": "osi-v1 (decided in scope: every OSI-approved licence, copyleft included). The gate landed with #286 (build/m2_license_osi.py on the pinned SPDX list build/m2_licenses/spdx-osi-v1.json); candidates.licenses equals m2_license_osi.GITHUB_OSI_LICENSES (BSD-3-Clause-Clear is not OSI-approved there, #286 D-L2)",
+  "popularity_strata.pin_prefix": "proposed 100 x the band's share. (a) 100 x, recommended: m2-cpp's observed yield was about 1 % (9 of 915), so a prefix of 100 x share holds about one share of qualifiers at that yield, and a shortfall is met by a recorded extension; (b) 30 x; (c) pin every candidate (one GraphQL request per 50 candidates)",
+  "strata": "S1-S7 of docs/rfc-stratification.md (PR #281), proposed; size_bands are placeholders",
+  "strata.reserve with popularity_strata": "proposed: the size reserve applies within each popularity band, floor(20 % of the band's share) places, so it never moves a place between popularity bands; docs/rfc-stratification.md 6.4 predates the bands",
+  "large_repository_budgets": "M2-D23 numbers: paper estimate, to be replaced by one measured build",
+  "corresponding_source": "M2-D24, proposed: for a copyleft project the corpus also holds the built source tree (with its vendored or fetched dependencies), the build scripts and every licence text; no copyleft binary is uploaded before its archive",
+  "popularity_strata.share remainder": "20 projects in 3 bands: (a) 7/7/6, the remainder to the bands in the order listed, recommended; (b) 6 each and the remainder unused; (c) a target divisible by 3"
+ },
+ "superseded": {
+  "by": "2026-12-21, owner, second set (docs/rfc-m2-corpus.md revision 4: status, section 8.0, M2-D10 and M2-D21 superseded, M2-D22 decided, M2-D23 decided in direction, section 13 row \"Candidate scope\")",
+  "values": {
+   "candidates.licenses": [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unlicense",
+    "Zlib"
+   ],
+   "candidates.stars": [
+    10,
+    3000
+   ],
+   "candidates.max_size_kb": 204800,
+   "candidates.created_on_or_after": "2026-01-01T00:00:00Z",
+   "root_commit_on_or_after": "2026-01-01T00:00:00Z"
+  }
+ }
+}

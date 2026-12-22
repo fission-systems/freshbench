@@ -43,6 +43,8 @@ Each M2 corpus is immutable once published like M1, and a rebuild is a new id (`
 `corpus/m2-swift/` is a proposed corpus (docs/rfc-m2-swift.md): its README says what exists; it gets
 no `corpus.json` before FreshBench has a Swift source reference (`ci/corpora.py` `LANGUAGES` has no
 `swift` until then).
+`corpus/m2-zig/` is not yet qualified: its README lists what its rule measures and the scorer work
+needed before it can have truth.
 
 **Copyleft binaries ship with their source (binding).** A corpus screened under the licence gate
 `osi-v1` (`"license_gate": "osi-v1"` in its rule; build/m2_license_osi.py) may contain binaries

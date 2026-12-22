@@ -1,0 +1,2641 @@
+{
+ "measured": "2026-12-21: build.zig and build.zig.zon of every candidate at its pinned commit, read from raw.githubusercontent.com (no clone, nothing built or run); minimum_zig_version parsed as build/m2_zig_qualify.py read_zon does, against Zig 0.17.1",
+ "note": "evidence for the toolchain decision (open_decisions ZIG-2); not read by any script and not a verdict: the qualification's screen decides each candidate from its own clone",
+ "candidates": "selection/m2-zig/candidates.json",
+ "records": [
+  {
+   "index": 0,
+   "repo": "pmarreck/codescan",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 1,
+   "repo": "colus001/pls",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 2,
+   "repo": "rockorager/rush",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 4
+  },
+  {
+   "index": 3,
+   "repo": "Eldhus/fourneau",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 4,
+   "repo": "meszmate/zigzag",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 5,
+   "repo": "boj/opty",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 6,
+   "repo": "mattrobenolt/appify",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 7,
+   "repo": "Michaelliv/agent-jail",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 8,
+   "repo": "slastra/hyprglaze",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 9,
+   "repo": "akiyosi/zonvie",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 10,
+   "repo": "smithersai/claude-p",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 11,
+   "repo": "ziord/mint",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 12,
+   "repo": "nullclaw/nulltickets",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 13,
+   "repo": "Lommix/blitzdenk",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 14,
+   "repo": "tenderlove/zruby",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 11
+  },
+  {
+   "index": 15,
+   "repo": "nubskr/ziggy",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 16,
+   "repo": "TrixNEW/Bifrost",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 7
+  },
+  {
+   "index": 17,
+   "repo": "omkar-foss/zebra",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 18,
+   "repo": "rdmsr/zync",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 19,
+   "repo": "verte-zerg/lauka",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 20,
+   "repo": "M64GitHub/clawgate",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 21,
+   "repo": "mitchellh/zig-quickjs-ng",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.14.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 22,
+   "repo": "egoist/oi",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 23,
+   "repo": "trypsynth/taskmon",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 24,
+   "repo": "whuanle/EasyTouch",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 25,
+   "repo": "jtnk/tmd",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 26,
+   "repo": "MiaAI-Lab/Qwen4-35B-FP8-DGX-Spark",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 27,
+   "repo": "DhanushNehru/relay",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 28,
+   "repo": "midasdf/zt",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 29,
+   "repo": "zigstack/zquic",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 30,
+   "repo": "kristoff-it/zig-bundler",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0-dev.857+2b2b85c5f",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 31,
+   "repo": "if-not-nil/revo",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 6
+  },
+  {
+   "index": 32,
+   "repo": "fentas/atty",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 33,
+   "repo": "forketyfork/zwanzig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 34,
+   "repo": "Augani/sweeper",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 1
+  },
+  {
+   "index": 35,
+   "repo": "luodaoyi/komari-zig-agent",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 36,
+   "repo": "jedisct1/zig-ctsort",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0-dev.2623+27eec9bd6",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 37,
+   "repo": "justrach/turboapi-core",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0-dev.1862+40ebd8162",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 38,
+   "repo": "Anroshka/dota2-dumper",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 39,
+   "repo": "duanebester/quiet-desk",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 40,
+   "repo": "zeno-core/zeno",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 1
+  },
+  {
+   "index": 41,
+   "repo": "ofalkenberg/zig-wasi-components",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.18.0-dev.1725+92560fcad",
+   "fit": "newer",
+   "url_dependencies": 0
+  },
+  {
+   "index": 42,
+   "repo": "NeonMedusa/Sawdust",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 43,
+   "repo": "tylitianrui/zarrow",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0-dev.2267+48abf1a34",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 44,
+   "repo": "RshaCuDeVidro/telinha",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 16
+  },
+  {
+   "index": 45,
+   "repo": "BeaconCMS/tailwind_compiler",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 46,
+   "repo": "tigerlang/huntclaw",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 47,
+   "repo": "nilslice/workers-zig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 48,
+   "repo": "manishrjain/zroar",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 49,
+   "repo": "mdavisprog/shinobi",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 50,
+   "repo": "lopespm/zig-minimal-kernel-x86",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.14.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 51,
+   "repo": "Loongphy/codex-auth",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 52,
+   "repo": "fiberplane/drift",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 9
+  },
+  {
+   "index": 53,
+   "repo": "benomahony/zanity",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0-dev.2338+b46a7f3a2",
+   "fit": "ok",
+   "url_dependencies": 4
+  },
+  {
+   "index": 54,
+   "repo": "NoTimeDev/termy-zig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 55,
+   "repo": "grant-wade/zlua",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 56,
+   "repo": "gosuda/drher",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 57,
+   "repo": "patrickgwsmith/qip",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 58,
+   "repo": "gurgeous/zig-atoms",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 59,
+   "repo": "alaleks/zlrd",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 60,
+   "repo": "AnimeCatGirlIndustries/kdl-zig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 61,
+   "repo": "quangdn42/regex.zig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 62,
+   "repo": "wyzdwdz/nanozlog",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 63,
+   "repo": "davidtai/turbonax",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 64,
+   "repo": "refcell/needlefish",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 65,
+   "repo": "fizzyedit/pixi",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 3
+  },
+  {
+   "index": 66,
+   "repo": "lightpanda-io/zenai",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 67,
+   "repo": "manishrjain/egres",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 4
+  },
+  {
+   "index": 68,
+   "repo": "electricalgorithm/protomq",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 69,
+   "repo": "OrlovEvgeny/zigquery",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 70,
+   "repo": "wielenmaker/Zikky",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 71,
+   "repo": "coder/boo",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 72,
+   "repo": "psyclyx/fix",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 73,
+   "repo": "TaiyiQ/luoshu",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 74,
+   "repo": "vtemian/zag",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 3
+  },
+  {
+   "index": 75,
+   "repo": "knots-ui/knots",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 7
+  },
+  {
+   "index": 76,
+   "repo": "gakonst/fastslhdsa",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 77,
+   "repo": "trycog/cog-cli",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 78,
+   "repo": "m1ome/opengorky",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 79,
+   "repo": "state-machines/state_machines-zig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 80,
+   "repo": "RshaCuDeVidro/larperRadmin",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 5
+  },
+  {
+   "index": 81,
+   "repo": "oxydizer/rediwm",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 82,
+   "repo": "khanhtq29vn/contextcraft",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 5
+  },
+  {
+   "index": 83,
+   "repo": "simonw/cohere-transcribe-ui",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 84,
+   "repo": "mstdokumaci/zsort",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 0
+  },
+  {
+   "index": 85,
+   "repo": "ATTron/oma",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 86,
+   "repo": "koeir/zig-flag",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 87,
+   "repo": "igor84/wcc",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 88,
+   "repo": "justinGrosvenor/nether",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 89,
+   "repo": "aikoschurmann/jsift",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 90,
+   "repo": "open-telemetry/opentelemetry-zig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 4
+  },
+  {
+   "index": 91,
+   "repo": "mtxr/claude-switch",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 0
+  },
+  {
+   "index": 92,
+   "repo": "Zagforge-Org/zigzag",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 93,
+   "repo": "DockYard/zap",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 94,
+   "repo": "Layfate/zig-anything",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 95,
+   "repo": "zwasm/zwasm",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 96,
+   "repo": "yunnysunny/zray",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 97,
+   "repo": "sorvi-platform/dekoodaaja",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 0
+  },
+  {
+   "index": 98,
+   "repo": "justrach/codedb",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 99,
+   "repo": "dancinlab/void",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 15
+  },
+  {
+   "index": 100,
+   "repo": "duanebester/nnzap",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 101,
+   "repo": "MahdiGMK/zaman",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.14.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 102,
+   "repo": "menosbits/zmenu",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 103,
+   "repo": "Mvkweb/zinc",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 104,
+   "repo": "Shoestring-dev/StrixFold",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 105,
+   "repo": "matteo-grella/fucina",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 106,
+   "repo": "blackboardsh/hutch",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 107,
+   "repo": "midasdf/sshz",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 108,
+   "repo": "harshitkhandelwal208/hk",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 109,
+   "repo": "cyyeh/ccc",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 110,
+   "repo": "govijr/govi-terminal",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 111,
+   "repo": "rockorager/monstar",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 4
+  },
+  {
+   "index": 112,
+   "repo": "mattneel/three-native",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 113,
+   "repo": "zblauser/hum",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 114,
+   "repo": "neurocyte/nightwatch",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 115,
+   "repo": "jiacai2050/lighting",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 116,
+   "repo": "utooland/utoo-lint",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 117,
+   "repo": "jiacai2050/stdgo",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 118,
+   "repo": "yyydddkkk/nib-code",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 119,
+   "repo": "fiore-labo/ExpertAtlas-GLM5.3",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 120,
+   "repo": "alexrlocke/neorex",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 121,
+   "repo": "lalinsky/xsync.zig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 122,
+   "repo": "rdmsr/zonfig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.18.0-dev.1851+6d8f45aa1",
+   "fit": "newer",
+   "url_dependencies": 0
+  },
+  {
+   "index": 123,
+   "repo": "kunkka19xx/lgtm",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 124,
+   "repo": "syuchua/zpi",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 125,
+   "repo": "justinGrosvenor/swerver",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 126,
+   "repo": "lispking/zvm",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 127,
+   "repo": "Neon32eeee/DDB.zig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 128,
+   "repo": "justrach/mcp-zig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0-dev",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 129,
+   "repo": "zigouat/webrtc",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 4
+  },
+  {
+   "index": 130,
+   "repo": "sudo-tee/hollow",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 3
+  },
+  {
+   "index": 131,
+   "repo": "OthmaneBlial/universe",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 132,
+   "repo": "baskingspot/ziglint",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 4
+  },
+  {
+   "index": 133,
+   "repo": "OrlovEvgeny/lo.zig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 134,
+   "repo": "OmarSiwy/Gompute",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.18.0-dev.349+d924f83bf",
+   "fit": "newer",
+   "url_dependencies": 0
+  },
+  {
+   "index": 135,
+   "repo": "Kludex/zttp",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 136,
+   "repo": "ata-sesli/zova",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 137,
+   "repo": "ypsvlq/opengl",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 138,
+   "repo": "publr-org/publr",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 139,
+   "repo": "realazizk/omastation",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 140,
+   "repo": "anosatsuk124/wasdon-zig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 141,
+   "repo": "LilithSemi/brackish",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 5
+  },
+  {
+   "index": 142,
+   "repo": "aarol/term2html",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 143,
+   "repo": "coderonion/zcuda",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0-dev.2535+b5bd49460",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 144,
+   "repo": "Arcelyth/arix",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 8
+  },
+  {
+   "index": 145,
+   "repo": "mazrean/dockportless",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.0",
+   "fit": "ok",
+   "url_dependencies": 3
+  },
+  {
+   "index": 146,
+   "repo": "UBIDECO/gig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 0
+  },
+  {
+   "index": 147,
+   "repo": "nullclaw/nullhub",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 148,
+   "repo": "deevus/neutils",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 6
+  },
+  {
+   "index": 149,
+   "repo": "RikardoBonilla/DeraineDB",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 150,
+   "repo": "jaenster/d2-dedicated-server",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 3
+  },
+  {
+   "index": 151,
+   "repo": "nullclaw/nullboiler",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 152,
+   "repo": "jeremytregunna/foldb",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 153,
+   "repo": "tkersey/horos",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 154,
+   "repo": "kovalang-org/kova",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 155,
+   "repo": "psyclyx/snail",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 0
+  },
+  {
+   "index": 156,
+   "repo": "LilithSemi/vulcan",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 3
+  },
+  {
+   "index": 157,
+   "repo": "nielsdekoeijer/flametui",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.1",
+   "fit": "ok",
+   "url_dependencies": 4
+  },
+  {
+   "index": 158,
+   "repo": "0xBreadguy/dolly",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 159,
+   "repo": "abap34/ss",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 160,
+   "repo": "gakonst/tatami",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 161,
+   "repo": "aprxi/talu",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 162,
+   "repo": "BUNotesAI/ghostty-dev",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 15
+  },
+  {
+   "index": 163,
+   "repo": "progrium/minipg",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 164,
+   "repo": "smithersai/zmux",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 165,
+   "repo": "zig-nostr/plaza",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 166,
+   "repo": "jayleaton/localrouter",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 167,
+   "repo": "leostera/zerde",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 3
+  },
+  {
+   "index": 168,
+   "repo": "justrach/nanomon",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 169,
+   "repo": "getsubwave/subwave-desktop",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 170,
+   "repo": "Youssef-Afella/font-zy",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 171,
+   "repo": "sb2bg/marionette",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 6
+  },
+  {
+   "index": 172,
+   "repo": "qskousen/ggufy",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 3
+  },
+  {
+   "index": 173,
+   "repo": "leishman/yam",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 174,
+   "repo": "joelreymont/pz",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.1",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 175,
+   "repo": "dzaramelcone/necro",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 176,
+   "repo": "kiwi-array-lang/kiwi",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 177,
+   "repo": "no1msd/seance",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 178,
+   "repo": "niT-Tin/oz",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 179,
+   "repo": "unmde/weaver",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 180,
+   "repo": "leostera/zart",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 181,
+   "repo": "LilithSemi/chock",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 24
+  },
+  {
+   "index": 182,
+   "repo": "semos-labs/attyx",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 183,
+   "repo": "georgemandis/whereami",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 184,
+   "repo": "wpartscom/bolorgir",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 185,
+   "repo": "DeanoC/Spiderweb",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.13.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 186,
+   "repo": "Enriquefft/zq",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 187,
+   "repo": "phalladar/ghostty-windows",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 15
+  },
+  {
+   "index": 188,
+   "repo": "rexadbapp/io",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 189,
+   "repo": "hashiiiii/PrefabLens",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 190,
+   "repo": "bfredl/nvim-ui-client",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 191,
+   "repo": "ComputelessComputer/obsidian-ghostty",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 192,
+   "repo": "MinecAnton209/NovumOS",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 193,
+   "repo": "zouyee/dmlx",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 194,
+   "repo": "zig-nostr/notary",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 195,
+   "repo": "DiaaEddin/itijah",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 196,
+   "repo": "chris-mclennan/mnml",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 41
+  },
+  {
+   "index": 197,
+   "repo": "justrach/merjs",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0-dev.1862+40ebd8162",
+   "fit": "ok",
+   "url_dependencies": 3
+  },
+  {
+   "index": 198,
+   "repo": "gary23w/agent-garrett",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 199,
+   "repo": "zoxy-io/zrk",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 6
+  },
+  {
+   "index": 200,
+   "repo": "happystraw/zig-webview",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 201,
+   "repo": "alaleks/zpeek",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 202,
+   "repo": "besok/zig-jsonpath",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 203,
+   "repo": "heppu/hcibridge",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 204,
+   "repo": "zaxified/zig-libs",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 205,
+   "repo": "beetlebugorg/tile57",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 206,
+   "repo": "butter-dot-dev/bVisor",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0-dev.2535+b5bd49460",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 207,
+   "repo": "hostgraph/hostgraph",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 208,
+   "repo": "moonstone-sh/moonstone",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 209,
+   "repo": "eneskemalergin/z-fasta",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 210,
+   "repo": "venjiang/quicz",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 211,
+   "repo": "justrach/nanodocs",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 212,
+   "repo": "mitchellh/zig-mquickjs",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 213,
+   "repo": "justrach/nanobrew",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 214,
+   "repo": "MrTangLuyao/sniplite",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 215,
+   "repo": "getSilver/Ringwin",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 216,
+   "repo": "justrach/nanoterm",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 217,
+   "repo": "LynnColeArt/stickman",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 218,
+   "repo": "dragonsec-ai/ArchUnitZig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 219,
+   "repo": "yamafaktory/whetuu",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.18.0-dev.1005+75d48dfff",
+   "fit": "newer",
+   "url_dependencies": 0
+  },
+  {
+   "index": 220,
+   "repo": "nevindra/nilo",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 7
+  },
+  {
+   "index": 221,
+   "repo": "Lugia123/polter",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 15
+  },
+  {
+   "index": 222,
+   "repo": "Ray-D-Song/wasmz",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 223,
+   "repo": "justrach/nanolight",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 224,
+   "repo": "N283T/zsasa",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 225,
+   "repo": "melihbirim/csvql",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 0
+  },
+  {
+   "index": 226,
+   "repo": "5usu/zig-iceoryx",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 227,
+   "repo": "here-Leslie-Lau/zlist",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.18.0-dev.1813+f034c7617",
+   "fit": "newer",
+   "url_dependencies": 1
+  },
+  {
+   "index": 228,
+   "repo": "conormkelly/reamo",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 229,
+   "repo": "c4milo/connect-zig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 4
+  },
+  {
+   "index": 230,
+   "repo": "lalinsky/zt",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 231,
+   "repo": "happystraw/keywisp",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 232,
+   "repo": "JonathanRiche/verde",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 233,
+   "repo": "Yupcha/memXT",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 234,
+   "repo": "Seafoam-Labs/conch",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 235,
+   "repo": "zig-nostr/nostr",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 3
+  },
+  {
+   "index": 236,
+   "repo": "ChrisDBaldwin/Masques",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 237,
+   "repo": "jayleaton/deepseek-v41-tensorfold-spark",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 238,
+   "repo": "kaappi/kaappi",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 239,
+   "repo": "rarnu/ExGhostty",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 15
+  },
+  {
+   "index": 240,
+   "repo": "rauchg/rst",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 241,
+   "repo": "zig-utils/zig-js",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.18.0-dev",
+   "fit": "newer",
+   "url_dependencies": 2
+  },
+  {
+   "index": 242,
+   "repo": "romance-dev/speedboost",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 243,
+   "repo": "justrach/nanoattention",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 244,
+   "repo": "muhammad-fiaz/zix",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 245,
+   "repo": "Alex188dot/ziggy-llm",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 246,
+   "repo": "kristoff-it/railroad",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 247,
+   "repo": "igorls/meshguard",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.18.0-dev.1708+99ab0934a",
+   "fit": "newer",
+   "url_dependencies": 0
+  },
+  {
+   "index": 248,
+   "repo": "simoarpe/ziggity",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 249,
+   "repo": "laojianzi/ghostty-monterey",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 15
+  },
+  {
+   "index": 250,
+   "repo": "christopherkarani/ryk",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 3
+  },
+  {
+   "index": 251,
+   "repo": "Eldhus/roux",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 252,
+   "repo": "vsergeev/zig-pebble-sdk",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 253,
+   "repo": "metask-ai/metacodes",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 254,
+   "repo": "remorses/usecomputer",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 3
+  },
+  {
+   "index": 255,
+   "repo": "xuckless/anole",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 21
+  },
+  {
+   "index": 256,
+   "repo": "ddalcu/zigui",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 257,
+   "repo": "understratum/zp",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 258,
+   "repo": "zenodea/renux",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 259,
+   "repo": "pixel-clover/sandopolis",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 6
+  },
+  {
+   "index": 260,
+   "repo": "kirha-ai/opensas",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 261,
+   "repo": "fern-tui/fern-core",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 262,
+   "repo": "benmaster82/retro-agent",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 263,
+   "repo": "codejunkie99/ztk",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 264,
+   "repo": "CerebralCoding/refract",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 265,
+   "repo": "lispking/kvdb",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 0
+  },
+  {
+   "index": 266,
+   "repo": "Adel-Ayoub/shardnet",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 267,
+   "repo": "TrixNEW/ZigriteDB",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 268,
+   "repo": "sporevm/sporevm",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 269,
+   "repo": "hiroaqii/gitframe",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 270,
+   "repo": "vrypan/statusbar",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 3
+  },
+  {
+   "index": 271,
+   "repo": "zoxy-io/zoxy",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 8
+  },
+  {
+   "index": 272,
+   "repo": "Kludex/zloop",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 273,
+   "repo": "allyourcodebase/nasm",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.18.0-dev.1813+f034c7617",
+   "fit": "newer",
+   "url_dependencies": 2
+  },
+  {
+   "index": 274,
+   "repo": "starfederation/datastar-zig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 275,
+   "repo": "NeonMedusa/SkyNet",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 276,
+   "repo": "rockorager/latch",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 2
+  },
+  {
+   "index": 277,
+   "repo": "fxsjy/AirMind",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 278,
+   "repo": "xuzhougeng/wispterm",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 3
+  },
+  {
+   "index": 279,
+   "repo": "theMackabu/ink",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 3
+  },
+  {
+   "index": 280,
+   "repo": "krypticlogan/zig-graph-compiler",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 281,
+   "repo": "ampcode/zvelte-check",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 0
+  },
+  {
+   "index": 282,
+   "repo": "cataggar/ghr",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 283,
+   "repo": "suenot/zigbolt",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 284,
+   "repo": "justrach/nanoui",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 285,
+   "repo": "OrlovEvgeny/serde.zig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.2",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 286,
+   "repo": "akeating/zig-parquet",
+   "build_zig": false,
+   "build_zig_zon": false
+  },
+  {
+   "index": 287,
+   "repo": "rockorager/waymote",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 3
+  },
+  {
+   "index": 288,
+   "repo": "xit-vcs/haxy",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 1
+  },
+  {
+   "index": 289,
+   "repo": "sleep3r/mtproto.zig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 290,
+   "repo": "muhammad-fiaz/httpx.zig",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 7
+  },
+  {
+   "index": 291,
+   "repo": "baskingspot/tls",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 3
+  },
+  {
+   "index": 292,
+   "repo": "Noisemux/zeptun",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 293,
+   "repo": "Open-Model-Initiative/Omni-RLM",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": null,
+   "fit": "undeclared",
+   "url_dependencies": 0
+  },
+  {
+   "index": 294,
+   "repo": "sansolovyov/zeegrep",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 295,
+   "repo": "ancs21/playpanda",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.15.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 296,
+   "repo": "AshutoshMahala/zigraph",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 297,
+   "repo": "midasdf/zplit",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 298,
+   "repo": "Recidiviz/zigquery",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 4
+  },
+  {
+   "index": 299,
+   "repo": "zigouat/media-protocols",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 2
+  },
+  {
+   "index": 300,
+   "repo": "lupin4/wintermolt",
+   "build_zig": true,
+   "build_zig_zon": false
+  },
+  {
+   "index": 301,
+   "repo": "csmsqj/zed-api",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.14.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 302,
+   "repo": "bybrooklyn/Zinc",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 303,
+   "repo": "jinzhongjia/zig-analyzer",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.0",
+   "fit": "ok",
+   "url_dependencies": 0
+  },
+  {
+   "index": 304,
+   "repo": "atasoya/carbonara",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.16.0",
+   "fit": "ok",
+   "url_dependencies": 1
+  },
+  {
+   "index": 305,
+   "repo": "zolotukhin/zinc",
+   "build_zig": true,
+   "build_zig_zon": true,
+   "minimum_zig_version": "0.17.1",
+   "fit": "ok",
+   "url_dependencies": 0
+  }
+ ]
+}

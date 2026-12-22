@@ -1,0 +1,176 @@
+{
+ "corpus": "m2-zig",
+ "snapshot": "2026-12-21T14:19:18Z",
+ "rule": "selection/m2-zig/rule.json",
+ "window": {
+  "github_language": "Zig",
+  "licenses": {
+   "0bsd": "0BSD",
+   "afl-3.0": "AFL-3.0",
+   "agpl-3.0": "AGPL-3.0",
+   "apache-2.0": "Apache-2.0",
+   "artistic-2.0": "Artistic-2.0",
+   "blueoak-1.0.0": "BlueOak-1.0.0",
+   "bsd-2-clause": "BSD-2-Clause",
+   "bsd-2-clause-patent": "BSD-2-Clause-Patent",
+   "bsd-3-clause": "BSD-3-Clause",
+   "bsl-1.0": "BSL-1.0",
+   "cecill-2.1": "CECILL-2.1",
+   "cern-ohl-p-2.0": "CERN-OHL-P-2.0",
+   "cern-ohl-s-2.0": "CERN-OHL-S-2.0",
+   "cern-ohl-w-2.0": "CERN-OHL-W-2.0",
+   "ecl-2.0": "ECL-2.0",
+   "epl-1.0": "EPL-1.0",
+   "epl-2.0": "EPL-2.0",
+   "eupl-1.1": "EUPL-1.1",
+   "eupl-1.2": "EUPL-1.2",
+   "gpl-2.0": "GPL-2.0",
+   "gpl-3.0": "GPL-3.0",
+   "isc": "ISC",
+   "lgpl-2.1": "LGPL-2.1",
+   "lgpl-3.0": "LGPL-3.0",
+   "lppl-1.3c": "LPPL-1.3c",
+   "mit": "MIT",
+   "mit-0": "MIT-0",
+   "mpl-2.0": "MPL-2.0",
+   "ms-pl": "MS-PL",
+   "ms-rl": "MS-RL",
+   "mulanpsl-2.0": "MulanPSL-2.0",
+   "ncsa": "NCSA",
+   "ofl-1.1": "OFL-1.1",
+   "osl-3.0": "OSL-3.0",
+   "other": "NOASSERTION",
+   "postgresql": "PostgreSQL",
+   "unlicense": "Unlicense",
+   "upl-1.0": "UPL-1.0",
+   "zlib": "Zlib"
+  },
+  "stars": [
+   50,
+   null
+  ],
+  "max_size_kb": 2097152,
+  "qualifiers": "fork:false archived:false template:false",
+  "exclude": [
+   "selection/exclude.py",
+   "selection/m1/m1.json"
+  ],
+  "order": "sha256(\"freshbench-v1/\" + full_name.lower())",
+  "licenses_from": "GitHub's licence keys (github/choosealicense.com _licenses at 08dc3d0e0dee10cdfb7af4720bd992c918cbe738, each spdx_id read from GET /licenses/<key> on 2026-12-21) whose SPDX id has isOsiApproved in SPDX license-list-data v3.29.0 (json/licenses.json, sha256 47d1cc681abe31166b342b6cc4aab13a6ba8ea5c48794697fe3bf8b1dbaf509a), plus other (NOASSERTION). Not OSI-approved, so not candidates: BSD-3-Clause-Clear, BSD-4-Clause, CC-BY-4.0, CC-BY-SA-4.0, CC0-1.0, GFDL-1.3, ODbL-1.0, Vim, WTFPL; a repository with no licence is not a candidate. The repository's GitHub licence only narrows the population: the licence gate (osi-v1) reads the licence files",
+  "license_query": "none: each search has no licence qualifier and each result's licence is checked against licenses (fail closed), so every band also counts its candidates under any licence"
+ },
+ "popularity_strata": {
+  "decided": "2026-12-21, owner: M2-D22 (b), as recommended (docs/rfc-m2-corpus.md M2-D22)",
+  "measure": "stargazers_count of the search result at enumeration, pinned in the candidate snapshot; a candidate's band never changes",
+  "bands": [
+   {
+    "name": "50-499",
+    "stars": [
+     50,
+     499
+    ]
+   },
+   {
+    "name": "500-4999",
+    "stars": [
+     500,
+     4999
+    ]
+   },
+   {
+    "name": ">=5000",
+    "stars": [
+     5000,
+     null
+    ]
+   }
+  ],
+  "share": {
+   "rule": "equal: projects / bands; the remainder of the division one place each to the bands in the order listed (proposed, open_decisions)",
+   "per_band": {
+    "50-499": 7,
+    "500-4999": 7,
+    ">=5000": 6
+   }
+  },
+  "order": "the candidates' order, sha256(\"freshbench-v1/\" + full_name.lower()), within the band",
+  "short_band": "a band with fewer qualifiers than its share is reported with its count; its places are never filled from another band",
+  "pin_prefix": {
+   "status": "proposed (open_decisions)",
+   "rule": "the first 100 x share candidates of each band, in hash order within the band, are pinned to their default branch's head at enumeration; a later candidate of the band is reached only by `selection/enumerate_created.py extend`, which pins the next ones and records the extension in the snapshot",
+   "multiple": 100,
+   "per_band": {
+    "50-499": 700,
+    "500-4999": 700,
+    ">=5000": 600
+   }
+  }
+ },
+ "api": "gh api -X GET search/repositories -f q=<query> -f per_page=100 -f page=<n> -f sort=stars -f order=desc",
+ "counts": {
+  "search_unique": 705,
+  "after_rule": 616,
+  "after_exclude_py": 600,
+  "after_m1": 600,
+  "pinned": 600,
+  "no_default_branch": 0,
+  "search_shortfall": 0,
+  "incomplete_results": 0
+ },
+ "bands": {
+  "50-499": {
+   "search_unique": 603,
+   "any_licence": 603,
+   "after_rule": 521,
+   "after_exclude_py": 506,
+   "candidates": 506,
+   "over_200mb": 11,
+   "license_other": 42,
+   "share": 7,
+   "pin_prefix": 700,
+   "pinned": 506,
+   "no_default_branch": 0
+  },
+  "500-4999": {
+   "search_unique": 92,
+   "any_licence": 92,
+   "after_rule": 86,
+   "after_exclude_py": 85,
+   "candidates": 85,
+   "over_200mb": 5,
+   "license_other": 7,
+   "share": 7,
+   "pin_prefix": 700,
+   "pinned": 85,
+   "no_default_branch": 0
+  },
+  ">=5000": {
+   "search_unique": 10,
+   "any_licence": 10,
+   "after_rule": 9,
+   "after_exclude_py": 9,
+   "candidates": 9,
+   "over_200mb": 2,
+   "license_other": 0,
+   "share": 6,
+   "pin_prefix": 600,
+   "pinned": 9,
+   "no_default_branch": 0
+  }
+ },
+ "count": 600,
+ "files": {
+  "candidates.jsonl.gz": {
+   "rows": 600,
+   "sha256": "0c352e6304f96cf3705327dbf47b3873ea11a070788370c531334aea68503dc1"
+  },
+  "excluded.jsonl.gz": {
+   "rows": 105,
+   "sha256": "1f6b181d3f3c9aaecbaea13f6979851fefb162a916d88076027e8ddb7292cae2"
+  },
+  "queries.jsonl.gz": {
+   "rows": 9,
+   "sha256": "f6a55a9c6406a2c783db9f17eb616f4c8f659e875a7768562aca25d944cce380"
+  }
+ }
+}

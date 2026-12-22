@@ -100,6 +100,11 @@ screen and build; the rule check, snapshot audit, windows, attempts, retries, ba
 dependency licence gate (`dependency_licenses`) are m2_qualify's own. Do not dispatch it
 before the owner decides the rule; a changed window is a new snapshot, taken before any verdict.
 
+`selection/m2-zig/` holds the proposed rule (`"status": "proposed"`; its `open_decisions` are the
+owner's) and the candidate snapshot of `m2-zig`, made by the same `enumerate_created.py` under the open
+rule of 2026-12-21 (no cutoff, popularity strata). `supply.json` and `zon-census.json` are measured
+evidence of the superseded window and snapshot; no script reads them and neither is a verdict. `qualify-m2-zig.yml` refuses to start until the rule is decided.
+
 ### The licence gate of an M2 rule
 
 `"license_gate"` in `rule.json` names the screen's licence gate (build/m2_license_osi.py, `gate`):

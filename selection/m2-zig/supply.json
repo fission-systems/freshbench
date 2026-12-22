@@ -1,0 +1,870 @@
+{
+ "measured": "2026-12-21, GitHub search API (gh api -X GET search/repositories -f q=<query> -f per_page=1), total_count of each query; no response had incomplete_results",
+ "note": "evidence for the window decision (open_decisions ZIG-1); not read by any script",
+ "queries": [
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-01-01",
+   "license": null,
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800",
+   "total_count": 225,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:11:01Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-01-01",
+   "license": "mit",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "total_count": 128,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:11:04Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-01-01",
+   "license": "apache-2.0",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "total_count": 28,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:11:06Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-01-01",
+   "license": "bsd-2-clause",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:bsd-2-clause",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:11:09Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-01-01",
+   "license": "bsd-3-clause",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:bsd-3-clause",
+   "total_count": 3,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:11:12Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-01-01",
+   "license": "isc",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:isc",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:11:15Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-01-01",
+   "license": "zlib",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:zlib",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:11:17Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-01-01",
+   "license": "unlicense",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:unlicense",
+   "total_count": 1,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:11:20Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-01-01",
+   "license": "0bsd",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:0bsd",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:11:23Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-01-01",
+   "license": "bsl-1.0",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:bsl-1.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:11:25Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-01-01",
+   "license": "mit-0",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:mit-0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:11:29Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-01-01",
+   "license": "other",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "total_count": 20,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:11:31Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-07-01",
+   "license": null,
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800",
+   "total_count": 181,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:11:34Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-07-01",
+   "license": "mit",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "total_count": 99,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:11:37Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-07-01",
+   "license": "apache-2.0",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "total_count": 27,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:12:10Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-07-01",
+   "license": "bsd-2-clause",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:bsd-2-clause",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:12:13Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-07-01",
+   "license": "bsd-3-clause",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:bsd-3-clause",
+   "total_count": 2,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:12:16Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-07-01",
+   "license": "isc",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:isc",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:12:18Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-07-01",
+   "license": "zlib",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:zlib",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:12:21Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-07-01",
+   "license": "unlicense",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:unlicense",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:12:24Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-07-01",
+   "license": "0bsd",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:0bsd",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:12:27Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-07-01",
+   "license": "bsl-1.0",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:bsl-1.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:12:29Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-07-01",
+   "license": "mit-0",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:mit-0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:12:32Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-07-01",
+   "license": "other",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:other",
+   "total_count": 18,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:12:35Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-10-03",
+   "license": null,
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800",
+   "total_count": 164,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:12:38Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-10-03",
+   "license": "mit",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mit",
+   "total_count": 91,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:12:40Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-10-03",
+   "license": "apache-2.0",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "total_count": 24,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:12:43Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-10-03",
+   "license": "bsd-2-clause",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:bsd-2-clause",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:13:16Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-10-03",
+   "license": "bsd-3-clause",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:bsd-3-clause",
+   "total_count": 2,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:13:19Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-10-03",
+   "license": "isc",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:isc",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:13:22Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-10-03",
+   "license": "zlib",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:zlib",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:13:25Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-10-03",
+   "license": "unlicense",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:unlicense",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:13:27Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-10-03",
+   "license": "0bsd",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:0bsd",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:13:30Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-10-03",
+   "license": "bsl-1.0",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:bsl-1.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:13:33Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-10-03",
+   "license": "mit-0",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mit-0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:13:35Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2025-10-03",
+   "license": "other",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:other",
+   "total_count": 16,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:13:38Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2026-01-01",
+   "license": null,
+   "query": "language:\"Zig\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800",
+   "total_count": 127,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:13:41Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2026-01-01",
+   "license": "mit",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "total_count": 67,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:13:44Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2026-01-01",
+   "license": "apache-2.0",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "total_count": 21,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:15:17Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2026-01-01",
+   "license": "bsd-2-clause",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsd-2-clause",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:15:20Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2026-01-01",
+   "license": "bsd-3-clause",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsd-3-clause",
+   "total_count": 2,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:15:23Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2026-01-01",
+   "license": "isc",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:isc",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:15:26Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2026-01-01",
+   "license": "zlib",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:zlib",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:15:28Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2026-01-01",
+   "license": "unlicense",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:unlicense",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:16:01Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2026-01-01",
+   "license": "0bsd",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:0bsd",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:16:04Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2026-01-01",
+   "license": "bsl-1.0",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsl-1.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:16:07Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2026-01-01",
+   "license": "mit-0",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit-0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:16:10Z"
+  },
+  {
+   "stars": "50..3000",
+   "cutoff": "2026-01-01",
+   "license": "other",
+   "query": "language:\"Zig\" stars:50..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "total_count": 16,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:16:13Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-01-01",
+   "license": null,
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800",
+   "total_count": 901,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:16:15Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-01-01",
+   "license": "mit",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "total_count": 493,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:16:18Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-01-01",
+   "license": "apache-2.0",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "total_count": 98,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:16:21Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-01-01",
+   "license": "bsd-2-clause",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:bsd-2-clause",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:17:54Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-01-01",
+   "license": "bsd-3-clause",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:bsd-3-clause",
+   "total_count": 10,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:17:57Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-01-01",
+   "license": "isc",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:isc",
+   "total_count": 1,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:18:00Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-01-01",
+   "license": "zlib",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:zlib",
+   "total_count": 1,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:18:03Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-01-01",
+   "license": "unlicense",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:unlicense",
+   "total_count": 4,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:18:05Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-01-01",
+   "license": "0bsd",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:0bsd",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:18:38Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-01-01",
+   "license": "bsl-1.0",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:bsl-1.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:18:41Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-01-01",
+   "license": "mit-0",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:mit-0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:18:44Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-01-01",
+   "license": "other",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "total_count": 60,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:18:47Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-07-01",
+   "license": null,
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800",
+   "total_count": 694,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:18:49Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-07-01",
+   "license": "mit",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "total_count": 372,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:18:52Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-07-01",
+   "license": "apache-2.0",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "total_count": 88,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:18:55Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-07-01",
+   "license": "bsd-2-clause",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:bsd-2-clause",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:18:57Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-07-01",
+   "license": "bsd-3-clause",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:bsd-3-clause",
+   "total_count": 7,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:19:00Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-07-01",
+   "license": "isc",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:isc",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:19:03Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-07-01",
+   "license": "zlib",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:zlib",
+   "total_count": 1,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:20:36Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-07-01",
+   "license": "unlicense",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:unlicense",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:20:39Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-07-01",
+   "license": "0bsd",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:0bsd",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:20:42Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-07-01",
+   "license": "bsl-1.0",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:bsl-1.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:20:44Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-07-01",
+   "license": "mit-0",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:mit-0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:20:47Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-07-01",
+   "license": "other",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-07-01 fork:false archived:false template:false size:<=204800 license:other",
+   "total_count": 51,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:20:50Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-10-03",
+   "license": null,
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800",
+   "total_count": 606,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:20:53Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-10-03",
+   "license": "mit",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mit",
+   "total_count": 328,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:20:55Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-10-03",
+   "license": "apache-2.0",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "total_count": 79,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:20:58Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-10-03",
+   "license": "bsd-2-clause",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:bsd-2-clause",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:21:01Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-10-03",
+   "license": "bsd-3-clause",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:bsd-3-clause",
+   "total_count": 6,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:21:03Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-10-03",
+   "license": "isc",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:isc",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:21:06Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-10-03",
+   "license": "zlib",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:zlib",
+   "total_count": 1,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:21:09Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-10-03",
+   "license": "unlicense",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:unlicense",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:21:12Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-10-03",
+   "license": "0bsd",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:0bsd",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:21:14Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-10-03",
+   "license": "bsl-1.0",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:bsl-1.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:21:17Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-10-03",
+   "license": "mit-0",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:mit-0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:21:50Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2025-10-03",
+   "license": "other",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2025-10-03 fork:false archived:false template:false size:<=204800 license:other",
+   "total_count": 47,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:21:53Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2026-01-01",
+   "license": null,
+   "query": "language:\"Zig\" stars:10..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800",
+   "total_count": 465,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:21:55Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2026-01-01",
+   "license": "mit",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit",
+   "total_count": 238,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:21:58Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2026-01-01",
+   "license": "apache-2.0",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:apache-2.0",
+   "total_count": 69,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:22:01Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2026-01-01",
+   "license": "bsd-2-clause",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsd-2-clause",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:22:04Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2026-01-01",
+   "license": "bsd-3-clause",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsd-3-clause",
+   "total_count": 4,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:22:06Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2026-01-01",
+   "license": "isc",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:isc",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:22:09Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2026-01-01",
+   "license": "zlib",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:zlib",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:22:12Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2026-01-01",
+   "license": "unlicense",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:unlicense",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:22:15Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2026-01-01",
+   "license": "0bsd",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:0bsd",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:22:17Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2026-01-01",
+   "license": "bsl-1.0",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:bsl-1.0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:22:20Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2026-01-01",
+   "license": "mit-0",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:mit-0",
+   "total_count": 0,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:22:23Z"
+  },
+  {
+   "stars": "10..3000",
+   "cutoff": "2026-01-01",
+   "license": "other",
+   "query": "language:\"Zig\" stars:10..3000 created:>=2026-01-01 fork:false archived:false template:false size:<=204800 license:other",
+   "total_count": 39,
+   "incomplete_results": false,
+   "at": "2026-12-21T10:22:25Z"
+  }
+ ]
+}
