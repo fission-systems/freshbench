@@ -59,7 +59,8 @@ RAISED_OUTPUT_FILES = 1 << 30
 RAISED = ("budget_s", "max_build_output_bytes", "max_build_output_files")
 MARGIN, ROUND_S = 1.5, 300
 GIB = 1 << 30
-MAX_TOP, MAX_TRIES = 10, 40  # `all` screens MAX_TRIES per language in one matrix (GitHub: 256 jobs)
+MAX_TOP, MAX_TRIES = 64, 200  # per language; one run also holds at most MAX_JOBS screens and as many builds
+MAX_JOBS = 256  # GitHub's limit for one matrix
 SELECTION = ("the {tries} candidate(s) with the largest `size_kb` pinned in the committed open snapshot, among "
              "the rows inside each band's pinned prefix (the rule's pin_prefix plus the snapshot's checked "
              "extend records) that carry a commit, ties by the selection hash, ascending, are screened; the "
@@ -504,6 +505,10 @@ def plan(language, top, pins, rule_paths=None, tries=None):
             out["screens"].append({"lang": lang, "index": t["index"], "rank": t["rank"], "repo": t["repo"],
                                    "size_kb": t["size_kb"],
                                    "screen_image": imgs[rule["arches"][0]] if spec["screen_image"] else ""})
+    builds = top * sum(len(L["arches"]) for L in out["languages"].values())
+    for n, what, arg in ((len(out["screens"]), "screen", "tries"), (builds, "build", "top")):
+        if n > MAX_JOBS:
+            raise SystemExit(f"{n} {what} jobs: one matrix holds {MAX_JOBS}; lower {arg} or measure one language")
     out["freshbench"] = any(L["freshbench"] for L in out["languages"].values())
     return out
 
@@ -562,6 +567,24 @@ def failed_log(qdir, result):
         return f.read(LOG_TAIL).decode("utf-8", "replace")
 
 
+def failed_steps(qdir, result):
+    """The last failed commands of that build, as its builder recorded them (`steps` of build.json), each
+    with the end of its output. The C, C++, Go and Rust builders print one line to the log and keep a
+    command's output there. The candidate's container could have written the file: it is read without
+    following a link and only its shape is trusted."""
+    name = (result or {}).get("failed_build")
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.+-]+", name):
+        return []
+    path = os.path.join(qdir, "builds", name, "build.json")
+    rec = mq.read_record(path, dict) if os.path.lexists(path) else None
+    steps_ = (rec or {}).get("steps")
+    bad = [s for s in steps_ if isinstance(s, dict) and s.get("rc") != 0 and not s.get("superseded")] \
+        if isinstance(steps_, list) else []
+    num = lambda x: x if isinstance(x, (int, float)) else None  # noqa: E731
+    return [{"cmd": str(s.get("cmd"))[:500], "rc": num(s.get("rc")), "secs": num(s.get("secs")),
+             "tail": str(s.get("tail") or "")[-LOG_TAIL:]} for s in bad[-3:]]
+
+
 def meta(lang, kind, c, rule_path, arch=None, image=None):
     return {"language": lang, "corpus": LANGUAGES[lang]["corpus"], "kind": kind, "index": c["index"],
             "repo": c["full_name"], "commit": c.get("commit"), "hash": c["hash"], "size_kb": c.get("size_kb"),
@@ -594,6 +617,7 @@ def _run(lang, rec, argvs, env, result_path, disk_path):
         rec.stop_sampler(disk_path)
         rec.data["result"] = verdict_of(result_path)
         rec.data["failed_build_log"] = failed_log(os.path.dirname(result_path), rec.data["result"])
+        rec.data["failed_build_steps"] = failed_steps(os.path.dirname(result_path), rec.data["result"])
         rec.save()
     return code
 
