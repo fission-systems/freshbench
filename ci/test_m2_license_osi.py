@@ -345,6 +345,139 @@ class FailClosedTest(unittest.TestCase):
                     self.assertEqual(osi(render(d["template"])), [])
 
 
+UNICODE3 = lic("Unicode-3.0")
+# the trailer a licence text may end with: attribution and copyright lines only (the form ICU4X's
+# crates print after Unicode-3.0; names here are synthetic)
+TRAILER = ("\nSPDX-License-Identifier: Unicode-3.0\n\n\u2014\n\n"
+           "Portions of Example4X may have been adapted from ExampleC and/or ExampleJ.\n"
+           "Example 1.8.1 to Example 57.1 \u00a9 1995-2016 Example Machines Corporation and others.\n")
+# short statement files that only point at the licence texts beside them (synthetic, in the forms
+# crates.io crates print)
+CHOICE = ("This project is dual-licensed under the Unlicense and MIT licenses.\n\n"
+          "You may use this code under the terms of either license.\n")
+RUST_COPYRIGHT = (
+    "Copyrights in the Example project are retained by their contributors. No\n"
+    "copyright assignment is required to contribute to the Example project.\n\n"
+    "For full authorship information, see the version control history.\n\n"
+    "Except as otherwise noted (below and/or in individual files), Example is\n"
+    "licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or\n"
+    "<http://www.apache.org/licenses/LICENSE-2.0> or the MIT license\n"
+    "<LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.\n")
+RUST_COPYRIGHT_LLVM = (
+    "Short version for non-lawyers:\n\n"
+    "`example` is triple-licensed under Apache 2.0 with the LLVM Exception,\nApache 2.0, and MIT terms.\n\n\n"
+    "Longer version:\n\n"
+    "Copyrights in the `example` project are retained by their contributors.\n"
+    "No copyright assignment is required to contribute to the `example`\nproject.\n\n"
+    "Some files include code derived from Rust's `libstd`; see the comments in\nthe code for details.\n\n"
+    "Except as otherwise noted (below and/or in individual files), `example`\nis licensed under:\n\n"
+    " - the Apache License, Version 2.0, with the LLVM Exception\n"
+    "   <LICENSE-Apache-2.0_WITH_LLVM-exception> or\n   <http://llvm.org/foundation/relicensing/LICENSE.txt>\n"
+    " - the Apache License, Version 2.0\n   <LICENSE-APACHE> or\n   <http://www.apache.org/licenses/LICENSE-2.0>,\n"
+    " - or the MIT license\n   <LICENSE-MIT> or\n   <http://opensource.org/licenses/MIT>,\n\nat your option.\n")
+
+
+class CrateFormsTest(unittest.TestCase):
+    """Forms of ordinary crates.io crates (measured 2026-12-22 on FreshBench's own Cargo.lock): a
+    whole Unicode-3.0 text with an attribution trailer, and short statement files that point at the
+    licence texts in the same directory. Everything else stays fail closed."""
+
+    def test_unicode_3_with_an_attribution_trailer(self):
+        self.assertEqual(osi(UNICODE3), [])
+        r1, bad, rec = both({"LICENSE": UNICODE3 + TRAILER})
+        self.assertEqual((bad, rec["ids"]), ([], ["Unicode-3.0"]))
+        self.assertNotEqual(r1, [])  # CPP-7 keeps rejecting it
+
+    def test_a_trailer_with_terms_still_fails(self):
+        for case, tail in (
+                ("restriction", "This software may not be used for commercial purposes.\n"),
+                ("restricting_portions", "Portions of Example4X may not be used commercially.\n"),
+                ("proprietary_source", "Portions of Example4X may have been adapted from ExampleC under a proprietary license.\n"),
+                ("rider_label", "Example 1.0 to Example 2.0 non-transferable \u00a9 2016 Example Corp.\n"),
+                ("no_commercial_use", "Use restricted to non-commercial purposes.\n")):
+            with self.subTest(case):
+                self.assertEqual(osi(UNICODE3 + TRAILER + tail), ["LICENSE:extra_text-Unicode-3.0"])
+        # the trailer forms are a text's trailer: alone, they are no licence file
+        alone = "Portions of Example4X may have been adapted from ExampleC and/or ExampleJ.\n"
+        self.assertEqual(osi(alone), ["LICENSE:UNCLASSIFIED"])
+        # nor do they stand before a text
+        self.assertEqual(osi(alone + "\n" + TEXT["MIT"]), ["LICENSE:extra_text-MIT"])
+
+    def test_a_pointer_counts_only_beside_the_texts_it_names(self):
+        texts = {"UNLICENSE": lic("Unlicense"), "LICENSE-MIT": TEXT["MIT"]}
+        r1, bad, rec = both({"COPYING": CHOICE, **texts})
+        self.assertEqual((bad, rec["ids"]), ([], ["MIT", "Unlicense"]))
+        self.assertEqual(rec["expressions"]["COPYING"], ["MIT", "Unlicense"])
+        self.assertEqual(osi_files({"COPYING": CHOICE, "LICENSE-MIT": TEXT["MIT"]}),
+                         ["COPYING:pointer_text_missing-Unlicense"])
+        self.assertEqual(osi_files({"COPYING": CHOICE}),
+                         ["COPYING:pointer_text_missing-MIT", "COPYING:pointer_text_missing-Unlicense"])
+        # the same directory only: texts elsewhere in the tree are another package's
+        self.assertEqual(osi_files({"COPYING": CHOICE, "sub/UNLICENSE": lic("Unlicense"), "sub/LICENSE-MIT": TEXT["MIT"]}),
+                         ["COPYING:pointer_text_missing-MIT", "COPYING:pointer_text_missing-Unlicense"])
+        # a named text that fails is not there
+        self.assertEqual(osi_files({"COPYING": CHOICE, "UNLICENSE": lic("Unlicense") + "\nNo commercial use.\n",
+                                    "LICENSE-MIT": TEXT["MIT"]}),
+                         ["COPYING:pointer_text_missing-Unlicense", "UNLICENSE:extra_text-Unlicense"])
+        # a pointer that names a licence that is not OSI, or adds terms, fails as before
+        self.assertEqual(osi_files({"COPYING": CHOICE.replace("Unlicense", "WTFPL"), **texts}), ["COPYING:UNCLASSIFIED"])
+        self.assertEqual(osi_files({"COPYING": CHOICE + "You may not use this code for commercial purposes.\n", **texts}),
+                         ["COPYING:UNCLASSIFIED"])
+
+    def test_a_bare_spdx_expression_is_a_pointer(self):
+        texts = {"LICENSE-MIT": TEXT["MIT"], "LICENSE-APACHE": APACHE}
+        self.assertEqual(osi_files({"LICENSE": "MIT OR Apache-2.0\n", **texts}), [])
+        self.assertEqual(osi_files({"LICENSE": "MIT OR Apache-2.0\n"}),
+                         ["LICENSE:pointer_text_missing-Apache-2.0", "LICENSE:pointer_text_missing-MIT"])
+        self.assertEqual(osi_files({"LICENSE": "MIT OR CC0-1.0\n", **texts}), ["LICENSE:UNCLASSIFIED"])
+        self.assertEqual(osi_files({"LICENSE": "MIT OR Apache-2.0\nNo commercial use.\n", **texts}),
+                         ["LICENSE:UNCLASSIFIED"])
+
+    def test_the_rust_copyright_statement_is_a_pointer(self):
+        texts = {"LICENSE-MIT": TEXT["MIT"], "LICENSE-APACHE": APACHE}
+        self.assertEqual(osi_files({"COPYRIGHT": RUST_COPYRIGHT, **texts}), [])
+        self.assertEqual(osi_files({"COPYRIGHT": RUST_COPYRIGHT, "LICENSE-MIT": TEXT["MIT"]}),
+                         ["COPYRIGHT:pointer_text_missing-Apache-2.0"])
+        llvm = {**texts, "LICENSE-Apache-2.0_WITH_LLVM-exception": LLVM}
+        _, bad, rec = both({"COPYRIGHT": RUST_COPYRIGHT_LLVM, **llvm})
+        self.assertEqual(bad, [])
+        self.assertIn("LLVM-exception", rec["ids"])
+        self.assertEqual(osi_files({"COPYRIGHT": RUST_COPYRIGHT_LLVM, **texts}),
+                         ["COPYRIGHT:pointer_text_missing-LLVM-exception"])
+        for case, text in (
+                ("revocable", RUST_COPYRIGHT.replace("by their contributors.", "by their contributors, who may revoke it.")),
+                ("other_terms", RUST_COPYRIGHT + "\nCommercial use requires a separate agreement.\n"),
+                ("non_osi", RUST_COPYRIGHT.replace("the MIT license", "the CC0 1.0 Universal license"))):
+            with self.subTest(case):
+                self.assertEqual(osi_files({"COPYRIGHT": text, **texts}), ["COPYRIGHT:UNCLASSIFIED"])
+
+    def test_a_long_file_is_not_a_pointer(self):
+        long = CHOICE + "\n" + "\n".join(f"See the file NOTES-{i}.txt." for i in range(200)) + "\n"
+        self.assertEqual(osi_files({"COPYING": long, "UNLICENSE": lic("Unlicense"), "LICENSE-MIT": TEXT["MIT"]}),
+                         ["COPYING:UNCLASSIFIED"])
+        # nor is a file with a text: the statement-file forms are no glue around one
+        self.assertEqual(osi(TEXT["MIT"] + "\nYou may use this code under the terms of either license.\n"),
+                         ["LICENSE:extra_text-MIT"])
+
+    def test_a_gnu_text_is_both_of_its_versions(self):
+        self.assertEqual(osi_files({"LICENSE": "GPL-2.0-or-later\n", "COPYING": lic("GPL-2.0-only")}), [])
+        self.assertEqual(osi_files({"LICENSE": "GPL-2.0-or-later\n", "COPYING": GPL3}),
+                         ["LICENSE:pointer_text_missing-GPL-2.0-or-later"])
+
+    def test_statements_that_passed_before_are_unchanged(self):
+        # a `licensed under` statement alone keeps passing the scan as before (#286: it is no licence
+        # text, so the screen still needs a text): only the new pointer forms need the texts beside them
+        self.assertEqual(osi(DUAL), [])
+        self.assertEqual(osi("SPDX-License-Identifier: MIT\n"), [])
+        # paragraphs the existing forms read are read by them first, not as a statement file's
+        self.assertEqual(osi("Licensed under the MIT license.\n\n"
+                             "This project is dual licensed under the MIT or Apache-2.0 licenses.\n"), [])
+
+
+def osi_files(files):
+    return both(files)[1]
+
+
 class R1UnchangedTest(unittest.TestCase):
     """m2-cpp r1 ran CPP-7's gate; under its rule the screen's licence step is that gate, exactly."""
 
