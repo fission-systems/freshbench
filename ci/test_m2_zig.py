@@ -3,7 +3,8 @@
 Everything runs offline, as ci/test_m2_qualify.py does: repositories are local git repositories
 served over file://, the Zig toolchain of the screen is a stub inside a tarball whose size and sha256
 stand in for the rule's, and the image is a stub `docker` that prints what Zig 0.17.1's `zig build
---verbose` prints (the fragments below were captured from the real toolchain on 2026-12-21).
+--verbose` prints (the fragments below were captured from the real toolchain on 2026-12-21, those of 0.15.2
+and 0.16.0 on 2026-12-22).
 The screen runs under the open rule as build/m2_qualify.py reads it (#289): its effective budgets,
 no cutoff, the licence GitHub detected, a licence file for every package in `zig-pkg/`.
 """
@@ -65,6 +66,27 @@ LOG_SCRIPT = """build.zig:3:51: error: no field named 'root_source_file' in stru
 LOG_PANIC = """panic: unable to find module "dep1"
 error: configure command terminated with signal ABRT: /out/.zig-local-cache/o/03a2/configurer --zig /opt/zig/zig
 """
+# measured with Zig 0.15.2 and 0.16.0 (2026-12-22): no `info(verbose): `, the old mode names, a tree on failure
+LOG_OK_015 = """/opt/zig-0.15.2/zig build-exe -ODebug -target aarch64-linux-gnu -mcpu baseline --dep tiny -Mroot=/src/src/main.zig -Mtiny=/out/.zig-global-cache/p/N-V-x/pkg.zig --cache-dir /out/.zig-local-cache --global-cache-dir /out/.zig-global-cache --name p1 --zig-lib-dir /opt/zig-0.15.2/lib/ --listen=-
+install -C /out/.zig-local-cache/o/fe046c057ff0539af81563be3ced57c1/p1 /out/prefix/bin/p1
+"""
+LOG_FAILED_016 = """/opt/zig-0.16.0/zig build-exe -ODebug -target aarch64-linux-gnu -mcpu baseline -Mroot=/src/src/main.zig --name p1 --listen=-
+install
++- install p1
+   +- compile exe p1 Debug aarch64-linux-gnu 1 errors
+src/main.zig:12:12: error: use of undeclared identifier 'aa'
+error: 1 compilation errors
+failed command: /opt/zig-0.16.0/zig build-exe -ODebug -target aarch64-linux-gnu --name p1 --listen=-
+error: the following build command failed with exit code 1:
+/out/.zig-local-cache/o/c350/build /opt/zig-0.16.0/zig /opt/zig-0.16.0/lib /src --seed 0 install
+"""
+LOG_INVALID_016 = """error: invalid option: -Doptimize
+error:   access the help menu with 'zig build -h'
+error: the following build command failed with exit code 1:
+"""
+LOG_PANIC_016 = """thread 42 panic: no dependency named 'nodep' in '/src/build.zig.zon'. All packages used in build.zig must be declared in this file
+error: the following build command crashed:
+"""
 LOG_SRC = """install
 +- install p4
    +- compile exe p4 fast x86_64-linux-gnu 1 errors
@@ -85,10 +107,11 @@ def cand(index, name, commit, **kw):
 
 FAKE_ZIG = r'''#!/usr/bin/env python3
 import os, sys
+VERSION = "@VERSION@"
 assert sys.argv[1:] == ["build", "--fetch=all", "--color", "off"], sys.argv
 calls = os.environ.get("FAKE_ZIG_CALLS")
 if calls:
-    open(calls, "a").write("fetch\n")
+    open(calls, "a").write(f"fetch {VERSION}\n")
 for k in ("ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR"):
     assert not os.environ[k].startswith(os.getcwd()), "a cache inside the tree"
 assert "ZIG_LOCAL_PKG_DIR" not in os.environ
@@ -100,10 +123,17 @@ msgs = {"404": "./build.zig.zon:1:105: error: bad HTTP response code: '404 Not F
         "hash": "./build.zig.zon:1:204: error: hash mismatch: manifest declares N-V-a but the fetched package has N-V-b",
         "net": "./build.zig.zon:1:105: error: server connection failed: UnknownHostName",
         "503": "./build.zig.zon:1:105: error: bad HTTP response code: '503 Service Unavailable'"}
+if mode == "zip":  # measured: 0.16.0 saves a .zip package in the global cache's tmp/ without creating it
+    if VERSION == "0.16.0" and not os.path.isdir(os.path.join(os.environ["ZIG_GLOBAL_CACHE_DIR"], "tmp")):
+        print("./build.zig.zon:8:42: error: failed to create temporary zip file: FileNotFound", file=sys.stderr)
+        sys.exit(1)
+    mode = "ok"
 if mode in msgs:
     print(msgs[mode], file=sys.stderr)
     sys.exit(1)
-pkg = os.path.join("zig-pkg", "N-V-__8AApkg")
+# 0.15 keeps the packages in the global cache's p/, 0.16 and later in the build root's zig-pkg/
+top = os.path.join(os.environ["ZIG_GLOBAL_CACHE_DIR"], "p") if VERSION.startswith("0.15.") else "zig-pkg"
+pkg = os.path.join(top, "N-V-__8AApkg")
 os.makedirs(pkg, exist_ok=True)
 open(os.path.join(pkg, "build.zig"), "w").write("// package\n")
 if mode == "ok":
@@ -112,14 +142,14 @@ elif mode == "odd":
     open(os.path.join(pkg, "COPYING"), "w").write("no known licence text\n")
 elif mode == "stray":
     open(os.path.join(pkg, "LICENSE"), "w").write(open(os.environ["FAKE_MIT"]).read())
-    open(os.path.join("zig-pkg", "LICENSE"), "w").write(open(os.environ["FAKE_MIT"]).read())
+    open(os.path.join(top, "LICENSE"), "w").write(open(os.environ["FAKE_MIT"]).read())
 '''
 
 
-def zig_tarball(path):
-    data = FAKE_ZIG.encode()
+def zig_tarball(path, version="0.17.1"):
+    data = FAKE_ZIG.replace("@VERSION@", version).encode()
     with tarfile.open(path, "w:xz") as t:
-        ti = tarfile.TarInfo("zig-x86_64-linux-0.17.1/zig")
+        ti = tarfile.TarInfo(f"zig-x86_64-linux-{version}/zig")
         ti.size, ti.mode = len(data), 0o755
         t.addfile(ti, io.BytesIO(data))
     return path
@@ -129,10 +159,13 @@ class ZigCase(tq.RepoCase):
     def setUp(self):
         super().setUp()
         t = Path(self.tmp.name)
-        self.tarball = zig_tarball(t / "zig.tar.xz")
+        self.toolchains = t / "toolchains"
+        self.toolchains.mkdir()
         # the rule as the driver runs it: checked, with its effective (large-repository) budgets
         self.rule = mq.effective_rule(mq.check_rule(copy.deepcopy(RULE)))
-        self.rule["zig"].update(size=os.path.getsize(self.tarball), sha256=mq.sha256_file(self.tarball))
+        for r in self.rule["zig"]["releases"]:
+            p = zig_tarball(self.toolchains / f"zig-{r['version']}.tar.xz", r["version"])
+            r.update(size=os.path.getsize(p), sha256=mq.sha256_file(p))
         (t / "MIT.txt").write_text(MIT)
         self.calls = t / "zig-calls"
         self.env3 = tq.mock_env(FAKE_MIT=str(t / "MIT.txt"), FAKE_ZIG_CALLS=str(self.calls))
@@ -143,12 +176,13 @@ class ZigCase(tq.RepoCase):
         os.environ.pop("FAKE_FETCH", None)
         super().tearDown()
 
-    def screen(self, name, files, fetch="ok", tarball=None, rule=None, date="2026-02-01T00:00:00+00:00", **kw):
+    def screen(self, name, files, fetch="ok", toolchains=None, rule=None, date="2026-02-01T00:00:00+00:00",
+               commit_date="2026-12-01T00:00:00Z", **kw):
         os.environ["FAKE_FETCH"] = fetch
         head = tq.make_repo(self.base, name, files, date=date)
-        c = {**cand(0, name, head, **kw), "band": "50-499", "band_index": 0}
+        c = {**cand(0, name, head, **kw), "band": "50-499", "band_index": 0, "commit_date": commit_date}
         return mz.screen(rule or self.rule, c, str(self.out / name), str(self.work / name),
-                         str(self.out / f"{name}-tree"), str(tarball or self.tarball))
+                         str(self.out / f"{name}-tree"), str(toolchains or self.toolchains))
 
 
 def project(zon="0.17.0", **extra):
@@ -221,7 +255,7 @@ class ScreenTest(ZigCase):
                          "screened")
         # no build.zig.zon: no package to fetch, the toolchain is not even unpacked
         self.calls.write_text("")
-        v = self.screen("nozon", project(zon=None), tarball=self.work / "absent.tar.xz")
+        v = self.screen("nozon", project(zon=None), toolchains=self.work / "absent")
         self.assertEqual((v["result"], v["zon"], v["packages"]), ("screened", None, []))
         self.assertEqual(self.calls.read_text(), "")
 
@@ -249,14 +283,46 @@ class ScreenTest(ZigCase):
         # inside the budget, a network failure stays infrastructure (test_package_failures)
 
     def test_the_toolchain_must_be_the_rules(self):
-        self.work.mkdir(parents=True, exist_ok=True)
-        other = zig_tarball(self.work / "other.tar.xz")
-        with open(other, "ab") as f:
+        release = self.rule["zig"]["releases"][-1]
+        good = self.toolchains / "zig-0.17.1.tar.xz"
+        self.assertIsNone(mz.check_tarball(release, str(good)))
+        with open(good, "ab") as f:
             f.write(b"\0")
-        v = self.screen("tc", project(), tarball=other)
+        v = self.screen("tc", project())
         self.assertEqual((v["result"], mq.kind(v["result"])), ("toolchain_failed", "infrastructure"))
         self.assertIn("size", v["why"])
-        self.assertIsNone(mz.check_tarball(self.rule, str(self.tarball)))
+        # only the release the candidate gets is unpacked
+        self.assertEqual(self.screen("tc16", project(zon="0.16.0"))["result"], "screened")
+
+    def test_a_candidate_gets_one_release_from_its_own_manifest(self):
+        for zon, want in (("0.17.0", "0.17.1"), ("0.17.1", "0.17.1"), ("0.17.0-dev.857+2b2b85c5f", "0.17.1"),
+                          ("0.16.0", "0.16.0"), ("0.16.0-dev.2535+b5bd49460", "0.16.0"), ("0.15.1", "0.15.2"),
+                          ("0.14.0", "0.15.2")):
+            self.calls.write_text("")
+            v = self.screen("z" + re.sub(r"\W", "_", zon), project(zon=zon))
+            self.assertEqual((v["result"], v["zig_release"]), ("screened", {"version": want, "by": "minimum_zig_version"}), zon)
+            self.assertEqual(self.calls.read_text(), f"fetch {want}\n")  # that release alone, once
+            self.assertEqual(v["packages"], ["N-V-__8AApkg"])
+        # no minimum: the commit date of the pin decides, read from the snapshot
+        v = self.screen("nomin", project(zon=None), commit_date="2026-05-01T00:00:00Z")
+        self.assertEqual((v["result"], v["zig_release"]), ("screened", {"version": "0.16.0", "by": "commit_date"}))
+
+    def test_a_zip_package_is_fetched_with_every_release(self):
+        for zon in ("0.15.2", "0.16.0", "0.17.1"):
+            v = self.screen("zip" + zon.replace(".", ""), project(zon=zon), fetch="zip")
+            self.assertEqual((v["result"], v["packages"]), ("screened", ["N-V-__8AApkg"]), v)
+
+    def test_the_packages_of_0_15_travel_in_zig_pkg_like_the_others(self):
+        v = self.screen("p15", project(zon="0.15.2"))
+        self.assertEqual(v["result"], "screened", v)
+        self.assertEqual(v["dependency_license_record"]["dependencies"]["N-V-__8AApkg"]["files"],
+                         ["zig-pkg/N-V-__8AApkg/LICENSE"])
+        dest = self.work / "unpacked15"
+        self.assertTrue(mq.unpack_tree(str(self.out / "p15-tree" / "src.tar.gz"), v["tree_sha256"], str(dest)))
+        self.assertTrue((dest / "zig-pkg" / "N-V-__8AApkg" / "build.zig").is_file())
+        # a zig-pkg/ of the project's own is never overwritten
+        v = self.screen("own15", project(zon="0.15.2", **{"zig-pkg/mine.txt": "x\n"}))
+        self.assertEqual(v["result"], "dependency_unavailable")
 
     def open_snapshot(self, d, heads):
         """An open snapshot of three Zig repositories, one per band, written as enumerate_created.py
@@ -284,7 +350,7 @@ class ScreenTest(ZigCase):
         d = Path(self.tmp.name)
         self.open_snapshot(d / "snap", {"owner/small": head})
         (d / "rule.json").write_text(json.dumps(self.rule))
-        env = dict(os.environ, GITHUB_RUN_ID="11", FB_WORK=str(self.work / "w"), FB_ZIG_TARBALL=str(self.tarball),
+        env = dict(os.environ, GITHUB_RUN_ID="11", FB_WORK=str(self.work / "w"), FB_ZIG_TOOLCHAINS=str(self.toolchains),
                    FAKE_FETCH="ok")
 
         def run(*a):
@@ -310,6 +376,7 @@ class ScreenTest(ZigCase):
         self.assertEqual((rec["final"], rec["attempts"][0]["result"]), (False, "unfinished"))
         self.assertEqual((rec["band"], rec["band_index"]), ("50-499", 0))
         self.assertEqual(rec["zon"]["minimum_zig_version"], "0.17.0")
+        self.assertEqual(rec["zig_release"], {"version": "0.17.1", "by": "minimum_zig_version"})
         self.assertEqual(rec["packages"], ["N-V-__8AApkg"])
         self.assertTrue(rec["build_zig"])
         self.assertIn("N-V-__8AApkg", rec["dependency_license_record"]["dependencies"])
@@ -347,15 +414,25 @@ def elf(machine):
     head[:4] = b"\x7fELF"; head[4] = 2; head[5] = 1
     head[16:18] = (2).to_bytes(2, "little"); head[18:20] = machine.to_bytes(2, "little")
     return bytes(head) + b"code"
-if a == ["/opt/zig/zig", "version"]:
-    print(E("FAKE_ZIG_VERSION", "0.17.1"))
-elif a[:3] == ["sh", "-c", 'cd /src && exec "$@"']:
+OPT = "/opt/zig-"
+LINK = '[ ! -d /src/zig-pkg ] || { mkdir -p /out/.zig-global-cache && ln -s /src/zig-pkg /out/.zig-global-cache/p; } && '
+if len(a) == 2 and a[0].startswith(OPT) and a[1] == "version":
+    print(E("FAKE_ZIG_VERSION", a[0][len(OPT):-len("/zig")]))
+elif a[:2] == ["sh", "-c"] and a[2].endswith('cd /src && exec "$@"'):
     assert "/src" in ro, "the tree must be read-only"
+    zig = a[9]
+    version = zig[len(OPT):-len("/zig")]
+    old = not version.startswith("0.17.")
+    assert a[2] == (LINK if version.startswith("0.15.") else "") + 'cd /src && exec "$@"', a
     t = a[4:]
-    assert t[0] == "env" and t[3] == "timeout" and t[5:8] == ["/opt/zig/zig", "build", "install"], t
+    assert t[0] == "env" and t[3] == "timeout" and t[5:8] == [zig, "build", "install"], t
     target = t[8][len("-Dtarget="):]
-    mode = t[9][len("-Doptimize="):]
-    assert t[10:] == ["--prefix", "/out/prefix", "--seed=0", "--verbose", "--color", "off", "--summary", "none"], t
+    said = t[9][len("-Doptimize="):]
+    names = {"Debug": "debug", "ReleaseSafe": "safe", "ReleaseFast": "fast"} if old else {m: m for m in ("debug", "safe", "fast")}
+    mode = names[said]
+    seed = ["--seed", "0"] if old else ["--seed=0"]
+    assert t[10:] == ["--prefix", "/out/prefix", *seed, "--verbose", "--color", "off", "--summary", "none"], t
+    info = "" if old else "info(verbose): "
     out = mounts["/out"]
     arch = target.split("-")[0]
     key = f"{arch}-{mode}"
@@ -370,14 +447,14 @@ elif a[:3] == ["sh", "-c", 'cd /src && exec "$@"']:
         if key == E(k):
             sys.stdout.write(text)
             sys.exit(1)
-    o = "-Ofast" if key == E("FAKE_HARDMODE") else f"-O{mode}"
+    o = ("-OReleaseSmall" if old else "-Osmall") if key == E("FAKE_HARDMODE") else f"-O{said}"
     tgt = [] if key == E("FAKE_HOST") else ["-target", target, "-mcpu", "baseline"]
-    print("info(verbose): /opt/zig/zig build-exe --cache-dir /out/.zig-local-cache --name configurer --listen=-")
-    print("info(verbose): /opt/zig/zig build-exe " + " ".join([o, *tgt, "-Mroot=src/main.zig", "--name", "prog", "--listen=-"]))
+    print(f"{info}{zig} build-exe --cache-dir /out/.zig-local-cache --name configurer --listen=-")
+    print(f"{info}{zig} build-exe " + " ".join([o, *tgt, "-Mroot=src/main.zig", "--name", "prog", "--listen=-"]))
     if key == E("FAKE_NOEXE"):
         sys.exit(0)
     src = "/src/prebuilt/prog" if key == E("FAKE_PREBUILT") else "/out/.zig-local-cache/o/abc/prog"
-    print(f"info(verbose): install -C {src} /out/prefix/bin/prog")
+    print(f"{info}install -C {src} /out/prefix/bin/prog")
     os.makedirs(out + "/prefix/bin", exist_ok=True)
     if key == E("FAKE_BINLINK"):
         os.symlink(E("FAKE_RUNNER_FILE"), out + "/prefix/bin/prog")
@@ -445,10 +522,10 @@ class BuildCase(tq.RepoCase):
                 os.environ.pop(k, None)
         super().tearDown()
 
-    def build(self, arch="aarch64", rule=RULE, sha=None):
+    def build(self, arch="aarch64", rule=RULE, sha=None, commit_date="2026-12-01T00:00:00Z"):
         self.n = getattr(self, "n", 0) + 1
         out, work = self.out / f"job{self.n}", self.work / f"job{self.n}"
-        return mz.build(rule, cand(0, "p", "c" * 40), arch, str(out), str(work), str(self.tree), sha or self.sha)
+        return mz.build(rule, {**cand(0, "p", "c" * 40), "commit_date": commit_date}, arch, str(out), str(work), str(self.tree), sha or self.sha)
 
     def calls(self):
         return [json.loads(l) for l in self.log.read_text().splitlines()]
@@ -470,7 +547,7 @@ class BuildTest(BuildCase):
             for flag in ("--network none", "--cap-drop ALL", "--security-opt no-new-privileges",
                          f"--user {os.getuid()}:{os.getgid()}", "--pids-limit 4096", "--memory 12g"):
                 self.assertIn(flag, j)
-        builds = [c for c in runs if "install" in c and "/opt/zig/zig" in c]
+        builds = [c for c in runs if "install" in c and "/opt/zig-0.17.1/zig" in c]
         self.assertEqual([next(a for a in c if a.startswith("-Doptimize=")) for c in builds],
                          ["-Doptimize=debug", "-Doptimize=safe", "-Doptimize=fast"])
         self.assertTrue(all("-Dtarget=aarch64-linux-gnu" in c for c in builds))
@@ -479,9 +556,26 @@ class BuildTest(BuildCase):
         x = self.build("x86_64")
         self.assertEqual((x["result"], list(x["builds"])[0]), ("qualifies", "zig-debug"))
         self.assertEqual(x["builds"]["zig-fast"]["measure"][0]["machine"], "EM_X86_64")
-        builds = [c for c in self.calls() if "/opt/zig/zig" in c and "install" in c]
+        builds = [c for c in self.calls() if "/opt/zig-0.17.1/zig" in c and "install" in c]
         self.assertEqual(len(builds), 3)
         self.assertTrue(all("-Dtarget=x86_64-linux-gnu" in c for c in builds))
+
+    def test_each_release_builds_with_its_own_option_names(self):
+        for version, date, names in (("0.16.0", "2026-05-01T00:00:00Z", ["Debug", "ReleaseSafe", "ReleaseFast"]),
+                                     ("0.15.2", "2025-09-01T00:00:00Z", ["Debug", "ReleaseSafe", "ReleaseFast"])):
+            self.log.write_text("")
+            v = self.build(commit_date=date)
+            self.assertEqual((v["result"], v["zig"]), ("qualifies", version), v)
+            # the builds and their records keep the rule's mode names, whatever the release calls them
+            self.assertEqual(list(v["builds"]), ["aarch64-zig-debug", "aarch64-zig-safe", "aarch64-zig-fast"])
+            self.assertEqual([b["mode"] for b in v["builds"].values()], ["debug", "safe", "fast"])
+            builds = [c for c in self.calls() if f"/opt/zig-{version}/zig" in c and "install" in c]
+            self.assertEqual([next(a for a in c if a.startswith("-Doptimize=")) for c in builds],
+                             [f"-Doptimize={n}" for n in names])
+            self.assertFalse([c for c in self.calls() if any(a.startswith("/opt/zig-0.17") for a in c)])
+            os.environ["FAKE_HARDMODE"] = "aarch64-debug"
+            self.assertEqual(self.build(commit_date=date)["result"], "flags_not_applicable")
+            os.environ.pop("FAKE_HARDMODE")
 
     def test_the_function_minimum_is_inclusive_and_counted_on_debug_only(self):
         os.environ["FAKE_FUNCS"] = "50"
@@ -539,10 +633,13 @@ class BuildTest(BuildCase):
         os.environ["FAKE_FUNCS"] = "1"
         with tq.mock_env(FB_WORK=str(self.work / "smoke")):
             self.assertEqual(mz.smoke(RULE, str(ROOT / "build" / "m2_zig_smoke")), [])
+            built = {(a, b) for c in self.calls() for a in c for b in c
+                     if a.startswith("/opt/zig-") and b.startswith(("-Doptimize=", "-Dtarget="))}
+            self.assertEqual(len(built), 3 * (3 + 2))  # every release, in every mode, for both targets
             os.environ["FAKE_NODWARF"] = "x86_64-fast"
             probs = mz.smoke(RULE, str(ROOT / "build" / "m2_zig_smoke"))
-        self.assertEqual(len(probs), 1)
-        self.assertTrue(probs[0].startswith("zig-fast: no_dwarf"), probs)
+        self.assertEqual([p.split(" no_dwarf")[0] for p in probs],
+                         ["0.15.2 zig-fast:", "0.16.0 zig-fast:", "0.17.1 zig-fast:"], probs)
 
 
 class LogTest(unittest.TestCase):
@@ -553,6 +650,16 @@ class LogTest(unittest.TestCase):
         why, errs = mz.failure(LOG_SRC)
         self.assertEqual(why, "build_failed")
         self.assertEqual(errs[0], "src/main.zig:1:37: error: expected type 'u32', found '*const [1:0]u8'")
+
+    def test_the_older_releases_messages(self):
+        self.assertEqual(mz.failure(LOG_INVALID_016)[0], "flags_not_applicable")
+        self.assertEqual(mz.failure(LOG_PANIC_016)[0], "build_script_failed")
+        self.assertEqual(mz.failure(LOG_FAILED_016)[0], "build_failed")
+        self.assertEqual(mz.installs(LOG_OK_015),
+                         {"/out/prefix/bin/p1": "/out/.zig-local-cache/o/fe046c057ff0539af81563be3ced57c1/p1"})
+        self.assertEqual(mz.compile_flags(LOG_OK_015, "p1"), [{"O": ["Debug"], "target": ["aarch64-linux-gnu"]}])
+        # the command repeated after `failed command: ` is not a second compile
+        self.assertEqual(len(mz.compile_flags(LOG_FAILED_016, "p1")), 1)
 
     def test_installed_files_and_the_flags_they_were_compiled_with(self):
         self.assertEqual(mz.installs(LOG_OK), {"/out/prefix/bin/p1": "/out/.zig-local-cache/o/11839d644bb80a2d17b4cb20e1584a62/p1"})
@@ -593,6 +700,28 @@ class ZonTest(unittest.TestCase):
             p.unlink()
             os.symlink("/etc/hosts", p)
             self.assertIsNone(mz.read_zon(d, "0.17.1"))
+
+
+class ReleaseTest(unittest.TestCase):
+    def pick(self, want, date="2026-12-01T00:00:00Z"):
+        zon = None if want == "no manifest" else {"minimum_zig_version": want}
+        r, by = mz.release_for(RULE, zon, date)
+        return (r and r["version"], by)
+
+    def test_the_oldest_release_that_meets_the_declared_minimum(self):
+        by = "minimum_zig_version"
+        for want, got in (("0.12.0", "0.15.2"), ("0.15.2", "0.15.2"), ("0.16.0", "0.16.0"), ("0.16.1", "0.17.1"),
+                          ("0.17.1", "0.17.1"), ("0.17.2", None), ("0.18.0-dev.349+d924f83bf", None)):
+            for date in ("2020-01-01T00:00:00Z", "2026-12-01T00:00:00Z"):  # the date never overrides it
+                self.assertEqual(self.pick(want, date), (got, by), want)
+
+    def test_without_a_minimum_the_release_of_the_commits_time(self):
+        for date, got in (("2026-12-01T00:00:00Z", "0.17.1"), ("2026-10-01T00:00:00Z", "0.17.1"),
+                          ("2026-09-30T23:59:59Z", "0.16.0"), ("2026-04-13T00:00:00Z", "0.16.0"),
+                          ("2026-04-12T00:00:00Z", "0.15.2"), ("2025-08-19T00:00:00Z", "0.15.2"),
+                          ("2023-01-01T00:00:00Z", "0.15.2")):  # before every pinned release: the oldest
+            for want in ("no manifest", None, "zero"):
+                self.assertEqual(self.pick(want, date), (got, "commit_date"), (want, date))
 
 
 class MeasureTest(unittest.TestCase):
@@ -649,16 +778,32 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(RULE["strata"]["reference_build"], {"config": "debug", "arch": "x86_64", "compiler": "zig"})
         self.assertIn("not decided", RULE["strata"]["status"])
 
-    def test_the_pinned_zig_is_the_images(self):
+    def test_the_pinned_zigs_are_the_images(self):
         df = (ROOT / "build" / "Dockerfile.lang").read_text()
-        z = RULE["zig"]
-        self.assertEqual(re.search(r"^ARG ZIG_VER=(\S+)$", df, re.M).group(1), z["version"])
-        self.assertEqual(re.search(r"^ARG ZIG_SHA256=(\S+)$", df, re.M).group(1), z["sha256"])
-        self.assertIn(f"{z['size']:,}", df)
-        self.assertEqual(z["tarball"], f"https://ziglang.org/download/{z['version']}/zig-x86_64-linux-{z['version']}.tar.xz")
-        self.assertIn('"https://ziglang.org/download/${ZIG_VER}/zig-x86_64-linux-${ZIG_VER}.tar.xz"', df)
-        self.assertIn('sha256sum -c -', df[df.index("ARG ZIG_VER"):])
-        self.assertEqual(mz.ZIG_IN_IMAGE, "/opt/zig/zig")
+        rel = RULE["zig"]["releases"]
+        self.assertEqual(re.findall(r"\b(\d+\.\d+\.\d+)=([0-9a-f]{64})\b", df), [(z["version"], z["sha256"]) for z in rel])
+        self.assertIn("sha256sum -c -", df[df.index("0.15.2="):])
+        self.assertIn('"https://ziglang.org/download/$v/zig-x86_64-linux-$v.tar.xz"', df)
+        self.assertIn("/opt/zig-$v", df)
+        for z in rel:
+            self.assertIn(f"{z['size']:,}", df)
+            self.assertEqual(z["tarball"], f"https://ziglang.org/download/{z['version']}/zig-x86_64-linux-{z['version']}.tar.xz")
+            self.assertEqual(mz.zig_in_image(z), f"/opt/zig-{z['version']}/zig")
+            self.assertIn(z["version"], mz.CLI)  # its command line was measured
+            self.assertEqual(sorted(mz.CLI[z["version"]]["modes"]), ["debug", "fast", "safe", "small"])
+        self.assertEqual([z["version"] for z in rel], ["0.15.2", "0.16.0", "0.17.1"])
+        self.assertEqual([z["series_since"] for z in rel], ["2025-08-19", "2026-04-13", "2026-10-01"])
+
+    def test_a_rule_with_an_unmeasured_or_unordered_release_is_refused(self):
+        rule = copy.deepcopy(RULE)
+        rule["zig"]["releases"][0]["version"] = "0.14.1"
+        with self.assertRaises(SystemExit):
+            mz.check_rule(rule)
+        rule = copy.deepcopy(RULE)
+        rule["zig"]["releases"].reverse()
+        with self.assertRaises(SystemExit):
+            mz.check_rule(rule)
+        mz.check_rule(copy.deepcopy(RULE))
 
     def test_modes_targets_and_limits(self):
         self.assertTrue(set(RULE["modes"]) <= {"debug", "safe", "fast", "small"})  # Zig 0.17's names
@@ -752,7 +897,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("build/m2_qualify.py", self.text.replace("build/m2_qualify.py for", ""))
         self.assertEqual(self.jobs["screen"]["needs"], ["plan", "toolchain"])
         screen = next(s for s in self.jobs["screen"]["steps"] if s.get("name") == "screen")["run"]
-        self.assertIn("FB_ZIG_TARBALL=", screen)
+        self.assertIn("FB_ZIG_TOOLCHAINS=", screen)
         image = next(s for s in self.jobs["build"]["steps"] if s.get("name") == "image")["run"]
         attempts = re.search(r"for attempt in ([\d ]+); do", image).group(1).split()
         limit = int(re.search(r"timeout (\d+) docker pull", image).group(1))
@@ -763,7 +908,7 @@ class WorkflowTest(unittest.TestCase):
         image = (ROOT / ".github" / "workflows" / "image-lang.yml").read_text()
         self.assertLess(image.index("m2_zig_qualify.py smoke selection/m2-zig/rule.json build/m2_zig_smoke"),
                         image.index('docker push "$img"'))
-        self.assertIn("/opt/zig/zig version", image)
+        self.assertIn("/opt/zig-*/zig", image)
 
 
 if __name__ == "__main__":

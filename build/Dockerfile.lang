@@ -9,15 +9,18 @@
 #   the one in channel-rust-1.100.1.toml). The x86-64 installer supplies rustc, cargo and std;
 #   the proposed Rust milestone also installs the separately pinned AArch64 std.
 #   rustc links with the image's GCC 16.2.0 (/usr/local/bin/gcc), set per build.
-# * Zig 0.17.1 (https://ziglang.org/download/index.json, x86_64-linux; the hash is the index's
-#   `shasum` for that tarball, 57,411,036 bytes), for the proposed m2-zig only
-#   (selection/m2-zig/rule.json pins the same version, size and sha256; ci/test_m2_zig.py checks
-#   that they agree). When the pin was chosen (2026-12-21) the tarball's minisign signature was also
-#   checked against ziglang.org/download's public key RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U
-#   (key id 863aad8d55e700d9, trusted comment "timestamp:1793729090 file:zig-x86_64-linux-0.17.1.tar.xz
-#   hashed"); the build checks the sha256. Zig cross-builds AArch64 itself (its own libc stubs and
-#   linker), so there is no second Zig archive. It lives in /opt/zig, off PATH: m2_zig_qualify.py
-#   calls /opt/zig/zig, and no other build here can pick it up.
+# * Zig 0.15.2, 0.16.0 and 0.17.1 (https://ziglang.org/download/index.json, x86_64-linux; the hashes
+#   are the index's `shasum`; 53,733,924, 55,478,392 and 57,411,036 bytes), for the proposed m2-zig only
+#   (selection/m2-zig/rule.json pins the same versions, sizes and sha256; ci/test_m2_zig.py checks
+#   that they agree). When the pins were chosen (0.17.1 on 2026-12-21, the others on 2026-12-22) each
+#   tarball's minisign signature was also checked against ziglang.org/download's public key
+#   RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U (key id 863aad8d55e700d9, trusted comments
+#   "timestamp:1760215991 file:zig-x86_64-linux-0.15.2.tar.xz hashed", "timestamp:1776173777
+#   file:zig-x86_64-linux-0.16.0.tar.xz hashed" and "timestamp:1793729090
+#   file:zig-x86_64-linux-0.17.1.tar.xz hashed"); the build checks the sha256. Zig cross-builds AArch64
+#   itself (its own libc stubs and linker), so there is no second Zig archive. They live in
+#   /opt/zig-<version>, off PATH: m2_zig_qualify.py calls the one its rule gives the candidate, and no
+#   other build here can pick one up.
 #
 # fbcc.py replaces the base image's /usr/local/bin/fbcc (fbcxx-* are links to it, so C++ now also
 # gets preprocessed .ii translation units and the C++ truth flags; the C path is unchanged).
@@ -54,12 +57,15 @@ RUN curl -fsSL -o /tmp/rust-aarch64.tar.xz "https://static.rust-lang.org/dist/20
     && /tmp/rust-aarch64/install.sh --prefix=/opt/rust --disable-ldconfig \
     && rm -rf /tmp/rust-aarch64 /tmp/rust-aarch64.tar.xz
 # Zig for the proposed m2-zig (header). A new layer after the Go and Rust ones, so they are unchanged.
-ARG ZIG_VER=0.17.1
-ARG ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
-RUN curl -fsSL -o /tmp/zig.tar.xz "https://ziglang.org/download/${ZIG_VER}/zig-x86_64-linux-${ZIG_VER}.tar.xz" \
-    && echo "${ZIG_SHA256}  /tmp/zig.tar.xz" | sha256sum -c - \
-    && mkdir /opt/zig && tar -C /opt/zig -xJf /tmp/zig.tar.xz --strip-components=1 && rm /tmp/zig.tar.xz \
-    && test "$(/opt/zig/zig version)" = "${ZIG_VER}"
+RUN set -eu; for z in \
+      0.15.2=02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239 \
+      0.16.0=70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00 \
+      0.17.1=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a; do \
+      v="${z%%=*}"; curl -fsSL -o /tmp/zig.tar.xz "https://ziglang.org/download/$v/zig-x86_64-linux-$v.tar.xz"; \
+      echo "${z#*=}  /tmp/zig.tar.xz" | sha256sum -c -; \
+      mkdir "/opt/zig-$v"; tar -C "/opt/zig-$v" -xJf /tmp/zig.tar.xz --strip-components=1; rm /tmp/zig.tar.xz; \
+      test "$("/opt/zig-$v/zig" version)" = "$v"; \
+    done
 ENV PATH=/usr/local/go/bin:/opt/rust/bin:$PATH GOTOOLCHAIN=local
 COPY fbcc.py /usr/local/bin/fbcc
 COPY build_project.py build_go.py build_rust.py rust_mir_capture.py fb_postbuild.py fb_analyze.py /usr/local/bin/

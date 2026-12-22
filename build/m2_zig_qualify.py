@@ -13,17 +13,19 @@ never follow a candidate's link, the strip verification and the verdict folding 
 .github/workflows/qualify-m2-zig.yml:
 
   toolchain <rule> <out-dir>
-         the rule's Zig tarball from ziglang.org, size and sha256 checked against the rule, written to
-         <out-dir>/zig.tar.xz (one download per window; the screen jobs take it as an artifact).
-  screen <rule> <candidates> <index> <out> <tree-dir> [<licence-dir>]      (FB_ZIG_TARBALL: that file)
+         the rule's Zig tarballs from ziglang.org, size and sha256 checked against the rule, written to
+         <out-dir>/zig-<version>.tar.xz (one download per window; the screen jobs take them as an artifact).
+  screen <rule> <candidates> <index> <out> <tree-dir> [<licence-dir>]   (FB_ZIG_TOOLCHAINS: that directory)
          no image: m2_qualify's open-rule screen (the licence GitHub detected one of the rule's OSI ids,
          `license_not_osi`; no cutoff, the creation and root-commit dates recorded; the clone; a fetch
          or clone that runs out of the screen budget is `budget_exceeded`); a `build.zig` at the root
-         (`no_build_zig`); `build.zig.zon`'s `minimum_zig_version` against the pinned Zig
-         (`zig_version_mismatch` when it asks for a newer one); a Zig source outside vendored and
+         (`no_build_zig`); the one pinned release the candidate gets (`release_for`, "Zig version"
+         below; `zig_version_mismatch` when its `build.zig.zon` asks for a newer one than all of them);
+         a Zig source outside vendored and
          generated directories defining `main` (`no_main`); the packages of the manifest fetched with
-         the pinned Zig (`zig build --fetch=all`, which fetches and exits before the build script is
-         compiled: nothing of the candidate runs) into `zig-pkg/`, Zig's own package directory (a
+         that release (`zig build --fetch=all`, which fetches and exits before the build script is
+         compiled: nothing of the candidate runs) into `zig-pkg/`, the package directory of Zig 0.16
+         and later (0.15's packages are moved there from its global cache; a
          fetch that runs out of the screen budget is `budget_exceeded` too); a licence file of the
          project's own (`no_license_text`), then `dependency_licenses` over every package
          `zig-pkg/<hash>` with `within="zig-pkg"`: a licence file each (`dependency_license_missing`,
@@ -38,8 +40,8 @@ never follow a candidate's link, the strip verification and the verdict folding 
          m2_qualify's decide (per popularity band), keeping the Zig screen measurements in each
          candidate's record.
   smoke  <rule> <project-dir>
-         the image check of image-lang.yml: the image's Zig is the rule's, and a tiny project builds in
-         every mode on every architecture with the qualification's own steps.
+         the image check of image-lang.yml: the image's Zigs are the rule's, and a tiny project builds
+         with each of them in every mode on every architecture with the qualification's own steps.
   plan, stale, passed: exactly m2_qualify's.
 
 Build control (M2-D13). `zig build` runs the project's build.zig; its build runner spawns the
@@ -53,10 +55,17 @@ architecture. A project that does not declare the options, hard-codes another mo
 installs a file it did not compile fails with `flags_not_applicable`. The backend, the linker and
 `.rela.text` are recorded per build, not imposed.
 
-Zig version. One pinned Zig. A manifest asking for a newer one fails at the screen; a build script
-that does not compile or run with the pinned Zig (an older build API, for instance) fails with
-`build_script_failed`, project code that does not compile with `build_failed`. No candidate gets
-another compiler.
+Zig version (M2-D27). The rule pins one release of each series it covers (`zig.releases`), because a
+project written for one series rarely builds with another. Each candidate gets exactly one of them,
+chosen before anything is fetched or built, from its own pinned tree and the snapshot and never from
+a build's outcome (`release_for`): the oldest pinned release that is not below its manifest's
+`minimum_zig_version`; without a readable minimum, the newest pinned series already released on the
+pinned commit's date, or the oldest one when the commit predates them all. A manifest asking for a
+newer Zig than every pinned one fails at the screen; a build script that does not compile or run with
+the chosen release fails with `build_script_failed`, project code that does not compile with
+`build_failed`. No candidate is tried with a second release. Releases before 0.15 are not pinned: they
+have no `--fetch=all`, so a lazy package could only be fetched by running the candidate's build script
+on the runner. What differs between the releases' command lines is `CLI`, measured per release.
 
 Verdicts of the candidate: no_build_zig, zig_version_mismatch, no_main, dependency_unavailable,
 dependency_license_missing, flags_not_applicable, build_script_failed,
@@ -64,7 +73,7 @@ build_failed, build_timeout, no_exe_artifact, no_dwarf, too_few_functions, outpu
 strip_failed, and m2_qualify's screen verdicts (budget_exceeded among them). Infrastructure
 (retried, then infrastructure_failed_twice): m2_qualify's, plus dependency_fetch_failed (a network
 failure fetching a package), measure_failed and toolchain_failed. Environment: m2_qualify's, plus
-FB_ZIG_TARBALL (screen).
+FB_ZIG_TOOLCHAINS (screen).
 """
 import json, os, re, shutil, subprocess, sys, tarfile, time, urllib.request
 
@@ -76,10 +85,20 @@ import m2_qualify as mq  # noqa: E402
 ZIG_INFRASTRUCTURE = {"dependency_fetch_failed", "measure_failed", "toolchain_failed"}
 mq.INFRASTRUCTURE.update(ZIG_INFRASTRUCTURE)
 # what the screen measured, kept in the candidate's record by decide
-SCREEN_KEYS = ("build_zig", "zon", "packages")  # m2_qualify keeps license_files and dependency_license_record
+SCREEN_KEYS = ("build_zig", "zon", "zig_release", "packages")  # m2_qualify keeps license_files and dependency_license_record
 MEASURE = os.path.join(HERE, "m2_zig_measure.py")
-ZIG_IN_IMAGE = "/opt/zig/zig"
-PKG_DIR = "zig-pkg"  # where `zig build --fetch` puts a project's packages (Zig 0.17: the build root's)
+PKG_DIR = "zig-pkg"  # a project's packages: where `zig build --fetch` puts them since Zig 0.16
+OLD_MODES = {"debug": "Debug", "safe": "ReleaseSafe", "fast": "ReleaseFast", "small": "ReleaseSmall"}
+# What a release's `zig build` calls things, measured with that release (corpus/m2-zig/README.md):
+# `modes` its -Doptimize names for the rule's modes, `seed` the fixed step order, `global_packages`
+# whether it reads packages from the global cache's p/ and not from the build root's zig-pkg/. A
+# release without an entry is refused by `check_rule`.
+CLI = {
+    "0.15.2": {"modes": OLD_MODES, "seed": ["--seed", "0"], "global_packages": True},
+    "0.16.0": {"modes": OLD_MODES, "seed": ["--seed", "0"], "global_packages": False},
+    # 0.17.1 refuses `--seed 0`, whatever its help says
+    "0.17.1": {"modes": {m: m for m in OLD_MODES}, "seed": ["--seed=0"], "global_packages": False},
+}
 MACHINE = {"x86_64": "EM_X86_64", "aarch64": "EM_AARCH64"}
 MAIN_RE = re.compile(r"\b(?:pub|export)\s+fn\s+main\s*\(")
 SKIP_DIRS = ("vendor", "third_party", "thirdparty", "external", "deps", PKG_DIR, ".zig-cache", "zig-cache",
@@ -91,10 +110,13 @@ TRANSIENT = re.compile(r"server connection failed|bad HTTP response code: '(?:40
                        r"Timeout|ConnectionReset|NetworkUnreachable|NameServerFailure|UnknownHostName|"
                        r"TlsInitializationFailed|EndOfStream", re.I)
 ZON_ERROR = re.compile(r"build\.zig\.zon:\d+:\d+: error: (.*)")
-BUILD_SCRIPT_ERROR = re.compile(r"(?:^|/)build\.zig:\d+:\d+: error: |^error: configure command ", re.M)
-INVALID_OPTION = re.compile(r'^error: invalid option: "(target|optimize)"', re.M)
+# a build script that does not compile, or (0.17: "configure command", before: "crashed") that panics
+BUILD_SCRIPT_ERROR = re.compile(r"(?:^|/)build\.zig:\d+:\d+: error: |^error: configure command |"
+                                r"^error: the following build command crashed", re.M)
+INVALID_OPTION = re.compile(r'^error: invalid option: (?:"(?:target|optimize)"|-D(?:target|optimize)\b)', re.M)
 ERROR_LINE = re.compile(r"^.*\berror: .*$", re.M)
-VERBOSE = re.compile(r"^info\(verbose\): (.*)$", re.M)
+# a command `--verbose` prints: after `info(verbose): ` in 0.17, bare before it
+VERBOSE = re.compile(r"^(?:info\(verbose\): (.*)|(/opt/zig-[0-9.]+/zig build-(?:exe|obj|lib) .*|install -C .*))$", re.M)
 
 
 def load(path):
@@ -169,6 +191,26 @@ def read_zon(src, pinned):
             "lazy_dependencies": len(re.findall(r"\.lazy\s*=\s*true", t))}
 
 
+def release_for(rule, zon, commit_date):
+    """The pinned release a candidate gets, and what chose it: (release or None, reason). See "Zig
+    version" in the module comment. `zon` is `read_zon`'s record, `commit_date` the snapshot's."""
+    releases = rule["zig"]["releases"]  # oldest first (check_rule)
+    want = version_key((zon or {}).get("minimum_zig_version"))
+    if want is not None:
+        fits = [r for r in releases if version_key(r["version"]) >= want]
+        return (fits[0] if fits else None), "minimum_zig_version"
+    out = [r for r in releases if r["series_since"] <= commit_date[:10]]
+    return (out[-1] if out else releases[0]), "commit_date"
+
+
+def newest(rule):
+    return rule["zig"]["releases"][-1]["version"]
+
+
+def zig_in_image(release):
+    return f"/opt/zig-{release['version']}/zig"
+
+
 def has_main(src):
     """A Zig source outside vendored and generated directories defines `main` (`pub fn main(` or
     `export fn main(`), reading regular files only."""
@@ -203,31 +245,37 @@ def download(url, dest, tries=3):
     raise RuntimeError(f"download {url}: {last}")
 
 
-def check_tarball(rule, path):
-    """None if `path` is the rule's Zig tarball (size and sha256), else why not."""
-    z = rule["zig"]
+def check_tarball(release, path):
+    """None if `path` is that release's Zig tarball (size and sha256), else why not."""
     if not mq.regular(path):
         return f"{path}: not a regular file"
-    if os.path.getsize(path) != z["size"]:
-        return f"size {os.path.getsize(path)} is not {z['size']}"
+    if os.path.getsize(path) != release["size"]:
+        return f"size {os.path.getsize(path)} is not {release['size']}"
     got = sha256_file(path)
-    return None if got == z["sha256"] else f"sha256 {got} is not {z['sha256']}"
+    return None if got == release["sha256"] else f"sha256 {got} is not {release['sha256']}"
+
+
+def tarball_name(release):
+    return f"zig-{release['version']}.tar.xz"
 
 
 def toolchain(rule, out):
     os.makedirs(out, exist_ok=True)
-    dest = os.path.join(out, "zig.tar.xz")
-    download(rule["zig"]["tarball"], dest)
-    why = check_tarball(rule, dest)
-    if why:
-        os.unlink(dest)
-        raise SystemExit(f"the Zig tarball is not the rule's: {why}")
-    return dest
+    for r in rule["zig"]["releases"]:
+        dest = os.path.join(out, tarball_name(r))
+        download(r["tarball"], dest)
+        why = check_tarball(r, dest)
+        if why:
+            os.unlink(dest)
+            raise SystemExit(f"the Zig {r['version']} tarball is not the rule's: {why}")
+    return out
 
 
-def unpack_zig(rule, tarball, work):
-    """The checked tarball unpacked under `work`; the path of its `zig`. Raises RuntimeError."""
-    why = check_tarball(rule, tarball or "")
+def unpack_zig(release, toolchains, work):
+    """The release's checked tarball, of the directory `toolchains`, unpacked under `work`; the path
+    of its `zig`. Raises RuntimeError."""
+    tarball = os.path.join(toolchains or "", tarball_name(release))
+    why = check_tarball(release, tarball)
     if why:
         raise RuntimeError(why)
     dest = os.path.join(work, "zig")
@@ -242,10 +290,11 @@ def unpack_zig(rule, tarball, work):
     return exe
 
 
-def fetch_packages(rule, src, work, zig, deadline):
+def fetch_packages(rule, src, work, zig, deadline, global_packages=False):
     """`zig build --fetch=all` in the clone: every package of the manifest, lazy ones included, into
-    `<src>/zig-pkg/`. Zig exits after the fetch, before it compiles build.zig. A failure Zig
-    attributes to the manifest (a 404, a hash mismatch, an invalid manifest) is the candidate's
+    `<src>/zig-pkg/` (`global_packages`: moved there from the global cache, where Zig 0.15 keeps them;
+    a project that has a `zig-pkg/` of its own is then refused). Zig exits after the fetch, before it
+    compiles build.zig. A failure Zig attributes to the manifest (a 404, a hash mismatch, an invalid manifest) is the candidate's
     (`dependency_unavailable`); a network failure is retried, then `dependency_fetch_failed`.
     Returns None or the failure's record."""
     # no ZIG_* variable of the runner's (ZIG_LOCAL_PKG_DIR would move the packages out of the tree);
@@ -254,6 +303,12 @@ def fetch_packages(rule, src, work, zig, deadline):
     env.update(HOME=os.path.join(work, "home"), ZIG_GLOBAL_CACHE_DIR=os.path.join(work, "zig-global-cache"),
                ZIG_LOCAL_CACHE_DIR=os.path.join(work, "zig-local-cache"))
     os.makedirs(env["HOME"], exist_ok=True)
+    # Zig 0.16.0 saves a .zip package in the global cache's tmp/ and fails when that is not there yet
+    # (measured; 0.15.2 and 0.17.1 create it), which it reports as the manifest's error
+    os.makedirs(os.path.join(env["ZIG_GLOBAL_CACHE_DIR"], "tmp"), exist_ok=True)
+    dest = os.path.join(src, PKG_DIR)
+    if global_packages and os.path.lexists(dest):
+        return {"result": "dependency_unavailable", "why": [f"the project has its own {PKG_DIR}"]}
     pause = float(os.environ.get("FB_RETRY_SLEEP", "15"))
     tail = ""
     for i in range(3):
@@ -265,6 +320,9 @@ def fetch_packages(rule, src, work, zig, deadline):
             tail = "timeout: zig build --fetch"
         else:
             if p.returncode == 0:
+                fetched = os.path.join(env["ZIG_GLOBAL_CACHE_DIR"], "p")
+                if global_packages and os.path.isdir(fetched):
+                    shutil.move(fetched, dest)
                 return None
             tail = p.stderr[-2000:]
             errs = ZON_ERROR.findall(p.stderr)
@@ -284,7 +342,7 @@ def packages(src):
 
 # ---- screen -------------------------------------------------------------------------------------------
 
-def screen(rule, c, lic_dir, work, tree_dir=None, tarball=None):
+def screen(rule, c, lic_dir, work, tree_dir=None, toolchains=None):
     """m2_qualify's screen (its open-rule path: no cutoff unless the rule has one, the dates recorded,
     `budget_exceeded`) with the Zig steps between the clone and the licence files: the project's,
     then `package_licenses` over every package in `zig-pkg/`. The first failure is the verdict."""
@@ -328,18 +386,20 @@ def screen(rule, c, lic_dir, work, tree_dir=None, tarball=None):
     v["build_zig"] = mq.regular(os.path.join(src, "build.zig"))
     if not v["build_zig"]:
         return {**v, "result": "no_build_zig"}
-    zon = read_zon(src, rule["zig"]["version"])
+    zon = read_zon(src, newest(rule))
     v["zon"] = zon
-    if zon and zon["fit"] == "newer":
+    release, by = release_for(rule, zon, c["commit_date"])
+    if release is None:
         return {**v, "result": "zig_version_mismatch"}
+    v["zig_release"] = {"version": release["version"], "by": by}
     if not has_main(src):
         return {**v, "result": "no_main"}
     if zon is not None:
         try:
-            zig = unpack_zig(rule, tarball, work)
+            zig = unpack_zig(release, toolchains, work)
         except (RuntimeError, OSError, tarfile.TarError) as e:
             return {**v, "result": "toolchain_failed", "why": str(e)[-500:]}
-        bad = fetch_packages(rule, src, work, zig, deadline)
+        bad = fetch_packages(rule, src, work, zig, deadline, CLI[release["version"]]["global_packages"])
         v["packages"] = packages(src)
         if bad:
             if bad["result"] == "dependency_fetch_failed":
@@ -368,8 +428,8 @@ def screen(rule, c, lic_dir, work, tree_dir=None, tarball=None):
 
 def package_licenses(rule, src, v):
     """A licence file for every fetched package: m2_qualify's `dependency_licenses` with each package's
-    directory `zig-pkg/<hash>` and `within="zig-pkg"` (Zig 0.17's package directory in the build
-    root, where `zig build --fetch` puts every package). The record is the screen's
+    directory `zig-pkg/<hash>` and `within="zig-pkg"` (where `fetch_packages` leaves every package,
+    whatever the release). The record is the screen's
     `dependency_license_record`. Returns (result or None, the packages without one):
     `dependency_license_missing`."""
     deps = {p: f"{PKG_DIR}/{p}" for p in v["packages"]}
@@ -380,8 +440,17 @@ def package_licenses(rule, src, v):
 
 def check_rule(rule):
     """m2_qualify's `check_rule`, and the github-osi gate: the packages Zig fetches have no licence step
-    under any other, so a rule naming another is refused, never half applied."""
+    under any other, so a rule naming another is refused, never half applied. The pinned releases are
+    oldest first, one per series, each with a measured command line (`CLI`)."""
     mq.check_rule(rule)
+    versions = [r["version"] for r in rule["zig"]["releases"]]
+    unknown = [v for v in versions if v not in CLI]
+    if not versions or unknown:
+        raise SystemExit(f"zig.releases: no measured command line for {unknown or 'any release'}")
+    series = [version_key(v)[:2] for v in versions]
+    since = [r["series_since"] for r in rule["zig"]["releases"]]
+    if series != sorted(set(series)) or since != sorted(set(since)):
+        raise SystemExit("zig.releases: not one release per series, oldest first")
     mq.require_github_osi(rule, "the Zig screen")
     return rule
 
@@ -399,19 +468,22 @@ def build_name(arch, mode):
     return f"{'' if arch == 'x86_64' else arch + '-'}zig-{mode}"
 
 
-def zig_cmd(rule, target, mode, budget):
-    """The command a build container runs: the pinned Zig in the source root, with the target and
-    the mode as the project's own -D options, the caches and the install prefix in /out, the build
-    runner's step order fixed (`--seed=0`; Zig 0.17.1 refuses `--seed 0`, whatever its help
-    says) and every compiler command printed (`--verbose`)."""
+def zig_cmd(release, target, mode, budget):
+    """The command a build container runs: the candidate's release in the source root, with the target
+    and the mode as the project's own -D options, the caches and the install prefix in /out, the build
+    runner's step order fixed and every compiler command printed (`--verbose`). A release that reads
+    its packages from the global cache (0.15) finds the tree's zig-pkg/ linked there."""
+    cli = CLI[release["version"]]
     inner = ["env", "ZIG_GLOBAL_CACHE_DIR=/out/.zig-global-cache", "ZIG_LOCAL_CACHE_DIR=/out/.zig-local-cache",
-             "timeout", str(budget), ZIG_IN_IMAGE, "build", "install", f"-Dtarget={target}",
-             f"-Doptimize={mode}", "--prefix", "/out/prefix", "--seed=0", "--verbose", "--color", "off",
-             "--summary", "none"]
-    return ["sh", "-c", 'cd /src && exec "$@"', "sh", *inner]
+             "timeout", str(budget), zig_in_image(release), "build", "install", f"-Dtarget={target}",
+             f"-Doptimize={cli['modes'][mode]}", "--prefix", "/out/prefix", *cli["seed"], "--verbose", "--color",
+             "off", "--summary", "none"]
+    link = f"[ ! -d /src/{PKG_DIR} ] || {{ mkdir -p /out/.zig-global-cache && " \
+           f"ln -s /src/{PKG_DIR} /out/.zig-global-cache/p; }} && " if cli["global_packages"] else ""
+    return ["sh", "-c", link + 'cd /src && exec "$@"', "sh", *inner]
 
 
-def run_zig_build(rule, image, src, builds_dir, name, target, mode, logs):
+def run_zig_build(rule, release, image, src, builds_dir, name, target, mode, logs):
     """One `zig build` in the image, with a fresh `builds_dir/name` of its own as /out and its log
     outside every mount. Returns (status, seconds): `ok`, `failed`, `timeout` or `docker_error`."""
     os.makedirs(builds_dir, exist_ok=True)
@@ -424,7 +496,7 @@ def run_zig_build(rule, image, src, builds_dir, name, target, mode, logs):
     with os.fdopen(fd, "w") as log:
         try:
             p = subprocess.run(mq.docker_cmd(rule, image, [f"{src}:/src:ro", f"{d}:/out"],
-                                             zig_cmd(rule, target, mode, budget), cname),
+                                             zig_cmd(release, target, mode, budget), cname),
                                stdout=log, stderr=subprocess.STDOUT, timeout=budget + 120)
         except subprocess.TimeoutExpired:
             mq.docker_kill(cname)
@@ -458,7 +530,7 @@ def failure(log):
 
 
 def verbose_lines(log):
-    return [l.split() for l in VERBOSE.findall(log)]
+    return [(a or b).split() for a, b in VERBOSE.findall(log)]
 
 
 def installs(log):
@@ -558,12 +630,12 @@ SUMMARY = ("file", "sha256", "size", "machine", "type", "interp", "rela_text", "
            "functions_without_declaration")
 
 
-def one_build(rule, image, src, dirs, arch, mode, count):
-    """One mode of one architecture: (failure or None, record, the snapshot dir). `count` applies the
-    function minimum. `dirs`: builds, snap and logs directories."""
+def one_build(rule, release, image, src, dirs, arch, mode, count):
+    """One mode of one architecture with one release: (failure or None, record, the snapshot dir).
+    `count` applies the function minimum. `dirs`: builds, snap and logs directories."""
     bdir, sdir, ldir = dirs
     name, target = build_name(arch, mode), rule["targets"][arch]
-    status, secs = run_zig_build(rule, image, src, bdir, name, target, mode, ldir)
+    status, secs = run_zig_build(rule, release, image, src, bdir, name, target, mode, ldir)
     rec = {"mode": mode, "target": target, "status": status, "seconds": secs, "success": status == "ok"}
     if status == "docker_error":
         return "docker_error", rec, None
@@ -582,6 +654,7 @@ def one_build(rule, image, src, dirs, arch, mode, count):
     if not exes:
         return "no_exe_artifact", rec, None
     ins = installs(log)
+    names = CLI[release["version"]]["modes"]
     flags = {}
     for n, _ in exes:
         srcpath = ins.get(f"/out/prefix/bin/{n}")
@@ -589,7 +662,7 @@ def one_build(rule, image, src, dirs, arch, mode, count):
         art = os.path.basename(srcpath) if srcpath and "/.zig-local-cache/o/" in srcpath else None
         cmds = compile_flags(log, art) if art else []
         flags[n] = {"artifact": art, "commands": cmds}
-        took = bool(cmds) and all(set(c["O"] or ["debug"]) == {mode} and set(c["target"]) == {target}
+        took = bool(cmds) and all(set(c["O"] or [names["debug"]]) == {names[mode]} and set(c["target"]) == {target}
                                   for c in cmds)
         if not took:
             rec["flags"] = flags
@@ -623,8 +696,8 @@ def one_build(rule, image, src, dirs, arch, mode, count):
     return None, rec, snap
 
 
-def image_zig_version(rule, image):
-    p = subprocess.run(mq.docker_cmd(rule, image, [], [ZIG_IN_IMAGE, "version"], f"m2z-{os.getpid()}-version"),
+def image_zig_version(rule, image, release):
+    p = subprocess.run(mq.docker_cmd(rule, image, [], [zig_in_image(release), "version"], f"m2z-{os.getpid()}-version"),
                        capture_output=True, text=True, timeout=300)
     return p.stdout.strip() if p.returncode == 0 else None
 
@@ -647,15 +720,19 @@ def build(rule, c, arch, out, work, tree, tree_sha):
     src = os.path.join(work, "src")
     if not tree_sha or not mq.unpack_tree(tree, tree_sha, src):
         return {**v, "result": "tree_missing"}
-    got = image_zig_version(rule, image)
-    if got != rule["zig"]["version"]:
-        raise SystemExit(f"the image's Zig is {got!r}, the rule's {rule['zig']['version']}")
+    # the release the screen chose, chosen again from the same tree and snapshot row
+    release, _ = release_for(rule, read_zon(src, newest(rule)), c["commit_date"])
+    if release is None:
+        raise SystemExit("a candidate no pinned Zig fits reached a build")
+    got = image_zig_version(rule, image, release)
+    if got != release["version"]:
+        raise SystemExit(f"the image's {zig_in_image(release)} is {got!r}, the rule's {release['version']}")
     v["zig"] = got
     dirs = tuple(os.path.join(out, n) for n in ("builds", "snap", "logs"))
     os.makedirs(dirs[1], exist_ok=True)
     snaps = []
     for mode in modes_in_order(rule):
-        why, rec, snap = one_build(rule, image, src, dirs, arch, mode, mode == rule["function_count_mode"])
+        why, rec, snap = one_build(rule, release, image, src, dirs, arch, mode, mode == rule["function_count_mode"])
         name = build_name(arch, mode)
         v["builds"][name] = rec
         if why:
@@ -672,25 +749,30 @@ def build(rule, c, arch, out, work, tree, tree_sha):
 
 
 def smoke(rule, project):
-    """The image's Zig is the rule's, and the project builds in every mode on every architecture with
-    the qualification's own steps (the function minimum is not applied); a list of problems."""
+    """The image's Zigs are the rule's, and the project builds with each of them in every mode on every
+    architecture with the qualification's own steps (the function minimum is not applied); a list of
+    problems."""
     image = os.environ.get("FB_IMAGE", "")
-    got = image_zig_version(rule, image)
-    if got != rule["zig"]["version"]:
-        return [f"the image's Zig is {got!r}, the rule's {rule['zig']['version']}"]
-    out = os.path.join(os.environ.get("FB_WORK") or os.environ.get("RUNNER_TEMP") or "/tmp", "zig-smoke")
-    shutil.rmtree(out, ignore_errors=True)
-    dirs = tuple(os.path.join(out, n) for n in ("builds", "snap", "logs"))
-    os.makedirs(dirs[1])
+    top = os.path.join(os.environ.get("FB_WORK") or os.environ.get("RUNNER_TEMP") or "/tmp", "zig-smoke")
+    shutil.rmtree(top, ignore_errors=True)
     probs = []
-    for arch in rule["arches"]:
-        for mode in rule["modes"]:
-            why, rec, snap = one_build(rule, image, os.path.abspath(project), dirs, arch, mode, False)
-            if not why:
-                infra, p = mq.strip_and_verify(rule, image, snap, os.path.join(out, "strip"))
-                why = infra or ("; ".join(p) if p else None)
-            if why:
-                probs.append(f"{build_name(arch, mode)}: {why} {json.dumps(rec, sort_keys=True)[:600]}")
+    for release in rule["zig"]["releases"]:
+        version = release["version"]
+        got = image_zig_version(rule, image, release)
+        if got != version:
+            probs.append(f"the image's {zig_in_image(release)} is {got!r}, the rule's {version}")
+            continue
+        out = os.path.join(top, version)
+        dirs = tuple(os.path.join(out, n) for n in ("builds", "snap", "logs"))
+        os.makedirs(dirs[1])
+        for arch in rule["arches"]:
+            for mode in rule["modes"]:
+                why, rec, snap = one_build(rule, release, image, os.path.abspath(project), dirs, arch, mode, False)
+                if not why:
+                    infra, p = mq.strip_and_verify(rule, image, snap, os.path.join(out, "strip"))
+                    why = infra or ("; ".join(p) if p else None)
+                if why:
+                    probs.append(f"{version} {build_name(arch, mode)}: {why} {json.dumps(rec, sort_keys=True)[:600]}")
     return probs
 
 
@@ -725,8 +807,8 @@ def main(argv):
         tree_dir = argv[5] if len(argv) > 5 else None
         lic_dir = argv[6] if len(argv) > 6 else os.path.join(out, "license")
         c = mq.candidate(cands, i)
-        tarball = os.environ.get("FB_ZIG_TARBALL")
-        v = mq.guarded(f"screen-{i}", lambda: screen(rule, c, lic_dir, os.path.join(work, "screen"), tree_dir, tarball))
+        toolchains = os.environ.get("FB_ZIG_TOOLCHAINS")
+        v = mq.guarded(f"screen-{i}", lambda: screen(rule, c, lic_dir, os.path.join(work, "screen"), tree_dir, toolchains))
         v = {**mq.base_record(c), **v}
         mq.write_json(os.path.join(out, "screen.json"), v)
         print(json.dumps({"index": i, "result": v["result"]}))
@@ -760,7 +842,7 @@ def main(argv):
             print(p)
         if probs:
             raise SystemExit(1)
-        print("smoke: every mode built on every architecture")
+        print("smoke: every release built every mode on every architecture")
     else:
         raise SystemExit(__doc__)
 

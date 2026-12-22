@@ -10,9 +10,10 @@ name: qualify-m2-zig
 # a short band is never filled from another). Its qualification.jsonl replaces the committed one in a
 # reviewed change before the next window; `plan` refuses to start while a finished run's results are
 # not committed.
-#   toolchain: the rule's Zig tarball, size and sha256 checked, once per window
-#   screen:    no image; root commits, clone, build.zig, build.zig.zon's minimum_zig_version, main,
-#              the packages fetched with the pinned Zig (fetch only: no build script runs) into
+#   toolchain: the rule's Zig tarballs, size and sha256 checked, once per window
+#   screen:    no image; root commits, clone, build.zig, the one pinned Zig the candidate
+#              gets (build.zig.zon's minimum_zig_version, else the commit date), main, the packages
+#              fetched with it (fetch only: no build script runs) into
 #              zig-pkg/, the licence GitHub detected (github-osi), a licence file for every package; the screened tree, packages
 #              included, is kept
 #   build:     one job per (candidate, arch) that passed the screen, on that tree; every mode offline
@@ -109,7 +110,7 @@ jobs:
       # one download per window, not one per screen job; each screen job checks the sha256 again
       - run: python3 build/m2_zig_qualify.py toolchain "$RULE" "$RUNNER_TEMP/zig"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: zig-toolchain, path: "${{ runner.temp }}/zig/zig.tar.xz", retention-days: 7, compression-level: 0 }
+        with: { name: zig-toolchain, path: "${{ runner.temp }}/zig", retention-days: 7, compression-level: 0 }
   screen:
     needs: [plan, toolchain]
     runs-on: ubuntu-24.04
@@ -130,7 +131,7 @@ jobs:
         env:
           INDEX: ${{ matrix.cand.index }}
         run: |
-          FB_ZIG_TARBALL="$RUNNER_TEMP/zig-toolchain/zig.tar.xz" \
+          FB_ZIG_TOOLCHAINS="$RUNNER_TEMP/zig-toolchain" \
             python3 build/m2_zig_qualify.py screen "$RULE" "$SNAPSHOT" "$INDEX" "$RUNNER_TEMP/screen" "$RUNNER_TEMP/tree" "$RUNNER_TEMP/license"
           cat "$RUNNER_TEMP/screen/screen.json"
       # screen-<i> holds screen.json alone: decide reads it at that fixed path and nothing else
