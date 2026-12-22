@@ -1,7 +1,7 @@
 # FreshBench build image for the multi-language pilot corpora (docs/rfc-multilang-corpus.md).
 #
 # The pinned M1 cross image (same digest, so the same g++ 16.2.0 and clang++ 23.1.6, the same
-# glibc and llvm-strip) plus two toolchains, each fixed by the sha256 of its release archive:
+# glibc and llvm-strip) plus three toolchains, each fixed by the sha256 of its release archive:
 #
 # * Go 1.27.4 (https://go.dev/dl/, linux-amd64). gc only; no gccgo (RFC D13). GOTOOLCHAIN=local so
 #   a go.mod `toolchain` line can never trigger a download.
@@ -9,6 +9,15 @@
 #   the one in channel-rust-1.100.1.toml). The x86-64 installer supplies rustc, cargo and std;
 #   the proposed Rust milestone also installs the separately pinned AArch64 std.
 #   rustc links with the image's GCC 16.2.0 (/usr/local/bin/gcc), set per build.
+# * Zig 0.17.1 (https://ziglang.org/download/index.json, x86_64-linux; the hash is the index's
+#   `shasum` for that tarball, 57,411,036 bytes), for the proposed m2-zig only
+#   (selection/m2-zig/rule.json pins the same version, size and sha256; ci/test_m2_zig.py checks
+#   that they agree). When the pin was chosen (2026-12-21) the tarball's minisign signature was also
+#   checked against ziglang.org/download's public key RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U
+#   (key id 863aad8d55e700d9, trusted comment "timestamp:1793729090 file:zig-x86_64-linux-0.17.1.tar.xz
+#   hashed"); the build checks the sha256. Zig cross-builds AArch64 itself (its own libc stubs and
+#   linker), so there is no second Zig archive. It lives in /opt/zig, off PATH: m2_zig_qualify.py
+#   calls /opt/zig/zig, and no other build here can pick it up.
 #
 # fbcc.py replaces the base image's /usr/local/bin/fbcc (fbcxx-* are links to it, so C++ now also
 # gets preprocessed .ii translation units and the C++ truth flags; the C path is unchanged).
@@ -44,6 +53,13 @@ RUN curl -fsSL -o /tmp/rust-aarch64.tar.xz "https://static.rust-lang.org/dist/20
     && mkdir /tmp/rust-aarch64 && tar -xJf /tmp/rust-aarch64.tar.xz -C /tmp/rust-aarch64 --strip-components=1 \
     && /tmp/rust-aarch64/install.sh --prefix=/opt/rust --disable-ldconfig \
     && rm -rf /tmp/rust-aarch64 /tmp/rust-aarch64.tar.xz
+# Zig for the proposed m2-zig (header). A new layer after the Go and Rust ones, so they are unchanged.
+ARG ZIG_VER=0.17.1
+ARG ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+RUN curl -fsSL -o /tmp/zig.tar.xz "https://ziglang.org/download/${ZIG_VER}/zig-x86_64-linux-${ZIG_VER}.tar.xz" \
+    && echo "${ZIG_SHA256}  /tmp/zig.tar.xz" | sha256sum -c - \
+    && mkdir /opt/zig && tar -C /opt/zig -xJf /tmp/zig.tar.xz --strip-components=1 && rm /tmp/zig.tar.xz \
+    && test "$(/opt/zig/zig version)" = "${ZIG_VER}"
 ENV PATH=/usr/local/go/bin:/opt/rust/bin:$PATH GOTOOLCHAIN=local
 COPY fbcc.py /usr/local/bin/fbcc
 COPY build_project.py build_go.py build_rust.py rust_mir_capture.py fb_postbuild.py fb_analyze.py /usr/local/bin/
