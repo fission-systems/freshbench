@@ -123,9 +123,10 @@ A candidate qualifies when, in this order (the first failure is its verdict):
    owner on 2026-12-22: a candidate with such a crate fails, with no path that accepts the declared
    expression instead of a text). Copyleft
    crates pass and are recorded in `dependency_license_record` (M2-D24). The vendored crates' licence
-   files ship in `license-<index>` too. Preparation (`rust_prepare::permissive`) still applies the
-   pilot's seventeen-id list to each crate's declared `license`; aligning it is an open decision
-   (`open_decisions.dependency_licenses`);
+   files ship in `license-<index>` too. Preparation follows this decision and keeps no list of its
+   own (owner, 2026-12-22): `rust_prepare` `licence_evidence` checks that the raw layout's
+   `projects/<project>/dependencies.json` carries these records of the very tree it prepares, and it
+   reads no crate's declared `license` (`open_decisions.dependency_licenses`);
 8. on each of x86-64 and AArch64, on the screened tree (the build jobs do not fetch again), the three
    builds (`build_rust` at `O0`, `O2`, `Os`, `FB_RUST_TARGET` per architecture) succeed in the pinned
    image, offline and confined like `m2-cpp`'s (`build_failed`, `build_timeout`, `bad_binary_record`,
@@ -179,8 +180,6 @@ recorded, `license_not_osi`, `budget_exceeded`), the project and its vendored cr
 osi-v1 gates, M2-D21's manifest check is gone, and `plan` and `decide` read the compressed snapshot
 and walk the popularity bands. Still open before the first window:
 
-* `rust_prepare::permissive` (preparation) applies the pilot's seventeen ids to each crate's declared
-  licence; qualification now admits every OSI crate (`open_decisions.dependency_licenses`);
 * the size-strata reserve (S1-S7) is not applied by any code yet; the large-repository budgets are
   applied and are a paper estimate;
 * the shared osi-v1 dependency gate on ordinary crates.io crates (#290 teaches it the Unicode-3.0
@@ -204,7 +203,8 @@ and walk the popularity bands. Still open before the first window:
 
 1. The owner decides the rule (each item of `open_decisions`; the PR that added this README lists
    them with options) and sets `"status": "decided"`. `lang/rust_prepare.rs` embeds the rule
-   (`include_bytes!`), so that edit moves the Rust scorer id once; no Rust row exists.
+   (`include_bytes!`), so that edit moves the Rust scorer id once more (aligning preparation's licence
+   check with qualification already moved it, 2026-12-22); no Rust row exists.
 2. Dispatch `qualify-m2-rust.yml` one window at a time and commit each window's
    `qualification.jsonl` to `selection/m2-rust/` before the next. Not while a sweep runs (both sides
    refuse).
@@ -214,7 +214,9 @@ and walk the popularity bands. Still open before the first window:
 * Production Rust scoring is disabled (`lang::rust::SUPPORTED = false`); the diagnostic corpus path
   (`pilot rust-prepare`, `rust-verify`, docs/pilot-rust.md) is the only preparation today.
 * Assembly of the qualifying builds (`tree-<index>-<arch>`: the runner's snapshots with `mir/`) and the
-  vendored source tree into the raw layout `rust-prepare` reads, then preparation with the 150-row cap,
+  vendored source tree into the raw layout `rust-prepare` reads, with the screen's `license_gate`,
+  `license_record` and `dependency_license_record` in `projects/<project>/dependencies.json` (what
+  `licence_evidence` checks against the tree), then preparation with the 150-row cap,
   truth, `m2-rust-sample-v1`, duplicate audits and the corpus files of CPP-9's list.
 * Storage (M2-D19, revisit before the Rust upload): the pilot's unstripped binaries averaged about
   200 MB.
