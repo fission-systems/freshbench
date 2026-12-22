@@ -61,7 +61,7 @@
   "licenses_from": "GitHub's licence keys (github/choosealicense.com _licenses at 08dc3d0e0dee10cdfb7af4720bd992c918cbe738, each spdx_id read from GET /licenses/<key> on 2026-12-21) whose SPDX id has isOsiApproved in SPDX license-list-data v3.29.0 (json/licenses.json, sha256 47d1cc681abe31166b342b6cc4aab13a6ba8ea5c48794697fe3bf8b1dbaf509a), plus other (NOASSERTION). Not OSI-approved, so not candidates: BSD-3-Clause-Clear, BSD-4-Clause, CC-BY-4.0, CC-BY-SA-4.0, CC0-1.0, GFDL-1.3, ODbL-1.0, Vim, WTFPL; a repository with no licence is not a candidate. The repository's GitHub licence only narrows the population: the licence gate (osi-v1) reads the licence files",
   "license_query": "none: each search has no licence qualifier and each result's licence is checked against licenses (fail closed), so every band also counts its candidates under any licence"
  },
- "license_gate": "osi-v1",
+ "license_gate": "github-osi",
  "popularity_strata": {
   "decided": "2026-12-21, owner: M2-D22 (b), as recommended (docs/rfc-m2-corpus.md M2-D22)",
   "measure": "stargazers_count of the search result at enumeration, pinned in the candidate snapshot; a candidate's band never changes",
@@ -220,14 +220,14 @@
   "arches": "M2-D6: (a) x86_64 and aarch64, recommended (restates docs/rfc-multilang-corpus.md 6.2; the 2026-12-09 proposal had x86_64 only)",
   "o0_min_eligible_functions": "RFC section 6 table: 50 in every Nl build (the 2026-12-09 proposal had 40, and a maximum of 600 that the RFC does not have)",
   "max_rows_per_project_build": "RFC section 6 table: 150",
-  "dependency_license_gate": "whether vendored modules are held to osi-v1 (copyleft modules make the binary copyleft, M2-D24) or to the permissive set; recommended and implemented (#289, 2026-12-22): osi-v1 for the project and for every vendored module, through build/m2_qualify.py dependency_licenses with within=\"vendor\" (fail closed: no allowlist). Under osi-v1 a non-canonical licence text still fails: the yaml module blocked 16 of 24 Go candidates in a measurement (owner decision D-L1, open). The earlier proposal (build/m2_license.py, CPP-7's gate, on every vendored licence file) refused at least one vendored file in each of the 14 candidates of a 31-candidate sample that reached the gate (corpus/m2-go/README.md)",
+  "dependency_license_gate": "decided by the owner 2026-12-22: every vendored module a package of the build comes from needs a licence file (build/m2_qualify.py dependency_licenses with within=\"vendor\"); one without is discarded (dependency_license_missing), and the file is not read, so a module's licence is not known (M2-D24). This closes D-L1 (under the dropped gate osi-v1 the yaml module's text blocked 16 of 24 Go candidates in a measurement; build/m2_license.py, the first proposal, refused at least one vendored file in each of the 14 candidates of a 31-candidate sample that reached the gate, corpus/m2-go/README.md)",
   "budget_s": "paper estimate (RFC 11.1: 1-3 min per Go build, assumption); not measured",
-  "license_gate": "osi-v1 (decided in scope: every OSI-approved licence, copyleft included). The gate landed with #286 (build/m2_license_osi.py on the pinned SPDX list build/m2_licenses/spdx-osi-v1.json); candidates.licenses equals m2_license_osi.GITHUB_OSI_LICENSES (BSD-3-Clause-Clear is not OSI-approved there, #286 D-L2)",
+  "license_gate": "github-osi (owner, 2026-12-22: the licence text gate osi-v1 of #286 is dropped, before any verdict was made under it; build/m2_qualify.py license_refused): the licence GitHub detected for the repository, pinned in the snapshot row, must be one of candidates.licenses (m2_qualify.GITHUB_OSI_LICENSES, copyleft included); NOASSERTION is license_not_osi before anything is fetched. The candidates block, `other` and its osi-v1 remark included, is the text the snapshot was taken with and stays as it was. No licence text is read: a non-OSI licence on code vendored in the repository or on a dependency is not detected. The licence files are collected and ship with the corpus",
   "popularity_strata.pin_prefix": "proposed 100 x the band's share. (a) 100 x, recommended: m2-cpp's observed yield was about 1 % (9 of 915), so a prefix of 100 x share holds about one share of qualifiers at that yield, and a shortfall is met by a recorded extension; (b) 30 x; (c) pin every candidate (one GraphQL request per 50 candidates)",
   "strata": "S1-S7 of docs/rfc-stratification.md (PR #281), proposed; size_bands are placeholders",
   "strata.reserve with popularity_strata": "proposed: the size reserve applies within each popularity band, floor(20 % of the band's share) places, so it never moves a place between popularity bands; docs/rfc-stratification.md 6.4 predates the bands",
   "large_repository_budgets": "M2-D23 numbers: paper estimate, to be replaced by one measured build",
-  "corresponding_source": "M2-D24, proposed: for a copyleft project the corpus also holds the built source tree (with its vendored or fetched dependencies), the build scripts and every licence text; no copyleft binary is uploaded before its archive"
+  "corresponding_source": "M2-D24, proposed: for every project, whatever its licence (github-osi reads no licence text, so copyleft in vendored code or in a dependency is not known), the corpus also holds the built source tree (with its vendored or fetched dependencies), the build scripts and every licence file; no binary is uploaded before its project's archive"
  },
  "superseded": {
   "by": "2026-12-21, owner, second set (docs/rfc-m2-corpus.md revision 4: status, section 8.0, M2-D10 and M2-D21 superseded, M2-D22 decided, M2-D23 decided in direction, section 13 row \"Candidate scope\")",
@@ -253,6 +253,6 @@
    "root_commit_on_or_after": "2026-01-01T00:00:00Z",
    "dependency_license_gate": "m2_license"
   },
-  "dependency_license_gate": "#289 (2026-12-22): the old switch of the Go driver's own dependency check (build/m2_license.py on every vendored licence file); under license_gate osi-v1 the vendored modules go through build/m2_qualify.py dependency_licenses, which no rule field selects"
+  "dependency_license_gate": "#289 (2026-12-22): the old switch of the Go driver's own dependency check (build/m2_license.py on every vendored licence file); the vendored modules go through build/m2_qualify.py dependency_licenses, which no rule field selects"
  }
 }

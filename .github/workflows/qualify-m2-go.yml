@@ -10,9 +10,9 @@ name: qualify-m2-go
 # while selection/m2-go/rule.json is not "decided" (a verdict fixes the rule), and while the pinned
 # image's build_go cannot target arm64.
 #   screen: root commits (commits only, dates recorded), clone with submodules, the module gates,
-#           the project's licence files (osi-v1); then, in the pinned image and with the network (the
+#           the licence GitHub detected (github-osi); then, in the pinned image and with the network (the
 #           only step that has one), `go mod vendor` and `go mod verify`, and the dependency gates on
-#           what was vendored (osi-v1 on every vendored module); the vendored tree is kept for the
+#           what was vendored (a licence file for every module); the vendored tree is kept for the
 #           builds
 #   build:  one job per (candidate, arch) that passed the screen, on that tree; `build_go` with
 #           `-N -l` and with gc's defaults, offline and confined in the pinned image, the Nl count

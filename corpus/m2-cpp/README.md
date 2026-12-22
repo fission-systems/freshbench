@@ -155,7 +155,7 @@ parent of the merge of #278 (`c640e45`). There, `build/m2_qualify.py` and `build
 the code every r1 window ran: both were last changed on 2026-12-04, and the thirteen windows ran
 from 2026-12-11 to 2026-12-15. Since then the screen and `m2_license.scan` were changed in place:
 #278 added the m2-c keys to the screen, #280 fixed the false rejections the audit found
-(`selection/m2-cpp/audit-2026-12-21.md`) and #286 added the `osi-v1` gate beside CPP-7's. On a
+(`selection/m2-cpp/audit-2026-12-21.md`) and #286 added a licence gate beside CPP-7's (replaced by `github-osi` on 2026-12-22). On a
 later commit, a screen of an r1 candidate can therefore give a different verdict than the one
 committed in `selection/m2-cpp/qualification.jsonl`. The committed verdicts stay final; to re-run an
 r1 screen, check out `60c4a1d`.

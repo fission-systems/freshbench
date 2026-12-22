@@ -12,7 +12,7 @@ untouched.
 | corpus id | `m2-go` (a rebuild is `m2-go-r2`, never an edit) |
 | rule | [`selection/m2-go/rule.json`](../../selection/m2-go/rule.json), proposed; its `open_decisions` name the RFC decision behind each undecided item |
 | candidates | [`selection/m2-go/candidates.json`](../../selection/m2-go/candidates.json) (header) and `candidates.jsonl.gz`: 27,207 in three star bands, ordered; a prefix of each band pinned |
-| qualification | `.github/workflows/qualify-m2-go.yml`, `build/m2_qualify_go.py` (reuses `build/m2_qualify.py` and `build/m2_license_osi.py` unchanged: the rule and snapshot checks, the band walk of `plan` and `decide`, the licence gates), `freshbench pilot count-go` |
+| qualification | `.github/workflows/qualify-m2-go.yml`, `build/m2_qualify_go.py` (reuses `build/m2_qualify.py` unchanged: the rule and snapshot checks, the band walk of `plan` and `decide`, the licence gates), `freshbench pilot count-go` |
 | build image | `BUILD_IMAGE_GO` in `ci/pins.env` (Go 1.27.4, pinned by sha256 in `build/Dockerfile.lang`), built by `image-lang.yml` run 50988938485 on 2026-12-22; its own pin, so `m2-cpp`'s `BUILD_IMAGE_LANG` does not move; the image is also `BUILD_IMAGE_ZIG`, toolchain record in [`../m2-zig/toolchains.txt`](../m2-zig/toolchains.txt) |
 | dataset | one dataset repository for this corpus (M2-D19), at a revision this README will pin |
 
@@ -24,10 +24,12 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
 * **No freshness cutoff and no star cap.** No creation-date or root-commit cutoff; 50 or more stars.
   Creation and root-commit dates are still recorded as metadata; no selection rule and no score
   reads them. The proposed cutoff 2026-01-01 (M2-D10) and the 3,000-star cap are gone.
-* **Every OSI-approved licence, copyleft included, and `other`.** The repository's GitHub licence
-  key only narrows the population (`candidates.licenses_from` in the rule names the sources); the
-  licence gate `osi-v1` (#286, `build/m2_license_osi.py`) decides on the licence files. A repository
-  with no licence is not a candidate.
+* **Every OSI-approved licence, copyleft included.** The licence is the one GitHub detected for the
+  repository, pinned in the snapshot row (gate `github-osi`, owner, 2026-12-22). It must be one of
+  the rule's `candidates.licenses`; `other` (NOASSERTION) is in the snapshot but fails before the
+  clone (`license_not_osi`), and a repository with no licence is not a candidate. No licence text is
+  read, so a non-OSI licence on vendored code or a dependency is not detected
+  (`docs/rfc-m2-corpus.md`, M2-D25).
 * **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets and output caps for large
   repositories are a paper estimate (`large_repository_budgets`, M2-D23), replaced by one measured
   build before the rule is fixed.
@@ -97,9 +99,9 @@ A candidate qualifies when, in this order (the first failure is its verdict):
    outside `vendor/`, `testdata/` and the directories the go command ignores (`no_main`);
 5. a committed `vendor/` is removed (recorded as `committed_vendor_replaced`; `go mod vendor` writes it
    anew), then the project's own licence files (everything `build/m2_license.py` calls a licence file)
-   pass the fail-closed `osi-v1` gate (`build/m2_license_osi.py` `check`, as `m2_qualify`'s screen:
-   `license_scan_failed`, `no_license_text`; the SPDX expressions and copyleft ids are recorded in
-   `license_record`); they ship with the corpus in `license-<index>`;
+   are collected and recorded in `license_files`; there must be one (`no_license_text`); they ship with
+   the corpus in `license-<index>`. The project's licence itself was decided before the clone, from the
+   snapshot row (`license_not_osi`);
 6. the only step with a network, in the pinned image: `go mod vendor` and `go mod verify` with
    `GOFLAGS=-mod=mod`, `GOPROXY=https://proxy.golang.org`, `GOTOOLCHAIN=local`, `GOWORK=off` and
    `CGO_ENABLED=0` (the Go pilot's vendoring; "no dependencies to vendor" is a module without
@@ -115,14 +117,10 @@ A candidate qualifies when, in this order (the first failure is its verdict):
    module is replaced (`dependency_replaced`; `prepare-go` refuses a replaced compiled dependency);
    then `build/m2_qualify.py` `dependency_licenses` with `within="vendor"` (#289): each module
    `<path>@<version>` owns `vendor/<path>` (a licence file is the deepest module's, so a nested
-   module's licence is never its parent's); every licence file of every module passes the same
-   `osi-v1` gate as the project's own, and a licence file under `vendor/` that is no such module's
-   fails too (`dependency_license_failed`, with `<module>:<path>:<reason>` or
-   `<path>:outside_every_dependency`); each module has a licence text
-   (`dependency_license_missing`). The record (`dependency_license_record`: each module's files,
-   expressions and copyleft ids, and the copyleft modules, M2-D24) is kept in the committed verdict.
-   Copyleft modules pass; a non-canonical licence text fails closed (no allowlist: owner decision
-   D-L1). The vendored licence files ship in `license-<index>` too;
+   module's licence is never its parent's) and needs a licence file (`dependency_license_missing`).
+   The file is not read. The record (`dependency_license_record`: each module's files, and the licence
+   files under `vendor/` that are no such module's) is kept in the committed verdict, and the files
+   ship in `license-<index>` too;
 8. on each of x86-64 and AArch64, on the screened tree (the build jobs do not fetch again), both builds
    (`build_go` at `Nl`, `-gcflags=all=-N -l`, and `default`; `FB_GO_ARCH=amd64` with `GOAMD64=v1` or
    `FB_GO_ARCH=arm64` with `GOARM64=v8.0`) succeed in the pinned image, offline and confined like
@@ -161,7 +159,9 @@ is every qualifier of the band with its shortfall stated here, never filled from
 `qualify-m2` lock of every `qualify-m2-*` workflow, and `plan` refuses while any of them is in
 progress.
 
-## Measured on a sample: the licence gate decides the yield
+## Measured on a sample: the licence gate decided the yield
+
+**History: this sample ran the first licence gate, which the rule no longer has.**
 
 This sample is of the superseded snapshot (created on or after 2026-01-01, 50-3,000 stars, the ten
 permissive licences); its candidates and indexes are not the open snapshot's. On 2026-12-21 the
@@ -191,30 +191,25 @@ admitted the vendored modules of 8 of the 14.
 So with that gate (CPP-7's `build/m2_license.py`, the one this sample ran) the Go yield was close to
 zero (0 of 31, Wilson 95 % upper bound 11 %), against the Go pilot's 5 of 24 tried (RFC section 10;
 382 qualifiers on the superseded snapshot's 1,834 candidates as a paper estimate, 170 at its Wilson
-lower bound). The screen now runs `osi-v1` instead (#286, #289); this sample was not re-run under it
-here. Under `osi-v1` the yaml module's non-canonical licence text is the measured blocker (16 of 24
-Go candidates, owner decision D-L1). Dispatching the first Go window before D-L1 is decided would
-spend the window on verdicts that are final under the rule they were made under.
+lower bound). The text gate that followed (`osi-v1`, #286, #289) still refused 16 of 24 Go candidates
+in its measurement, over the yaml module's non-canonical licence text (owner decision D-L1). Both are
+gone: since 2026-12-22 no licence text is read (`docs/rfc-m2-corpus.md` M2-D25), which closes D-L1.
+The five `dependency_license_missing` verdicts name modules without a licence file, which still fail.
+The sample was not re-run under the present gate.
 
 ## Before the first window
 
 ### The open rule
 
 Since #289 the qualification reads the open rule: no cutoff (the dates recorded), the repository's
-licence against the rule's OSI ids and `other`, `osi-v1` on the project's and on every vendored
-module's licence files, the audited snapshot and the band walk, and the large-repository budgets.
-Still open: the size-strata reserve (not applied by the shared driver either), and the owner
-decisions below.
-
-**Measured limit (owner decision D-L1, open).** Under `osi-v1`, a vendored licence text that is not a
-whole canonical text fails closed. The yaml module's licence text is such a text, and it blocked 16
-of 24 Go candidates in that measurement. No allowlist is added here; the gate stays fail-closed
-until D-L1 is decided.
+licence against the rule's OSI ids, a licence file for the project and for every vendored module, the
+audited snapshot and the band walk, and the large-repository budgets. Still open: the size-strata
+reserve (not applied by the shared driver either), and the owner decisions of the rule.
 
 ### Then
 
 1. The owner decides the rule (each item of `open_decisions`; the PR that added this README lists
-   them with options), including the dependency licence gate above and D-L1, and sets
+   them with options), and sets
    `"status": "decided"`.
 2. The image: done on 2026-12-22 (`BUILD_IMAGE_GO`; the run smoked `build/m2_smoke_go` through every
    Go configuration on both architectures). `BUILD_IMAGE_LANG` predates `build_go`'s `FB_GO_ARCH`

@@ -55,12 +55,11 @@ Status:
     더욱더 좋습니다"). Projects are still never hand-picked. A well-known project enters only
     through a mechanical rule (M2-D22).
   * **Every OSI-approved licence, copyleft included** ("OSI 승인 전체"). GPL, LGPL, AGPL, MPL,
-    EPL and the rest of the OSI list are admitted. The corresponding source archive and the
-    licence texts ship with every copyleft binary (M2-D24). Licences that are not OSI-approved
+    EPL and the rest of the OSI list are admitted. Licences that are not OSI-approved
     stay excluded: SSPL, BUSL, Commons Clause, Elastic, PolyForm, CC-NC and field-of-use riders.
-    This supersedes CPP-7's ten ids and M2-D21 for the rules above. The shared licence gate
-    `build/m2_license.py` is audited in its own change, which gives it an `osi-v1` version, before
-    any first qualification window under these rules.
+    This supersedes CPP-7's ten ids and M2-D21 for the rules above. What the licence of a project
+    is, is the licence GitHub detected (M2-D25, 2026-12-22, which dropped the `osi-v1` text gate of
+    #286). The corresponding source archive ships with every project (M2-D24).
   * **Larger projects, balanced by stratification** ("상한 상향 + 크기 층화"). The repository size
     cap rises from 200 MB to about 2 GB, and the build budgets rise with it (M2-D23). Size
     stratification ([`rfc-stratification.md`](rfc-stratification.md), proposed in #281) keeps
@@ -77,12 +76,13 @@ Status:
   sweep, no Azure VM and no Hugging Face upload. This change touches no scoring code, scorer id,
   corpus manifest, workflow or published number.
 
-This is revision 4. Revision 2 followed the review of revision 1 (`fdd6da0`), and every review
+This is revision 5. Revision 2 followed the review of revision 1 (`fdd6da0`), and every review
 point was checked against the repository or the data before the text changed. Revision 3 records
 the owner's M1 decision of 2026-12-09 and what landed on `main` since revision 2. Revision 4
 records the owner's decisions of 2026-12-21. The first set covers M1's retirement, Swift, parallel
 workstreams, and the `m2-cpp` audit leading to `m2-cpp-r2`. The second set covers the candidate
-scope: no freshness cutoff, OSI licences and larger projects.
+scope: no freshness cutoff, OSI licences and larger projects. Revision 5 records the owner's decision
+of 2026-12-22 to drop the licence text gate (M2-D25).
 [Section 14](#14-changes-after-review) lists the changes. Facts are as of 2026-12-04 unless a
 paragraph says otherwise; at that date `origin/main` is at `11e2e73`, and #113, #116 and #117 are
 merged. Revision 3's facts are as of 2026-12-09, `origin/main` at `8d8d1aa`. Revision 4's are
@@ -1225,9 +1225,9 @@ item 6).
 * (b) Admit them when the repository's `Cargo.toml` states a permissive SPDX expression.
 
 *Superseded 2026-12-21 (owner: "OSI 승인 전체"; status).* Every rule that is not yet fixed
-enumerates `license:other` and leaves the decision to the licence gate (`osi-v1`). The gate reads
-the licence files, so a dual `MIT OR Apache-2.0` crate passes on its two texts, and a declared
-`Cargo.toml` expression without texts does not.
+enumerated `license:other` and left the decision to the licence text gate `osi-v1`. Since M2-D25
+(2026-12-22) that gate is gone and `other` (NOASSERTION) is not admitted: option (a), for every
+language. A declared `Cargo.toml` expression is still not read.
 
 *Recommendation before the decision: (b)*, for Rust only: the manifest's licence is the crate's
 declared fact.
@@ -1262,16 +1262,39 @@ enter a score. A project that exceeds a budget gets a verdict, never
 a silent drop. The row cap per (project, build) is unchanged, so a large project does not get more
 rows than a small one.
 
-**M2-D24. Corresponding source for copyleft binaries.** *Proposed; required by the "OSI 승인
-전체" decision.* For every project whose licence set includes a copyleft licence, the corpus on
-Hugging Face also holds:
+**M2-D24. Corresponding source for every project.** *Proposed; required by the "OSI 승인
+전체" decision.* The gate reads no licence text (M2-D25), so it does not know which trees hold
+copyleft code. For every project, whatever its licence, the corpus on Hugging Face therefore also
+holds:
 * an archive of the exact source tree that was built, at the pinned commit, with the vendored or
   fetched dependencies the build used;
 * the build scripts, meaning the rule, the image digest and the build command;
-* every licence text.
+* every licence file of the project and of its dependencies, as the screen collected them.
 
-The archive is recorded in the manifest with its sha256, like every other corpus file. No copyleft
-binary is uploaded before its archive. The archive is corpus data on Hugging Face, never in git.
+The archive is recorded in the manifest with its sha256, like every other corpus file. No binary is
+uploaded before its project's archive. The archive is corpus data on Hugging Face, never in git.
+
+**M2-D25. The licence gate reads GitHub's detected licence, not licence texts.** *Decided 2026-12-22
+(owner: "라이선스 검사기는 좀 버리자"; the reading below is this change's, stated in its PR).* The
+`osi-v1` gate of #286 required every licence file of a tree to be whole canonical OSI texts. On
+large projects it refused correct ones over a short heading or a pointer line: `godot` (MIT) and
+`kubernetes` (Apache-2.0) failed. It is removed, before any verdict was made under it. The gate
+`github-osi` (`build/m2_qualify.py`) of the six open rules replaces it:
+* **Project.** The licence GitHub detected for the repository, pinned in the snapshot row, must be
+  one of the rule's `candidates.licenses`. NOASSERTION, or any other id, is `license_not_osi` before
+  the clone. The snapshots were taken with `other` included and are unchanged; those rows fail here.
+  The tree must have a licence file (`no_license_text`).
+* **Dependencies.** Every fetched dependency must have a licence file ("라이센스가 없는거는 그냥
+  버려", 2026-12-22); one without is `dependency_license_missing`. A manifest's licence field is not
+  accepted in its place. The file is not read.
+* **Records.** The licence files of the project and of each dependency are collected and recorded,
+  and ship with the corpus.
+
+*Limitation.* GitHub's detection reads only the repository's own licence file. A non-OSI licence on
+code vendored inside a repository, or on a dependency, is **not detected**, so a published binary
+may contain such code. The recorded licence files and the source archive (M2-D24) let a reader
+check. The pages of these corpora must say this. `m2-cpp` r1 keeps its own gate (`cpp7`,
+`build/m2_license.py`), and its verdicts stay as recorded.
 
 ## 13. Implementation order
 
@@ -1294,7 +1317,7 @@ State at revision 4 (2026-12-21), checked on `main` at `d0a1149`:
 | 2. `m2-cpp` | image built and pinned (`ci/pins.env`, `corpus/m2-cpp/toolchains.txt`); thirteen qualification windows run: 915 of 1,152 candidates tried, 9 qualify. Stopped for the audit and `m2-cpp-r2` (status) |
 | 3. Probes | Zig's build-only pilot is replaced by the per-candidate measurements of its qualification gate (M2-D1, superseded). Still pending: one pilot binary per language through every registered tool (11.2), the Rust and Zig build-time probes, and the Zig grammar probe |
 | 6. Other workstreams | C, Go, Rust, Zig and Swift started in parallel (M2-D11, decided), each in its own change |
-| Candidate scope (second set of 2026-12-21) | the shared licence gate audit (`osi-v1`) is its own change; every open rule then drops its cutoff and star cap, adopts `osi-v1`, M2-D22's popularity strata, M2-D23's size cap and the `strata` of `rfc-stratification.md`, and regenerates its candidate snapshot before any verdict. Packing of corresponding source (M2-D24) lands before the first copyleft upload |
+| Candidate scope (second set of 2026-12-21) | every open rule drops its cutoff and star cap, takes the licence GitHub detected (`github-osi`, M2-D25; the `osi-v1` text gate of #286 was removed), M2-D22's popularity strata, M2-D23's size cap and the `strata` of `rfc-stratification.md`, and regenerates its candidate snapshot before any verdict. Packing of corresponding source (M2-D24) lands before the first upload |
 
 M1 retirement on the site (the `m1-sample-v1` dashboard and ranking) is its own change.
 
@@ -1364,6 +1387,11 @@ Each point of the review of `fdd6da0` was verified before the text changed.
 * **Owner decisions of 2026-12-04:** the workstream model, C++ first, CPP-1 to CPP-9, then
   M2-D7, M2-D18 and M2-D20 ("권고대로", as recommended), and M2-D19 ("당분간 무료로 유지": free
   plan for now, one repository per corpus).
+
+**Revision 5 (2026-12-22).**
+
+* **The licence text gate is dropped** (owner: "라이선스 검사기는 좀 버리자"). M2-D25 (new) and its
+  limitation; M2-D24 now covers every project. Changed to match: the status, M2-D21 and section 13.
 
 **Revision 4 (2026-12-21).**
 

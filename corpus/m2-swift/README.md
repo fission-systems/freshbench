@@ -11,7 +11,7 @@ section 8), so even a frozen `m2-swift` would have no table until that work land
 | corpus id | `m2-swift` (a rebuild is `m2-swift-r2`, never an edit) |
 | rule | [`selection/m2-swift/rule.json`](../../selection/m2-swift/rule.json), `"status": "proposed"` |
 | candidates | [`selection/m2-swift/candidates.json`](../../selection/m2-swift/candidates.json) (header) and `candidates.jsonl.gz`: 10,912 in three star bands, ordered; a prefix of each band pinned; no verdicts |
-| qualification | `.github/workflows/qualify-m2-swift.yml`, `build/m2_swift.py` (on the shared `build/m2_qualify.py`, #289, and `build/m2_license_osi.py`) |
+| qualification | `.github/workflows/qualify-m2-swift.yml`, `build/m2_swift.py` (on the shared `build/m2_qualify.py`, #289) |
 | build image | `build/Dockerfile.swift` on `swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64`, built per architecture by `.github/workflows/image-swift.yml` (run 50988947389, 2026-12-22) and pinned as `BUILD_IMAGE_SWIFT_X86_64` and `BUILD_IMAGE_SWIFT_AARCH64` in `ci/pins.env`; toolchain records in [`toolchains-x86_64.txt`](toolchains-x86_64.txt) and [`toolchains-aarch64.txt`](toolchains-aarch64.txt) |
 | dataset | none yet (one dataset repository per corpus, M2-D19) |
 
@@ -23,10 +23,12 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
 * **No freshness cutoff and no star cap.** No creation-date or root-commit cutoff; 50 or more stars.
   Creation and root-commit dates are still recorded as metadata; no selection rule and no score
   reads them. The window of SW-D1 (created on or after 2026-01-01, 50-3,000 stars) is superseded.
-* **Every OSI-approved licence, copyleft included, and `other`.** The repository's GitHub licence
-  key only narrows the population (`candidates.licenses_from` in the rule names the sources); the
-  licence gate `osi-v1` (#286, `build/m2_license_osi.py`) decides on the licence files. A repository
-  with no licence is not a candidate.
+* **Every OSI-approved licence, copyleft included.** The licence is the one GitHub detected for the
+  repository, pinned in the snapshot row (gate `github-osi`, owner, 2026-12-22). It must be one of
+  the rule's `candidates.licenses`; `other` (NOASSERTION) is in the snapshot but fails before the
+  clone (`license_not_osi`), and a repository with no licence is not a candidate. No licence text is
+  read, so a non-OSI licence on vendored code or a dependency is not detected
+  (`docs/rfc-m2-corpus.md`, M2-D25).
 * **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets and output caps for large
   repositories are a paper estimate (`large_repository_budgets`, M2-D23), replaced by one measured
   build before the rule is fixed. Its build budget is 4,800 s (5,400 s until 2026-12-22): with the
@@ -106,13 +108,12 @@ A candidate qualifies when, in this order (the first failure is its verdict; `bu
    https (`unsupported_dependency_url`), no identity pinned twice (`bad_package_resolved`); every pin
    fetched at its pinned revision into the screened tree's `deps/` (a failed fetch is `clone_failed`,
    infrastructure), and none with submodules (`unsupported_dependency_submodules`);
-5. the licence gate `osi-v1` (`build/m2_license_osi.py`, fail closed) on the package
-   (`license_scan_failed`, `no_license_text`; its SPDX expressions and copyleft ids in
-   `license_record`), then on every fetched dependency through the shared
+5. a licence file in the package (`no_license_text`; its licence files are recorded in
+   `license_files`) and in every fetched dependency, through the shared
    `build/m2_qualify.py dependency_licenses` over `deps/`, the checkouts the offline build mirrors
-   SwiftPM to (`dependency_license_failed`, `dependency_license_missing`; a licence file under
-   `deps/` that is no dependency's fails too; each dependency's files, expressions and copyleft ids
-   in `dependency_license_record`, M2-D24);
+   SwiftPM to (`dependency_license_missing`; each dependency's files, and the licence files under
+   `deps/` that are no dependency's, in `dependency_license_record`). No licence file is read; the
+   package's licence was decided before the clone, from the snapshot row (`license_not_osi`);
 6. on each architecture, natively, offline and confined in the pinned image: SwiftPM evaluates the
    manifest (`manifest_failed`), the root package has an executable product or target
    (`no_executable_product`), and a package with remote dependencies has a `Package.resolved`
@@ -137,17 +138,16 @@ partial function), `.rela.text` entries and the Swift runtime's linkage.
 `build/m2_swift.py` runs on the shared driver of #289 (`build/m2_qualify.py`):
 
 * every step loads the rule and the snapshot with `rule_and_candidates`: the rule checked
-  (`check_rule`: the osi-v1 gate, the strata, the 2 GiB cap) and with its effective budgets
+  (`check_rule`: the `github-osi` gate, the strata, the 2 GiB cap) and with its effective budgets
   (`effective_rule`: `large_repository_budgets` in place of `budget_s` and the output caps), the
   open snapshot audited against the rule (`audit_open`, fail closed), and a candidate past its
   band's pinned prefix refused;
 * `plan` and `decide` walk the popularity bands (`decide_bands`, `window`): each band in hash order
   up to its share, only within its pinned prefix, a short band reported and never filled from
   another band; Swift's `decide` is the shared `decide_run` with the Swift measurements added;
-* the screen has no cutoff under the open rule and records the dates; the package and every fetched
-  dependency go through osi-v1. Apple's `Apache-2.0 WITH Swift-exception` `LICENSE.txt` passes
-  `osi-v1` as it landed (measured 2026-12-22 on one such file from the local sample: no problem,
-  ids `Apache-2.0` and `Swift-exception`), which bears on SW-D8; SW-D8 itself stays open;
+* the screen has no cutoff under the open rule and records the dates; the package's licence is the one
+  GitHub detected, and every fetched dependency needs a licence file. No licence text is read, so
+  Apple's `Apache-2.0 WITH Swift-exception` `LICENSE.txt` passes and SW-D8 no longer arises;
 * the workflow takes the one `qualify-m2` lock and its `plan` refuses while any qualify-m2-* run is
   in progress; its job timeouts hold the effective budgets (`ci/test_m2_swift.py`).
 

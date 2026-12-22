@@ -8,18 +8,19 @@ Status:
   language is worked on in parallel, one selection and qualification change each.
 * **Candidate scope, decided by the owner on 2026-12-21** (second set, `rfc-m2-corpus.md` section
   8.0 and M2-D22): no creation or root-commit cutoff, no star cap (50 or more stars), every
-  OSI-approved licence and `other` through the licence gate `osi-v1`, repositories up to 2 GiB, and
+  OSI-approved licence as GitHub detected it (gate `github-osi`, 2026-12-22, `rfc-m2-corpus.md`
+  M2-D25, which removed the text gate `osi-v1`), repositories up to 2 GiB, and
   popularity strata (50-499, 500-4,999 and 5,000 or more stars, an equal share each). This
-  supersedes SW-D1, and SW-D8 becomes a question for `osi-v1` (Apache-2.0 with the Swift Runtime
-  Library Exception is an OSI licence with an exception). The supply numbers of sections 9 and 10
-  describe the superseded window; `corpus/m2-swift/README.md` has the open snapshot's.
+  supersedes SW-D1, and SW-D8 no longer arises (no licence text is read). The supply numbers of
+  sections 9 and 10 describe the superseded window; `corpus/m2-swift/README.md` has the open snapshot's.
 * **Everything else in this RFC is proposed, not decided.** The rule
   (`selection/m2-swift/rule.json`) carries `"status": "proposed"`, and the decisions of
   [section 12](#12-decisions) carry a recommendation each, not an answer.
 * **Code on the shared driver (2026-12-22).** `build/m2_swift.py` now runs on #289's
   `build/m2_qualify.py`: the open rule and snapshot (no cutoff, popularity bands, pinned prefixes),
-  the effective large-repository budgets, the one `qualify-m2` workflow lock, and `osi-v1` on the
-  package and on every fetched dependency (`dependency_licenses` over the screened tree's `deps/`).
+  the effective large-repository budgets, the one `qualify-m2` workflow lock, the licence GitHub
+  detected, and a licence file for every fetched dependency (`dependency_licenses` over the screened
+  tree's `deps/`).
   Where this RFC describes the code with the superseded window or `build/m2_license.py`,
   `corpus/m2-swift/README.md` ("The open rule in the code") describes it as it is.
 * **Dispatched: nothing.** No image was built or pushed, no workflow was dispatched, no candidate
@@ -544,6 +545,9 @@ decisions that matter most (12).
 
 ### 9.4 Licences: Apple's Swift packages
 
+*Superseded 2026-12-22: `m2-swift`'s gate reads no licence text (`rfc-m2-corpus.md` M2-D25), so
+these files pass and SW-D8 needs no answer. Below is the analysis under the earlier gate.*
+
 Apple's and swiftlang's packages (`swift-argument-parser`, `swift-collections`, `swift-log`,
 `swift-nio` and others) are licensed Apache-2.0 **with the Swift Runtime Library Exception**:
 their `LICENSE.txt` is the Apache-2.0 text followed by the exception (SPDX
@@ -632,7 +636,7 @@ Each is proposed. The rule holds the recommendation; nothing is decided until th
 | SW-D5 | linker | (a) `lld` on both; (b) gold on x86-64, `lld` on AArch64; (c) no `--emit-relocs` | (a): gold fails on AArch64 (4.4); one linker for both |
 | SW-D6 | runtime linkage | (a) dynamic (SwiftPM's default); (b) `--static-swift-stdlib` | (a) (6) |
 | SW-D7 | dependencies | (a) `Package.resolved` required when there are remote dependencies, pins fetched and mirrored, at most 64, no dependency submodules; (b) resolve at screen time and record the result; (c) (a) plus dependency submodules, fetched by the screen and redirected inside the container | (a): builds what the project pinned; (c) would let about 2 % more candidates reach the build (9.3), for more code |
-| SW-D8 | Apple's Apache-2.0 with the Swift Runtime Library Exception (under the 2026-12-21 scope, decided by `osi-v1`) | (a) keep failing it; (b) accept exactly that text, in a separate shared-gate change; (c) accept Apache-2.0 plus anything | (b), before any verdict, decided together with the `NOTICE` policy of the `m2-cpp` audit (#280), since both act on every M2 corpus (9.4) |
+| SW-D8 | Apple's Apache-2.0 with the Swift Runtime Library Exception | (a) keep failing it; (b) accept exactly that text, in a separate shared-gate change; (c) accept Apache-2.0 plus anything | none needed: superseded 2026-12-22, no licence text is read (9.4) |
 | SW-D9 | what counts as a program | (a) the root package declares an executable product or target; all its executables are built and kept; (b) also libraries, through a test or a generated driver | (a): no generated code |
 | SW-D10 | minimum size | (a) 50 project functions with code in the `-Onone` DWARF; (b) none; (c) 50 eligible rows, once the scorer exists | (a) now, (c) when the scorer lands, in a new rule |
 | SW-D11 | rows per (project, build) | 150, as CPP-4 | 150 |

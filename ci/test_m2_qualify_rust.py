@@ -37,18 +37,18 @@ sys.path.insert(0, str(ROOT / "build"))
 mr = load(ROOT / "build" / "m2_qualify_rust.py", "m2_qualify_rust")
 mq = mr.mq
 en = load(ROOT / "selection" / "enumerate_created.py", "enumerate_created")
-tos = load(ROOT / "ci" / "test_m2_license_osi.py", "rust_test_m2_license_osi")  # licence texts
 
 GIT_ID = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
           "-c", "init.defaultBranch=main"]
 MIT = (FIX / "MIT.txt").read_text()
+ODD = "no known licence text\n"  # a licence file's text is never read
 MAIN_RS = "fn main() {\n    println!(\"hi\");\n}\n"
 CARGO = '[package]\nname = "p"\nversion = "0.1.0"\nedition = "2021"\n'
 IMAGE = "ghcr.io/fission-systems/freshbench-build-lang@sha256:" + "a" * 64
 
 
 def decided(**kw):
-    """The committed (open, osi-v1) rule as the driver reads it once decided: checked, with its
+    """The committed (open, github-osi) rule as the driver reads it once decided: checked, with its
     effective budgets (build/m2_qualify.py `check_rule`, `effective_rule`)."""
     r = json.loads(json.dumps(RULE))
     r["status"] = "decided"
@@ -270,8 +270,8 @@ class RuleTest(unittest.TestCase):
         self.assertEqual((RULE["projects"], RULE["arches"], RULE["configs"]),
                          (30, ["x86_64", "aarch64"], ["O0", "O2", "Os"]))
         self.assertEqual((RULE["o0_min_eligible_functions"], RULE["max_rows_per_project_build"]), (50, 150))
-        # M2-D21 is superseded (2026-12-21): license:other is enumerated and osi-v1 decides on the licence
-        # files, so the rule no longer carries the root manifest's permissive list
+        # M2-D21 is superseded (2026-12-21): a manifest's licence is never read, so the
+        # rule no longer carries the root manifest's permissive list
         self.assertNotIn("manifest_license", RULE)
         self.assertNotIn("permissive", RULE)
         self.assertEqual(RULE["targets"], {"x86_64": "x86_64-unknown-linux-gnu",
@@ -279,34 +279,34 @@ class RuleTest(unittest.TestCase):
         self.assertIn('include_bytes!("../../../../selection/m2-rust/rule.json")',
                       (ROOT / "crates/freshbench/src/lang/rust_prepare.rs").read_text())
 
-    def test_the_dependency_gate_is_osi_v1_and_preparation_reads_its_record(self):
-        # #289: the vendored crates go through the shared osi-v1 dependency gate
-        # (build/m2_qualify.py dependency_licenses), so the rule no longer carries the pilot's id list
-        self.assertEqual(RULE["license_gate"], "osi-v1")
+    def test_the_dependency_gate_is_shared_and_preparation_reads_its_record(self):
+        # the vendored crates go through the shared step (build/m2_qualify.py dependency_licenses), so
+        # the rule no longer carries the pilot's id list
+        self.assertEqual(RULE["license_gate"], "github-osi")
         self.assertNotIn("dependency_licenses", RULE)
         self.assertNotIn("dependency_license_exceptions", RULE)
         mq.check_rule(RULE)
         mr.check_rust_rule(RULE)
         # owner decision 2026-12-22: preparation keeps no licence list of its own; it reads the
-        # qualification's osi-v1 records of the tree it prepares (`licence_evidence`), so a crate
-        # qualification admits (a copyleft one) never fails prepare on its licence, and a crate with
+        # qualification's records of the tree it prepares (`licence_evidence`), so a crate
+        # qualification admits never fails prepare on its licence, and a crate with
         # no licence file stays discarded (a declared Cargo.toml `license` is never a text)
         src = (ROOT / "crates/freshbench/src/lang/rust_prepare.rs").read_text()
         self.assertNotIn("fn permissive(", src)
         self.assertNotIn('p["license"]', src)  # no declared crate expression is read
-        for word in ("fn licence_evidence(", "dependency_license_record", "license_record", "candidates"):
+        for word in ("fn licence_evidence(", "dependency_license_record", "license_files", "candidates"):
             self.assertIn(word, src)
         note = RULE["open_decisions"]["dependency_licenses"]
         for word in ("licence_evidence", "M2-D24", "dependency_license_missing", "declared"):
             self.assertIn(word, note)
         self.assertNotIn("rust_prepare::permissive", note)
 
-    def test_only_the_osi_v1_gate_and_no_manifest_licence(self):
-        # the only dependency gate this driver has is osi-v1's; M2-D21's manifest licence is refused
+    def test_only_the_github_osi_gate_and_no_manifest_licence(self):
+        # the only licence gate this driver has is github-osi; M2-D21's manifest licence is refused
         cpp7 = {k: v for k, v in RULE.items() if k != "license_gate"}
         with self.assertRaises(SystemExit) as e:
             mr.check_rust_rule(cpp7)
-        self.assertIn("osi-v1", str(e.exception))
+        self.assertIn("github-osi", str(e.exception))
         with tempfile.TemporaryDirectory() as d:
             bad = dict(RULE, status="decided", manifest_license=["NOASSERTION"])
             (Path(d) / "r.json").write_text(json.dumps(bad))
@@ -344,7 +344,7 @@ class SnapshotTest(unittest.TestCase):
         c = RULE["candidates"]
         self.assertNotIn("created_on_or_after", c)
         self.assertNotIn("root_commit_on_or_after", RULE)
-        self.assertEqual((c["stars"], c["max_size_kb"], RULE["license_gate"]), ([50, None], 2097152, "osi-v1"))
+        self.assertEqual((c["stars"], c["max_size_kb"], RULE["license_gate"]), ([50, None], 2097152, "github-osi"))
         self.assertEqual(len(c["licenses"]), 39)
         self.assertEqual(c["licenses"]["other"], "NOASSERTION")
         self.assertIn("gpl-3.0", c["licenses"])
@@ -408,11 +408,11 @@ class CargoGateTest(unittest.TestCase):
         self.assertEqual(self.gate(project(**{"Cargo.toml": ws}))[0], "rust_version_unsupported")
 
     def test_no_gate_reads_the_manifests_licence(self):
-        # M2-D21 (b) is superseded: a `license:other` candidate is not held to its root Cargo.toml's
-        # declared licence (osi-v1 reads the licence files), and nothing is recorded from it
+        # M2-D21 (b) is superseded: no candidate is held to its root Cargo.toml's declared
+        # licence, and nothing is recorded from it
         for toml in (CARGO, CARGO + 'license = "MIT OR GPL-3.0"\n', CARGO + 'license-file = "LICENSE"\n',
                      CARGO + 'license = "LicenseRef-Proprietary"\n'):
-            self.assertEqual(self.gate(project(**{"Cargo.toml": toml}), lic="NOASSERTION"), (None, {}), toml)
+            self.assertEqual(self.gate(project(**{"Cargo.toml": toml})), (None, {}), toml)
 
     def test_has_main_reads_no_link(self):
         with tempfile.TemporaryDirectory() as d:
@@ -446,10 +446,9 @@ class ScreenTest(Case):
         self.assertEqual((v["vendored_crates"], v["resolved_crates"], v["vendor_attempts"], v["license_files"]),
                          (1, 1, 1, ["LICENSE"]))
         self.assertEqual(v["vendored_license_files"], 1)
-        # osi-v1 on the project's files and on every vendored crate's, with their records (M2-D24)
-        self.assertEqual(v["license_record"]["copyleft"], [])
+        # every vendored crate's licence files are recorded, unread
         dep = v["dependency_license_record"]
-        self.assertEqual((dep["copyleft"], dep["copyleft_dependencies"]), ([], []))
+        self.assertEqual(dep["outside_every_dependency"], [])
         self.assertEqual(dep["dependencies"]["dep"]["dir"], "vendor/dep")
         self.assertEqual(dep["dependencies"]["dep"]["files"], ["vendor/dep/LICENSE-MIT"])
         self.assertTrue((self.out / "ok" / "vendor" / "dep" / "LICENSE-MIT").is_file())
@@ -471,12 +470,9 @@ class ScreenTest(Case):
     def test_gates_before_the_network_pull_no_image(self):
         self.assertEqual(self.screen("nolock", project(**{"Cargo.lock": None}))["result"], "no_cargo_lock")
         self.assertEqual(self.screen("bare", project(LICENSE=None))["result"], "no_license_text")
-        sspl = "Server Side Public License\nVERSION 1, OCTOBER 16, 2018\n"
-        v = self.screen("sspl", project(**{"third_party/LICENSE": sspl}))
-        self.assertEqual(v["result"], "license_scan_failed")
-        self.assertIn("third_party/LICENSE:not_osi-SSPL", v["why"])
-        # a GitHub licence outside the rule's OSI list (re-checked: the snapshot's could be stale)
+        # a GitHub licence outside the rule's OSI list, or one GitHub did not identify
         self.assertEqual(self.screen("cc0", project(), lic="CC0-1.0")["result"], "license_not_osi")
+        self.assertEqual(self.screen("other", project(), lic="NOASSERTION")["result"], "license_not_osi")
         self.assertEqual(self.calls(), [])
 
     def test_no_cutoff_but_the_dates_are_recorded(self):
@@ -489,16 +485,13 @@ class ScreenTest(Case):
         self.assertEqual((v["repo_created_at"], v["root_commit_at"]), ("2014-01-01T00:00:00Z", "2015-06-01T00:00:00Z"))
         self.assertEqual((v["band"], v["band_index"]), ("50-499", 0))
 
-    def test_copyleft_passes_and_is_recorded(self):
-        # osi-v1: every OSI licence, copyleft included, for the project and for a vendored crate
+    def test_no_licence_text_is_read(self):
         os.environ["FAKE_PACKAGES"] = json.dumps(GOOD)
-        self.vendor_files({"dep/Cargo.toml": "[package]\n", "dep/COPYING": tos.GPL3})
-        v = self.screen("gpl", project(**{"LICENSE": tos.GPL3}), lic="GPL-3.0")
+        self.vendor_files({"dep/Cargo.toml": "[package]\n", "dep/COPYING": ODD})
+        v = self.screen("odd", project(LICENSE=ODD), lic="GPL-3.0")
         self.assertEqual(v["result"], "screened", v)
-        gpl = ["GPL-3.0-only", "GPL-3.0-or-later"]
-        self.assertEqual(v["license_record"]["copyleft"], gpl)
-        self.assertEqual((v["dependency_license_record"]["copyleft"],
-                          v["dependency_license_record"]["copyleft_dependencies"]), (gpl, ["dep"]))
+        self.assertEqual(v["dependency_license_record"]["dependencies"]["dep"]["files"], ["vendor/dep/COPYING"])
+        self.assertEqual((self.out / "odd" / "vendor" / "dep" / "COPYING").read_text(), ODD)
 
     def test_a_candidate_over_its_screen_budget_gets_a_verdict(self):
         # M2-D23: under the open rule, a fetch or clone that uses up the screen budget is the
@@ -511,11 +504,10 @@ class ScreenTest(Case):
         v = mr.screen(decided(), cand(0, "slow", "f" * 40), str(self.out / "slow2"), str(self.work / "slow2"))
         self.assertEqual((v["result"], mq.kind(v["result"])), ("root_fetch_failed", "infrastructure"))
 
-    def test_a_committed_vendor_directory_is_replaced_not_scanned(self):
+    def test_a_committed_vendor_directory_is_replaced(self):
         # cargo vendor writes vendor/ anew; what the repository committed there never ships
         os.environ["FAKE_PACKAGES"] = json.dumps(GOOD)
-        sspl = "Server Side Public License\nVERSION 1, OCTOBER 16, 2018\n"
-        v = self.screen("cv", project(**{"vendor/old/LICENSE": sspl, "vendor/old/Cargo.toml": "[package]\n"}))
+        v = self.screen("cv", project(**{"vendor/old/LICENSE": ODD, "vendor/old/Cargo.toml": "[package]\n"}))
         self.assertEqual(v["result"], "screened", v)
         self.assertTrue(v["committed_vendor_replaced"])
         self.assertEqual(sorted(v["dependency_license_record"]["dependencies"]), ["dep"])
@@ -546,30 +538,25 @@ class ScreenTest(Case):
                          ("vendor_failed", "candidate", 1))
         self.assertIn("--locked", v["why"])
 
-    def test_every_vendored_crate_goes_through_the_osi_v1_dependency_gate(self):
+    def test_every_vendored_crate_needs_a_licence_file(self):
         os.environ["FAKE_PACKAGES"] = json.dumps(GOOD)
-        sspl = "Server Side Public License\nVERSION 1, OCTOBER 16, 2018\n"
         dep = {"dep/Cargo.toml": "[package]\n", "dep/LICENSE-MIT": MIT}
         for extra, want, why in (
-                # a crate whose licence file is not OSI
-                ({"s/Cargo.toml": "[package]\n", "s/LICENSE": sspl}, "dependency_license_failed",
-                 ["s:vendor/s/LICENSE:not_osi-SSPL"]),
-                # a crate with no licence text: its Cargo.toml `license` is not a text (osi-v1)
+                # a crate with no licence file: its Cargo.toml `license` is not one
                 ({"n/Cargo.toml": '[package]\nlicense = "MIT"\n'}, "dependency_license_missing", ["n"]),
-                # a licence file cargo vendor put outside every crate directory
-                ({"LICENSE.stray": MIT}, "dependency_license_failed", ["vendor/LICENSE.stray:outside_every_dependency"]),
                 # a crate no target resolves (a Windows-only one) still ships in the tree: held too
-                ({"w/Cargo.toml": "[package]\n", "w/LICENSE": sspl}, "dependency_license_failed",
-                 ["w:vendor/w/LICENSE:not_osi-SSPL"])):
+                ({"w/Cargo.toml": "[package]\n", "w/NOTICE": "Example\n"}, "dependency_license_missing", ["w"]),
+                # a licence file outside every crate directory is recorded, and a text is never read
+                ({"LICENSE.stray": MIT, "s/Cargo.toml": "[package]\n", "s/LICENSE": ODD}, "screened", None)):
             self.vendor_files({**dep, **extra})
             name = f"dep{len(self.calls())}"
             v = self.screen(name, project())
             self.assertEqual((v["result"], v.get("why")), (want, why), extra)
-            self.assertEqual(mq.kind(v["result"]), "candidate")
+            self.assertEqual(mq.kind(v["result"]), "pass" if want == "screened" else "candidate")
             self.assertIn("dependency_license_record", v)
-            self.assertNotIn("tree_sha256", v)
-        # the vendored crates' licence texts ship with the corpus, the failing ones' too
-        self.assertTrue((self.out / name / "vendor" / "w" / "LICENSE").is_file())
+            self.assertEqual("tree_sha256" in v, want == "screened")
+        self.assertEqual(v["dependency_license_record"]["outside_every_dependency"], ["vendor/LICENSE.stray"])
+        self.assertTrue((self.out / name / "vendor" / "s" / "LICENSE").is_file())  # ships with the corpus
 
     def test_a_package_outside_the_tree_is_refused(self):
         os.environ["FAKE_PACKAGES"] = json.dumps(GOOD + [pkg("o", "/elsewhere/o/Cargo.toml", "MIT")])
@@ -659,7 +646,7 @@ class DecideTest(unittest.TestCase):
     def test_rust_infrastructure_results_are_retried_and_capped(self):
         for r in ("vendor_fetch_failed", "image_mismatch", "docker_error", "count_failed", "unfinished"):
             self.assertEqual(mq.kind(r), "infrastructure", r)
-        for r in ("vendor_failed", "dependency_license_failed", "dependency_license_missing", "no_cargo_lock",
+        for r in ("vendor_failed", "dependency_license_missing", "no_cargo_lock",
                   "rust_version_unsupported", "dependency_outside_tree", "cargo_toml_invalid", "no_root_cargo_toml",
                   "budget_exceeded", "license_not_osi", "unsupported_object_format"):
             self.assertEqual(mq.kind(r), "candidate", r)

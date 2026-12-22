@@ -11,7 +11,7 @@ on Hugging Face. M1 is untouched.
 | corpus id | `m2-c` (a rebuild is `m2-c-r2`, never an edit) |
 | rule | [`selection/m2-c/rule.json`](../../selection/m2-c/rule.json) (proposed) |
 | candidates | [`selection/m2-c/candidates.json`](../../selection/m2-c/candidates.json) (header) and `candidates.jsonl.gz`: 20,563 in three star bands, ordered; a prefix of each band pinned |
-| qualification | `.github/workflows/qualify-m2-c.yml`, `build/m2_qualify.py`, `build/m2_license_osi.py` (`osi-v1`) |
+| qualification | `.github/workflows/qualify-m2-c.yml`, `build/m2_qualify.py` |
 | build image | `build/Dockerfile.c`, built by `.github/workflows/image-c.yml` (run 50988942660, 2026-12-22) and pinned as `BUILD_IMAGE_M2C` in `ci/pins.env`; toolchain record in [`toolchains.txt`](toolchains.txt) |
 | dataset | `sjkim1127/freshbench-m2-c` (one dataset repository per corpus, M2-D19), at a revision this README will pin |
 
@@ -25,7 +25,7 @@ so its behaviour is unchanged:
 | rule key | m2-c | from |
 |---|---|---|
 | `candidates.licenses` | every GitHub licence key whose SPDX id is OSI-approved (38) and `other`: decided 2026-12-21; it replaces M1's 27 ids (BSD-3-Clause-Clear, in M1's set, is not OSI-approved) | owner, 2026-12-21 |
-| `license_gate: osi-v1` | every licence file of the tree is whole OSI texts of the pinned SPDX list, fail closed (`build/m2_license_osi.py`, #286); copyleft passes and is recorded (`license_record`) | owner, 2026-12-21; RFC 6.1 ("GPL and LGPL binaries ship with their preprocessed sources") |
+| `license_gate: github-osi` | the licence GitHub detected must be one of `candidates.licenses`; `other` (NOASSERTION) fails before the clone; no licence text is read, the licence files are recorded and ship | owner, 2026-12-21 and 2026-12-22 (M2-D25) |
 | `require_main: false` | no `main` gate; a library's shared objects are binaries | M1 (`ci/qualify_arch.sh` has none) |
 | `count: prepare` | the O0 count is `freshbench prepare --count-only`, M1's precheck, with the candidate's submodules and `exclude_fingerprints` left out | M1 |
 | `exclude_fingerprints` | `overlap/decbench_token_fingerprints.json` | M1's precheck |
@@ -51,10 +51,12 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
 * **No freshness cutoff and no star cap.** No creation-date or root-commit cutoff; 50 or more stars.
   Creation and root-commit dates are still recorded as metadata; no selection rule and no score
   reads them. The proposed cutoff 2025-10-03 (M2-D10) and the 3,000-star cap are gone.
-* **Every OSI-approved licence, copyleft included, and `other`.** The repository's GitHub licence
-  key only narrows the population (`candidates.licenses_from` in the rule names the sources); the
-  licence gate `osi-v1` (#286) decides on the licence files. A repository with no licence is not a
-  candidate.
+* **Every OSI-approved licence, copyleft included.** The licence is the one GitHub detected for the
+  repository, pinned in the snapshot row (gate `github-osi`, owner, 2026-12-22). It must be one of
+  the rule's `candidates.licenses`; `other` (NOASSERTION) is in the snapshot but fails before the
+  clone (`license_not_osi`), and a repository with no licence is not a candidate. No licence text is
+  read, so a non-OSI licence on vendored code or a dependency is not detected
+  (`docs/rfc-m2-corpus.md`, M2-D25).
 * **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets and output caps for large
   repositories are a paper estimate (`large_repository_budgets`, M2-D23), replaced by one measured
   build before the rule is fixed.
@@ -136,15 +138,11 @@ are decided; deciding them sets `"status"` and, for an item that changes the win
    `FB_C_RELOC_TRUTH`. (b) Without `-ffunction-sections`. (c) A truth-only rebuild later.
    **Recommend (a)**, as for C++. It changes code bytes against M1's flags, so m2-c's binaries are not
    M1's builds of the same source.
-6. **Licence gate.** Decided in scope on 2026-12-21: every OSI-approved licence, copyleft included,
-   through `osi-v1` (`build/m2_license_osi.py`, #286): every licence file of the tree, submodules and
-   vendored directories, fail closed; a file passes when it is whole texts of OSI licences, headers
-   and exceptions of the SPDX License List pinned in `ci/pins.env`, with only copyright lines,
-   titles, licence statements and attribution lines around them; a family that is not OSI (SSPL,
-   CC-BY-SA, non-commercial Creative Commons, BUSL, Commons Clause, Elastic, PolyForm), an added
-   restriction or an unknown text fails. It replaced the first OSI gate (`scan_osi`, which passed a
-   file that named an open family). `BSD-3-Clause-Clear` is not OSI-approved in the pinned SPDX list
-   (#286 D-L2), so its GitHub key `bsd-3-clause-clear` is not in `candidates.licenses` either.
+6. **Licence gate.** Decided: every OSI-approved licence, copyleft included (2026-12-21), as GitHub
+   detected it (`github-osi`, 2026-12-22, `docs/rfc-m2-corpus.md` M2-D25). It replaced two text gates,
+   `scan_osi` and `osi-v1` (#286), before any verdict was made under either. `BSD-3-Clause-Clear` is
+   not OSI-approved in the SPDX list the rule names, so its GitHub key `bsd-3-clause-clear` is not in
+   `candidates.licenses`. Code vendored in a repository under a non-OSI licence is not detected.
 7. **`main` gate.** (a) None, as M1. (b) A C source defining `main` (`require_main`,
    `main_extensions`). **Recommend (a)**: M1 had none, and its projects include libraries (`faragon/libsrt`, `amazon-ion/ion-c`).
 8. **Row cap.** 300 rows per (project, build), M1's selection. **Recommend 300.**
@@ -167,17 +165,17 @@ are decided; deciding them sets `"status"` and, for an item that changes the win
     with every step of the build job counted that came to 26,520 s, past a hosted job's 6 hours, so
     it was lowered on 2026-12-22 to fit the workflow's 330-minute build timeout (19,320 s). The
     screen job's timeout is 100 minutes for the 5,400 s screen budget.
-14. **Corresponding source** (M2-D24, proposed): for a copyleft project, the built source tree with
-    its dependencies, the build scripts and every licence text are archived on Hugging Face with the
-    corpus; no copyleft binary is uploaded before its archive.
+14. **Corresponding source** (M2-D24, proposed): for every project, whatever its licence, the built
+    source tree with its dependencies, the build scripts and every licence file are archived on
+    Hugging Face with the corpus; no binary is uploaded before its project's archive.
 
 ## Qualification
 
 The order of `m2-cpp`'s qualification (`corpus/m2-cpp/README.md`), with the rule keys above: the
 licence re-checked (`license_not_osi`), the root commits fetched and their dates recorded (no cutoff
 under the open rule; the code still applies the superseded `created_before_cutoff` and
-`root_commit_before_cutoff`, see below), the clone at the pin with submodules, the licence gate
-(`license_scan_failed`, `no_license_text`), then on each of the four architectures the six builds
+`root_commit_before_cutoff`, see below), the clone at the pin with submodules, a licence file in the
+tree (`no_license_text`), then on each of the four architectures the six builds
 in the pinned image, offline and confined; both O0 builds with at least 300 eligible functions by
 M1's count (`too_few_functions`); every unstripped binary with its relocation section
 (`no_rela_text`); the strip verified. One architecture failing a gate decides the candidate. Builds

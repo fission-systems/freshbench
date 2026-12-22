@@ -56,11 +56,11 @@ freshbench pilot rust-verify rebuilt-raw --pin RAW_MANIFEST_SHA256 --corpus diag
 The external manifest digest is checked before any input is opened. The
 source archive and every capture record are checked against their hashes.
 Preparation keeps no licence list of its own: `projects/<project>/dependencies.json`
-must carry the qualification screen's osi-v1 records of the very tree it prepares
-(`license_gate`, `license_record`, `dependency_license_record`; `licence_evidence`),
-the project's licence must be one the rule's screen admits, and every directory under
-`vendor/` must be a recorded crate with classified licence files in it. No crate's
-declared Cargo.toml `license` is read, and a crate without a licence file is refused.
+must carry the qualification screen's github-osi records of the very tree it prepares
+(`license_gate`, `license_files`, `dependency_license_record`; `licence_evidence`),
+the project's licence must be one the rule names and GitHub identified (not `NOASSERTION`), and
+every directory under `vendor/` must be a recorded crate with licence files in it. No licence text
+and no crate's declared Cargo.toml `license` is read, and a crate without a licence file is refused.
 The old raw pilot's `dependencies.json` (declared expressions) is not such a record.
 Only exact compiler-recorded project files are considered. The direct
 Rust ELF DWARF declaration is joined by CU crate root, project-relative

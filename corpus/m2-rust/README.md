@@ -11,7 +11,7 @@ untouched.
 | corpus id | `m2-rust` (a rebuild is `m2-rust-r2`, never an edit) |
 | rule | [`selection/m2-rust/rule.json`](../../selection/m2-rust/rule.json), proposed; its `open_decisions` name the RFC decision behind each undecided item |
 | candidates | [`selection/m2-rust/candidates.json`](../../selection/m2-rust/candidates.json) (header) and `candidates.jsonl.gz`: 22,271 in three star bands, ordered; a prefix of each band pinned |
-| qualification | `.github/workflows/qualify-m2-rust.yml`, `build/m2_qualify_rust.py` (reuses `build/m2_qualify.py` unchanged: the rule check, the snapshot audit, the per-band plan and decide, the screen's cutoffs and budget verdict, and the osi-v1 gates of `build/m2_license_osi.py` for the project and its crates), `freshbench pilot count-rust` |
+| qualification | `.github/workflows/qualify-m2-rust.yml`, `build/m2_qualify_rust.py` (reuses `build/m2_qualify.py` unchanged: the rule check, the snapshot audit, the per-band plan and decide, the screen's cutoffs and budget verdict, and the licence gate for the project and its crates), `freshbench pilot count-rust` |
 | build image | `BUILD_IMAGE_LANG` in `ci/pins.env` (the image `m2-cpp` uses: rustc and cargo 1.100.1 with the AArch64 std, pinned by sha256 in `build/Dockerfile.lang`) |
 | dataset | one dataset repository for this corpus (M2-D19), at a revision this README will pin |
 
@@ -23,12 +23,14 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
 * **No freshness cutoff and no star cap.** No creation-date or root-commit cutoff; 50 or more stars.
   Creation and root-commit dates are still recorded as metadata; no selection rule and no score
   reads them. The proposed cutoff 2026-01-01 (M2-D10) and the 3,000-star cap are gone. M2-D21 is
-  superseded: `license:other` is enumerated and `osi-v1` decides on the licence files, not on the
-  root `Cargo.toml`'s declared expression.
-* **Every OSI-approved licence, copyleft included, and `other`.** The repository's GitHub licence
-  key only narrows the population (`candidates.licenses_from` in the rule names the sources); the
-  licence gate `osi-v1` (#286, `build/m2_license_osi.py`) decides on the licence files. A repository
-  with no licence is not a candidate.
+  superseded: `license:other` is not admitted, and the root `Cargo.toml`'s declared expression is not
+  read.
+* **Every OSI-approved licence, copyleft included.** The licence is the one GitHub detected for the
+  repository, pinned in the snapshot row (gate `github-osi`, owner, 2026-12-22). It must be one of
+  the rule's `candidates.licenses`; `other` (NOASSERTION) is in the snapshot but fails before the
+  clone (`license_not_osi`), and a repository with no licence is not a candidate. No licence text is
+  read, so a non-OSI licence on vendored code or a dependency is not detected
+  (`docs/rfc-m2-corpus.md`, M2-D25).
 * **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets and output caps for large
   repositories are a paper estimate (`large_repository_budgets`, M2-D23), replaced by one measured
   build before the rule is fixed.
@@ -97,10 +99,11 @@ A candidate qualifies when, in this order (the first failure is its verdict):
    than the pinned 1.100.1 (`rust_version_unsupported`); a `fn main(` in a `.rs` file outside `vendor`, `target`, test,
    bench and example directories (`no_main`);
 5. the project's own licence files (everything `build/m2_license.py` calls a licence file, outside
-   `vendor/`) pass the fail-closed `osi-v1` gate, as in the shared screen (`license_scan_failed`,
-   `no_license_text`); copyleft passes and is recorded in `license_record`. They ship with the corpus
-   in `license-<index>`. No gate reads the root `Cargo.toml`'s declared licence (M2-D21 is superseded;
-   `build/m2_qualify.py` refuses a rule with `manifest_license` under osi-v1);
+   `vendor/`) are collected and recorded in `license_files`; there must be one (`no_license_text`).
+   They ship with the corpus in `license-<index>`. The project's licence itself was decided before the
+   clone, from the snapshot row (`license_not_osi`). No gate reads the root `Cargo.toml`'s declared
+   licence (M2-D21 is superseded; `build/m2_qualify.py` refuses a rule with `manifest_license` under
+   github-osi);
 6. the only step with a network, in the pinned image: the project's `.cargo/config*` is removed (it
    could name a rustc or a wrapper; recorded as `cargo_config_replaced`), a committed `vendor/` is
    replaced, `cargo vendor --locked vendor` writes the vendored tree and its source configuration
@@ -115,14 +118,11 @@ A candidate qualifies when, in this order (the first failure is its verdict):
 7. the dependency gates: a package `cargo metadata` resolves for either target whose manifest is
    outside the tree (a path dependency pointing out of it) is `dependency_outside_tree`; then every
    crate directory `cargo vendor` wrote under `vendor/` (resolved for a target or not: cargo vendors
-   every platform's crates, and all of them ship in the screened tree) goes through the shared osi-v1
-   dependency gate (`build/m2_qualify.py` `dependency_licenses`, `within="vendor"`, #289): its licence
-   files must be whole OSI texts (`dependency_license_failed`, also for a licence file under `vendor/`
-   outside every crate), and it must have at least one whole licence text or standard header
-   (`dependency_license_missing`: a crate's Cargo.toml `license` field is not a text; decided by the
-   owner on 2026-12-22: a candidate with such a crate fails, with no path that accepts the declared
-   expression instead of a text). Copyleft
-   crates pass and are recorded in `dependency_license_record` (M2-D24). The vendored crates' licence
+   every platform's crates, and all of them ship in the screened tree) needs a licence file
+   (`build/m2_qualify.py` `dependency_licenses`, `within="vendor"`; `dependency_license_missing`: a
+   crate's Cargo.toml `license` field is not one; decided by the owner on 2026-12-22: a candidate with
+   such a crate fails, with no path that accepts the declared expression instead). The file is not
+   read. Each crate's files are recorded in `dependency_license_record`. The vendored crates' licence
    files ship in `license-<index>` too. Preparation follows this decision and keeps no list of its
    own (owner, 2026-12-22): `rust_prepare` `licence_evidence` checks that the raw layout's
    `projects/<project>/dependencies.json` carries these records of the very tree it prepares, and it
@@ -177,34 +177,27 @@ may build less often.
 
 Done with #289's shared driver (2026-12-22): the screen reads the open rule (no cutoff, dates
 recorded, `license_not_osi`, `budget_exceeded`), the project and its vendored crates go through the
-osi-v1 gates, M2-D21's manifest check is gone, and `plan` and `decide` read the compressed snapshot
+`github-osi` gate, M2-D21's manifest check is gone, and `plan` and `decide` read the compressed snapshot
 and walk the popularity bands. Still open before the first window:
 
 * the size-strata reserve (S1-S7) is not applied by any code yet; the large-repository budgets are
   applied and are a paper estimate;
-* the shared osi-v1 dependency gate on ordinary crates.io crates (#290 teaches it the Unicode-3.0
-  attribution trailer and statement files beside their texts; after it, the same lock file gives 227
-  pass, 24 missing and 6 failed). Measured on 2026-12-22 on one
-  lock file that is not a candidate (FreshBench's own `Cargo.lock`: all 257 crates.io packages,
-  each run alone through `dependency_licenses` as `cargo vendor` lays it out): 200 pass, 24 are
-  `dependency_license_missing` (no licence file, only Cargo.toml's `license`: `objc2-*`, `r-efi`,
-  `valuable`, the `winapi-*-gnu` shims ...), and 33 are `dependency_license_failed` on texts the
-  gate does not classify: the Unicode-3.0 licence with ICU4X's attribution after it (`icu_*`,
-  `zerovec`, `yoke`, `litemap` ..., 18), files it leaves unclassified (14 crates; most are short
-  statements that point at the crate's own licence texts: `COPYING` of `memchr`, `aho-corasick`,
-  `walkdir`, `COPYRIGHT` of `rand`, `rustix`), and one ICU text (`tree-sitter`). Crates this common
-  sit in many Rust dependency trees, so under the gate as it is a large share of candidates is likely
-  to fail on a dependency (an inference from one lock file, not measured on the candidates), a
-  property of the gate and not of the candidates.
-  Fail-closed stays; whether the gate learns these forms (the shared licence audit) or the rule
-  accepts something else for crates is an owner decision before the first window.
+* crates without a licence file. Measured on 2026-12-22 on one lock file that is not a candidate
+  (FreshBench's own `Cargo.lock`: all 257 crates.io packages, each run alone through
+  `dependency_licenses` as `cargo vendor` lays it out, under the text gate that was then in place): 24
+  were `dependency_license_missing` (no licence file, only Cargo.toml's `license`: `objc2-*`, `r-efi`,
+  `valuable`, the `winapi-*-gnu` shims ...). They still fail. The 33 (6 after #290) that failed on
+  their texts no longer do, since no text is read. Crates this common sit in many Rust dependency
+  trees, so a share of candidates is likely to fail on a dependency (an inference from one lock file,
+  not measured on the candidates).
 
 ### Then
 
 1. The owner decides the rule (each item of `open_decisions`; the PR that added this README lists
    them with options) and sets `"status": "decided"`. `lang/rust_prepare.rs` embeds the rule
-   (`include_bytes!`), so that edit moves the Rust scorer id once more (aligning preparation's licence
-   check with qualification already moved it, 2026-12-22); no Rust row exists.
+   (`include_bytes!`) and records its sha256. The Rust scorer id hashes only the listed `src/` files
+   (`scoring_files.rs` `lang_hash`), so a rule edit alone does not move it; the two edits of
+   preparation's licence check on 2026-12-22 did; no Rust row exists.
 2. Dispatch `qualify-m2-rust.yml` one window at a time and commit each window's
    `qualification.jsonl` to `selection/m2-rust/` before the next. Not while a sweep runs (both sides
    refuse).
@@ -215,7 +208,7 @@ and walk the popularity bands. Still open before the first window:
   (`pilot rust-prepare`, `rust-verify`, docs/pilot-rust.md) is the only preparation today.
 * Assembly of the qualifying builds (`tree-<index>-<arch>`: the runner's snapshots with `mir/`) and the
   vendored source tree into the raw layout `rust-prepare` reads, with the screen's `license_gate`,
-  `license_record` and `dependency_license_record` in `projects/<project>/dependencies.json` (what
+  `license_files` and `dependency_license_record` in `projects/<project>/dependencies.json` (what
   `licence_evidence` checks against the tree), then preparation with the 150-row cap,
   truth, `m2-rust-sample-v1`, duplicate audits and the corpus files of CPP-9's list.
 * Storage (M2-D19, revisit before the Rust upload): the pilot's unstripped binaries averaged about

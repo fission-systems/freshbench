@@ -49,7 +49,7 @@ class RuleTest(unittest.TestCase):
         c = RULE["candidates"]
         self.assertNotIn("created_on_or_after", c)
         self.assertNotIn("root_commit_on_or_after", RULE)
-        self.assertEqual((c["stars"], c["max_size_kb"], RULE["license_gate"]), ([50, None], 2097152, "osi-v1"))
+        self.assertEqual((c["stars"], c["max_size_kb"], RULE["license_gate"]), ([50, None], 2097152, "github-osi"))
         self.assertEqual(len(c["licenses"]), 39)
         self.assertEqual(c["licenses"]["other"], "NOASSERTION")
         self.assertIn("gpl-3.0", c["licenses"])

@@ -2,11 +2,11 @@
 """Qualification of the candidates of the M2 Rust corpus `m2-rust` (docs/rfc-m2-corpus.md 6.3, 12).
 
 The rule is `selection/m2-rust/rule.json`, an open rule (the candidate scope of 2026-12-21:
-popularity strata, no cutoff, `license_gate: "osi-v1"`); <candidates> is its snapshot directory
+popularity strata, no cutoff, `license_gate: "github-osi"`); <candidates> is its snapshot directory
 `selection/m2-rust` (or the header `candidates.json`), read and audited by `build/m2_qualify.py`
 `load_candidates`. plan, screen, build and decide read the rule through `m2_qualify.check_rule` (M2-D21's
-`manifest_license` is refused under osi-v1) and `effective_rule` (`large_repository_budgets`, M2-D23,
-in place of `budget_s`), and this driver's `check_rust_rule` (osi-v1 is the only dependency gate it
+`manifest_license` is refused under github-osi) and `effective_rule` (`large_repository_budgets`, M2-D23,
+in place of `budget_s`), and this driver's `check_rust_rule` (github-osi is the only gate it
 has). The steps and their arguments are `build/m2_qualify.py`'s, each one job of
 `.github/workflows/qualify-m2-rust.yml`:
 
@@ -16,12 +16,11 @@ has). The steps and their arguments are `build/m2_qualify.py`'s, each one job of
          the rule).
   stale  <q.jsonl or -> <runs.json>           as m2_qualify
   screen <rule> <candidates> <index> <out> <tree-dir> [<licence-dir>]
-         no build: the rule re-checks (the GitHub licence is one of the rule's OSI ids or `other`,
-         `license_not_osi` otherwise), the root commits (CPP-2's fetch; their dates recorded, no
+         no build: the rule re-checks (the licence GitHub detected is one of the rule's OSI ids,
+         `license_not_osi` otherwise, `other` included), the root commits (CPP-2's fetch; their dates recorded, no
          cutoff), the clone at the pin with submodules, the Cargo gates (a root `Cargo.toml`, a
          committed `Cargo.lock` (M2-D14), `rust-version` the pinned rustc can build, a `fn main`), the
-         project's own licence files under the rule's gate (build/m2_license_osi.py `check`, as the
-         shared screen), then the only step with a network: `cargo vendor --locked` in the pinned
+         project's own licence files (at least one, none read, as the shared screen), then the only step with a network: `cargo vendor --locked` in the pinned
          image, and `m2_qualify.dependency_licenses` on every crate directory cargo vendor wrote
          (`within="vendor"`). Writes <out>/screen.json; every licence file, the vendored crates' too,
          goes to <licence-dir>; a candidate that passes leaves the vendored tree in
@@ -42,13 +41,12 @@ and the plan/decide machinery are its own. What is Rust's is here. The infrastru
 (`vendor_fetch_failed`, `image_mismatch`) join m2_qualify's INFRASTRUCTURE for this process, so they
 are retried and capped like its own.
 
-Dependency licences (osi-v1, #289). Each directory `cargo vendor` writes under `vendor/` is one
-dependency; every one of them, resolved for a target or not (cargo vendors every platform's crates,
-and all of them ship in the screened tree), must hold licence files that pass the same osi-v1 scan as
-the project's and at least one whole licence text or standard header (`dependency_license_missing`
-otherwise: a crate's Cargo.toml `license` field is not a licence text). A licence file under `vendor/`
-outside every crate directory fails too. The record (`dependency_license_record`) has each crate's
-files, expressions and copyleft ids, for M2-D24. `cargo metadata` for each target still refuses a
+Dependency licences (`m2_qualify.dependency_licenses`). Each directory `cargo vendor` writes under
+`vendor/` is one dependency; every one of them, resolved for a target or not (cargo vendors every
+platform's crates, and all of them ship in the screened tree), must hold a licence file
+(`dependency_license_missing` otherwise: a crate's Cargo.toml `license` field is not one). No file is
+read, so a crate's licence is not known. The record (`dependency_license_record`) has each crate's
+licence files, which ship with the corpus. `cargo metadata` for each target still refuses a
 package whose manifest is outside the tree (`dependency_outside_tree`) and counts the resolved crates.
 
 Execution. On the runner nothing the candidate built is executed. `cargo vendor` and `cargo metadata`
@@ -63,7 +61,6 @@ import json, os, re, shutil, struct, subprocess, sys, time, tomllib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import m2_qualify as mq  # noqa: E402
-import m2_license_osi  # noqa: E402
 
 RUST_INFRA = {"vendor_fetch_failed", "image_mismatch"}
 mq.INFRASTRUCTURE = mq.INFRASTRUCTURE | RUST_INFRA
@@ -270,10 +267,10 @@ def vendored_crates(src):
 
 
 def dependency_gate(rule, src):
-    """`resolved` (which also removes the metadata files), then osi-v1 on every vendored crate
+    """`resolved` (which also removes the metadata files), then a licence file for every vendored crate
     (`m2_qualify.dependency_licenses`, `within="vendor"`). Returns (result or None, record):
-    `dependency_outside_tree`, or `dependency_license_failed` / `dependency_license_missing` with the
-    shared gate's problems in `why`; the shared gate's record is `dependency_license_record`."""
+    `dependency_outside_tree`, or `dependency_license_missing` with the crates that have none in
+    `why`; the shared step's record is `dependency_license_record`."""
     res, rec = resolved(rule, src)
     if res:
         return res, rec
@@ -302,9 +299,9 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     v = mq.base_record(c)
     cut = rule["candidates"].get("created_on_or_after")  # an open rule has no cutoff (RFC 8.0)
     root_cut = rule.get("root_commit_on_or_after")
-    gate = m2_license_osi.gate(rule)
-    if c["license"] not in rule["candidates"]["licenses"].values():
-        return {**v, "result": "license_not_permissive" if gate == "cpp7" else "license_not_osi"}
+    refused = mq.license_refused(rule, c)
+    if refused:
+        return {**v, "result": refused}
     if not c["commit"]:
         return {**v, "result": "no_head"}
     if cut is not None and mq.utc(c["created_at"]) < mq.utc(cut):
@@ -345,16 +342,12 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     v.update(rec)
     if res:
         return {**v, "result": res}
-    # the project's own licence files under the rule's gate; vendor/ is replaced by cargo vendor and
-    # checked by the dependency gate
+    # the project's own licence files; vendor/ is replaced by cargo vendor and checked by the
+    # dependency gate
     texts = [t for t in mq.license_texts(src) if not t.startswith("vendor/")]
     v["license_files"] = texts
     copy_texts(src, texts, lic_dir)
-    res, bad, record = m2_license_osi.check(rule, src, texts)
-    if record is not None:  # osi-v1: the SPDX expressions found and the copyleft ids (source to ship)
-        v["license_record"] = record
-    if res == "license_scan_failed":
-        return {**v, "result": res, "why": bad[:20]}
+    res, _ = mq.project_licences(rule, src, texts)
     if res:
         return {**v, "result": res}
     image = os.environ.get("FB_IMAGE", "")
@@ -573,11 +566,9 @@ def plan_allowed(rule):
 
 
 def check_rust_rule(rule):
-    """The vendored crates' only licence gate here is osi-v1's (`m2_qualify.dependency_licenses`):
+    """The vendored crates' only licence step here is github-osi's (`m2_qualify.dependency_licenses`):
     a rule under another gate is refused before any step, never screened with a gate half applied."""
-    if m2_license_osi.gate(rule) != "osi-v1":
-        raise SystemExit(f"{rule.get('corpus')}: license_gate is {m2_license_osi.gate(rule)!r}; "
-                         "build/m2_qualify_rust.py has only the osi-v1 dependency gate")
+    mq.require_github_osi(rule, "build/m2_qualify_rust.py")
     return rule
 
 
