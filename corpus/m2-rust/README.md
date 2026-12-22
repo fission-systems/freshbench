@@ -119,7 +119,9 @@ A candidate qualifies when, in this order (the first failure is its verdict):
    dependency gate (`build/m2_qualify.py` `dependency_licenses`, `within="vendor"`, #289): its licence
    files must be whole OSI texts (`dependency_license_failed`, also for a licence file under `vendor/`
    outside every crate), and it must have at least one whole licence text or standard header
-   (`dependency_license_missing`: a crate's Cargo.toml `license` field is not a text). Copyleft
+   (`dependency_license_missing`: a crate's Cargo.toml `license` field is not a text; decided by the
+   owner on 2026-12-22: a candidate with such a crate fails, with no path that accepts the declared
+   expression instead of a text). Copyleft
    crates pass and are recorded in `dependency_license_record` (M2-D24). The vendored crates' licence
    files ship in `license-<index>` too. Preparation (`rust_prepare::permissive`) still applies the
    pilot's seventeen-id list to each crate's declared `license`; aligning it is an open decision
@@ -181,7 +183,9 @@ and walk the popularity bands. Still open before the first window:
   licence; qualification now admits every OSI crate (`open_decisions.dependency_licenses`);
 * the size-strata reserve (S1-S7) is not applied by any code yet; the large-repository budgets are
   applied and are a paper estimate;
-* the shared osi-v1 dependency gate on ordinary crates.io crates. Measured on 2026-12-22 on one
+* the shared osi-v1 dependency gate on ordinary crates.io crates (#290 teaches it the Unicode-3.0
+  attribution trailer and statement files beside their texts; after it, the same lock file gives 227
+  pass, 24 missing and 6 failed). Measured on 2026-12-22 on one
   lock file that is not a candidate (FreshBench's own `Cargo.lock`: all 257 crates.io packages,
   each run alone through `dependency_licenses` as `cargo vendor` lays it out): 200 pass, 24 are
   `dependency_license_missing` (no licence file, only Cargo.toml's `license`: `objc2-*`, `r-efi`,
