@@ -1,10 +1,10 @@
 # FreshBench corpus `m2-zig`
 
 **Not yet qualified. The rule is proposed, not decided.** No candidate has a qualification verdict,
-no image with Zig is built or pinned, no manifest, truth or sample exists, and nothing is on Hugging
+no manifest, truth or sample exists, and nothing is on Hugging
 Face. FreshBench has no Zig scorer yet (see [Before truth](#before-truth-scorer-prerequisites)).
-`qualify-m2-zig.yml` refuses to start until the rule says `"status": "decided"` and `ci/pins.env` pins
-`BUILD_IMAGE_ZIG` by digest. M1 and `m2-cpp` are untouched.
+`qualify-m2-zig.yml` refuses to start until the rule says `"status": "decided"`; its image is pinned as
+`BUILD_IMAGE_ZIG` in `ci/pins.env`. M1 and `m2-cpp` are untouched.
 
 | | |
 |---|---|
@@ -13,7 +13,7 @@ Face. FreshBench has no Zig scorer yet (see [Before truth](#before-truth-scorer-
 | candidates | [`selection/m2-zig/candidates.json`](../../selection/m2-zig/candidates.json) (header) and `candidates.jsonl.gz`: 600 in three star bands, ordered, every one pinned (each band is shorter than its pinned prefix), no verdict |
 | qualification | `.github/workflows/qualify-m2-zig.yml`, `build/m2_zig_qualify.py` (calls `build/m2_qualify.py`, the shared driver of #289, and `build/m2_license_osi.py`), `build/m2_zig_measure.py` |
 | toolchain | Zig 0.17.1, the newest stable release on 2026-12-21: `zig-x86_64-linux-0.17.1.tar.xz`, 57,411,036 bytes, sha256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a` (`ziglang.org/download/index.json`; its minisign signature verified against ziglang.org's key on 2026-12-21), in `build/Dockerfile.lang` at `/opt/zig` |
-| build image | not built. `image-lang.yml` builds `build/Dockerfile.lang` and, before the push, the Zig smoke (`build/m2_zig_smoke/`); the digest is then committed as `BUILD_IMAGE_ZIG` (its own pin, so `BUILD_IMAGE_LANG` of the other corpora does not move) |
+| build image | `build/Dockerfile.lang`, built by `image-lang.yml` (run 50988938485, 2026-12-22) after the Zig smoke (`build/m2_zig_smoke/`) and pinned as `BUILD_IMAGE_ZIG` in `ci/pins.env` (its own pin, so `BUILD_IMAGE_LANG` of the other corpora does not move); toolchain record in [`toolchains.txt`](toolchains.txt) |
 | dataset | not chosen (one dataset repository per corpus, as M2-D19 decided for `m2-cpp`) |
 
 ## Candidate scope (owner, 2026-12-21)
@@ -186,7 +186,7 @@ The code reads the open rule (#289: the audited snapshot, the bands, no cutoff, 
 project and on every package, the large-repository budgets in the workflow's timeouts). What is still
 open before the first window is the owner's: the rule's `open_decisions` (among them the share
 remainder, 7/7/6, and ZIG-8), the size strata (S1-S7), a measured large build to replace the paper
-budgets, then `"status": "decided"`, the image and its `BUILD_IMAGE_ZIG` digest. Until then
+budgets, then `"status": "decided"`. Until then
 `qualify-m2-zig.yml` refuses to start (the rule is proposed).
 
 ## Zig 0.17.1 facts this rule rests on (measured 2026-12-21)

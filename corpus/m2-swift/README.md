@@ -1,8 +1,8 @@
 # FreshBench corpus `m2-swift`
 
 **Not yet qualified.** The rule is proposed, not decided
-([`docs/rfc-m2-swift.md`](../../docs/rfc-m2-swift.md)). No build image has been built or pushed, no
-candidate has a qualification verdict, no manifest or truth exists and nothing is on Hugging Face.
+([`docs/rfc-m2-swift.md`](../../docs/rfc-m2-swift.md)). The build images are built and pinned
+(2026-12-22); no candidate has a qualification verdict, no manifest or truth exists and nothing is on Hugging Face.
 FreshBench cannot score Swift yet: there is no Swift source reference, CFG or eligibility rule (RFC
 section 8), so even a frozen `m2-swift` would have no table until that work lands. M1 is untouched.
 
@@ -12,7 +12,7 @@ section 8), so even a frozen `m2-swift` would have no table until that work land
 | rule | [`selection/m2-swift/rule.json`](../../selection/m2-swift/rule.json), `"status": "proposed"` |
 | candidates | [`selection/m2-swift/candidates.json`](../../selection/m2-swift/candidates.json) (header) and `candidates.jsonl.gz`: 10,912 in three star bands, ordered; a prefix of each band pinned; no verdicts |
 | qualification | `.github/workflows/qualify-m2-swift.yml`, `build/m2_swift.py` (on the shared `build/m2_qualify.py`, #289, and `build/m2_license_osi.py`) |
-| build image | `build/Dockerfile.swift` on `swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64`, built per architecture by `.github/workflows/image-swift.yml`; **not built yet**, so `BUILD_IMAGE_SWIFT_X86_64` and `BUILD_IMAGE_SWIFT_AARCH64` are not in `ci/pins.env` and `qualify-m2-swift.yml` refuses to start |
+| build image | `build/Dockerfile.swift` on `swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64`, built per architecture by `.github/workflows/image-swift.yml` (run 50988947389, 2026-12-22) and pinned as `BUILD_IMAGE_SWIFT_X86_64` and `BUILD_IMAGE_SWIFT_AARCH64` in `ci/pins.env`; toolchain records in [`toolchains-x86_64.txt`](toolchains-x86_64.txt) and [`toolchains-aarch64.txt`](toolchains-aarch64.txt) |
 | dataset | none yet (one dataset repository per corpus, M2-D19) |
 
 ## Candidate scope (owner, 2026-12-21)

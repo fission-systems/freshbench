@@ -60,8 +60,8 @@ jobs:
           if ! [[ "$COUNT" =~ ^[0-9]+$ ]] || [ "$COUNT" -lt 1 ] || [ "$COUNT" -gt 128 ]; then echo "count must be 1-128 (two arches: at most 256 build jobs)" >&2; exit 1; fi
           if ! [[ "$MAXP" =~ ^[0-9]+$ ]] || [ "$MAXP" -lt 1 ] || [ "$MAXP" -gt 30 ]; then echo "max_parallel must be 1-30" >&2; exit 1; fi
           source ci/pins.env
-          if ! [[ "${BUILD_IMAGE_LANG:-}" =~ ^ghcr\.io/fission-systems/freshbench-build-lang@sha256:[0-9a-f]{64}$ ]]; then
-            echo "BUILD_IMAGE_LANG in ci/pins.env is not pinned by digest (run image-lang.yml, commit its digest)" >&2; exit 1
+          if ! [[ "${BUILD_IMAGE_GO:-}" =~ ^ghcr\.io/fission-systems/freshbench-build-lang@sha256:[0-9a-f]{64}$ ]]; then
+            echo "BUILD_IMAGE_GO in ci/pins.env is not pinned by digest (run image-lang.yml, commit its digest)" >&2; exit 1
           fi
           for wf in sweep.yml evaluate.yml; do
             for st in queued in_progress; do
@@ -87,11 +87,11 @@ jobs:
           done < runs.txt | jq -s . > runs.json
           prior=(); if [ -f "$PRIOR" ]; then prior=(--prior "$PRIOR"); fi
           python3 build/m2_qualify_go.py stale "$( [ -f "$PRIOR" ] && echo "$PRIOR" || echo - )" runs.json
-          w=$(FB_IMAGE="$BUILD_IMAGE_LANG" python3 build/m2_qualify_go.py plan "$RULE" "$SNAPSHOT" "$COUNT" "${prior[@]}")
+          w=$(FB_IMAGE="$BUILD_IMAGE_GO" python3 build/m2_qualify_go.py plan "$RULE" "$SNAPSHOT" "$COUNT" "${prior[@]}")
           {
             echo "window=$w"
             echo "arches=$(jq -c .arches "$RULE")"
-            echo "image=$BUILD_IMAGE_LANG"
+            echo "image=$BUILD_IMAGE_GO"
           } >> "$GITHUB_OUTPUT"
           echo "window: $(jq -c '[.[].index]' <<< "$w")"
   screen:

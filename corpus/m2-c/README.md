@@ -2,8 +2,8 @@
 
 **Not yet qualified. The rule is proposed, not decided.** `selection/m2-c/rule.json` is
 `"status": "proposed"`: it carries a recommendation for every open item below, and
-`build/m2_qualify.py plan` refuses to open a qualification window while it is proposed. No build
-image has been built for it, no candidate has a verdict, no manifest or truth exists, and nothing is
+`build/m2_qualify.py plan` refuses to open a qualification window while it is proposed. Its build
+image is built and pinned (2026-12-22); no candidate has a verdict, no manifest or truth exists, and nothing is
 on Hugging Face. M1 is untouched.
 
 | | |
@@ -12,7 +12,7 @@ on Hugging Face. M1 is untouched.
 | rule | [`selection/m2-c/rule.json`](../../selection/m2-c/rule.json) (proposed) |
 | candidates | [`selection/m2-c/candidates.json`](../../selection/m2-c/candidates.json) (header) and `candidates.jsonl.gz`: 20,563 in three star bands, ordered; a prefix of each band pinned |
 | qualification | `.github/workflows/qualify-m2-c.yml`, `build/m2_qualify.py`, `build/m2_license_osi.py` (`osi-v1`) |
-| build image | not built: `build/Dockerfile.c`, built by `.github/workflows/image-c.yml` and pinned as `BUILD_IMAGE_M2C` in `ci/pins.env`; `qualify-m2-c.yml` refuses to run without that digest |
+| build image | `build/Dockerfile.c`, built by `.github/workflows/image-c.yml` (run 50988942660, 2026-12-22) and pinned as `BUILD_IMAGE_M2C` in `ci/pins.env`; toolchain record in [`toolchains.txt`](toolchains.txt) |
 | dataset | `sjkim1127/freshbench-m2-c` (one dataset repository per corpus, M2-D19), at a revision this README will pin |
 
 ## What m2-c takes from M1 and from m2-cpp
@@ -205,9 +205,9 @@ Until then nothing is dispatched: the rule is proposed, and the workflow refuses
 
 1. The owner decides the items above and the qualification code reads the open rule (above); the
    rule's `status` changes in a reviewed commit.
-2. **Image.** Dispatch `image-c.yml` (its smoke builds `build/m2_smoke_c/` at O0 with both compilers
-   on all four architectures, checks the relocation section and the strip, before the push); commit
-   its digest as `BUILD_IMAGE_M2C` in `ci/pins.env` and its toolchain record here.
+2. **Image.** Done on 2026-12-22: `image-c.yml` run 50988942660 (its smoke built `build/m2_smoke_c/`
+   at O0 with both compilers on all four architectures and checked the relocation section and the
+   strip before the push); digest in `ci/pins.env`, toolchain record in `toolchains.txt`.
 3. **Qualification**, one `qualify-m2-c.yml` window at a time (at most 64 candidates: four
    architectures, 256 build jobs), band by band within each band's pinned prefix; commit each
    window's `qualification.jsonl` to `selection/m2-c/` before the next. It refuses to run beside a sweep, an evaluation or an `m2-cpp` qualification.

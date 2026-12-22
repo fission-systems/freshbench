@@ -1,0 +1,18 @@
+base_image=swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+image=ghcr.io/fission-systems/freshbench-build-swift@sha256:37ca7f42f6eb67f78c6bfebd3fe7f641b6b7cfba92dca3561567c342c2d6e45b
+arch=x86_64
+dockerfile=build/Dockerfile.swift sha256=626e20080a2f4187cca941bbdaa80147198d34a012670c34f2fae40466e87158
+--- swift / clang / llvm-strip / python
+Swift version 6.4.4 (swift-6.4.4-RELEASE)
+Target: x86_64-unknown-linux-gnu
+clang version 21.0.0 (https://github.com/swiftlang/llvm-project.git b665d3e35c3c225c729256d26f44c187d9681a70)
+llvm-strip, compatible with GNU strip
+Python 3.12.3
+--- packages added
+python3-minimal	3.12.3-0ubuntu2.1
+python3-pyelftools	0.30-1
+python3.12-minimal	3.12.3-1ubuntu0.19
+--- scripts in the image
+8b24b997e74cf29512acd827f84c74866cc64c9574636eab9121516d55a6d705  /usr/local/bin/swift_build.py
+2997852643c26fc3ef8246689c495110320dd1fac5b43bc3c0bc17b7b1281262  /usr/local/bin/swift_analyze.py
+3c46855d291eb8bfdcfef9b55eb79169df418d0958156f3990938a3447ba5f33  /usr/local/bin/fb_postbuild.py
