@@ -62,8 +62,8 @@ say so and fix the cause.
   dispatched before the owner decides the rule, and `sweep.yml` refuses to start while a qualification
   runs.
 - `measure-m2-budgets.yml` measures the large-repository budgets of the M2 rules (M2-D23) on GitHub-hosted
-  runners: the N largest candidates of each language's pinned snapshot through that language's own screen and
-  build driver (`build/m2_measure.py`), every budget raised to a hosted job's 6 hours, timed per step. It is not a
+  runners: the `tries` largest candidates of each language's pinned snapshot go through that language's own
+  screen, and the first `top` of them that pass through its build driver (`build/m2_measure.py`), every budget raised to a hosted job's 6 hours, timed per step. It is not a
   qualification: no window, no decide, no `qualification` artifact; it takes the `qualify-m2` lock and the
   qualify-m2-* plan guard, uploads `budget-measurement-<lang>` (JSON) and edits no rule. Manual only.
 - `probe.yml` is a diagnostic. It is not a benchmark result.

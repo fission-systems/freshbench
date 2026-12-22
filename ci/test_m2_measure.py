@@ -158,6 +158,17 @@ class PinTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 mm.plan("go", bad, PINS)
 
+    def test_plan_screens_the_tries_largest_and_builds_top_of_them(self):
+        p = mm.plan("go", 3, PINS, tries=10)
+        self.assertEqual((p["top"], p["tries"]), (3, 10))
+        self.assertEqual([s["index"] for s in p["screens"]], [t["index"] for t in mm.targets("go", 10)])
+        self.assertIn("first 3", p["selection"])
+        self.assertIn("10 candidate(s)", p["selection"])
+        self.assertEqual(mm.plan("go", 3, PINS)["tries"], 3)  # no tries given: only the top are screened
+        for bad in (2, 0, 21, "10"):  # fewer than top, or more than a run may screen per language
+            with self.assertRaises(SystemExit):
+                mm.plan("go", 3, PINS, tries=bad)
+
     def test_plan_prints_the_selection_rule_and_each_target(self):
         text = mm.plan_markdown(mm.plan("go", 2, PINS))
         self.assertIn("size_kb", text)
@@ -429,6 +440,33 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual((sw["aarch64"]["runner"], sw["aarch64"]["image"]), ("ubuntu-24.04-arm", PINS["BUILD_IMAGE_SWIFT_AARCH64"]))
         self.assertTrue(all(b["freshbench"] == (b["lang"] in ("c", "cpp-r2", "go", "rust")) for b in builds))
 
+    def test_gather_builds_the_first_top_that_pass_in_size_order(self):
+        plan = mm.plan("cpp-r2", 2, PINS, tries=5)
+        order = [s["index"] for s in plan["screens"]]
+        with tempfile.TemporaryDirectory() as d:
+            for k, i in enumerate(order):  # the 1st and 3rd largest fail, the others pass
+                (piece(d, "cpp-r2", "screen", i) / "screen").mkdir()
+                (Path(d) / f"measure-piece-cpp-r2-{i}-screen" / "screen" / "screen.json").write_text(json.dumps(
+                    {"index": i, "result": "no_main" if k in (0, 2) else "screened", "tree_sha256": "e" * 64}))
+            builds = mm.gather(d, plan)
+            got = sorted({(b["rank"], b["index"]) for b in builds})
+            self.assertEqual(got, [(2, order[1]), (4, order[3])])  # never the 5th, which also passed
+            self.assertEqual(len(builds), 2 * len(plan["languages"]["cpp-r2"]["arches"]))
+
+    def test_the_summary_says_when_fewer_than_top_passed_the_screen(self):
+        plan = mm.plan("go", 2, PINS, tries=3)
+        order = [s["index"] for s in plan["screens"]]
+        with tempfile.TemporaryDirectory() as d:
+            for i in order:
+                piece(d, "go", "screen", i, steps=[("screen", None, 10.0)], result="no_main",
+                      timing={"elapsed_s": 20.0, "overhead_s": 10.0})
+            summary, text = mm.summarize(d, plan, [], str(Path(d) / "out"))
+        go = summary["go"]
+        self.assertEqual((go["built_targets"], go["wanted_targets"], go["screened_targets"]), (0, 2, 3))
+        self.assertTrue(go["partial"])
+        self.assertIsNone(go["fit"]["fits_hosted_job"])  # nothing was built: the rule's values prove nothing
+        self.assertIn("0 of the 2 wanted targets were built", text)
+
     def test_the_summary_takes_the_maximum_and_states_what_is_unmeasured(self):
         plan = mm.plan("go", 2, PINS)
         t = [s["index"] for s in plan["screens"]]
@@ -529,6 +567,13 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(lang["options"], ["all", *LANGS])
         self.assertEqual(list(mm.LANGUAGES), list(LANGS))
         self.assertFalse(WORKFLOW.name.startswith("qualify-m2-"))  # not a qualification (test_m2_qualify_open)
+
+    def test_plan_gets_the_number_of_candidates_to_screen(self):
+        self.assertEqual(self.on["workflow_dispatch"]["inputs"]["tries"]["default"], "10")
+        plan = "\n".join(s.get("run", "") for s in self.wf["jobs"]["plan"]["steps"])
+        self.assertIn('--tries "$TRIES"', plan)
+        # one matrix holds every screen of `all`: GitHub refuses more than 256 jobs
+        self.assertLessEqual(mm.MAX_TRIES * len(LANGS), 256)
 
     def test_it_takes_the_qualify_m2_lock_and_the_plan_guard(self):
         self.assertEqual(self.wf["concurrency"], {"group": "qualify-m2", "cancel-in-progress": False})
