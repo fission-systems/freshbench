@@ -17,13 +17,15 @@ image as its qualify-m2-<lang> workflow. Two things differ, both only for the du
 A verdict in a measurement is what the driver returned under the raised budgets: never qualification
 evidence.
 
-Targets (`largest`), mechanical, never hand-picked: per language, the N candidates (default 3) with
-the largest `size_kb` of the committed open snapshot, among the rows inside each band's pinned prefix
+Targets (`largest`), mechanical, never hand-picked: per language, the `--tries` candidates with the
+largest `size_kb` of the committed open snapshot, among the rows inside each band's pinned prefix
 (the rule's `pin_prefix` plus the snapshot's checked `extend` records, `m2_qualify.load_candidates`)
-that carry a commit; ties by the selection hash, ascending.
+that carry a commit; ties by the selection hash, ascending. All of them are screened, and the first
+`--top` in that order that pass are built (`gather`): qualification builds only what passes the
+screen, so the budgets must hold for the largest of those.
 
 Commands (each one step of .github/workflows/measure-m2-budgets.yml):
-  plan    <language|all> [--top N] [--pins ci/pins.env] [--out plan.json] [--summary file.md]
+  plan    <language|all> [--top N] [--tries M] [--pins ci/pins.env] [--out plan.json] [--summary file.md]
           the targets, rule, images and runners of each language; a language whose image is not pinned
           by digest in ci/pins.env is refused (alone: the command fails; under `all`: reported)
   screen  <lang> <index> <dir>          the driver's screen; <dir>/measurement.json, screen/, tree/
@@ -32,8 +34,8 @@ Commands (each one step of .github/workflows/measure-m2-budgets.yml):
   pack    <dir>                         the qualify workflows' pack of <dir>/q/snap, timed, then deleted
   finish  <dir> --t0 <epoch> [--image-step-s N] [--lang L --kind K --index I [--arch A]]
                                         the job's elapsed time and its overhead
-  gather  <pieces-dir> <plan.json>      the build matrix: every screened target (the driver's
-                                        `passed`) on every arch of its rule
+  gather  <pieces-dir> <plan.json>      the build matrix: the first `top` screened targets (the
+                                        driver's `passed`) in size order, on every arch of the rule
   summary <pieces-dir> <plan.json> <builds.json> <out-dir>
                                         per language: the maximum per step, the implied budgets
                                         (1.5 x, rounded up to 300 s), whether the jobs fit 6 hours;
@@ -57,9 +59,11 @@ RAISED_OUTPUT_FILES = 1 << 30
 RAISED = ("budget_s", "max_build_output_bytes", "max_build_output_files")
 MARGIN, ROUND_S = 1.5, 300
 GIB = 1 << 30
-SELECTION = ("the {top} candidate(s) with the largest `size_kb` pinned in the committed open snapshot, among "
+MAX_TOP, MAX_TRIES = 5, 20  # `all` screens MAX_TRIES per language in one matrix (GitHub: 256 jobs)
+SELECTION = ("the {tries} candidate(s) with the largest `size_kb` pinned in the committed open snapshot, among "
              "the rows inside each band's pinned prefix (the rule's pin_prefix plus the snapshot's checked "
-             "extend records) that carry a commit; ties by the selection hash, ascending")
+             "extend records) that carry a commit, ties by the selection hash, ascending, are screened; the "
+             "first {top} in that order that pass are built")
 MARGIN_TEXT = f"implied budget = max(300 s, measured maximum x {MARGIN}, rounded up to a multiple of {ROUND_S} s)"
 TELEMETRY = ("FRESHBENCH_SENTRY", "FISSION_SENTRY", "SENTRY_DSN")
 PACK_TIMEOUT_S = 1080  # inside the workflow's 20-minute pack step
@@ -467,12 +471,16 @@ def rel(path):
     return os.path.relpath(p, REPO) if p.startswith(REPO + os.sep) else p
 
 
-def plan(language, top, pins, rule_paths=None):
+def plan(language, top, pins, rule_paths=None, tries=None):
     if language != "all" and language not in LANGUAGES:
         raise SystemExit(f"language {language!r} is not one of all, {', '.join(LANGUAGES)}")
-    if not isinstance(top, int) or not 1 <= top <= 5:
-        raise SystemExit("top must be 1-5")
-    out = {"language": language, "top": top, "selection": SELECTION.format(top=top), "margin": MARGIN_TEXT,
+    if not isinstance(top, int) or not 1 <= top <= MAX_TOP:
+        raise SystemExit(f"top must be 1-{MAX_TOP}")
+    tries = top if tries is None else tries
+    if not isinstance(tries, int) or not top <= tries <= MAX_TRIES:
+        raise SystemExit(f"tries must be from top ({top}) to {MAX_TRIES}")
+    out = {"language": language, "top": top, "tries": tries,
+           "selection": SELECTION.format(top=top, tries=tries), "margin": MARGIN_TEXT,
            "hosted_job_limit_s": HOSTED_JOB_LIMIT_S, "languages": {}, "refused": {}, "screens": []}
     for lang in (LANGUAGES if language == "all" else [language]):
         spec = LANGUAGES[lang]
@@ -484,7 +492,7 @@ def plan(language, top, pins, rule_paths=None):
                 raise SystemExit(why)
             out["refused"][lang] = why
             continue
-        ts = largest(cands, top)
+        ts = largest(cands, tries)
         out["languages"][lang] = {
             "corpus": rule["corpus"], "rule": rel(rp), "rule_sha256": sha256_of(rp), "status": rule.get("status"),
             "driver": f"build/{spec['driver']}.py", "arches": rule["arches"],
@@ -683,7 +691,8 @@ PIECE = re.compile(r"measure-piece-(.+)-([0-9]+)-(screen|[a-z0-9_]+)")
 
 
 def gather(pieces_dir, p):
-    """The build jobs: every target the driver's own `passed` finds screened, on every arch of its rule."""
+    """The build jobs: of the targets the driver's own `passed` finds screened, the first `top` in
+    size order (their rank), on every arch of the rule."""
     tmp = tempfile.mkdtemp(prefix="m2-measure-gather-")
     try:
         for e in sorted(os.listdir(pieces_dir)):
@@ -705,9 +714,7 @@ def gather(pieces_dir, p):
                 driver(lang).main(["passed", os.path.join(tmp, lang)])
             passed = json.loads(buf.getvalue().strip().splitlines()[-1])
             by = {t["index"]: t for t in L["targets"]}
-            for i in passed:
-                if i not in by:
-                    continue
+            for i in sorted((i for i in passed if i in by), key=lambda i: by[i]["rank"])[:p["top"]]:
                 for arch in L["arches"]:
                     builds.append({"lang": lang, "index": i, "rank": by[i]["rank"], "repo": by[i]["repo"], "arch": arch,
                                    "runner": L["runners"][arch], "image": L["images"][arch], "freshbench": L["freshbench"]})
@@ -814,6 +821,8 @@ def summarize(pieces_dir, p, builds, out_dir):
                 [f"build {b['index']} {b['arch']}" for b in builds if b["lang"] == lang]
             have = {job_id(r) for r in jobs}
             missing = [x for x in expected if x not in have]
+            built = len({b["index"] for b in builds if b["lang"] == lang})
+            short = built < p["top"]  # too few candidates passed the screen
             st = step_maxima(jobs)
             bjobs = [r for r in jobs if r.get("kind") == "build" and r.get("job_timing")]
             budgets = {}
@@ -847,8 +856,8 @@ def summarize(pieces_dir, p, builds, out_dir):
                    "hosted_job_limit_s": HOSTED_JOB_LIMIT_S}
             # A cut step or a job without a record makes the worst case a lower bound: it can show that a
             # job does not fit, never that it fits (None = unknown).
-            fit["lower_bound"] = bool(missing) or any(v["lower_bound"] for v in budgets.values())
-            if fit["build_job_worst_s"] is None:
+            fit["lower_bound"] = bool(missing) or short or any(v["lower_bound"] for v in budgets.values())
+            if fit["build_job_worst_s"] is None or not bjobs:  # no build: the rule's values prove nothing
                 fit["fits_hosted_job"] = None
             elif fit["build_job_worst_s"] > HOSTED_JOB_LIMIT_S or fit["screen_job_worst_s"] > HOSTED_JOB_LIMIT_S:
                 fit["fits_hosted_job"] = False
@@ -860,7 +869,8 @@ def summarize(pieces_dir, p, builds, out_dir):
             cut = [job_id(r) for r in jobs if r.get("open") or r.get("exit")]
             s = {"language": lang, "corpus": L["corpus"], "rule": L["rule"], "rule_sha256": L["rule_sha256"],
                  "status": L["status"], "targets": L["targets"], "selection": p["selection"], "margin": MARGIN_TEXT,
-                 "partial": bool(missing), "missing": missing, "cut_or_ended_early": cut,
+                 "screened_targets": len(L["targets"]), "wanted_targets": p["top"], "built_targets": built,
+                 "partial": bool(missing) or short, "missing": missing, "cut_or_ended_early": cut,
                  "results": {job_id(r): (r.get("result") or {}).get("result") for r in jobs},
                  "steps": st, "budgets": budgets, "outputs": output_maxima(jobs),
                  "disk": {"peak_used_bytes": max(peaks) if peaks else None, "min_free_bytes": min(frees) if frees else None},
@@ -881,7 +891,10 @@ def section(lang, s):
         return "not measured" if v is None else f"{'>= ' if lb else ''}{v:.0f}"
 
     md = [f"### {lang} (`{s['corpus']}`, `{s['rule']}`, {s['status']})", ""]
-    if s["partial"]:
+    if s["built_targets"] < s["wanted_targets"]:
+        md += [f"**partial**: {s['built_targets']} of the {s['wanted_targets']} wanted targets were built: too few of "
+               f"the {s['screened_targets']} screened passed", ""]
+    if s["missing"]:
         md += [f"**partial**: no record of {', '.join(s['missing'])}", ""]
     if s["cut_or_ended_early"]:
         md += [f"cut or ended early (open steps are a lower bound): {', '.join(s['cut_or_ended_early'])}", ""]
@@ -891,7 +904,7 @@ def section(lang, s):
         md.append(f"| {k} | {b['rule_s']} | {secs(b['measured_s'], b['lower_bound'])} | {b['where'] or '-'} | {imp} |")
     f = s["fit"]
     verdict = {True: "fits", False: "does NOT fit"}.get(
-        f["fits_hosted_job"], "unknown (a cut step or a missing job makes it a lower bound)"
+        f["fits_hosted_job"], "unknown (a cut step, a missing job or too few built targets make it a lower bound)"
         if f.get("lower_bound") and f["build_job_worst_s"] is not None else "unknown")
     md += ["", f"Worst case under the implied budgets: build job {f['build_job_worst_s']} s, screen job "
            f"{f['screen_job_worst_s']} s: {verdict} in a hosted job's {HOSTED_JOB_LIMIT_S} s"
@@ -928,8 +941,9 @@ def main(argv):
         raise SystemExit(__doc__)
     cmd = argv[0]
     if cmd == "plan":
-        o, rest = opts(argv[1:], ("--top", "--pins", "--out", "--summary"))
-        p = plan(rest[0], int(o.get("--top", "3")), read_pins(o.get("--pins", os.path.join(REPO, "ci", "pins.env"))))
+        o, rest = opts(argv[1:], ("--top", "--tries", "--pins", "--out", "--summary"))
+        p = plan(rest[0], int(o.get("--top", "3")), read_pins(o.get("--pins", os.path.join(REPO, "ci", "pins.env"))),
+                 tries=int(o["--tries"]) if "--tries" in o else None)
         text = json.dumps(p, sort_keys=True)
         if "--out" in o:
             with open(o["--out"], "w") as f:
