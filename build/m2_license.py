@@ -30,9 +30,9 @@ hyphens, bidi controls); a word mixing two scripts fails the file (`confusable`)
   (`full_license_text`: a canonical text of the ten, or Creative Commons / CC0 operative text), which
   must then be one of the ten like any licence file.
 
-`scan(src, texts, allowed)` applies them to the licence files of a tree. A rule with
-`"license_gate": "osi-v1"` uses build/m2_license_osi.py instead (every OSI licence, by whole SPDX
-texts). The C++ pilot's classifier
+`scan(src, texts, allowed)` applies them to the licence files of a tree. It is the gate of m2-cpp r1
+alone: under `"license_gate": "github-osi"` build/m2_qualify.py uses only `is_license_file` and
+`is_attribution` from here, and reads no licence text. The C++ pilot's classifier
 (`lang_pilot.classify`) is not used and not changed, so the pilots' verdicts stay reproducible.
 """
 import os, re, unicodedata

@@ -25,11 +25,11 @@ Numbers marked *measured* were counted during the audit; *paper* numbers are est
 | 8 | `submodule_unavailable`, a candidate verdict, for submodule failures fixed by the pinned tree (D2) | §4: 5 clone failures are deterministic | 5 verdicts named by their cause, after one attempt |
 | 9 | GitHub `git@` / `ssh://` submodule URLs fetched over https (D2) | §4: 2 of the 5 fail only on `transport 'ssh' not allowed`; the submodule commit is pinned by the tree, so the transport cannot change the bytes | 2 candidates reach the licence scan (measured cause) |
 | 10 | a failed build keeps `build.json` (bounded step tails) in its artifact and a `failure_class` in its verdict (D5) | §5.1: r1 kept no reason for any of 207 build failures | evidence only |
-| 11 | ~~added licence templates and concatenated canonical texts (D3)~~ superseded: the licence gate is `osi-v1` (every OSI licence); these findings are input to it | §3.2, §3.4: permissive texts outside the ten templates | paper: about 7 candidates sole-caused, about 0.3 qualifiers |
+| 11 | ~~added licence templates and concatenated canonical texts (D3)~~ superseded: the licence gate is `github-osi`, which reads no licence text | §3.2, §3.4: permissive texts outside the ten templates | paper: about 7 candidates sole-caused, about 0.3 qualifiers |
 | 12 | ~~if the pool runs out before 30 qualifiers, the corpus is every qualifier (D6)~~ superseded: each popularity band is its first 10 qualifiers or, short, every qualifier of the band with its count | §6: the pool is projected to give about 12 (paper) | stop rule only |
 
 From the owner's candidate scope (not from the audit): the window (no cutoff, no star cap, every
-OSI licence and `other`, 2 GiB), the licence gate `osi-v1`, the popularity strata, the size strata
+OSI licence and `other`, 2 GiB), the licence gate `github-osi`, the popularity strata, the size strata
 (proposed) and the large-repository budgets (paper estimate). Every other field (gates, `projects`,
 arches, compilers, configs, thresholds, budgets, container limits, image) is r1's. Nothing is changed to raise the yield alone: items 6 to 9
 rename or correctly retry failures, and the licence-policy items (11) are proposals for the owner,
@@ -47,10 +47,12 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
   Creation and root-commit dates are still recorded as metadata; no selection rule and no score
   reads them. r1's cutoff 2026-01-01 (CPP-2), its 3,000-star cap and the re-qualification of r1's
   1,152 candidates (D1) are gone.
-* **Every OSI-approved licence, copyleft included, and `other`.** The repository's GitHub licence
-  key only narrows the population (`candidates.licenses_from` in the rule names the sources); the
-  licence gate `osi-v1` (#286, `build/m2_license_osi.py`) decides on the licence files. A repository
-  with no licence is not a candidate.
+* **Every OSI-approved licence, copyleft included.** The licence is the one GitHub detected for the
+  repository, pinned in the snapshot row (gate `github-osi`, owner, 2026-12-22). It must be one of
+  the rule's `candidates.licenses`; `other` (NOASSERTION) is in the snapshot but fails before the
+  clone (`license_not_osi`), and a repository with no licence is not a candidate. No licence text is
+  read, so a non-OSI licence on vendored code or a dependency is not detected
+  (`docs/rfc-m2-corpus.md`, M2-D25).
 * **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets and output caps for large
   repositories are a paper estimate (`large_repository_budgets`, M2-D23), replaced by one measured
   build before the rule is fixed.
@@ -122,10 +124,9 @@ Dumb-HTTP submodule servers without shallow fetch: recommended `submodule_unavai
 clone fallback (unbounded size and time).
 
 **D3. Licence policy.** *Superseded 2026-12-21 by the candidate scope:* every OSI-approved licence,
-copyleft included, through the shared gate version `osi-v1`, which landed with #286 (`build/m2_license_osi.py`). The audit's findings for the permissive gate (§3.2, §3.4: the exact
-templates for `Apache-2.0 WITH LLVM-exception`, CC0-1.0, NCSA, curl, libpng-2.0,
-BSD-3-Clause-Clear and Unicode-3.0; concatenated canonical texts; the prose and formats the gate
-cannot classify exactly) are input to `osi-v1`; fail closed stays.
+copyleft included. Since 2026-12-22 the licence is the one GitHub detected (`github-osi`,
+`docs/rfc-m2-corpus.md` M2-D25); no licence text is read, so the audit's findings for the permissive
+gate (§3.2, §3.4) have no gate to act on in r2. They stay as r1's record.
 
 **D4. Build image.** (a) Keep r1's image (recommended); (b) add a fixed set of C++ development
 packages from the same Debian snapshot (Eigen, Boost, fmt, nlohmann-json, OpenCV, …), a new
@@ -145,7 +146,7 @@ with its count, and is never filled from another band or by hand.
 **Open with the scope** (the rule's `open_decisions`): the pinned prefix (recommended 100 x the
 band's share), the size strata S1-S7 of `docs/rfc-stratification.md` and how the size reserve meets
 the popularity bands, the large-repository budgets (M2-D23, a paper estimate), and corresponding
-source for copyleft binaries (M2-D24).
+source for every project (M2-D24).
 
 ## Before qualification: the open rule
 

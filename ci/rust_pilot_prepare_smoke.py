@@ -80,12 +80,12 @@ def smoke(cli, directory, linkers, strip, require_pinned=False):
     license_dir = raw / "projects" / project
     license_dir.mkdir(parents=True)
     shutil.copyfile(fixture / "LICENSE", license_dir / "LICENSE")
-    # the screen's osi-v1 records of this tree (`license_record`, `dependency_license_record`), which
+    # the screen's github-osi records of this tree (`license_files`, `dependency_license_record`), which
     # rust-prepare checks against the tree: the fixture's Apache-2.0 text and no vendored crate
     (license_dir / "dependencies.json").write_text(json.dumps(dict(
-        commit="0" * 40, lang="rust", repo="fission-systems/freshbench", license_gate="osi-v1",
-        license_record=dict(expressions={"LICENSE": ["Apache-2.0"]}, ids=["Apache-2.0"], copyleft=[]),
-        dependency_license_record=dict(dependencies={}, copyleft=[], copyleft_dependencies=[]))))
+        commit="0" * 40, lang="rust", repo="fission-systems/freshbench", license_gate="github-osi",
+        license_files=["LICENSE"],
+        dependency_license_record=dict(dependencies={}, outside_every_dependency=[]))))
     archive(fixture, raw / "sources/smoke.tar.zst")
     builds = [(arch, cfg) for arch in linkers for cfg in ("O0", "O2", "Os")]
     diagnostic = []

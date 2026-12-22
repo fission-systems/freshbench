@@ -10,8 +10,8 @@ name: qualify-m2-c
 # shortfall). Its qualification.jsonl replaces the committed one in a reviewed change before the
 # next window; `plan` refuses to start while a finished run's results are not committed.
 #   screen: no image; root commits (commits only), clone with submodules (one protocol, no
-#           symlinks, no LFS), M1's OSI licence rule with the fail-closed tree scan
-#           (osi-v1, build/m2_license_osi.py); no `main` gate (M1 had none)
+#           symlinks, no LFS), the licence GitHub detected (github-osi; no licence text is read) and
+#           the licence files collected; no `main` gate (M1 had none)
 #   build:  one job per (candidate, arch) that passed the screen, on that tree; the six builds of
 #           the arch offline and confined in the pinned m2-c image (build/Dockerfile.c), M1's O0
 #           count (`freshbench prepare --count-only`, DecBench fingerprints excluded), the

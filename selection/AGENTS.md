@@ -91,7 +91,7 @@ of the superseded window were removed with the cutoff.
 `build/m2_qualify_go.py plan` refuses a window under any other status, so no verdict is made under an
 undecided rule), the snapshot from `enumerate_created.py`, and the windowed `qualify-m2-go.yml`, which
 reuses `build/m2_qualify.py`'s rule and snapshot checks, band walk, fold and infrastructure cap, and
-its `dependency_licenses` (osi-v1) for the vendored modules.
+its `dependency_licenses` (a licence file each) for the vendored modules.
 
 `selection/m2-swift/` (docs/rfc-m2-swift.md) is the same machinery for Swift, under a rule that is
 still `"status": "proposed"`: its snapshot was enumerated by `enumerate_created.py` from that rule (the
@@ -110,20 +110,22 @@ decides; `build/m2_qualify_rust.py plan` refuses a window under any other status
 under an undecided rule), the snapshot from `enumerate_created.py` (the open rule of 2026-12-21: no
 cutoff, OSI licences and `license:other`, popularity strata; M2-D21 is superseded), and the windowed `qualify-m2-rust.yml`, which reuses
 `build/m2_qualify.py`'s rule check, snapshot audit, per-band plan and decide, infrastructure cap and
-osi-v1 gates (the vendored crates through `dependency_licenses`), under the `qualify-m2` lock.
+licence gate (the vendored crates through `dependency_licenses`), under the `qualify-m2` lock.
 
 ### The licence gate of an M2 rule
 
-`"license_gate"` in `rule.json` names the screen's licence gate (build/m2_license_osi.py, `gate`):
+`"license_gate"` in `rule.json` names the screen's licence gate (build/m2_qualify.py, `license_gate`):
 absent or `"cpp7"` is CPP-7's gate (`m2_license.scan`, the ten permissive ids), which `m2-cpp` r1 ran
-and keeps; `"osi-v1"` accepts every OSI-approved licence of the SPDX License List pinned in
-`ci/pins.env` (`SPDX_LICENSE_LIST_*`), copyleft included, by whole canonical texts, fail closed. Any
+and keeps; `"github-osi"` is the six open rules' (docs/rfc-m2-corpus.md M2-D25, owner 2026-12-22). Any
 other value stops the screen. The gate is part of the rule: it is fixed before the first verdict,
-and a verdict made under a gate is final under it (a new gate or SPDX tag is a new gate version).
-A rule under `osi-v1` takes its GitHub `license:` keys from `m2_license_osi.GITHUB_OSI_LICENSES`
-(every key whose `spdx_id` is OSI-approved, plus `other`, whose `NOASSERTION` trees the screen
-decides); a candidate outside them is `license_not_osi`. The screen record then carries
-`license_record` (the SPDX expressions per licence file and the copyleft ids, corpus/AGENTS.md).
+and a verdict made under a gate is final under it.
+Under `github-osi` the licence GitHub detected, pinned in the snapshot row, must be one of the rule's
+`candidates.licenses` and of `m2_qualify.GITHUB_OSI_LICENSES`; `NOASSERTION` (`other`, which the
+snapshots include) and any other id is `license_not_osi` before the clone. The project and every
+fetched dependency need a licence file (`no_license_text`, `dependency_license_missing`); a manifest's
+licence field is not one. The files are recorded (`license_files`, `dependency_license_record`) and
+shipped, never read: a non-OSI licence on vendored code or on a dependency is not detected. Do not add
+a licence text classifier back without an owner decision.
 
 ## Dynamic corpus `d1`
 

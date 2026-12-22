@@ -11,7 +11,7 @@ Face. FreshBench has no Zig scorer yet (see [Before truth](#before-truth-scorer-
 | corpus id | `m2-zig` (a rebuild is `m2-zig-r2`, never an edit) |
 | rule | [`selection/m2-zig/rule.json`](../../selection/m2-zig/rule.json), `"status": "proposed"`; its `open_decisions` are the owner's |
 | candidates | [`selection/m2-zig/candidates.json`](../../selection/m2-zig/candidates.json) (header) and `candidates.jsonl.gz`: 600 in three star bands, ordered, every one pinned (each band is shorter than its pinned prefix), no verdict |
-| qualification | `.github/workflows/qualify-m2-zig.yml`, `build/m2_zig_qualify.py` (calls `build/m2_qualify.py`, the shared driver of #289, and `build/m2_license_osi.py`), `build/m2_zig_measure.py` |
+| qualification | `.github/workflows/qualify-m2-zig.yml`, `build/m2_zig_qualify.py` (calls `build/m2_qualify.py`, the shared driver of #289), `build/m2_zig_measure.py` |
 | toolchain | Zig 0.17.1, the newest stable release on 2026-12-21: `zig-x86_64-linux-0.17.1.tar.xz`, 57,411,036 bytes, sha256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a` (`ziglang.org/download/index.json`; its minisign signature verified against ziglang.org's key on 2026-12-21), in `build/Dockerfile.lang` at `/opt/zig` |
 | build image | `build/Dockerfile.lang`, built by `image-lang.yml` (run 50988938485, 2026-12-22) after the Zig smoke (`build/m2_zig_smoke/`) and pinned as `BUILD_IMAGE_ZIG` in `ci/pins.env` (its own pin, so `BUILD_IMAGE_LANG` of the other corpora does not move); toolchain record in [`toolchains.txt`](toolchains.txt) |
 | dataset | not chosen (one dataset repository per corpus, as M2-D19 decided for `m2-cpp`) |
@@ -24,9 +24,12 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
 * **No freshness cutoff and no star cap.** No creation-date or root-commit cutoff; stars 50 or more
   (the proposed floor of 10 of ZIG-1 is superseded by the decided 50). Creation and root-commit
   dates are still recorded as metadata; no selection rule and no score reads them.
-* **Every OSI-approved licence, copyleft included, and `other`.** The repository's GitHub licence
-  key only narrows the population (`candidates.licenses_from` in the rule names the sources); the
-  licence gate `osi-v1` (#286, `build/m2_license_osi.py`) decides on the licence files.
+* **Every OSI-approved licence, copyleft included.** The licence is the one GitHub detected for the
+  repository, pinned in the snapshot row (gate `github-osi`, owner, 2026-12-22). It must be one of
+  the rule's `candidates.licenses`; `other` (NOASSERTION) is in the snapshot but fails before the
+  clone (`license_not_osi`), and a repository with no licence is not a candidate. No licence text is
+  read, so a non-OSI licence on vendored code or a dependency is not detected
+  (`docs/rfc-m2-corpus.md`, M2-D25).
 * **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets for large repositories are a paper
   estimate (`large_repository_budgets`, M2-D23).
 * **Popularity strata (M2-D22, decided).** Bands of 50-499, 500-4,999 and 5,000 or more stars,
@@ -140,17 +143,15 @@ failure is the verdict.
    an invalid manifest) is `dependency_unavailable`; a network failure (connection, timeout, HTTP 408,
    429 or 5xx) is tried three times, then `dependency_fetch_failed`, an infrastructure result; a
    fetch that runs out of the screen budget is `budget_exceeded`.
-6. The licence gate `osi-v1` (`build/m2_license_osi.py`, fail closed), in two parts. The project's
-   own licence files (every one outside `zig-pkg/`) must be whole OSI texts or standard headers
-   (`license_scan_failed`) and include at least one licence text (`no_license_text`); their SPDX
-   expressions and copyleft ids are recorded (`license_record`). Then every fetched package goes
-   through the shared dependency gate, `dependency_licenses` of `build/m2_qualify.py`, with each
+6. The licence files. The project's own (every one outside `zig-pkg/`) are recorded in
+   `license_files`, and there must be one (`no_license_text`). Then every fetched package goes
+   through the shared dependency step, `dependency_licenses` of `build/m2_qualify.py`, with each
    package's directory `zig-pkg/<hash>` and `within="zig-pkg"`, the directory `zig build --fetch`
-   fills: each package's licence files are held to `osi-v1` (`dependency_license_failed`), each
-   package needs a licence text (`dependency_license_missing`: Zig keeps only the files a package
-   lists in its `paths`, so a package can arrive without one), and a licence file in `zig-pkg/` that
-   is no package's fails too. Copyleft passes; the packages that carry it are recorded
-   (`dependency_license_record`, the source to ship under M2-D24).
+   fills: each package needs a licence file (`dependency_license_missing`: Zig keeps only the files a
+   package lists in its `paths`, so a package can arrive without one). The packages' files, and the
+   licence files in `zig-pkg/` that are no package's, are recorded (`dependency_license_record`). No
+   licence file is read; the project's licence was decided before the clone, from the snapshot row
+   (`license_not_osi`).
 7. Per architecture (x86_64, aarch64), per mode (`debug` first, then `safe`, `fast`), offline and
    confined (no network, no capabilities, non-root, memory and process limits; the tree read-only, the
    caches and the install prefix in a fresh directory of the build's own):
@@ -182,8 +183,8 @@ the licence records of the project and of every package.
 
 ## Before qualification
 
-The code reads the open rule (#289: the audited snapshot, the bands, no cutoff, `osi-v1` on the
-project and on every package, the large-repository budgets in the workflow's timeouts). What is still
+The code reads the open rule (#289: the audited snapshot, the bands, no cutoff, the `github-osi`
+licence gate, the large-repository budgets in the workflow's timeouts). What is still
 open before the first window is the owner's: the rule's `open_decisions` (among them the share
 remainder, 7/7/6, and ZIG-8), the size strata (S1-S7), a measured large build to replace the paper
 budgets, then `"status": "decided"`. Until then

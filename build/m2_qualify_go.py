@@ -2,7 +2,7 @@
 """Qualification of the candidates of the M2 Go corpus `m2-go` (docs/rfc-m2-corpus.md 6.2, 12).
 
 The rule is `selection/m2-go/rule.json`, an open rule (the candidate scope of 2026-12-21: popularity
-strata, no cutoff, `license_gate` osi-v1); <candidates> is the snapshot directory `selection/m2-go`
+strata, no cutoff, `license_gate` github-osi); <candidates> is the snapshot directory `selection/m2-go`
 (or its header `candidates.json`), read with build/m2_qualify.py's `load_candidates`, which refuses it
 unless `audit_open` finds it to be the rule's. Every step that reads the rule takes it through
 `rule_and_candidates` (`check_rule`, then `effective_rule`: M2-D23's large-repository budgets in
@@ -15,15 +15,14 @@ place of `budget_s`). The steps and their arguments are `build/m2_qualify.py`'s,
          whose `build_go` cannot target arm64.
   stale  <q.jsonl or -> <runs.json>           as m2_qualify
   screen <rule> <candidates> <index> <out> <tree-dir> [<licence-dir>]
-         no build: the rule re-checks (the licence among the rule's, a cutoff only when the rule names
-         one), the root commits (CPP-2's fetch; their dates recorded), the clone at the pin with
+         no build: the rule re-checks (the licence GitHub detected, m2_qualify `license_refused`; a
+         cutoff only when the rule names one), the root commits (CPP-2's fetch; their dates recorded), the clone at the pin with
          submodules, the module gates (a root `go.mod` whose `go` line the pinned Go can build, a
-         `package main`), the licence files of the project's own tree (the rule's gate,
-         build/m2_license_osi.py `check`, as m2_qualify's screen), then the only step with a network:
-         `go mod vendor` and `go mod verify` in the pinned image, and the dependency gates on what was
-         vendored (no replaced module; then m2_qualify `dependency_licenses` with `within="vendor"`:
-         osi-v1 on every licence file of every vendored module a package of the build comes from, a
-         licence text per module, and no licence file under vendor/ outside them). A fetch, clone or
+         `package main`), the licence files of the project's own tree (m2_qualify `project_licences`:
+         at least one, none read), then the only step with a network: `go mod vendor` and `go mod
+         verify` in the pinned image, and the dependency gates on what was vendored (no replaced
+         module; then m2_qualify `dependency_licenses` with `within="vendor"`: a licence file for
+         every vendored module a package of the build comes from, none read). A fetch, clone or
          vendoring that uses up the screen budget of an open rule is the candidate's
          `budget_exceeded` (M2-D23). Writes <out>/screen.json; every licence file, the vendored
          modules' too, goes to <licence-dir>; a candidate that passes leaves the vendored tree in
@@ -58,7 +57,6 @@ import json, os, re, shutil, struct, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import m2_license_osi  # noqa: E402
 import m2_qualify as mq  # noqa: E402
 
 GO_INFRA = {"vendor_fetch_failed", "image_mismatch"}
@@ -231,11 +229,10 @@ def vendored_modules(src):
 
 def dependency_gate(rule, src):
     """The vendored modules a build can link (those with a package in vendor/modules.txt): none may
-    be replaced (`prepare-go` refuses a replaced compiled dependency); then the osi-v1 gate of
-    m2_qualify `dependency_licenses` on them, each module `<path>@<version>` owning its directory
-    `vendor/<path>` (a nested module's licence is never its parent's), with `within="vendor"`: a
-    licence file under vendor/ that is no such module's fails too. Returns (result or None,
-    problems, record)."""
+    be replaced (`prepare-go` refuses a replaced compiled dependency); then m2_qualify
+    `dependency_licenses` on them, each module `<path>@<version>` owning its directory
+    `vendor/<path>` (a nested module's licence is never its parent's): one without a licence file is
+    `dependency_license_missing`. Returns (result or None, problems, record)."""
     try:
         mods = [m for m in vendored_modules(src) if m[3]]
     except ValueError as e:
@@ -262,13 +259,12 @@ def copy_licences(src, texts, lic_dir):
 def screen(rule, c, lic_dir, work, tree_dir=None):
     """m2_qualify's screen with Go's gates; the first failure is the verdict."""
     v = mq.base_record(c)
-    if m2_license_osi.gate(rule) != "osi-v1":  # the vendored modules' gate is osi-v1's alone
-        raise SystemExit(f"{rule.get('corpus')}: the Go screen needs license_gate osi-v1, not "
-                         f"{m2_license_osi.gate(rule)}")
+    mq.require_github_osi(rule, "the Go screen")
     cut = rule["candidates"].get("created_on_or_after")  # an open rule has no cutoff (RFC 8.0)
     root_cut = rule.get("root_commit_on_or_after")
-    if c["license"] not in rule["candidates"]["licenses"].values():
-        return {**v, "result": "license_not_osi"}
+    refused = mq.license_refused(rule, c)
+    if refused:
+        return {**v, "result": refused}
     if not c["commit"]:
         return {**v, "result": "no_head"}
     if cut is not None and mq.utc(c["created_at"]) < mq.utc(cut):
@@ -318,11 +314,7 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     texts = mq.license_texts(src)
     v["license_files"] = texts
     copy_licences(src, texts, lic_dir)
-    res, bad, record = m2_license_osi.check(rule, src, texts)
-    if record is not None:  # the SPDX expressions found and the copyleft ids (source to ship)
-        v["license_record"] = record
-    if res == "license_scan_failed":
-        return {**v, "result": res, "why": bad[:20]}
+    res, _ = mq.project_licences(rule, src, texts)
     if res:
         return {**v, "result": res}
     image = os.environ.get("FB_IMAGE", "")

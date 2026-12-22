@@ -13,7 +13,7 @@ name: qualify-m2-zig
 #   toolchain: the rule's Zig tarball, size and sha256 checked, once per window
 #   screen:    no image; root commits, clone, build.zig, build.zig.zon's minimum_zig_version, main,
 #              the packages fetched with the pinned Zig (fetch only: no build script runs) into
-#              zig-pkg/, osi-v1 over the project and every package; the screened tree, packages
+#              zig-pkg/, the licence GitHub detected (github-osi), a licence file for every package; the screened tree, packages
 #              included, is kept
 #   build:     one job per (candidate, arch) that passed the screen, on that tree; every mode offline
 #              and confined in the pinned image (`zig build install -Dtarget -Doptimize`, nothing else

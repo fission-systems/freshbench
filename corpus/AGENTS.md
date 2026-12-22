@@ -47,16 +47,16 @@ no `corpus.json` before FreshBench has a Swift source reference (`ci/corpora.py`
 needed before it can have truth.
 `corpus/m2-rust/` likewise states that it is not yet qualified.
 
-**Copyleft binaries ship with their source (binding).** A corpus screened under the licence gate
-`osi-v1` (`"license_gate": "osi-v1"` in its rule; build/m2_license_osi.py) may contain binaries
-built from copyleft code: each screen record's `license_record.copyleft` lists the SPDX ids of the
-tree that are not in `m2_license_osi.PERMISSIVE` (GPL, LGPL, AGPL, MPL, EPL, ...). Before any such
-binary is uploaded to Hugging Face, the corresponding source must be in the same dataset revision:
+**Binaries ship with their source (binding).** The licence gate `github-osi` (`"license_gate"` in the
+rule; docs/rfc-m2-corpus.md M2-D25) reads no licence text, so any binary of such a corpus may contain
+copyleft code. Before a binary is uploaded to Hugging Face, the corresponding source of its project
+must be in the same dataset revision, whatever the project's licence:
 the exact screened tree (`src.tar.gz` of the screen, whose sha256 is `tree_sha256`, submodules and
 vendored or fetched dependencies included), not a re-fetch at the pin, listed in the manifest with
 its sha256 beside the binaries built from it, together with the licence files. A corpus whose
-copyleft binaries lack it is not published. No packing code implements this yet: the first M2
-packing step must, with a test, before an upload.
+binaries lack it is not published. No packing code implements this yet: the first M2
+packing step must, with a test, before an upload. The corpus page also states the gate's limit: a
+non-OSI licence on vendored code or on a dependency is not detected.
 
 ## Immutability
 

@@ -33,9 +33,8 @@ sys.path.insert(0, str(ROOT / "build"))
 ms = load(ROOT / "build" / "m2_swift.py", "m2_swift")
 mq = ms.mq  # the build/m2_qualify.py m2_swift runs on
 en = load(ROOT / "selection" / "enumerate_created.py", "enumerate_created")
-# the open snapshot fixture and the osi-v1 licence texts of the shared driver's tests
+# the open snapshot fixture of the shared driver's tests
 top = load(ROOT / "ci" / "test_m2_qualify_open.py", "swift_test_m2_qualify_open")
-tos = top.tos
 # the rule as the driver applies it: checked, with the large-repository budgets in place (#289)
 ERULE = mq.effective_rule(mq.check_rule(json.loads(json.dumps(RULE))))
 # an open rule small enough to plan and decide on disk: the shared tests' strata, licences and
@@ -226,14 +225,14 @@ class ScreenTest(RepoCase):
         self.assertEqual((v["manifest_file"], v["tools_version"], v["package_resolved"]), ("Package.swift", "5.9.0", True))
         self.assertEqual(v["sources"], {"swift": 3})  # Package.swift is Swift too
         self.assertEqual(v["apple_imports"], {"SwiftUI": {"files": 1, "guarded_files": 1}})
-        # osi-v1 on the package (its record) and on every fetched dependency (#289's shared gate,
-        # over the screened tree's deps/, the checkouts SwiftPM is mirrored to)
-        self.assertEqual(v["license_record"]["ids"], ["MIT"])
+        # the licence files of the package and of every fetched dependency (in the screened tree's
+        # deps/, the checkouts SwiftPM is mirrored to) are recorded, unread
+        self.assertEqual(v["license_files"], ["LICENSE"])
         rec = v["dependency_license_record"]
         self.assertEqual(rec["dependencies"]["dep"]["dir"], "deps/000/dep")
         self.assertEqual(rec["dependencies"]["dep"]["files"], ["deps/000/dep/LICENSE"])
-        self.assertEqual((rec["copyleft"], rec["copyleft_dependencies"]), ([], []))
-        self.assertNotIn("dependency_license_files", v)  # the pre-osi-v1 record, superseded
+        self.assertEqual(rec["outside_every_dependency"], [])
+        self.assertNotIn("dependency_license_files", v)  # the first driver's record, superseded
         self.assertTrue((self.out / "ok" / "lic" / "package" / "LICENSE").is_file())
         self.assertTrue((self.out / "ok" / "lic" / "dependencies" / "000" / "dep" / "LICENSE").is_file())
         dest = self.work / "unpacked"
@@ -293,36 +292,31 @@ class ScreenTest(RepoCase):
         self.assertEqual(self.screen("many", {**pkg, "Package.resolved": resolved([dep])},
                                      rule={**ERULE, "max_dependencies": 0})["result"], "too_many_dependencies")
         self.assertEqual(self.screen("bare", {"Package.swift": MANIFEST})["result"], "no_license_text")
-        # the repository's licence: every OSI id and `other` (osi-v1), so copyleft is a candidate
+        # the licence GitHub detected: every OSI id, copyleft included; not one it did not identify
         self.assertEqual(self.screen("gpl", pkg, lic="GPL-3.0")["result"], "screened")
         self.assertEqual(self.screen("cc0", pkg, lic="CC0-1.0")["result"], "license_not_osi")
+        self.assertEqual(self.screen("other", pkg, lic="NOASSERTION")["result"], "license_not_osi")
 
-    def test_only_the_osi_v1_gate(self):
-        # m2-swift's dependency gate is #289's osi-v1 one; a rule under another gate is refused, never
-        # screened with a gate that does not hold its dependencies
+    def test_only_the_github_osi_gate(self):
+        # a rule under another gate is refused, never screened with a gate that skips its dependencies
         cpp7 = {k: v for k, v in ERULE.items() if k != "license_gate"}
         with self.assertRaises(SystemExit):
             self.screen("cpp7", {"Package.swift": MANIFEST, "LICENSE": MIT}, rule=cpp7)
 
-    def test_every_dependency_is_held_to_osi_v1(self):
-        # copyleft passes and is recorded (M2-D24: its source ships with the corpus)
-        gpl = self.dep("gpldep", {"Sources/D/d.swift": "public let d = 1\n", "COPYING": tos.GPL3})
-        v = self.screen("gpl", {"Package.swift": MANIFEST, "LICENSE": MIT, "Package.resolved": resolved([gpl])})
+    def test_every_dependency_needs_a_licence_file(self):
+        # its text is not read: an unclassifiable one passes, is recorded and ships with the corpus
+        odd = self.dep("odddep", {"Sources/D/d.swift": "public let d = 1\n", "COPYING": "no known licence text\n"})
+        v = self.screen("odd", {"Package.swift": MANIFEST, "LICENSE": MIT, "Package.resolved": resolved([odd])})
         self.assertEqual(v["result"], "screened", v)
-        rec = v["dependency_license_record"]
-        self.assertEqual((rec["copyleft"], rec["copyleft_dependencies"]), (["GPL-3.0-only", "GPL-3.0-or-later"], ["gpldep"]))
-        # a dependency licence outside OSI fails, with the dependency and the file named
-        sspl = self.dep("sspldep", {"Sources/D/d.swift": "public let d = 1\n",
-                                    "LICENSE": "Server Side Public License\nVERSION 1, OCTOBER 16, 2018\n"})
-        v = self.screen("sspl", {"Package.swift": MANIFEST, "LICENSE": MIT, "Package.resolved": resolved([sspl])})
-        self.assertEqual((v["result"], v["why"]), ("dependency_license_failed", ["sspldep:deps/000/sspldep/LICENSE:not_osi-SSPL"]))
+        self.assertEqual(v["dependency_license_record"]["dependencies"]["odddep"]["files"], ["deps/000/odddep/COPYING"])
+        self.assertTrue((self.out / "odd" / "lic" / "dependencies" / "000" / "odddep" / "COPYING").is_file())
+        # a dependency without a licence file
+        none = self.dep("nolicdep", {"Sources/D/d.swift": "public let d = 1\n"})
+        v = self.screen("nolic", {"Package.swift": MANIFEST, "LICENSE": MIT, "Package.resolved": resolved([odd, none])})
+        self.assertEqual((v["result"], v["why"]), ("dependency_license_missing", ["nolicdep"]))
         self.assertEqual(mq.kind(v["result"]), "candidate")
         self.assertIn("dependency_license_record", v)
-        # a dependency without a licence text
-        none = self.dep("nolicdep", {"Sources/D/d.swift": "public let d = 1\n"})
-        v = self.screen("nolic", {"Package.swift": MANIFEST, "LICENSE": MIT, "Package.resolved": resolved([gpl, none])})
-        self.assertEqual((v["result"], v["why"]), ("dependency_license_missing", ["nolicdep"]))
-        # the package's own gate comes first: a package without a licence text is its own verdict
+        # the package's own gate comes first: a package without a licence file is its own verdict
         v = self.screen("both", {"Package.swift": MANIFEST, "Package.resolved": resolved([none])})
         self.assertEqual(v["result"], "no_license_text")
 
@@ -663,7 +657,7 @@ class DecideTest(unittest.TestCase):
             write_screen(d, c0, "no_package_swift", sources={"swift": 3})
             write_screen(d, c1, "screened", tree_sha256="ab", tools_version="6.0.0", dependencies=[],
                          apple_imports={"UIKit": {"files": 1, "guarded_files": 0}},
-                         dependency_license_record={"dependencies": {}, "copyleft": [], "copyleft_dependencies": []})
+                         dependency_license_record={"dependencies": {}, "outside_every_dependency": []})
             write_build(d, c1, "x86_64", "apple_only_framework", missing_modules=["UIKit"],
                         manifest={"executables": ["app"]})
             write_build(d, c1, "aarch64", "apple_only_framework", missing_modules=["UIKit"],
@@ -673,7 +667,7 @@ class DecideTest(unittest.TestCase):
         r0, r1 = allv[c0["index"]], allv[c1["index"]]
         self.assertEqual((r0["result"], r0["sources"], r0["band"]), ("no_package_swift", {"swift": 3}, "50-499"))
         self.assertEqual((r1["result"], r1["final"], r1["tools_version"]), ("apple_only_framework", True, "6.0.0"))
-        self.assertEqual(r1["dependency_license_record"]["copyleft"], [])
+        self.assertEqual(r1["dependency_license_record"]["dependencies"], {})
         a = r1["attempts"][0]
         self.assertEqual(a["arches"]["aarch64"]["missing_modules"], ["UIKit"])
         self.assertEqual(a["arches"]["x86_64"]["manifest"], {"executables": ["app"]})
@@ -796,7 +790,7 @@ class RuleTest(unittest.TestCase):
         c = RULE["candidates"]
         self.assertNotIn("created_on_or_after", c)
         self.assertNotIn("root_commit_on_or_after", RULE)
-        self.assertEqual((c["stars"], c["max_size_kb"], RULE["license_gate"]), ([50, None], 2097152, "osi-v1"))
+        self.assertEqual((c["stars"], c["max_size_kb"], RULE["license_gate"]), ([50, None], 2097152, "github-osi"))
         self.assertEqual(len(c["licenses"]), 39)
         self.assertEqual(c["licenses"]["other"], "NOASSERTION")
         self.assertIn("gpl-3.0", c["licenses"])

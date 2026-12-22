@@ -10,8 +10,8 @@ name: qualify-m2-swift
 # `plan` refuses to start while a finished run's results are not committed. The rule is still
 # proposed: `plan` refuses it, so nothing runs before the owner decides it.
 #   screen: no image, no candidate code; root commits, clone with submodules, the manifest and its
-#           swift-tools-version, Package.resolved and every pinned dependency, osi-v1 on the package
-#           and on every fetched dependency
+#           swift-tools-version, Package.resolved and every pinned dependency, the licence GitHub
+#           detected (github-osi) and a licence file for every fetched dependency
 #   build:  one job per (candidate, arch) that passed the screen, on a runner of that arch (native
 #           builds, no emulation), in that arch's image pinned by digest, offline and confined: the
 #           manifest, the three configurations, .rela.text, the DWARF/relocation/linkage

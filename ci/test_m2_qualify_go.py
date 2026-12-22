@@ -3,9 +3,8 @@
 Everything runs offline: the repositories are local git repositories served over file://, and the
 image (vendoring, builds, strip) and freshbench are stub programs. What build/m2_qualify.py does
 itself (root commits, clone, the licence gates, the open snapshot, the band walk of plan and decide,
-`dependency_licenses`) is ci/test_m2_qualify.py's, ci/test_m2_qualify_open.py's and
-ci/test_m2_license_osi.py's; this file tests what the Go qualifier adds and how it uses them: the open
-rule of 2026-12-21 (no cutoff, osi-v1 for the project and for every vendored module, the budgets of
+`dependency_licenses`) is ci/test_m2_qualify.py's and ci/test_m2_qualify_open.py's; this file tests what the Go qualifier adds and how it uses them: the open
+rule of 2026-12-21 (no cutoff, github-osi for the project, a licence file for every vendored module, the budgets of
 `effective_rule`, the snapshot read through `load_candidates`).
 """
 import importlib.util
@@ -55,9 +54,7 @@ mg = load(ROOT / "build" / "m2_qualify_go.py", "m2_qualify_go")
 mq = mg.mq
 en = load(ROOT / "selection" / "enumerate_created.py", "enumerate_created")
 tqo = load(ROOT / "ci" / "test_m2_qualify_open.py", "go_test_m2_qualify_open")  # open snapshot fixture
-tos = tqo.tos  # licence texts
-GPL3 = tos.GPL3  # whole GPL-3.0 text: OSI, copyleft
-SSPL = "Server Side Public License\nVERSION 1, OCTOBER 16, 2018\n"  # not OSI-approved
+ODD = "no known licence text\n"  # a licence file's text is never read
 
 GIT_ID = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
           "-c", "init.defaultBranch=main"]
@@ -284,10 +281,10 @@ class RuleTest(unittest.TestCase):
     def test_the_rule_is_the_shared_drivers_open_rule(self):
         # #289: the shared driver checks the rule and gives its effective budgets (M2-D23)
         self.assertTrue(mq.is_open(RULE))
-        self.assertEqual(mq.m2_license_osi.gate(RULE), "osi-v1")
+        self.assertEqual(mq.license_gate(RULE), "github-osi")
         mq.check_rule(RULE)
         self.assertEqual(mq.effective_rule(RULE)["budget_s"], RULE["large_repository_budgets"]["budget_s"])
-        # the old dependency check's switch is gone (osi-v1's dependency_licenses replaces it), kept as
+        # the old dependency check's switch is gone (dependency_licenses replaces it), kept as
         # a superseded value
         self.assertNotIn("dependency_license_gate", RULE)
         self.assertEqual(RULE["superseded"]["values"]["dependency_license_gate"], "m2_license")
@@ -337,7 +334,7 @@ class SnapshotTest(unittest.TestCase):
         c = RULE["candidates"]
         self.assertNotIn("created_on_or_after", c)
         self.assertNotIn("root_commit_on_or_after", RULE)
-        self.assertEqual((c["stars"], c["max_size_kb"], RULE["license_gate"]), ([50, None], 2097152, "osi-v1"))
+        self.assertEqual((c["stars"], c["max_size_kb"], RULE["license_gate"]), ([50, None], 2097152, "github-osi"))
         self.assertEqual(len(c["licenses"]), 39)
         self.assertEqual(c["licenses"]["other"], "NOASSERTION")
         self.assertIn("gpl-3.0", c["licenses"])
@@ -451,13 +448,12 @@ class ScreenTest(Case):
         # a vendored module no package uses (nothing in modules.txt under it) is not gated
         self.assertEqual((v["vendored_modules"], v["vendor_attempts"], v["license_files"]), (1, 1, ["LICENSE"]))
         self.assertEqual(v["vendored_license_files"], 1)
-        # osi-v1 on the project (license_record) and on every vendored module (dependency_license_record)
-        self.assertEqual(v["license_record"]["copyleft"], [])
+        # every vendored module's licence files are recorded, unread
         dep = v["dependency_license_record"]
         self.assertEqual(sorted(dep["dependencies"]), ["a.org/x@v1.0.0"])
         self.assertEqual(dep["dependencies"]["a.org/x@v1.0.0"]["dir"], "vendor/a.org/x")
         self.assertEqual(dep["dependencies"]["a.org/x@v1.0.0"]["files"], ["vendor/a.org/x/LICENSE"])
-        self.assertEqual((dep["copyleft"], dep["copyleft_dependencies"]), ([], []))
+        self.assertEqual(dep["outside_every_dependency"], [])
         for k in ("go_mod_sha256", "go_sum_sha256", "modules_txt_sha256"):
             self.assertRegex(v[k], r"^[0-9a-f]{64}$")
         self.assertTrue((self.out / "ok" / "vendor" / "a.org" / "x" / "LICENSE").is_file())
@@ -487,15 +483,14 @@ class ScreenTest(Case):
                          "go_version_unsupported")
         self.assertEqual(self.screen("lib", project(**{"cmd/p/main.go": "package p\n"}))["result"], "no_main")
         self.assertEqual(self.screen("bare", project(LICENSE=None))["result"], "no_license_text")
-        v = self.screen("sspl", project(**{"third_party/LICENSE": SSPL}))
-        self.assertEqual((v["result"], v["why"]), ("license_scan_failed", ["third_party/LICENSE:not_osi-SSPL"]))
-        self.assertIn("license_record", v)
         self.assertEqual(self.calls(), [])
 
-    def test_osi_v1_on_the_project_copyleft_passes_and_is_recorded(self):
-        v = self.screen("gpl", project(**{"third_party/COPYING": GPL3}), lic="GPL-3.0")
+    def test_no_licence_text_is_read(self):
+        os.environ["FAKE_MODULES"] = json.dumps([mod("a.org/x", licence=ODD)])
+        v = self.screen("odd", project(LICENSE=ODD, **{"third_party/COPYING": ODD}), lic="GPL-3.0")
         self.assertEqual(v["result"], "screened", v)
-        self.assertEqual(v["license_record"]["copyleft"], ["GPL-3.0-only", "GPL-3.0-or-later"])
+        self.assertEqual(v["license_files"], ["LICENSE", "third_party/COPYING"])
+        self.assertEqual((self.out / "odd" / "vendor" / "a.org" / "x" / "LICENSE").read_text(), ODD)
 
     def test_no_cutoff_under_the_open_rule_but_the_dates_are_recorded(self):
         old = make_repo(self.base, "old", project(), date="2010-06-01T00:00:00+00:00")
@@ -516,8 +511,9 @@ class ScreenTest(Case):
     def test_the_rechecks_and_a_sha256_repository_are_final_verdicts(self):
         v = mg.screen(decided(), cand(0, "s", "e" * 64), str(self.out / "s"), str(self.work / "s"))
         self.assertEqual((v["result"], mq.kind(v["result"])), ("unsupported_object_format", "candidate"))
-        self.assertEqual(mg.screen(decided(), cand(0, "g", "c" * 40, lic="CC0-1.0"), "", "")["result"],
-                         "license_not_osi")
+        for lic in ("CC0-1.0", "NOASSERTION"):  # refused before anything is fetched
+            self.assertEqual(mg.screen(decided(), cand(0, "g", "c" * 40, lic=lic), "", "")["result"],
+                             "license_not_osi")
         self.assertEqual(mg.screen(decided(), cand(0, "n", None), "", "")["result"], "no_head")
         self.assertEqual(self.calls(), [])
 
@@ -573,17 +569,15 @@ class ScreenTest(Case):
             counter.unlink()
 
     def test_the_dependency_gates(self):
-        # mq.dependency_licenses(rule, src, deps, within="vendor"): osi-v1 on every licence file of
-        # every vendored module, a licence text per module, and nothing under vendor/ outside them
+        # mq.dependency_licenses(rule, src, deps, within="vendor"): a licence file per vendored module
         for mods, want, why in (
                 ([mod("a.org/x"), mod("r.org/y", replace="../y")], "dependency_replaced", None),
                 ([mod("a.org/x"), mod("r.org/y", replace="s.org/y v1.2.0")], "dependency_replaced", None),
                 ([mod("a.org/x"), mod("n.org/y", licence=None)], "dependency_license_missing", ["n.org/y@v1.0.0"]),
-                ([mod("a.org/x"), mod("s.org/y", licence=SSPL)], "dependency_license_failed",
-                 ["s.org/y@v1.0.0:vendor/s.org/y/LICENSE:not_osi-SSPL"]),
-                # a licence file under vendor/ of no module a package comes from fails too
-                ([mod("a.org/x"), mod("u.org/y", packages=0)], "dependency_license_failed",
-                 ["vendor/u.org/y/LICENSE:outside_every_dependency"]),
+                # a text no gate knows passes: it is not read
+                ([mod("a.org/x"), mod("s.org/y", licence=ODD)], "screened", None),
+                # a licence file under vendor/ of no module a package comes from is recorded
+                ([mod("a.org/x"), mod("u.org/y", packages=0)], "screened", None),
                 ([mod("a.org/x"), mod("b.org/y")], "screened", None)):
             os.environ["FAKE_MODULES"] = json.dumps(mods)
             name = f"dep{len(self.calls())}"
@@ -592,16 +586,9 @@ class ScreenTest(Case):
             self.assertEqual(mq.kind(v["result"]), "pass" if want == "screened" else "candidate")
             if why is not None:
                 self.assertEqual(v["why"], why)
-            if want.startswith("dependency_license"):
-                self.assertIn("dependency_license_record", v)
-
-    def test_a_copyleft_module_passes_and_is_recorded_for_m2_d24(self):
-        os.environ["FAKE_MODULES"] = json.dumps([mod("a.org/x"), mod("g.org/y", licence=GPL3)])
-        v = self.screen("copyleft", project())
-        self.assertEqual(v["result"], "screened", v)
-        dep = v["dependency_license_record"]
-        self.assertEqual((dep["copyleft"], dep["copyleft_dependencies"]),
-                         (["GPL-3.0-only", "GPL-3.0-or-later"], ["g.org/y@v1.0.0"]))
+            if want != "dependency_replaced":
+                stray = ["vendor/u.org/y/LICENSE"] if mods[-1]["path"] == "u.org/y" else []
+                self.assertEqual(v["dependency_license_record"]["outside_every_dependency"], stray)
 
     def test_a_nested_modules_licence_is_never_its_parents(self):
         parent = {**mod("a.org/x", licence=None), "files": {"x.go": "package x\n", "v2/LICENSE": MIT}}
@@ -609,13 +596,13 @@ class ScreenTest(Case):
         v = self.screen("nested", project())
         self.assertEqual((v["result"], v["why"]), ("dependency_license_missing", ["a.org/x@v1.0.0"]), v)
 
-    def test_a_rule_without_osi_v1_stops_before_the_network(self):
+    def test_a_rule_without_github_osi_stops_before_the_network(self):
         rule = decided()
         rule["candidates"] = {**rule["candidates"], "licenses": {"mit": "MIT"}}
         del rule["license_gate"]
         with self.assertRaises(SystemExit) as e:
             self.screen("gate", project(), rule=rule)
-        self.assertIn("osi-v1", str(e.exception))
+        self.assertIn("github-osi", str(e.exception))
         self.assertEqual(self.calls(), [])
 
 
@@ -728,7 +715,7 @@ class DecideTest(unittest.TestCase):
     def test_go_infrastructure_results_are_retried_and_capped(self):
         for r in ("vendor_fetch_failed", "image_mismatch", "docker_error", "count_failed", "strip_error", "unfinished"):
             self.assertEqual(mq.kind(r), "infrastructure", r)
-        for r in ("vendor_failed", "dependency_replaced", "dependency_license_missing", "dependency_license_failed",
+        for r in ("vendor_failed", "dependency_replaced", "dependency_license_missing",
                   "no_root_go_mod", "go_mod_invalid", "go_version_unsupported", "no_main", "unsupported_object_format"):
             self.assertEqual(mq.kind(r), "candidate", r)
         cands = {"repos": [cand(0, "p", "c" * 40)]}

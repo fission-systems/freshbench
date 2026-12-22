@@ -6,8 +6,8 @@ What is not Zig is build/m2_qualify.py's, called, not copied: the rule check and
 (`check_rule`, `effective_rule`), the candidates (`load_candidates`: the open snapshot directory
 selection/m2-zig, audited against the rule, fail closed, with each band's pinned prefix), the window
 per popularity band (`plan`), the uncommitted-run check (`stale`), the build matrix (`passed`), the
-root-commit fetch, the confined clone, the osi-v1 licence gate (build/m2_license_osi.py) and the
-dependency gate (`dependency_licenses`), the tree packing, the confined `docker run`, the reads that
+root-commit fetch, the confined clone, the licence gate (`license_refused`, `project_licences`) and
+the dependency gate (`dependency_licenses`), the tree packing, the confined `docker run`, the reads that
 never follow a candidate's link, the strip verification and the verdict folding per band (`decide`).
 <candidates> is the snapshot directory (or its `candidates.json` header). Steps, each one job of
 .github/workflows/qualify-m2-zig.yml:
@@ -16,7 +16,7 @@ never follow a candidate's link, the strip verification and the verdict folding 
          the rule's Zig tarball from ziglang.org, size and sha256 checked against the rule, written to
          <out-dir>/zig.tar.xz (one download per window; the screen jobs take it as an artifact).
   screen <rule> <candidates> <index> <out> <tree-dir> [<licence-dir>]      (FB_ZIG_TARBALL: that file)
-         no image: m2_qualify's open-rule screen (the repository's licence one of the rule's OSI ids,
+         no image: m2_qualify's open-rule screen (the licence GitHub detected one of the rule's OSI ids,
          `license_not_osi`; no cutoff, the creation and root-commit dates recorded; the clone; a fetch
          or clone that runs out of the screen budget is `budget_exceeded`); a `build.zig` at the root
          (`no_build_zig`); `build.zig.zon`'s `minimum_zig_version` against the pinned Zig
@@ -24,11 +24,10 @@ never follow a candidate's link, the strip verification and the verdict folding 
          generated directories defining `main` (`no_main`); the packages of the manifest fetched with
          the pinned Zig (`zig build --fetch=all`, which fetches and exits before the build script is
          compiled: nothing of the candidate runs) into `zig-pkg/`, Zig's own package directory (a
-         fetch that runs out of the screen budget is `budget_exceeded` too); osi-v1 over the
-         project's licence files (`license_scan_failed`, `no_license_text`, `license_record`); then
-         `dependency_licenses` over every package `zig-pkg/<hash>` with `within="zig-pkg"`
-         (`dependency_license_failed`, `dependency_license_missing`, `dependency_license_record` with
-         the copyleft packages, M2-D24). Writes <out>/screen.json, the licence files to <licence-dir>
+         fetch that runs out of the screen budget is `budget_exceeded` too); a licence file of the
+         project's own (`no_license_text`), then `dependency_licenses` over every package
+         `zig-pkg/<hash>` with `within="zig-pkg"`: a licence file each (`dependency_license_missing`,
+         `dependency_license_record`). No licence file is read. Writes <out>/screen.json, the licence files to <licence-dir>
          and the tree, packages included, to <tree-dir>/src.tar.gz.
   build  <rule> <candidates> <index> <arch> <out> <tree.tar.gz> <screen.json>
          every mode of one architecture in the pinned image, offline and confined: `zig build install
@@ -60,7 +59,7 @@ that does not compile or run with the pinned Zig (an older build API, for instan
 another compiler.
 
 Verdicts of the candidate: no_build_zig, zig_version_mismatch, no_main, dependency_unavailable,
-dependency_license_failed, dependency_license_missing, flags_not_applicable, build_script_failed,
+dependency_license_missing, flags_not_applicable, build_script_failed,
 build_failed, build_timeout, no_exe_artifact, no_dwarf, too_few_functions, output_too_large,
 strip_failed, and m2_qualify's screen verdicts (budget_exceeded among them). Infrastructure
 (retried, then infrastructure_failed_twice): m2_qualify's, plus dependency_fetch_failed (a network
@@ -71,14 +70,13 @@ import json, os, re, shutil, subprocess, sys, tarfile, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import m2_license_osi  # noqa: E402
 import m2_qualify as mq  # noqa: E402
 
 # Zig's infrastructure results join m2_qualify's set in this process only (kind() reads it)
 ZIG_INFRASTRUCTURE = {"dependency_fetch_failed", "measure_failed", "toolchain_failed"}
 mq.INFRASTRUCTURE.update(ZIG_INFRASTRUCTURE)
 # what the screen measured, kept in the candidate's record by decide
-SCREEN_KEYS = ("build_zig", "zon", "packages")  # m2_qualify keeps license_record and dependency_license_record
+SCREEN_KEYS = ("build_zig", "zon", "packages")  # m2_qualify keeps license_files and dependency_license_record
 MEASURE = os.path.join(HERE, "m2_zig_measure.py")
 ZIG_IN_IMAGE = "/opt/zig/zig"
 PKG_DIR = "zig-pkg"  # where `zig build --fetch` puts a project's packages (Zig 0.17: the build root's)
@@ -288,14 +286,14 @@ def packages(src):
 
 def screen(rule, c, lic_dir, work, tree_dir=None, tarball=None):
     """m2_qualify's screen (its open-rule path: no cutoff unless the rule has one, the dates recorded,
-    `budget_exceeded`) with the Zig steps between the clone and the licence gate; osi-v1 over the
-    project's licence files, then `package_licenses` over every package in `zig-pkg/`. The first
-    failure is the verdict."""
+    `budget_exceeded`) with the Zig steps between the clone and the licence files: the project's,
+    then `package_licenses` over every package in `zig-pkg/`. The first failure is the verdict."""
     v = mq.base_record(c)
     cut = rule["candidates"].get("created_on_or_after")  # an open rule has no cutoff (RFC 8.0)
     root_cut = rule.get("root_commit_on_or_after")
-    if c["license"] not in rule["candidates"]["licenses"].values():
-        return {**v, "result": "license_not_osi"}
+    refused = mq.license_refused(rule, c)
+    if refused:
+        return {**v, "result": refused}
     if not c["commit"]:
         return {**v, "result": "no_head"}
     if cut is not None and mq.utc(c["created_at"]) < mq.utc(cut):
@@ -355,12 +353,9 @@ def screen(rule, c, lic_dir, work, tree_dir=None, tarball=None):
         dst = os.path.join(lic_dir, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copyfile(os.path.join(src, rel), dst, follow_symlinks=False)
-    # the project's licence files are the rule's gate's; the packages' are the dependency gate's
+    # a package's licence file is never the project's; the packages' are the dependency gate's
     own = [t for t in texts if not t.startswith(f"{PKG_DIR}/")]
-    result, bad, record = m2_license_osi.check(rule, src, own)
-    v["license_record"] = record  # the SPDX expressions found and the copyleft ids (M2-D24)
-    if result == "license_scan_failed":
-        return {**v, "result": result, "why": bad[:20]}
+    result, _ = mq.project_licences(rule, src, own)
     if result:
         return {**v, "result": result}
     result, bad = package_licenses(rule, src, v)
@@ -372,11 +367,11 @@ def screen(rule, c, lic_dir, work, tree_dir=None, tarball=None):
 
 
 def package_licenses(rule, src, v):
-    """The osi-v1 gate of the fetched packages: m2_qualify's `dependency_licenses` with each package's
+    """A licence file for every fetched package: m2_qualify's `dependency_licenses` with each package's
     directory `zig-pkg/<hash>` and `within="zig-pkg"` (Zig 0.17's package directory in the build
-    root, where `zig build --fetch` puts every package: a licence file there that is no package's
-    fails too). The record is the screen's `dependency_license_record`. Returns (result or None,
-    problems): `dependency_license_failed` or `dependency_license_missing`."""
+    root, where `zig build --fetch` puts every package). The record is the screen's
+    `dependency_license_record`. Returns (result or None, the packages without one):
+    `dependency_license_missing`."""
     deps = {p: f"{PKG_DIR}/{p}" for p in v["packages"]}
     result, bad, record = mq.dependency_licenses(rule, src, deps, within=PKG_DIR)
     v["dependency_license_record"] = record
@@ -384,12 +379,10 @@ def package_licenses(rule, src, v):
 
 
 def check_rule(rule):
-    """m2_qualify's `check_rule`, and the osi-v1 gate: the packages Zig fetches have no gate under any
-    other (`dependency_licenses` is osi-v1's), so a rule naming another is refused, never half applied."""
+    """m2_qualify's `check_rule`, and the github-osi gate: the packages Zig fetches have no licence step
+    under any other, so a rule naming another is refused, never half applied."""
     mq.check_rule(rule)
-    if m2_license_osi.gate(rule) != "osi-v1":
-        raise SystemExit(f"{rule.get('corpus')}: the Zig screen applies the osi-v1 gate to the project and its "
-                         f"packages; this rule's gate is {m2_license_osi.gate(rule)}")
+    mq.require_github_osi(rule, "the Zig screen")
     return rule
 
 

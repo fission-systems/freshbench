@@ -5,7 +5,7 @@ served over file://, the Zig toolchain of the screen is a stub inside a tarball 
 stand in for the rule's, and the image is a stub `docker` that prints what Zig 0.17.1's `zig build
 --verbose` prints (the fragments below were captured from the real toolchain on 2026-12-21).
 The screen runs under the open rule as build/m2_qualify.py reads it (#289): its effective budgets,
-no cutoff, the osi-v1 gate on the project and on every package in `zig-pkg/`.
+no cutoff, the licence GitHub detected, a licence file for every package in `zig-pkg/`.
 """
 import collections
 import copy
@@ -38,7 +38,6 @@ mz = load(ROOT / "build" / "m2_zig_qualify.py", "m2_zig_qualify")
 mq = mz.mq
 measure_mod = load(ROOT / "build" / "m2_zig_measure.py", "m2_zig_measure")
 tq = load(ROOT / "ci" / "test_m2_qualify.py", "test_m2_qualify_helpers")  # its repo and env helpers
-tos = load(ROOT / "ci" / "test_m2_license_osi.py", "zig_test_m2_license_osi")  # whole licence texts
 te = load(ROOT / "ci" / "test_enumerate_created.py", "zig_test_enumerate_created")  # search stub
 en = tq.en
 
@@ -109,10 +108,8 @@ os.makedirs(pkg, exist_ok=True)
 open(os.path.join(pkg, "build.zig"), "w").write("// package\n")
 if mode == "ok":
     open(os.path.join(pkg, "LICENSE"), "w").write(open(os.environ["FAKE_MIT"]).read())
-elif mode == "gpl":
-    open(os.path.join(pkg, "COPYING"), "w").write(open(os.environ["FAKE_GPL"]).read())
-elif mode == "closed":
-    open(os.path.join(pkg, "LICENSE"), "w").write("Server Side Public License\nVERSION 1, OCTOBER 16, 2018\n")
+elif mode == "odd":
+    open(os.path.join(pkg, "COPYING"), "w").write("no known licence text\n")
 elif mode == "stray":
     open(os.path.join(pkg, "LICENSE"), "w").write(open(os.environ["FAKE_MIT"]).read())
     open(os.path.join("zig-pkg", "LICENSE"), "w").write(open(os.environ["FAKE_MIT"]).read())
@@ -137,9 +134,8 @@ class ZigCase(tq.RepoCase):
         self.rule = mq.effective_rule(mq.check_rule(copy.deepcopy(RULE)))
         self.rule["zig"].update(size=os.path.getsize(self.tarball), sha256=mq.sha256_file(self.tarball))
         (t / "MIT.txt").write_text(MIT)
-        (t / "GPL.txt").write_text(tos.GPL3)
         self.calls = t / "zig-calls"
-        self.env3 = tq.mock_env(FAKE_MIT=str(t / "MIT.txt"), FAKE_GPL=str(t / "GPL.txt"), FAKE_ZIG_CALLS=str(self.calls))
+        self.env3 = tq.mock_env(FAKE_MIT=str(t / "MIT.txt"), FAKE_ZIG_CALLS=str(self.calls))
         self.env3.__enter__()
 
     def tearDown(self):
@@ -171,12 +167,11 @@ class ScreenTest(ZigCase):
                                     "path_dependencies": 0, "lazy_dependencies": 0})
         self.assertEqual(v["packages"], ["N-V-__8AApkg"])
         self.assertEqual((v["band"], v["band_index"]), ("50-499", 0))
-        # osi-v1 (#289): the project's licence files, then every package's through dependency_licenses
-        self.assertEqual(v["license_record"]["expressions"], {"LICENSE": ["MIT"]})
+        # every package's licence files are recorded through dependency_licenses, unread
         dep = v["dependency_license_record"]
         self.assertEqual(dep["dependencies"]["N-V-__8AApkg"]["dir"], "zig-pkg/N-V-__8AApkg")
         self.assertEqual(dep["dependencies"]["N-V-__8AApkg"]["files"], ["zig-pkg/N-V-__8AApkg/LICENSE"])
-        self.assertEqual((dep["copyleft"], dep["copyleft_dependencies"]), ([], []))
+        self.assertEqual(dep["outside_every_dependency"], [])
         self.assertNotIn("package_licenses", v)
         self.assertIn("zig-pkg/N-V-__8AApkg/LICENSE", v["license_files"])
         # the build jobs get the tree with the packages in Zig's own place, zig-pkg/
@@ -187,20 +182,16 @@ class ScreenTest(ZigCase):
     def test_package_failures(self):
         v = self.screen("nolic", project(), fetch="nolicense")
         self.assertEqual((v["result"], v["why"]), ("dependency_license_missing", ["N-V-__8AApkg"]))
-        # osi-v1: a copyleft package passes and is recorded (the source to ship, M2-D24)
-        v = self.screen("gpl", project(), fetch="gpl")
+        # a package's licence text is not read: an unclassifiable one passes, is recorded and ships
+        v = self.screen("odd", project(), fetch="odd")
         self.assertEqual(v["result"], "screened", v)
         dep = v["dependency_license_record"]
-        self.assertEqual((dep["copyleft"], dep["copyleft_dependencies"]),
-                         (["GPL-3.0-only", "GPL-3.0-or-later"], ["N-V-__8AApkg"]))
-        self.assertEqual(v["license_record"]["copyleft"], [])  # the project's own record holds no package
-        # a package under a licence that is not OSI-approved is the dependency gate's verdict
-        v = self.screen("closed", project(), fetch="closed")
-        self.assertEqual((v["result"], v["why"]),
-                         ("dependency_license_failed", ["N-V-__8AApkg:zig-pkg/N-V-__8AApkg/LICENSE:not_osi-SSPL"]))
-        # nothing fetched into zig-pkg/ escapes the gate
+        self.assertEqual(dep["dependencies"]["N-V-__8AApkg"]["files"], ["zig-pkg/N-V-__8AApkg/COPYING"])
+        self.assertTrue((self.out / "odd" / "zig-pkg" / "N-V-__8AApkg" / "COPYING").is_file())
+        # a licence file in zig-pkg/ that is no package's is recorded
         v = self.screen("stray", project(), fetch="stray")
-        self.assertEqual((v["result"], v["why"]), ("dependency_license_failed", ["zig-pkg/LICENSE:outside_every_dependency"]))
+        self.assertEqual((v["result"], v["dependency_license_record"]["outside_every_dependency"]),
+                         ("screened", ["zig-pkg/LICENSE"]))
         # what Zig attributes to the manifest is the candidate's, decided at once
         for mode, msg in (("404", FETCH_404), ("hash", FETCH_HASH)):
             self.calls.write_text("")
@@ -239,11 +230,11 @@ class ScreenTest(ZigCase):
         v = self.screen("old", project(), date="2010-03-01T00:00:00+00:00", created="2009-12-01T00:00:00Z")
         self.assertEqual(v["result"], "screened", v)
         self.assertEqual((v["repo_created_at"], v["root_commit_at"]), ("2009-12-01T00:00:00Z", "2010-03-01T00:00:00Z"))
-        # a GitHub licence that is not one of the rule's OSI ids
+        # a GitHub licence that is not one of the rule's OSI ids, or one GitHub did not identify
         self.assertEqual(self.screen("cc0", project(), lic="CC0-1.0")["result"], "license_not_osi")
-        # a copyleft project passes osi-v1 with its record; a project without a licence text does not
-        v = self.screen("gplproj", project(LICENSE=tos.GPL3), lic="GPL-3.0")
-        self.assertEqual((v["result"], v["license_record"]["copyleft"]), ("screened", ["GPL-3.0-only", "GPL-3.0-or-later"]))
+        self.assertEqual(self.screen("other", project(), lic="NOASSERTION")["result"], "license_not_osi")
+        # a copyleft project passes; a project without a licence file does not, whatever its packages hold
+        self.assertEqual(self.screen("gplproj", project(LICENSE=GPL), lic="GPL-3.0")["result"], "screened")
         files = project()
         del files["LICENSE"]
         self.assertEqual(self.screen("nolicence", files)["result"], "no_license_text")
@@ -644,7 +635,7 @@ class RuleTest(unittest.TestCase):
         c = RULE["candidates"]
         self.assertNotIn("created_on_or_after", c)
         self.assertNotIn("root_commit_on_or_after", RULE)
-        self.assertEqual((c["stars"], c["max_size_kb"], RULE["license_gate"]), ([50, None], 2097152, "osi-v1"))
+        self.assertEqual((c["stars"], c["max_size_kb"], RULE["license_gate"]), ([50, None], 2097152, "github-osi"))
         self.assertEqual(len(c["licenses"]), 39)
         self.assertEqual(c["licenses"]["other"], "NOASSERTION")
         self.assertIn("gpl-3.0", c["licenses"])
@@ -711,7 +702,7 @@ class RuleTest(unittest.TestCase):
         w = mq.window(cands, {}, 30, d)
         self.assertEqual(collections.Counter(cands["repos"][i]["band"] for i in w),
                          {"50-499": 11, "500-4999": 10, ">=5000": 9})
-        # under osi-v1 the packages go through the shared dependency gate, in Zig's package directory
+        # the packages go through the shared dependency gate, in Zig's package directory
         self.assertEqual(mz.PKG_DIR, "zig-pkg")
         self.assertIn("dependency_licenses", RULE["open_decisions"]["ZIG-8 package licences"])
 

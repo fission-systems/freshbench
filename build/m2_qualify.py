@@ -13,10 +13,10 @@ job of `.github/workflows/qualify-m2-cpp.yml` (C++) or `qualify-m2-c.yml` (C):
          refuses (exit 1) when a finished run left a `qualification` artifact whose run id is in
          no attempt of the committed file: its results were never committed.
   screen <rule> <candidates> <index> <out> <tree-dir> [<licence-dir>]
-         no image: the root-commit check (CPP-2), a clone at the pin with submodules, a `main`,
-         the repository licence and the fail-closed licence gate the rule names (`license_gate`:
-         absent or `cpp7`, CPP-7, build/m2_license.py; `osi-v1`, build/m2_license_osi.py, which
-         also records the SPDX expressions and copyleft ids in `license_record`).
+         no image: the repository's licence (`license_refused`, before anything is fetched), the
+         root-commit check (CPP-2), a clone at the pin with submodules, a `main`, and the licence
+         files under the gate the rule names (`license_gate`: absent or `cpp7`, CPP-7's fail-closed
+         text gate, build/m2_license.py; `github-osi`, which only collects them).
          Writes <out>/screen.json, copies every licence file to <licence-dir> (a separate artifact;
          default <out>/license) and, when the candidate passes, the checked-out tree to
          <tree-dir>/src.tar.gz for the build jobs.
@@ -37,10 +37,11 @@ job of `.github/workflows/qualify-m2-cpp.yml` (C++) or `qualify-m2-c.yml` (C):
          architecture with the same confined `docker run`, `.rela.text` and strip verification.
 
 What a rule may change (each key absent means the C++ behaviour above; m2-c sets them, RFC 6.1):
-  license_gate         "cpp7" (CPP-7, m2_license.scan; the default) or "osi-v1" (the repository's
-                       licence is one of the rule's OSI ids, and every licence file is whole OSI
-                       texts of the pinned SPDX list, fail closed, build/m2_license_osi.py; copyleft
-                       passes and is recorded in `license_record`)
+  license_gate         "cpp7" (CPP-7, m2_license.scan; the default) or "github-osi" (owner,
+                       2026-12-22): the licence GitHub detected for the repository, pinned in the
+                       snapshot, is one of the rule's OSI ids; NOASSERTION is refused. No licence
+                       text is read, so a non-OSI licence on code vendored in the repository or on a
+                       dependency is not detected. The licence files are collected, never classified
   require_main         false: no `main` gate (M1 had none; a library's shared objects are binaries)
   main_extensions      the source extensions the `main` gate reads
   count                "pilot" (`freshbench pilot count`, C++) or "prepare" (`freshbench prepare
@@ -72,8 +73,8 @@ unless `audit_open` finds it to be the rule's (`load_candidates`). Then:
   large_repository_budgets  replaces `budget_s` and the output caps (`effective_rule`, M2-D23); the
                        workflows' `timeout-minutes` hold `screen_job_seconds` and `build_job_seconds`
                        (ci/test_m2_qualify_open.py fails when they drift).
-  osi-v1               a rule may not keep M2-D21's `manifest_license` (superseded); a language's
-                       fetched dependencies go through `dependency_licenses`.
+  github-osi           a rule may not keep M2-D21's `manifest_license` (superseded); a language's
+                       fetched dependencies go through `dependency_licenses` (a licence file each).
 A rule without `popularity_strata` (m2-cpp r1) plans and decides exactly as before.
 
 Verdicts. A result is the candidate's own (a gate it fails, or `qualifies`) or an infrastructure
@@ -96,7 +97,6 @@ import datetime, hashlib, json, os, re, shutil, stat, struct, subprocess, sys, t
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import m2_license  # noqa: E402
-import m2_license_osi  # noqa: E402
 
 DIGEST_IMAGE = re.compile(r"^[a-z0-9.-]+(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}$")
 # results that are not the candidate's: retried, at most max_infrastructure_attempts times
@@ -120,6 +120,84 @@ def load(path):
     if isinstance(obj, dict) and isinstance(obj.get("files"), dict) and "candidates.jsonl.gz" in obj["files"]:
         return load_candidates(path)
     return obj
+
+
+# ---- the licence gates ---------------------------------------------------------------------------
+
+GATES = ("cpp7", "github-osi")
+UNIDENTIFIED = "NOASSERTION"  # GitHub's `spdx_id` for a licence file it does not identify
+
+# GitHub's licence keys (`license:<key>`, github/choosealicense.com `_licenses/` at 08dc3d0e) whose
+# `spdx_id` is OSI-approved in SPDX license-list-data v3.29.0, and `other`, GitHub's key for a licence
+# it does not identify. An open rule copies this map into `candidates.licenses`, and its snapshot
+# lists `other` repositories too (the snapshots were taken for a gate that read their texts);
+# `github-osi` refuses them.
+# CC0-1.0, CC-BY-4.0, CC-BY-SA-4.0, BSD-4-Clause, GFDL-1.3, ODbL-1.0, Vim and WTFPL are not OSI.
+GITHUB_OSI_LICENSES = {
+    "0bsd": "0BSD", "afl-3.0": "AFL-3.0", "agpl-3.0": "AGPL-3.0", "apache-2.0": "Apache-2.0",
+    "artistic-2.0": "Artistic-2.0", "blueoak-1.0.0": "BlueOak-1.0.0",
+    "bsd-2-clause-patent": "BSD-2-Clause-Patent", "bsd-2-clause": "BSD-2-Clause",
+    "bsd-3-clause": "BSD-3-Clause", "bsl-1.0": "BSL-1.0",
+    "cecill-2.1": "CECILL-2.1", "cern-ohl-p-2.0": "CERN-OHL-P-2.0", "cern-ohl-s-2.0": "CERN-OHL-S-2.0",
+    "cern-ohl-w-2.0": "CERN-OHL-W-2.0", "ecl-2.0": "ECL-2.0", "epl-1.0": "EPL-1.0", "epl-2.0": "EPL-2.0",
+    "eupl-1.1": "EUPL-1.1", "eupl-1.2": "EUPL-1.2", "gpl-2.0": "GPL-2.0", "gpl-3.0": "GPL-3.0",
+    "isc": "ISC", "lgpl-2.1": "LGPL-2.1", "lgpl-3.0": "LGPL-3.0", "lppl-1.3c": "LPPL-1.3c",
+    "mit-0": "MIT-0", "mit": "MIT", "mpl-2.0": "MPL-2.0", "ms-pl": "MS-PL", "ms-rl": "MS-RL",
+    "mulanpsl-2.0": "MulanPSL-2.0", "ncsa": "NCSA", "ofl-1.1": "OFL-1.1", "osl-3.0": "OSL-3.0",
+    "postgresql": "PostgreSQL", "unlicense": "Unlicense", "upl-1.0": "UPL-1.0", "zlib": "Zlib",
+    "other": "NOASSERTION",
+}
+# GitHub keys that are not OSI-approved, kept so that a test sees the whole key list is decided
+GITHUB_NOT_OSI = ("bsd-3-clause-clear", "bsd-4-clause", "cc-by-4.0", "cc-by-sa-4.0", "cc0-1.0",
+                  "gfdl-1.3", "odbl-1.0", "vim", "wtfpl")
+
+
+def license_gate(rule):
+    """The licence gate a rule names: `cpp7` (absent: CPP-7, m2-cpp r1) or `github-osi`."""
+    g = rule.get("license_gate", "cpp7")
+    if g not in GATES:
+        raise SystemExit(f"unknown license_gate {g!r}: one of {', '.join(GATES)}")
+    return g
+
+
+def require_github_osi(rule, what):
+    """Refuse a rule under another gate where only `github-osi` is implemented (`what`), so that a
+    gate is never half applied."""
+    if license_gate(rule) != "github-osi":
+        raise SystemExit(f"{rule.get('corpus')}: {what} needs license_gate github-osi, not {license_gate(rule)}")
+
+
+def license_refused(rule, c):
+    """The verdict on the licence id pinned in the candidate's snapshot row (GitHub's detection), or
+    None when it passes. It must be one of the rule's; under `github-osi` also an OSI id of
+    `GITHUB_OSI_LICENSES`, which a licence GitHub did not identify is not. Checked before anything is
+    fetched."""
+    lic, listed = c["license"], rule["candidates"]["licenses"].values()
+    if license_gate(rule) == "cpp7":
+        return None if lic in listed else "license_not_permissive"
+    known = lic != UNIDENTIFIED and lic in GITHUB_OSI_LICENSES.values()
+    return None if known and lic in listed else "license_not_osi"
+
+
+def has_license_file(texts):
+    """Whether one of these licence files (`license_texts`) is more than attribution, by its name
+    alone: a NOTICE or COPYRIGHT file is not a licence file."""
+    return any(not m2_license.is_attribution(t) for t in texts)
+
+
+def project_licences(rule, src, texts):
+    """The licence-file step of the screen: (result or None when it passes, problems). `cpp7` is CPP-7's
+    gate exactly as m2-cpp r1 ran it (`m2_license.scan` with the rule's ten ids, then
+    `no_license_text`); `github-osi` asks only that the project has a licence file, for the corpus
+    must ship it, and reads none."""
+    if license_gate(rule) == "cpp7":
+        bad = m2_license.scan(src, texts, set(rule["candidates"]["licenses"].values()))
+        if bad:
+            return "license_scan_failed", bad
+        if not [t for t in texts if m2_license.counts_as_license(src, t)]:
+            return "no_license_text", []
+        return None, []
+    return (None if has_license_file(texts) else "no_license_text"), []
 
 
 # ---- the candidate scope of 2026-12-21: open rules ------------------------------------------------
@@ -146,13 +224,12 @@ def is_open(rule):
 
 
 def check_rule(rule):
-    """Refuse a rule the driver cannot apply as written: an unknown licence gate; under osi-v1,
-    M2-D21's manifest licence (superseded: the gate reads the licence files); an open rule whose
+    """Refuse a rule the driver cannot apply as written: an unknown licence gate; under github-osi,
+    M2-D21's manifest licence (superseded: a manifest field is never a licence); an open rule whose
     strata do not check or whose size cap is past M2-D23's."""
-    gate = m2_license_osi.gate(rule)
-    if gate == "osi-v1" and "manifest_license" in rule:
+    if license_gate(rule) == "github-osi" and "manifest_license" in rule:
         raise SystemExit(f"{rule.get('corpus')}: `manifest_license` is M2-D21's path, superseded on "
-                         "2026-12-21; under osi-v1 the licence files decide")
+                         "2026-12-21; under github-osi the licence GitHub detected decides")
     if is_open(rule):
         enumerate_created().check_strata(rule)
         if not 0 < rule["candidates"]["max_size_kb"] <= MAX_SIZE_KB:
@@ -500,9 +577,9 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     v = base_record(c)
     cut = rule["candidates"].get("created_on_or_after")  # an open rule has no cutoff (RFC 8.0)
     root_cut = rule.get("root_commit_on_or_after")
-    gate = m2_license_osi.gate(rule)  # "cpp7" (CPP-7, m2-cpp r1) or "osi-v1" (build/m2_license_osi.py)
-    if c["license"] not in rule["candidates"]["licenses"].values():
-        return {**v, "result": "license_not_permissive" if gate == "cpp7" else "license_not_osi"}
+    refused = license_refused(rule, c)
+    if refused:
+        return {**v, "result": refused}
     if not c["commit"]:
         return {**v, "result": "no_head"}
     if cut is not None and utc(c["created_at"]) < utc(cut):
@@ -542,9 +619,7 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
         dst = os.path.join(lic_dir, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copyfile(os.path.join(src, rel), dst, follow_symlinks=False)
-    result, bad, record = m2_license_osi.check(rule, src, texts)
-    if record is not None:  # osi-v1: the SPDX expressions found and the copyleft ids (source to ship)
-        v["license_record"] = record
+    result, bad = project_licences(rule, src, texts)
     if result == "license_scan_failed":
         return {**v, "result": result, "why": bad[:20]}
     if result:
@@ -554,7 +629,7 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     return {**v, "result": "screened"}
 
 
-# ---- the fetched dependencies of a language under osi-v1 ------------------------------------------
+# ---- the fetched dependencies of a language -------------------------------------------------------
 
 def dependency_texts(src, deps, within=None):
     """({dependency: its licence files}, the licence files under `within` that are no dependency's):
@@ -575,36 +650,20 @@ def dependency_texts(src, deps, within=None):
 
 
 def dependency_licenses(rule, src, deps, within=None):
-    """The osi-v1 gate on a language's fetched dependencies (Go modules, Rust crates, Zig packages,
-    Swift packages): every licence file of every dependency through the same check as the project's
-    (`m2_license_osi.scan`), and at least one whole licence text or standard header per dependency.
-    Returns (result or None when it passes, problems, record): `dependency_license_failed` with
-    "<dependency>:<path>:<reason>", or `dependency_license_missing` with the dependencies that have
-    no licence text. The record has each dependency's directory, files, expressions, ids and
-    copyleft ids, and the copyleft ids of them all with the dependencies that carry them (the source
-    to ship, M2-D24). With `within` (the directory the dependencies were fetched into, `vendor`), a
-    licence file there that is no listed dependency's fails too (`<path>:outside_every_dependency`):
-    nothing fetched escapes the gate. Only an osi-v1 rule uses it; under any other gate the language
-    keeps its own."""
-    if m2_license_osi.gate(rule) != "osi-v1":
-        raise SystemExit(f"{rule.get('corpus')}: dependency_licenses is the osi-v1 gate; this rule's "
-                         f"gate is {m2_license_osi.gate(rule)}")
+    """The licence files of a language's fetched dependencies (Go modules, Rust crates, Zig packages,
+    Swift packages): each must have one (`has_license_file`; owner, 2026-12-22: a dependency without
+    one is discarded, and a manifest's licence field is never accepted in its place). No file is
+    read, so a dependency's licence is not known. Returns (result or None when it passes, the
+    dependencies without one, record): the result is `dependency_license_missing`. The record has
+    each dependency's directory and licence files, which ship with the corpus, and, with `within`
+    (the directory the dependencies were fetched into, `vendor`), the licence files there that are
+    no listed dependency's (`outside_every_dependency`)."""
+    require_github_osi(rule, "dependency_licenses")
     texts, stray = dependency_texts(src, deps, within)
-    bad, missing, record, copyleft = [f"{t}:outside_every_dependency" for t in stray], [], {}, set()
-    for name in sorted(deps):
-        problems, rec = m2_license_osi.scan(src, texts[name])
-        bad += [f"{name}:{p}" for p in problems]
-        record[name] = {"dir": deps[name], "files": texts[name], **rec}
-        copyleft.update(rec["copyleft"])
-        if not problems and not [t for t in texts[name] if m2_license_osi.counts_as_license(src, t)]:
-            missing.append(name)
-    out = {"dependencies": record, "copyleft": sorted(copyleft),
-           "copyleft_dependencies": sorted(n for n in record if record[n]["copyleft"])}
-    if bad:
-        return "dependency_license_failed", bad, out
-    if missing:
-        return "dependency_license_missing", missing, out
-    return None, [], out
+    out = {"dependencies": {n: {"dir": deps[n], "files": texts[n]} for n in sorted(deps)},
+           "outside_every_dependency": stray}
+    missing = [n for n in sorted(deps) if not has_license_file(texts[n])]
+    return ("dependency_license_missing" if missing else None), missing, out
 
 
 # ---- build ------------------------------------------------------------------------------------
@@ -1135,7 +1194,7 @@ def fold(rule, prior, index, attempt, screen_rec, cands):
     rec["attempts"] = list(rec.get("attempts", [])) + [attempt]
     if screen_rec:
         for k in ("root_commits", "root_commit_dates", "root_commit_at", "root_fetch_filter", "submodules",
-                  "license_files", "license_record", "dependency_license_record", "why", "tree_sha256"):
+                  "license_files", "dependency_license_record", "why", "tree_sha256"):
             if k in screen_rec:
                 rec[k] = screen_rec[k]
     infra = sum(1 for a in rec["attempts"] if a["kind"] == "infrastructure")

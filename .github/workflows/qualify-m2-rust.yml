@@ -9,9 +9,9 @@ name: qualify-m2-rust
 # before the next window; `plan` refuses to start while a finished run's results are not committed,
 # and refuses while selection/m2-rust/rule.json is not "decided" (a verdict fixes the rule).
 #   screen: root commits (commits only; dates recorded, no cutoff), clone with submodules, the Cargo
-#           gates, the project's licence files (osi-v1); then, in the pinned image and with the network
-#           (the only step that has one), `cargo vendor --locked`, `cargo metadata` and the osi-v1
-#           licence gate on every vendored crate; the vendored tree is kept for the builds
+#           gates, the licence GitHub detected (github-osi); then, in the pinned image and with the network
+#           (the only step that has one), `cargo vendor --locked`, `cargo metadata` and a licence
+#           file for every vendored crate; the vendored tree is kept for the builds
 #   build:  one job per (candidate, arch) that passed the screen, on that tree; `build_rust` at O0,
 #           O2, Os offline and confined in the pinned image, .rela.text, the O0 count
 #           (`freshbench pilot count-rust`), strip verification

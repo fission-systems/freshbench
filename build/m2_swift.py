@@ -17,8 +17,8 @@ against it and each band's pinned prefix (`load_candidates`, fail closed). Steps
          rule has one), a clone at the pin with submodules, the manifest (`Package.swift`, or the
          version-specific manifest SwiftPM would pick) and its swift-tools-version, Package.resolved
          and a fetch of every pinned dependency at its pinned revision into the tree's `deps/`, then
-         the licence gate osi-v1 (build/m2_license_osi.py) on the package and the shared dependency
-         gate (`mq.dependency_licenses`, within `deps/`) on every fetched dependency. Measures the
+         a licence file in the package (`mq.project_licences`) and in every fetched dependency
+         (`mq.dependency_licenses`, within `deps/`), none read. Measures the
          sources and their imports of Apple-only modules. Writes <out>/screen.json and, when the
          candidate passes, the tree (package and dependencies) to <tree-dir>/src.tar.gz.
   build  <rule> <snapshot> <index> <arch> <out> <tree.tar.gz> <screen.json>
@@ -35,8 +35,7 @@ against it and each band's pinned prefix (`load_candidates`, fail closed). Steps
          with the qualification's own docker invocation, snapshot, analysis and strip.
 
 Verdicts. The candidate's own: every gate of build/m2_qualify.py that applies (`license_not_osi`,
-`no_head`, `budget_exceeded`, `license_scan_failed`, `no_license_text`, `dependency_license_failed`,
-`dependency_license_missing`, `build_failed`, `build_timeout`, `no_binaries`, `no_rela_text`,
+`no_head`, `budget_exceeded`, `no_license_text`, `dependency_license_missing`, `build_failed`, `build_timeout`, `no_binaries`, `no_rela_text`,
 `bad_binary_record`, `output_too_large`, `too_few_functions`, `strip_failed`; `created_before_cutoff`
 and `root_commit_before_cutoff` only under a rule with cutoffs) and Swift's (`SWIFT_VERDICTS`). An
 infrastructure failure is one of build/m2_qualify.py's INFRASTRUCTURE results: a dependency that
@@ -52,7 +51,6 @@ import json, os, platform, re, shutil, subprocess, sys, urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import m2_license_osi  # noqa: E402
 import m2_qualify as mq  # noqa: E402
 
 # the candidate's own results that only Swift has (every result outside mq.INFRASTRUCTURE and
@@ -265,18 +263,17 @@ def copy_licences(root, texts, dest):
 
 def screen(rule, c, lic_dir, work, tree_dir=None):
     """The first failure is the verdict (docs/rfc-m2-swift.md, 4.1 and 4.5). The steps the C++
-    screen shares (build/m2_qualify.py `screen`) follow it exactly: the repository's licence against
-    the rule's ids, the cutoffs only when the rule has them (the open rule has none; the dates are
+    screen shares (build/m2_qualify.py `screen`) follow it exactly: the licence GitHub detected
+    against the rule's ids, the cutoffs only when the rule has them (the open rule has none; the dates are
     recorded), and under an open rule a fetch that runs out of the screen budget is the candidate's
     `budget_exceeded` (M2-D23), in the root fetch, the clone or a dependency's fetch."""
-    if m2_license_osi.gate(rule) != "osi-v1":  # the dependency gate below is osi-v1's alone
-        raise SystemExit(f"{rule.get('corpus')}: the Swift screen holds every dependency to osi-v1; "
-                         f"this rule's gate is {m2_license_osi.gate(rule)}")
+    mq.require_github_osi(rule, "the Swift screen")
     v = mq.base_record(c)
     cut = rule["candidates"].get("created_on_or_after")  # an open rule has no cutoff (RFC 8.0)
     root_cut = rule.get("root_commit_on_or_after")
-    if c["license"] not in rule["candidates"]["licenses"].values():
-        return {**v, "result": "license_not_osi"}
+    refused = mq.license_refused(rule, c)
+    if refused:
+        return {**v, "result": refused}
     if not c["commit"]:
         return {**v, "result": "no_head"}
     if cut is not None and mq.utc(c["created_at"]) < mq.utc(cut):
@@ -363,20 +360,15 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
         if os.path.lexists(os.path.join(tree, DEPS, d, ".gitmodules")):
             return {**v, "result": "unsupported_dependency_submodules", "why": f"dependency {p['identity']}"}
         deps.append({"identity": p["identity"], "location": p["location"], "dir": d})
-    # the package's licence files: osi-v1 (build/m2_license_osi.py), with its record
+    # the package's licence files: at least one, none read
     texts = mq.license_texts(src)
     v["license_files"] = texts
     copy_licences(src, texts, os.path.join(lic_dir, "package"))
-    result, bad, record = m2_license_osi.check(rule, src, texts)
-    if record is not None:
-        v["license_record"] = record
-    if result == "license_scan_failed":
-        return {**v, "result": result, "why": bad[:20]}
+    result, _ = mq.project_licences(rule, src, texts)
     if result:
         return {**v, "result": result}
-    # every fetched dependency: the shared osi-v1 gate (build/m2_qualify.py dependency_licenses) over
-    # the screened tree's deps/, the checkouts the build mirrors SwiftPM to; a licence file there that
-    # is no dependency's fails too
+    # every fetched dependency needs a licence file (build/m2_qualify.py dependency_licenses), in the
+    # screened tree's deps/, the checkouts the build mirrors SwiftPM to
     result, bad, record = mq.dependency_licenses(rule, tree, {d["identity"]: f"{DEPS}/{d['dir']}" for d in deps},
                                                  within=DEPS)
     v["dependency_license_record"] = record
@@ -626,7 +618,7 @@ def smoke(rule, project, arch):
 # ---- decide -----------------------------------------------------------------------------------
 
 ARCH_KEYS = ("manifest", "missing_modules", "missing_headers", "binary_targets")
-# the screen's Swift measurements; `license_record` and `dependency_license_record` are kept by the
+# the screen's Swift measurements; `license_files` and `dependency_license_record` are kept by the
 # shared fold itself
 SCREEN_KEYS = ("manifest_file", "tools_version", "sources", "apple_imports", "package_resolved", "dependencies")
 

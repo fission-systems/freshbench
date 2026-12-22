@@ -625,40 +625,45 @@ fn vendored_dirs(vendor: &Path) -> Result<BTreeSet<String>> {
     Ok(out)
 }
 
-/// The licence decision is qualification's, made once by the osi-v1 gate
-/// (`build/m2_license_osi.py` on the pinned SPDX list): every OSI licence,
-/// copyleft included and recorded (M2-D24), on whole licence texts. Preparation
-/// keeps no list of its own; it checks that `deps`
-/// (`projects/<project>/dependencies.json`, the screen's records) is that
-/// gate's record of this very tree: the project's licence is one the rule's
-/// screen admits (`candidates.licenses`; `license_not_osi` otherwise) with
-/// its classified files (`license_record`), and the crates are exactly the
-/// directories under `vendor/`, each with licence files inside it, present
-/// in the tree and classified by the gate (`dependency_license_record`). A
-/// crate without a licence file is refused: a declared Cargo.toml `license`
-/// is never a text (owner decision, 2026-12-22).
+/// The licence decision is qualification's `github-osi` gate
+/// (`build/m2_qualify.py`): the licence GitHub detected for the project, and a
+/// licence file for every vendored crate. No licence text is read, there or
+/// here, so a non-OSI licence on vendored code is not detected. Preparation
+/// checks that `deps` (`projects/<project>/dependencies.json`, the screen's
+/// records) is that gate's record of this very tree: the project's licence is
+/// one the rule names (`candidates.licenses`) and GitHub identified (never
+/// `NOASSERTION`), with its licence files (`license_files`) in the tree, and
+/// the crates are exactly the directories under `vendor/`, each with licence
+/// files inside it and in the tree (`dependency_license_record`). A crate
+/// without a licence file is refused: a declared Cargo.toml `license` is not
+/// one (owner decision, 2026-12-22).
 fn licence_evidence(deps: &serde_json::Value, tree: &Path, project_license: &str) -> Result<()> {
     let rule: serde_json::Value = serde_json::from_slice(RULE)?;
     ensure!(
-        rule["license_gate"].as_str() == Some("osi-v1")
-            && deps["license_gate"].as_str() == Some("osi-v1"),
-        "not an osi-v1 qualification record"
+        rule["license_gate"].as_str() == Some("github-osi")
+            && deps["license_gate"].as_str() == Some("github-osi"),
+        "not a github-osi qualification record"
     );
     let admitted = rule["candidates"]["licenses"]
         .as_object()
         .context("the rule names no candidate licences")?;
     ensure!(
-        admitted
-            .values()
-            .any(|v| v.as_str() == Some(project_license)),
+        project_license != "NOASSERTION"
+            && admitted
+                .values()
+                .any(|v| v.as_str() == Some(project_license)),
         "project licence {project_license:?} is not one the rule's screen admits"
     );
-    ensure!(
-        deps["license_record"]["expressions"]
-            .as_object()
-            .is_some_and(|e| !e.is_empty()),
-        "no project licence record"
-    );
+    let in_tree =
+        |f: &str| safe_rel(f) && tree.join(f).symlink_metadata().is_ok_and(|m| m.is_file());
+    let own = deps["license_files"]
+        .as_array()
+        .context("no project licence files")?;
+    ensure!(!own.is_empty(), "no project licence files");
+    for f in own {
+        let f = f.as_str().context("bad licence file name")?;
+        ensure!(in_tree(f), "project licence file {f} not in the tree");
+    }
     let crates = deps["dependency_license_record"]["dependencies"]
         .as_object()
         .context("no dependency licence record")?;
@@ -675,28 +680,15 @@ fn licence_evidence(deps: &serde_json::Value, tree: &Path, project_license: &str
         let files = d["files"].as_array().context("no licence file list")?;
         ensure!(
             !files.is_empty(),
-            "{name}: no licence file (a declared licence is not a text)"
+            "{name}: no licence file (a declared licence is not one)"
         );
-        let expressions = d["expressions"]
-            .as_object()
-            .context("no licence expressions")?;
         for f in files {
             let f = f.as_str().context("bad licence file name")?;
             ensure!(
                 safe_rel(f) && f.starts_with(&format!("{dir}/")),
                 "{name}: licence file {f} outside its crate"
             );
-            ensure!(
-                tree.join(f).symlink_metadata().is_ok_and(|m| m.is_file()),
-                "{name}: licence file {f} not in the tree"
-            );
-            ensure!(
-                expressions
-                    .get(f)
-                    .and_then(|e| e.as_array())
-                    .is_some_and(|e| !e.is_empty()),
-                "{name}: licence file {f} not classified by the gate"
-            );
+            ensure!(in_tree(f), "{name}: licence file {f} not in the tree");
         }
     }
     Ok(())
@@ -1861,8 +1853,9 @@ mod tests {
         assert!(!safe_rel("../a.rs"));
     }
 
-    /// A screened tree with vendored crates `a` (copyleft, GPL-3.0) and `b`
-    /// (MIT), and the qualification record osi-v1 wrote for it.
+    /// A screened tree with vendored crates `a` and `b`, and the qualification
+    /// record the github-osi gate wrote for it. No licence text is read, so
+    /// the files hold none.
     fn screened() -> (tempfile::TempDir, serde_json::Value) {
         let tree = tempfile::tempdir().unwrap();
         for (rel, text) in [
@@ -1877,37 +1870,37 @@ mod tests {
         }
         let record = serde_json::json!({
             "commit": "0".repeat(40), "lang": "rust", "repo": "o/r",
-            "license_gate": "osi-v1",
-            "license_record": {"expressions": {"LICENSE": ["MIT"]}, "ids": ["MIT"], "copyleft": []},
+            "license_gate": "github-osi",
+            "license_files": ["LICENSE"],
             "dependency_license_record": {
                 "dependencies": {
-                    "a": {"dir": "vendor/a", "files": ["vendor/a/COPYING"],
-                          "expressions": {"vendor/a/COPYING": ["(GPL-3.0-only | GPL-3.0-or-later)"]},
-                          "ids": ["GPL-3.0-only", "GPL-3.0-or-later"],
-                          "copyleft": ["GPL-3.0-only", "GPL-3.0-or-later"]},
-                    "b": {"dir": "vendor/b", "files": ["vendor/b/LICENSE-MIT"],
-                          "expressions": {"vendor/b/LICENSE-MIT": ["MIT"]},
-                          "ids": ["MIT"], "copyleft": []}
+                    "a": {"dir": "vendor/a", "files": ["vendor/a/COPYING"]},
+                    "b": {"dir": "vendor/b", "files": ["vendor/b/LICENSE-MIT"]}
                 },
-                "copyleft": ["GPL-3.0-only", "GPL-3.0-or-later"],
-                "copyleft_dependencies": ["a"]
+                "outside_every_dependency": []
             }
         });
         (tree, record)
     }
 
-    // the licence decision is qualification's (osi-v1, copyleft included,
-    // M2-D24): preparation accepts what it recorded for this very tree, and
+    // the licence decision is qualification's (github-osi, copyleft included):
+    // preparation accepts what it recorded for this very tree, and
     // no declared Cargo.toml expression, never a second id list
     #[test]
     fn licence_follows_the_qualification_record() {
         let (tree, record) = screened();
         licence_evidence(&record, tree.path(), "MIT").unwrap();
-        // `license:other` and a copyleft project are admitted by the rule's screen
-        licence_evidence(&record, tree.path(), "NOASSERTION").unwrap();
+        // a copyleft project is admitted by the rule's screen
         licence_evidence(&record, tree.path(), "GPL-3.0").unwrap();
-        // what the rule's screen refuses (`license_not_osi`) preparation refuses
-        for bad in ["CC0-1.0", "BSD-3-Clause-Clear", "", "MIT OR Apache-2.0"] {
+        // what the rule's screen refuses (`license_not_osi`) preparation refuses:
+        // `NOASSERTION` too, although the snapshot's window names it
+        for bad in [
+            "NOASSERTION",
+            "CC0-1.0",
+            "BSD-3-Clause-Clear",
+            "",
+            "MIT OR Apache-2.0",
+        ] {
             let e = licence_evidence(&record, tree.path(), bad).unwrap_err();
             assert!(format!("{e:#}").contains("project licence"), "{bad}: {e:#}");
         }
@@ -1925,17 +1918,26 @@ mod tests {
             f(&mut r);
             r
         };
-        // the pilot's format (declared expressions) is no osi-v1 record
+        // the pilot's format (declared expressions) is no github-osi record
         refused(
             &serde_json::json!({"commit": "0".repeat(40), "lang": "rust", "repo": "o/r",
                                 "dependency_licenses": [], "dependency_license_bad": []}),
-            "osi-v1",
+            "github-osi",
         );
-        refused(&edit(&|r| r["license_gate"] = "cpp7".into()), "osi-v1");
+        for gate in ["cpp7", "osi-v1"] {
+            refused(&edit(&|r| r["license_gate"] = gate.into()), "github-osi");
+        }
+        // the project's own licence files: named, and in the tree
         refused(
-            &edit(&|r| r["license_record"]["expressions"] = serde_json::json!({})),
-            "project licence record",
+            &edit(&|r| r["license_files"] = serde_json::json!([])),
+            "no project licence files",
         );
+        for f in ["COPYING", "../LICENSE"] {
+            refused(
+                &edit(&|r| r["license_files"] = serde_json::json!([f])),
+                "not in the tree",
+            );
+        }
         // every crate directory under vendor/ is in the record, and nothing else
         refused(
             &edit(&|r| {
@@ -1953,16 +1955,15 @@ mod tests {
             }),
             "vendored crates differ",
         );
-        // a crate without a licence file is discarded: a declared expression is no text
+        // a crate without a licence file is discarded: a declared licence is not one
         refused(
             &edit(&|r| {
                 let d = &mut r["dependency_license_record"]["dependencies"]["b"];
                 d["files"] = serde_json::json!([]);
-                d["expressions"] = serde_json::json!({});
             }),
             "no licence file",
         );
-        // each file is under its crate, in the tree, and classified by the gate
+        // each file is under its crate and in the tree
         refused(
             &edit(&|r| {
                 r["dependency_license_record"]["dependencies"]["b"]["dir"] = "vendor/a".into()
@@ -1982,13 +1983,6 @@ mod tests {
                 d["files"] = serde_json::json!(["vendor/b/LICENSE-MIT", "vendor/b/NOTICE"]);
             }),
             "not in the tree",
-        );
-        refused(
-            &edit(&|r| {
-                r["dependency_license_record"]["dependencies"]["b"]["expressions"] =
-                    serde_json::json!({})
-            }),
-            "not classified",
         );
         std::fs::write(tree.path().join("vendor/b/NOTICE"), "n").unwrap();
         #[cfg(unix)]

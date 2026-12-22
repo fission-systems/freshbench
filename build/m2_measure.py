@@ -96,8 +96,8 @@ for _lang, _spec in LANGUAGES.items():
 
 # ---- the timed steps ------------------------------------------------------------------------------
 # (module, function, step, label parameter, output) where module is "driver" (the language's driver),
-# "mq" (build/m2_qualify.py) or "osi" (build/m2_license_osi.py); the label is the basename of that
-# parameter's value (a build's name); output names what the step left: ("dir", p) the files under p,
+# or "mq" (build/m2_qualify.py); the label is the basename of that parameter's value (a build's
+# name); output names what the step left: ("dir", p) the files under p,
 # ("file", p) the file p, ("build_out", d, n) the build's /out d/n, ("mount_out", m) the /out mount.
 # A step named "container" (Swift's run_container) takes its name from the label: `manifest`, an
 # analysis's container or a build.
@@ -105,7 +105,7 @@ COMMON = [
     ("mq", "fetch_roots", "root_fetch", None, None),
     ("mq", "clone", "clone", None, ("dir", "dest")),
     ("mq", "license_texts", "license_texts", None, None),
-    ("osi", "check", "license_gate", None, None),
+    ("mq", "project_licences", "license_gate", None, None),
     ("mq", "dependency_licenses", "dependency_licenses", None, None),
     ("mq", "pack_tree", "pack_tree", None, ("file", "dest")),
     ("mq", "unpack_tree", "unpack_tree", None, ("dir", "dest")),
@@ -178,10 +178,10 @@ def driver(lang):
 
 
 def modules(lang):
-    """The modules the language's driver calls: itself, its m2_qualify and its m2_license_osi."""
+    """The modules the language's driver calls: itself and its m2_qualify."""
     d = driver(lang)
     m = getattr(d, "mq", d)
-    return {"driver": d, "mq": m, "osi": getattr(d, "m2_license_osi", m.m2_license_osi)}
+    return {"driver": d, "mq": m}
 
 
 # ---- recording ------------------------------------------------------------------------------------

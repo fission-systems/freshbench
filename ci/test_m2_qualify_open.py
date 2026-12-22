@@ -7,8 +7,9 @@ docs/rfc-m2-corpus.md section 8.0, M2-D21 to M2-D23).
   another band; a prefix that runs out stops the walk until a committed `extend` record pins more.
 * m2-cpp r1, which has no strata, plans and decides byte for byte as before.
 * The screen of an open rule: no cutoff, the dates still recorded; the licence gate the rule names;
-  M2-D21's manifest licence refused under osi-v1; a candidate over its screen budget gets a verdict.
-* The osi-v1 gate for fetched dependencies, and the large-repository budgets against the workflows'
+  `github-osi` reads GitHub's detected licence, never a licence text (owner, 2026-12-22); M2-D21's
+  manifest licence refused under it; a candidate over its screen budget gets a verdict.
+* The licence files of fetched dependencies (presence only), and the large-repository budgets against the workflows'
   `timeout-minutes`.
 * The workflows: one lock for every qualify-m2-* workflow, and a sweep that waits for all of them.
 
@@ -38,7 +39,6 @@ def load(path, name):
 
 tq = load(ROOT / "ci" / "test_m2_qualify.py", "open_test_m2_qualify")  # repositories, stubs
 te = load(ROOT / "ci" / "test_enumerate_created.py", "open_test_enumerate_created")  # search stub
-tos = load(ROOT / "ci" / "test_m2_license_osi.py", "open_test_m2_license_osi")  # licence texts
 mq, en = tq.mq, tq.en
 CPP = ROOT / "selection" / "m2-cpp"
 R1 = json.loads((CPP / "rule.json").read_text())
@@ -46,14 +46,22 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 HOSTED_JOB_LIMIT_S = 6 * 3600  # a GitHub-hosted job is cancelled after 6 hours
 
 # An open rule for these tests: the enumeration stub's rule with the qualification keys of r1, the
-# osi-v1 gate and a pin prefix of 5 per band.
+# github-osi gate and a pin prefix of 5 per band.
 RULE = copy.deepcopy(te.RULE)
 for k in ("arches", "compilers", "configs", "container", "budget_s", "max_build_output_bytes",
           "max_build_output_files", "max_infrastructure_attempts", "o0_min_eligible_functions",
           "require_rela_text", "max_rows_per_project_build"):
     RULE[k] = copy.deepcopy(R1[k])
-RULE["license_gate"] = "osi-v1"
-RULE["candidates"]["licenses"] = dict(mq.m2_license_osi.GITHUB_OSI_LICENSES)
+RULE["license_gate"] = "github-osi"
+RULE["candidates"]["licenses"] = dict(mq.GITHUB_OSI_LICENSES)
+OPEN_RULES = ("m2-c", "m2-cpp-r2", "m2-go", "m2-rust", "m2-swift", "m2-zig")
+# licence files the removed text gate refused on 2026-12-22 (measurement runs 50998382994 and
+# 51000027393): godot's MIT text, whose copyright line ends in "(see AUTHORS.md)", and kubernetes'
+# generated LICENSES/ files, a whole text between two generated lines
+GODOT = tq.MIT.split("\n\n", 1)
+GODOT = "Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md).\n\n" + GODOT[1]
+KUBERNETES = ("= vendor/cel.dev/expr licensed under: =\n\n" + tq.MIT
+              + "\n= vendor/cel.dev/expr/LICENSE 3b83ef96387f14655fc854ddc3c6bd57\n")
 
 
 def universe():
@@ -329,16 +337,15 @@ class R1Test(unittest.TestCase):
             self.assertEqual(got, R1_DECIDE_WINDOW)
 
     def test_r1_keeps_cpp7_and_its_cutoffs(self):
-        self.assertEqual(mq.m2_license_osi.gate(R1), "cpp7")
+        self.assertEqual(mq.license_gate(R1), "cpp7")
         self.assertNotIn("license_gate", R1)
         self.assertNotIn("popularity_strata", R1)
         self.assertIs(mq.effective_rule(R1), R1)  # no large-repository budgets: the rule as written
         self.assertEqual(R1["candidates"]["created_on_or_after"], "2026-01-01T00:00:00Z")
-        # CPP-7's gate on a copyleft tree: its verdict, and no record
+        # CPP-7's gate on a copyleft tree: its verdict
         with tempfile.TemporaryDirectory() as t:
-            (Path(t) / "COPYING").write_text(tos.GPL3)
-            self.assertEqual(mq.m2_license_osi.check(R1, t, ["COPYING"])[0], "license_scan_failed")
-            self.assertIsNone(mq.m2_license_osi.check(R1, t, ["COPYING"])[2])
+            (Path(t) / "COPYING").write_text(tq.GPL)
+            self.assertEqual(mq.project_licences(R1, t, ["COPYING"])[0], "license_scan_failed")
 
     def test_the_readme_names_the_commit_r1_reproduces_at(self):
         text = (ROOT / "corpus" / "m2-cpp" / "README.md").read_text()
@@ -364,17 +371,57 @@ class OpenScreenTest(tq.RepoCase):
                          "created_before_cutoff")
 
     def test_the_rules_gate_decides_the_licence(self):
-        files = {"main.cpp": tq.MAIN, "LICENSE": tq.MIT, "third_party/g/COPYING": tos.GPL3}
+        files = {"main.cpp": tq.MAIN, "LICENSE": tq.MIT, "third_party/g/COPYING": tq.GPL}
         v = self.screen(RULE, "gpl", files, lic="GPL-3.0")
         self.assertEqual(v["result"], "screened", v)
-        self.assertEqual(v["license_record"]["copyleft"], ["GPL-3.0-only", "GPL-3.0-or-later"])
         cpp7 = {k: v for k, v in RULE.items() if k != "license_gate"}
         cpp7["candidates"] = {**RULE["candidates"], "licenses": R1["candidates"]["licenses"]}
-        v = self.screen(cpp7, "gpl-cpp7", files)
-        self.assertEqual(v["result"], "license_scan_failed")
+        self.assertEqual(self.screen(cpp7, "gpl-cpp7", files)["result"], "license_scan_failed")
+
+    def test_github_osi_never_reads_a_licence_text(self):
+        # owner, 2026-12-22: the text gate is dropped. An OSI id GitHub detected passes whatever the
+        # tree's licence files say; every one of them is recorded and copied to ship with the corpus
+        files = {"main.cpp": tq.MAIN, "LICENSE.txt": GODOT, "LICENSES/vendor/cel.dev/expr/LICENSE": KUBERNETES,
+                 "thirdparty/x/LICENSE": "no known licence text\n"}
+        v = self.screen(RULE, "odd", files)
+        self.assertEqual(v["result"], "screened", v)
+        self.assertEqual(v["license_files"], sorted(k for k in files if k != "main.cpp"))
+        for rel in v["license_files"]:
+            self.assertEqual((self.out / "odd" / rel).read_text(), files[rel])
         self.assertNotIn("license_record", v)
 
-    def test_m2_d21s_manifest_licence_is_refused_under_osi_v1(self):
+    def test_a_licence_github_did_not_identify_is_refused_before_the_clone(self):
+        # NOASSERTION (GitHub's `other`) is in the snapshots, so the rule lists it; the gate refuses it.
+        # The repository does not exist: a verdict here means nothing was fetched
+        self.assertIn("NOASSERTION", RULE["candidates"]["licenses"].values())
+        for lic in ("NOASSERTION", "BSD-4-Clause", "CC-BY-SA-4.0", None, ""):
+            c = {**tq.cand(0, "absent", "f" * 40, lic=lic), "band": "50-499", "band_index": 0}
+            v = mq.screen(RULE, c, str(self.out), str(self.work))
+            self.assertEqual((v["result"], mq.kind(v["result"])), ("license_not_osi", "candidate"), lic)
+            self.assertNotIn("root_commits", v)
+        # an id is OSI because this list says so: a rule cannot admit another by naming it
+        rule = {**RULE, "candidates": {**RULE["candidates"], "licenses": {"cc0-1.0": "CC0-1.0", "mit": "MIT"}}}
+        self.assertEqual(mq.license_refused(rule, {"license": "CC0-1.0"}), "license_not_osi")
+        self.assertIsNone(mq.license_refused(rule, {"license": "MIT"}))
+        self.assertEqual(mq.license_refused(rule, {"license": "ISC"}), "license_not_osi")
+
+    def test_a_project_without_a_licence_file_is_refused(self):
+        self.assertEqual(self.screen(RULE, "bare", {"main.cpp": tq.MAIN})["result"], "no_license_text")
+        # a NOTICE is attribution, by its name: no licence file
+        self.assertEqual(self.screen(RULE, "notice", {"main.cpp": tq.MAIN, "NOTICE": "Example\n"})["result"],
+                         "no_license_text")
+
+    def test_every_open_rule_names_github_osi_and_none_keeps_a_text_gate(self):
+        for corpus in OPEN_RULES:
+            rule = json.loads((ROOT / "selection" / corpus / "rule.json").read_text())
+            self.assertEqual(mq.license_gate(rule), "github-osi", corpus)
+            self.assertEqual(rule["candidates"]["licenses"], mq.GITHUB_OSI_LICENSES, corpus)
+            mq.check_rule(rule)
+        with self.assertRaises(SystemExit):  # the dropped gate is no longer a gate
+            mq.license_gate({"license_gate": "osi-v1"})
+        self.assertFalse(set(mq.GITHUB_OSI_LICENSES) & set(mq.GITHUB_NOT_OSI))
+
+    def test_m2_d21s_manifest_licence_is_refused_under_github_osi(self):
         with self.assertRaises(SystemExit) as e:
             mq.check_rule({**RULE, "manifest_license": ["NOASSERTION"]})
         self.assertIn("M2-D21", str(e.exception))
@@ -406,7 +453,7 @@ class OpenScreenTest(tq.RepoCase):
         self.assertEqual(v["result"], "root_fetch_failed")
 
 
-# ---- dependency licences under osi-v1 ------------------------------------------------------------
+# ---- the licence files of dependencies ------------------------------------------------------------
 
 class DependencyLicenceTest(unittest.TestCase):
     def tree(self, files):
@@ -422,42 +469,45 @@ class DependencyLicenceTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_every_dependency_is_held_to_osi_v1_and_copyleft_is_recorded(self):
-        src = self.tree({"vendor/a/LICENSE": tq.MIT, "vendor/b/COPYING": tos.GPL3,
+    def test_every_dependencys_licence_files_are_recorded_unclassified(self):
+        src = self.tree({"vendor/a/LICENSE": "no known licence text\n", "vendor/b/COPYING": tq.GPL,
                          "vendor/b/v2/LICENSE": tq.MIT, "LICENSE": tq.MIT})
         deps = {"a": "vendor/a", "b": "vendor/b", "b/v2": "vendor/b/v2"}
-        result, bad, rec = mq.dependency_licenses(RULE, src, deps)
-        self.assertEqual((result, bad), (None, []))
+        result, missing, rec = mq.dependency_licenses(RULE, src, deps)
+        self.assertEqual((result, missing), (None, []))
         # each file is its nearest dependency's: b/v2's licence is not b's
-        self.assertEqual(rec["dependencies"]["b"]["files"], ["vendor/b/COPYING"])
-        self.assertEqual(rec["dependencies"]["b/v2"]["files"], ["vendor/b/v2/LICENSE"])
-        self.assertEqual(rec["dependencies"]["b"]["copyleft"], ["GPL-3.0-only", "GPL-3.0-or-later"])
-        self.assertEqual((rec["copyleft"], rec["copyleft_dependencies"]), (["GPL-3.0-only", "GPL-3.0-or-later"], ["b"]))
+        self.assertEqual(rec, {"dependencies": {
+            "a": {"dir": "vendor/a", "files": ["vendor/a/LICENSE"]},
+            "b": {"dir": "vendor/b", "files": ["vendor/b/COPYING"]},
+            "b/v2": {"dir": "vendor/b/v2", "files": ["vendor/b/v2/LICENSE"]}}, "outside_every_dependency": []})
 
-    def test_a_dependency_without_a_licence_text_or_with_a_closed_one_fails(self):
-        src = self.tree({"vendor/a/LICENSE": tq.MIT, "vendor/n/README": "no licence\n",
-                         "vendor/s/LICENSE": "Server Side Public License\nVERSION 1, OCTOBER 16, 2018\n"})
-        result, bad, _ = mq.dependency_licenses(RULE, src, {"a": "vendor/a", "n": "vendor/n"})
-        self.assertEqual((result, bad), ("dependency_license_missing", ["n"]))
-        result, bad, _ = mq.dependency_licenses(RULE, src, {"a": "vendor/a", "s": "vendor/s", "n": "vendor/n"})
-        self.assertEqual(result, "dependency_license_failed")
-        self.assertEqual(bad, ["s:vendor/s/LICENSE:not_osi-SSPL"])
+    def test_a_dependency_without_a_licence_file_is_refused(self):
+        # owner, 2026-12-22: discarded; a manifest's licence field is never accepted in its place
+        src = self.tree({"vendor/a/LICENSE": tq.MIT, "vendor/n/Cargo.toml": 'license = "MIT"\n',
+                         "vendor/o/NOTICE": "Example\n"})
+        result, missing, rec = mq.dependency_licenses(
+            RULE, src, {"a": "vendor/a", "n": "vendor/n", "o": "vendor/o"})
+        self.assertEqual((result, missing), ("dependency_license_missing", ["n", "o"]))
+        self.assertEqual(rec["dependencies"]["n"]["files"], [])
+        # a nested dependency's licence is not its parent's
+        src = self.tree({"vendor/p/x.go": "", "vendor/p/v2/LICENSE": tq.MIT})
+        self.assertEqual(mq.dependency_licenses(RULE, src, {"p": "vendor/p", "p/v2": "vendor/p/v2"})[:2],
+                         ("dependency_license_missing", ["p"]))
 
-    def test_a_fetched_licence_file_of_no_dependency_fails(self):
+    def test_a_fetched_licence_file_of_no_dependency_is_recorded(self):
         src = self.tree({"vendor/a/LICENSE": tq.MIT, "vendor/LICENSE.stray": tq.MIT})
-        self.assertEqual(mq.dependency_licenses(RULE, src, {"a": "vendor/a"})[0], None)
-        result, bad, _ = mq.dependency_licenses(RULE, src, {"a": "vendor/a"}, within="vendor")
-        self.assertEqual((result, bad), ("dependency_license_failed", ["vendor/LICENSE.stray:outside_every_dependency"]))
+        result, missing, rec = mq.dependency_licenses(RULE, src, {"a": "vendor/a"}, within="vendor")
+        self.assertEqual((result, missing, rec["outside_every_dependency"]), (None, [], ["vendor/LICENSE.stray"]))
 
-    def test_only_an_osi_v1_rule_uses_it(self):
+    def test_only_a_github_osi_rule_uses_it(self):
         with self.assertRaises(SystemExit):
             mq.dependency_licenses(R1, self.tree({}), {})
 
     def test_the_record_is_kept_by_decide(self):
         c = tq.cand(0, "r0", "c" * 40)
-        s = {**mq.base_record(c), "result": "screened", "dependency_license_record": {"copyleft": []}}
+        s = {**mq.base_record(c), "result": "screened", "dependency_license_record": {"dependencies": {}}}
         rec = mq.fold(RULE, None, 0, {"run_id": "1", "result": "no_main", "kind": "candidate"}, s, {"repos": [c]})
-        self.assertEqual(rec["dependency_license_record"], {"copyleft": []})
+        self.assertEqual(rec["dependency_license_record"], {"dependencies": {}})
 
 
 # ---- large repositories (M2-D23) and the workflows' timeouts ---------------------------------------

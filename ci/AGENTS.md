@@ -8,9 +8,6 @@ change is a benchmark change.
 - `ci/pins.env` is the version contract for the corpus, compilers, build images, decompilers and
   DecBench/rust-joern. Do not bump a pin to make a build pass. Change it only with a stated reason,
   the affected milestone/run, and a plan to regenerate invalidated results.
-- `SPDX_LICENSE_LIST_*` pins the SPDX License List data of the M2 licence gate `osi-v1`.
-  `build/m2_licenses/spdx-osi-v1.json` is generated from that archive by `build/m2_spdx_import.py`,
-  which refuses any other sha256; never edit the JSON by hand. A new tag is a new gate version.
 - `ci/angr-constraints.txt` pins every package angr installs; `setup_tool.sh` refuses one not
   listed. Regenerate it (`pip install angr==$ANGR_VERSION; pip freeze --all`) when ANGR_VERSION
   changes: a floating dependency changes angr's reuse key in every job.
