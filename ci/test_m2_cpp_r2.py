@@ -68,6 +68,20 @@ class RuleTest(unittest.TestCase):
         self.assertIn("not decided", RULE["strata"]["status"])
 
 
+class ImageTest(unittest.TestCase):
+    def test_the_pin_is_a_digest_whose_recorded_wrapper_has_the_c_relocation_switch(self):
+        # c_relocations (M2-D28): build/fbcc.py has FB_C_RELOC_TRUTH, and the image was built with it
+        pins = dict(l.split("=", 1) for l in (ROOT / "ci" / "pins.env").read_text().splitlines()
+                    if l and not l.startswith("#"))
+        self.assertIn("BUILD_IMAGE_CPP_R2", RULE["image"])
+        pin = pins["BUILD_IMAGE_CPP_R2"]
+        self.assertRegex(pin, r"^ghcr\.io/fission-systems/freshbench-build-lang@sha256:[0-9a-f]{64}$")
+        record = (SEL / "toolchains.txt").read_text()  # written by the image-lang.yml run that built this digest
+        self.assertIn(f"image={pin}\n", record)
+        # build/fbcc.py at 3fc088a, the image's commit; the drivers also ask the image itself (check_wrapper)
+        self.assertIn("a1ae0c46208affec1d13d4ce1e6c3e18b5f65fb3d5eb7a3de2f6278069dec5e1  /usr/local/bin/fbcc\n", record)
+
+
 class SnapshotTest(unittest.TestCase):
     def test_the_snapshot_is_the_rules_window(self):
         # the open rule: no cutoff, OSI licences and other, star bands, a pinned prefix per band
