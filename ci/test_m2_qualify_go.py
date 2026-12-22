@@ -310,6 +310,16 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(mg.build_names(RULE, "x86_64"), [("gc-Nl", "Nl"), ("gc-default", "default")])
         self.assertEqual(mg.build_names(RULE, "aarch64"), [("aarch64-gc-Nl", "Nl"), ("aarch64-gc-default", "default")])
 
+    def test_the_large_budgets_hold_the_measured_maxima_with_the_margin(self):
+        # M2-D23: from measured builds, not from a paper estimate (run 51102774809)
+        big = RULE["large_repository_budgets"]
+        m = big["measured"]
+        self.assertEqual(m["run"], 51102774809)
+        self.assertEqual(set(m["max_s"]), set(big["budget_s"]))
+        for step, s in m["max_s"].items():
+            self.assertGreaterEqual(big["budget_s"][step], 1.5 * s, step)  # build/m2_measure.py MARGIN
+        self.assertGreaterEqual(big["max_build_output_bytes"], 1.5 * m["max_snapshot_bytes"])
+
     def test_the_jobs_fit_their_timeouts(self):
         import yaml
         wf = yaml.safe_load(WORKFLOW.read_text())
