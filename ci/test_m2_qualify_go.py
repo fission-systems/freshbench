@@ -819,7 +819,13 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("m2-cpp", text)
         self.assertNotIn("rust", text.lower())
         self.assertIn("actions/workflows/qualify-m2-go.yml/runs", text)
-        self.assertIn('FB_IMAGE="$BUILD_IMAGE_LANG" python3 build/m2_qualify_go.py plan', text)
+        # its own pin: moving BUILD_IMAGE_LANG would move m2-cpp's image, and the image it pins
+        # predates build_go's FB_GO_ARCH (PRE_ARM64_IMAGES), so Go cannot use it
+        self.assertIn('FB_IMAGE="$BUILD_IMAGE_GO" python3 build/m2_qualify_go.py plan', text)
+        self.assertNotIn("BUILD_IMAGE_LANG", text)
+        pins = dict(re.findall(r"^([A-Z0-9_]+)=(\S+)$", (ROOT / "ci" / "pins.env").read_text(), re.M))
+        self.assertRegex(pins["BUILD_IMAGE_GO"], r"^ghcr\.io/fission-systems/freshbench-build-lang@sha256:[0-9a-f]{64}$")
+        self.assertNotIn(pins["BUILD_IMAGE_GO"], mg.PRE_ARM64_IMAGES)
         screen = wf["jobs"]["screen"]
         self.assertEqual(screen["permissions"], {"contents": "read", "packages": "read"})
         steps = [s.get("name") for s in screen["steps"]]

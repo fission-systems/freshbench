@@ -13,7 +13,7 @@ untouched.
 | rule | [`selection/m2-go/rule.json`](../../selection/m2-go/rule.json), proposed; its `open_decisions` name the RFC decision behind each undecided item |
 | candidates | [`selection/m2-go/candidates.json`](../../selection/m2-go/candidates.json) (header) and `candidates.jsonl.gz`: 27,207 in three star bands, ordered; a prefix of each band pinned |
 | qualification | `.github/workflows/qualify-m2-go.yml`, `build/m2_qualify_go.py` (reuses `build/m2_qualify.py` and `build/m2_license_osi.py` unchanged: the rule and snapshot checks, the band walk of `plan` and `decide`, the licence gates), `freshbench pilot count-go` |
-| build image | `BUILD_IMAGE_LANG` in `ci/pins.env` (Go 1.27.4, pinned by sha256 in `build/Dockerfile.lang`); it must be rebuilt first, see below |
+| build image | `BUILD_IMAGE_GO` in `ci/pins.env` (Go 1.27.4, pinned by sha256 in `build/Dockerfile.lang`), built by `image-lang.yml` run 50988938485 on 2026-12-22; its own pin, so `m2-cpp`'s `BUILD_IMAGE_LANG` does not move; the image is also `BUILD_IMAGE_ZIG`, toolchain record in [`../m2-zig/toolchains.txt`](../m2-zig/toolchains.txt) |
 | dataset | one dataset repository for this corpus (M2-D19), at a revision this README will pin |
 
 ## Candidate scope (owner, 2026-12-21)
@@ -216,10 +216,9 @@ until D-L1 is decided.
 1. The owner decides the rule (each item of `open_decisions`; the PR that added this README lists
    them with options), including the dependency licence gate above and D-L1, and sets
    `"status": "decided"`.
-2. Rebuild the language image (`image-lang.yml`, which now smokes `build/m2_smoke_go` through every
-   Go configuration on both architectures) and pin its digest in `ci/pins.env`. The image pinned
-   today predates `build_go`'s `FB_GO_ARCH` and builds amd64 only; `plan` refuses it while the rule
-   has `aarch64`.
+2. The image: done on 2026-12-22 (`BUILD_IMAGE_GO`; the run smoked `build/m2_smoke_go` through every
+   Go configuration on both architectures). `BUILD_IMAGE_LANG` predates `build_go`'s `FB_GO_ARCH`
+   and builds amd64 only; `plan` refuses it while the rule has `aarch64`.
 3. Dispatch `qualify-m2-go.yml` one window at a time and commit each window's `qualification.jsonl`
    to `selection/m2-go/` before the next. Not while a sweep runs (both sides refuse).
 
