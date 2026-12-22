@@ -98,9 +98,9 @@ jobs:
     needs: plan
     runs-on: ubuntu-24.04
     # the effective screen budget (large_repository_budgets.budget_s.screen, 90 min, M2-D23) plus three
-    # image pulls of at most budget_s.pull (8 min) each, checkout and upload: 124.5 min;
+    # image pulls of at most budget_s.pull (10 min) each, checkout and upload: 130.5 min;
     # ci/test_m2_qualify_go.py checks the sum fits
-    timeout-minutes: 130
+    timeout-minutes: 135
     permissions: { contents: read, packages: read }
     strategy:
       fail-fast: false
@@ -183,10 +183,10 @@ jobs:
     needs: [plan, gather, freshbench]
     if: ${{ !cancelled() && needs.gather.result == 'success' && needs.freshbench.result == 'success' && needs.gather.outputs.passed != '[]' }}
     runs-on: ubuntu-24.04
-    # the effective budgets (large_repository_budgets.budget_s, M2-D23): 2 builds x 77 min + 1 count
-    # x 15 min + 2 strips x 10 min + pack 10 min + 30 min (setup, image pull) = 229 min, inside a
+    # the effective budgets (large_repository_budgets.budget_s, M2-D23): 2 builds x 92 min + 1 count
+    # x 40 min + 2 strips x 10 min + pack 10 min + 30 min (setup, image pull) = 284 min, inside a
     # hosted job's 6 hours; ci/test_m2_qualify_go.py checks the sum fits
-    timeout-minutes: 235
+    timeout-minutes: 290
     permissions: { contents: read, packages: read }
     strategy:
       fail-fast: false

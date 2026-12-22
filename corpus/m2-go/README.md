@@ -31,8 +31,7 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
   read, so a non-OSI licence on vendored code or a dependency is not detected
   (`docs/rfc-m2-corpus.md`, M2-D25).
 * **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets and output caps for large
-  repositories are a paper estimate (`large_repository_budgets`, M2-D23), replaced by one measured
-  build before the rule is fixed.
+  repositories (`large_repository_budgets`, M2-D23) are proposed from measured builds.
 * **Popularity strata (M2-D22, decided).** Bands of 50-499, 500-4,999 and 5,000 or more stars,
   recorded at enumeration and pinned in the snapshot. Each band gets an equal share of the 30
   projects (10 each), filled in hash order within the band. A short band is reported and never
@@ -141,11 +140,18 @@ Builds are named as `rows::build_name` names them: `gc-Nl`, `gc-default` (x86-64
 `aarch64-gc-default`. Every limit is in `rule.json` (`budget_s`, `container`,
 `max_build_output_bytes`); every step applies `large_repository_budgets` in their place
 (`build/m2_qualify.py` `effective_rule`, M2-D23). The build job's worst case under them (two builds
-of 77 min, one count, two strips, pack and setup: 229 min) fits its 235-minute timeout, and the
-screen's (90 min, three image pulls, checkout and upload: 124.5 min) its 130 minutes. A fetch, clone
+of 92 min, one count, two strips, pack and setup: 284 min) fits its 290-minute timeout, and the
+screen's (90 min, three image pulls, checkout and upload: 130.5 min) its 135 minutes. A fetch, clone
 or vendoring that uses up the screen budget is the candidate's `budget_exceeded` with the stage
-(M2-D23), never a silent drop. The budgets are a paper estimate (RFC 11.1 assumes 1-3 min per Go
-build); nothing has measured them on these candidates.
+(M2-D23), never a silent drop.
+
+**The budgets are measured** (run 51102774809, 2026-12-22, GitHub-hosted runners): of the 200 pinned
+candidates with the largest repositories, 45 passed the screen and 23 qualified on both architectures.
+The longest build took 3,416 s (`terraform-provider-azurerm`) and the longest count 1,535 s
+(`terraform-provider-google`), which the earlier 900 s would have cut as a `count_failed`. Every other
+build took at most 458 s. Each budget is at least 1.5 times the measured maximum. The measurement is
+partial: repository size is not build time, so a candidate outside those 200 may need more.
+`build_go.py` in the image also stops any single `go` command after 1,800 s; no build reached that.
 
 **Infrastructure failures** are `m2-cpp`'s: a fetch that fails after retries, docker itself (a failed
 image pull too), `vendor_fetch_failed`, `image_mismatch`, the count, a missing screened tree, a crash

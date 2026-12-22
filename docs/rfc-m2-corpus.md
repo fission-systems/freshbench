@@ -1261,6 +1261,10 @@ of a candidate in the top size band, before the rule is fixed. Budgets bound run
 enter a score. A project that exceeds a budget gets a verdict, never
 a silent drop. The row cap per (project, build) is unchanged, so a large project does not get more
 rows than a small one.
+*Go is measured (2026-12-22, run 51102774809):* `selection/m2-go/rule.json` holds the maxima, and each
+of its budgets is at least 1.5 times them. The same workflow gave no usable build budget for C or C++:
+almost no large project built (runs 51084901757 and 51060180970), and `build_project` stops any single
+command after 1,500 s whatever the budget is. Those numbers stay paper estimates.
 
 **M2-D24. Corresponding source for every project.** *Proposed; required by the "OSI 승인
 전체" decision.* The gate reads no licence text (M2-D25), so it does not know which trees hold
