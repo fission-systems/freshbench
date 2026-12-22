@@ -1,0 +1,20 @@
+base_image=ghcr.io/fission-systems/freshbench-build-cross@sha256:83f041f7a522f4012b7fe756a22c26000a424791a29ebac9dcf0af3df3ec3407
+image=ghcr.io/fission-systems/freshbench-build-c@sha256:bb87b288207aac2b9d4f9fa95d69ac99b65e519b15abee04612e913ea58afcc0
+dockerfile=build/Dockerfile.c sha256=3c99b4d1f1ba8d53e37544205bf117af1f87801fb6d7a0a75aed259fb3e5584a
+--- gcc / clang / llvm-strip
+gcc (GCC) 16.2.0
+clang version 23.1.6 (https://github.com/llvm/llvm-project 5b10d2d74929eae78912771222c9855af97496f4)
+llvm-strip, compatible with GNU strip
+LLVM (http://llvm.org/):
+x86_64 gcc: gcc (GCC) 16.2.0 target=x86_64-linux-gnu c_reloc_truth=1
+x86_64 clang: clang version 23.1.6 (https://github.com/llvm/llvm-project 5b10d2d74929eae78912771222c9855af97496f4) target=x86_64-linux-gnu c_reloc_truth=1
+i686 gcc: i686-linux-gnu-gcc (GCC) 16.2.0 target=i686-linux-gnu c_reloc_truth=1
+i686 clang: clang version 23.1.6 (https://github.com/llvm/llvm-project 5b10d2d74929eae78912771222c9855af97496f4) target=i686-linux-gnu c_reloc_truth=1
+aarch64 gcc: aarch64-linux-gnu-gcc (GCC) 16.2.0 target=aarch64-linux-gnu c_reloc_truth=1
+aarch64 clang: clang version 23.1.6 (https://github.com/llvm/llvm-project 5b10d2d74929eae78912771222c9855af97496f4) target=aarch64-linux-gnu c_reloc_truth=1
+armv7 gcc: arm-linux-gnueabihf-gcc (GCC) 16.2.0 target=arm-linux-gnueabihf c_reloc_truth=1
+armv7 clang: clang version 23.1.6 (https://github.com/llvm/llvm-project 5b10d2d74929eae78912771222c9855af97496f4) target=arm-linux-gnueabihf c_reloc_truth=1
+--- scripts in the image
+a1ae0c46208affec1d13d4ce1e6c3e18b5f65fb3d5eb7a3de2f6278069dec5e1  /usr/local/bin/fbcc
+3c46855d291eb8bfdcfef9b55eb79169df418d0958156f3990938a3447ba5f33  /usr/local/bin/fb_postbuild.py
+00d75eafd195b48b8da8588a8cfe8815a1b94d1e0043d11629edc346d6bcebcc  /usr/local/bin/build_project
