@@ -112,11 +112,16 @@ A candidate qualifies when, in this order (the first failure is its verdict):
    `vendor_fetch_failed` (infrastructure), any other is the candidate's `vendor_failed` (a module the
    proxy does not have, a checksum mismatch, a `go.mod` that needs `go mod tidy`), with the output's
    tail in `why`;
-7. the dependency gates on `vendor/modules.txt`, for every module a package of the build comes from: no
-   module is replaced (`dependency_replaced`; `prepare-go` refuses a replaced compiled dependency);
+7. the dependency gates on `vendor/modules.txt`, for every module a package of the build comes from: a
+   `replace` must name a module at a version or a directory inside the repository (M2-D30;
+   `dependency_replaced` otherwise, a path outside the repository included), and the record keeps it
+   (`replacement`);
    then `build/m2_qualify.py` `dependency_licenses` with `within="vendor"` (#289): each module
    `<path>@<version>` owns `vendor/<path>` (a licence file is the deepest module's, so a nested
    module's licence is never its parent's) and needs a licence file (`dependency_license_missing`).
+   For a replaced module that directory holds the replacement's files. A repository directory without a
+   licence file of its own is covered by the nearest one above it in the repository, inside the same
+   submodule (`repository_files`).
    The file is not read. The record (`dependency_license_record`: each module's files, and the licence
    files under `vendor/` that are no such module's) is kept in the committed verdict, and the files
    ship in `license-<index>` too;
@@ -227,7 +232,10 @@ reserve (not applied by the shared driver either), and the owner decisions of th
 
 * Assembly of the qualifying builds (`tree-<index>-<arch>`: the runner's snapshots) and the vendored
   source tree into the raw layout `prepare-go` reads, then preparation, truth, `m2-go-sample-v1`,
-  duplicate audits and the corpus files of CPP-9's list.
+  duplicate audits and the corpus files of CPP-9's list. Assembly copies `license`, `license_gate`,
+  `license_files` and `dependency_license_record` of the screen into
+  `projects/<project>/dependencies.json`, with `lang` and `commit`: `prepare-go` refuses a project
+  without them, and a compiled module whose replacement differs between the two records (M2-D30).
 * `prepare-go` keeps every eligible source function: the 150-row cap of the rule
   (`max_rows_per_project_build`) is not implemented there yet.
 * The AArch64 builds have no prepared or scored row yet: `prepare-go` now accepts an arm64 build
