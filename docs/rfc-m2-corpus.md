@@ -1263,8 +1263,8 @@ a silent drop. The row cap per (project, build) is unchanged, so a large project
 rows than a small one.
 *Go is measured (2026-12-22, run 51102774809):* `selection/m2-go/rule.json` holds the maxima, and each
 of its budgets is at least 1.5 times them. The same workflow gave no usable build budget for C or C++:
-almost no large project built (runs 51084901757 and 51060180970), and `build_project` stops any single
-command after 1,500 s whatever the budget is. Those numbers stay paper estimates.
+almost no large project built (runs 51084901757 and 51060180970), and `build_project` stopped any single
+command after 1,500 s whatever the budget was (M2-D29). Those numbers stay paper estimates.
 
 **M2-D24. Corresponding source for every project.** *Proposed; required by the "OSI 승인
 전체" decision.* The gate reads no licence text (M2-D25), so it does not know which trees hold
@@ -1354,6 +1354,27 @@ them, `m2-cpp` r1, behaves as before, and its verdicts stay as recorded.
 is still taken for build output. A program built without the wrapper (`ultimatepp`'s `umk`) still
 fails, as it should. Of the seven projects only `MxEngine` got past the GCC `-O0` build on both
 architectures with binaries of its own, so this adds few qualifiers among large projects.
+
+**M2-D29. A build is cut by its budget only, and what cannot be built is refused first.** *Decided
+2026-12-23 (owner, on the recommendation).* From the C and C++ measurements of 2026-12-22 (runs
+51084901757 and 51060180970):
+* **One limit.** The builders stopped a single command after 1,500 s (C and C++), 1,800 s (Go) or
+  3,000 s (Rust), whatever the rule's build budget was, and the cut became `build_failed`. The drivers
+  of the open rules now pass the budget as `FB_STEP_TIMEOUT`, so the budget is the only limit, and a cut
+  is `build_timeout`. An image whose builder cut a command at its own limit is refused, and the image
+  workflows check for the switch before they push.
+* **`no_build_system`.** 37 of the 64 C and 20 of the 64 C++ projects have no file in their root that
+  `build_project` builds from, and each took a job per architecture to say so. With
+  `require_build_system` (`m2-c`, `m2-cpp-r2`) the screen says it. The files are `build_project`'s own
+  list, so no project that could have been built is refused; only the name of the verdict changes.
+* **Measuring in selection order.** `measure-m2-budgets.yml` can take the first candidates of the rule's
+  first qualification window instead of the largest repositories. It shows what a qualification will
+  meet. Its maxima can raise a budget and never lower one.
+
+`m2-cpp` r1 and the pilots pass no limit, so their builders and verdicts are what they were.
+
+*What it does not do.* A project whose build file is in a subdirectory, or that needs a library the
+image does not have, still fails.
 
 ## 13. Implementation order
 
@@ -1449,6 +1470,8 @@ Each point of the review of `fdd6da0` was verified before the text changed.
 
 **Revision 5 (2026-12-22).**
 
+* **A build is cut by its budget only, and a tree without a build system is refused in the screen**
+  (M2-D29, new; 2026-12-23).
 * **Committed binaries are not build output, and C in a C++ project gets the relocation flags**
   (M2-D28, new; 2026-12-23).
 * **Zig gets several pinned releases, one per candidate** (M2-D27, new).

@@ -24,8 +24,9 @@
 #
 # fbcc.py replaces the base image's /usr/local/bin/fbcc (fbcxx-* are links to it, so C++ now also
 # gets preprocessed .ii translation units and the C++ truth flags; the C path is unchanged).
-# build_project.py is copied in as build_project.py but is NOT used: the base image's own
-# `build_project` (no extension) is what lang_pilot.py runs. Hashes: build/image-scripts.sha256.
+# build_project.py replaces the base image's /usr/local/bin/build_project: the same steps and flags,
+# and FB_STEP_TIMEOUT (M2-D29). Images built before 2026-12-23 ran the base image's own, and carried
+# this file unused as build_project.py. The pilot image's hashes: build/image-scripts.sha256.
 # M1 is protected by the base image's pinned digest, not by this file: rebuilding the M1 image from
 # this repository's fbcc.py would give an M1 project built with CXX=fbcxx-* the C++ flags.
 # Nothing this file adds runs a built binary. A project's own build in this image does run what its
@@ -68,7 +69,8 @@ RUN set -eu; for z in \
     done
 ENV PATH=/usr/local/go/bin:/opt/rust/bin:$PATH GOTOOLCHAIN=local
 COPY fbcc.py /usr/local/bin/fbcc
-COPY build_project.py build_go.py build_rust.py rust_mir_capture.py fb_postbuild.py fb_analyze.py /usr/local/bin/
+COPY build_project.py /usr/local/bin/build_project
+COPY build_go.py build_rust.py rust_mir_capture.py fb_postbuild.py fb_analyze.py /usr/local/bin/
 RUN chmod +x /usr/local/bin/fbcc /usr/local/bin/build_project /usr/local/bin/build_go \
       /usr/local/bin/build_rust /usr/local/bin/fb_postbuild /usr/local/bin/fb_analyze 2>/dev/null; \
     ln -sf build_go.py /usr/local/bin/build_go; ln -sf build_rust.py /usr/local/bin/build_rust; \

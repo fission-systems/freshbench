@@ -127,8 +127,10 @@ if a[0] == "pull":
     sys.exit(1 if os.environ.get("FAKE_PULL_FAIL") else 0)
 assert a[:2] == ["run", "--rm"], a
 a = a[2:]
-mounts, i = {}, 0
+mounts, limit, i = {}, None, 0
 while a[i].startswith("-"):
+    if a[i] == "-e" and a[i + 1].startswith("FB_STEP_TIMEOUT="):
+        limit = int(a[i + 1].split("=")[1])
     if a[i] == "-v":
         host, ctr = a[i + 1].split(":")[:2]
         mounts[ctr] = host
@@ -182,7 +184,7 @@ if a[:1] == ["timeout"] and "build_go" in a:
     if name == os.environ.get("FAKE_WRONGENV"):
         env["GOARCH"] = "amd64" if goarch == "arm64" else "arm64"
     rec = {"success": True, "arch": arch, "compiler": "gc", "config": cfg, "env": env,
-           "binaries": [{"file": "p", "package": "example.org/p/cmd/p"}]}
+           "binaries": [{"file": "p", "package": "example.org/p/cmd/p"}], "step_timeout_s": limit}
     json.dump(rec, open(d + "/build.json", "w"))
     sys.exit(0)
 if a[0] == "fb_postbuild":

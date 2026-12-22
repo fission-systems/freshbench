@@ -2,7 +2,7 @@
 selection/m2-c/rule.json).
 
 The rule keys m2-c sets and C++ does not (`license_gate: github-osi`, `require_main: false`,
-`count: prepare`, `exclude_fingerprints`, `relocation_sections`, `status: proposed`), the
+`require_build_system`, `count: prepare`, `exclude_fingerprints`, `relocation_sections`, `status: proposed`), the
 FB_C_RELOC_TRUTH switch of build/fbcc.py, ELF32 in build/fb_postbuild.py, the committed rule and
 open candidate snapshot, and the workflows. Offline, with ci/test_m2_qualify.py's
 stubs (local git repositories over file://, a stub docker and a stub freshbench).
@@ -55,6 +55,7 @@ def pre_scope(rule):
 PRE = pre_scope(RULE)
 CPP_RULE = tq.RULE
 ALLOWED = set(RULE["candidates"]["licenses"].values())
+MAKE = {"Makefile": "all:\n"}
 CFILE = "int f(int x)\n{\n    return x + 1;\n}\n"
 
 
@@ -118,6 +119,7 @@ class RuleTest(unittest.TestCase):
         self.assertEqual((RULE["o0_min_eligible_functions"], RULE["max_rows_per_project_build"]), (300, 300))
         self.assertEqual((RULE["license_gate"], RULE["require_main"], RULE["count"]), ("github-osi", False, "prepare"))
         self.assertIs(RULE["exclude_prebuilt"], True)  # M2-D28
+        self.assertIs(RULE["require_build_system"], True)  # M2-D29
         self.assertNotIn("c_relocations", RULE)  # the m2-c image itself sets FB_C_RELOC_TRUTH
         self.assertEqual(RULE["max_infrastructure_attempts"], CPP_RULE["max_infrastructure_attempts"])
 
@@ -200,7 +202,7 @@ class ScreenTest(tq.RepoCase):
                          str(self.out / f"{name}-tree"))
 
     def test_a_copyleft_library_without_main_is_screened(self):
-        v = self.screen("lib", {"src/lib.c": CFILE, "COPYING": tq.GPL}, lic="GPL-3.0")
+        v = self.screen("lib", {"src/lib.c": CFILE, "COPYING": tq.GPL, **MAKE}, lic="GPL-3.0")
         self.assertEqual(v["result"], "screened", v)
         self.assertEqual((v["license"], v["license_files"]), ("GPL-3.0", ["COPYING"]))
         self.assertTrue(v["tree_sha256"])
@@ -208,14 +210,26 @@ class ScreenTest(tq.RepoCase):
         self.assertEqual(self.screen("lib2", {"src/lib.c": CFILE, "LICENSE": tq.MIT}, rule=CPP_RULE)["result"],
                          "no_main")
 
+    def test_a_project_without_a_build_system_is_refused_before_the_build_jobs(self):
+        # 37 of the 64 C projects and 20 of the 64 C++ ones of the measurements (runs 51084901757 and
+        # 51060180970) took a job per architecture to say so
+        rule = {**PRE, "require_build_system": True}
+        files = {"src/lib.c": CFILE, "LICENSE": tq.MIT}
+        v = self.screen("nobuild", files, rule=rule)
+        self.assertEqual((v["result"], mq.kind(v["result"])), ("no_build_system", "candidate"))
+        self.assertFalse((self.out / "nobuild-tree" / "src.tar.gz").exists())
+        self.assertEqual(self.screen("sub", {**files, "src/Makefile": "all:\n"}, rule=rule)["result"], "no_build_system")
+        self.assertEqual(self.screen("make", {**files, "GNUmakefile": "all:\n"}, rule=rule)["result"], "screened")
+        self.assertEqual(self.screen("nokey", files, rule={**PRE, "require_build_system": False})["result"], "screened")
+
     def test_licence_verdicts(self):
         self.assertEqual(self.screen("other", {"a.c": CFILE, "LICENSE": tq.MIT}, lic="NOASSERTION")["result"],
                          "license_not_osi")
         # github-osi reads no licence text: a closed licence on vendored code is not detected (the
         # documented limitation), and its file is recorded and shipped
-        v = self.screen("sspl", {"a.c": CFILE, "LICENSE": tq.MIT, "third_party/db/LICENSE": "SSPL\n"})
+        v = self.screen("sspl", {"a.c": CFILE, "LICENSE": tq.MIT, "third_party/db/LICENSE": "SSPL\n", **MAKE})
         self.assertEqual((v["result"], v["license_files"]), ("screened", ["LICENSE", "third_party/db/LICENSE"]))
-        self.assertEqual(self.screen("bare", {"a.c": CFILE})["result"], "no_license_text")
+        self.assertEqual(self.screen("bare", {"a.c": CFILE, **MAKE})["result"], "no_license_text")
         self.assertEqual(self.screen("old", {"a.c": CFILE, "LICENSE": tq.MIT}, created="2025-10-02T23:59:59Z")["result"],
                          "created_before_cutoff")
 
@@ -226,7 +240,7 @@ class ScreenTest(tq.RepoCase):
         self.assertFalse(mq.has_main(str(d)))
         self.assertTrue(mq.has_main(str(d), [".c"]))
         rule = {**PRE, "require_main": True, "main_extensions": [".c"]}
-        self.assertEqual(self.screen("withmain", {"main.c": tq.MAIN, "LICENSE": tq.MIT}, rule=rule)["result"],
+        self.assertEqual(self.screen("withmain", {"main.c": tq.MAIN, "LICENSE": tq.MIT, **MAKE}, rule=rule)["result"],
                          "screened")
         self.assertEqual(self.screen("nomain", {"lib.c": CFILE, "LICENSE": tq.MIT}, rule=rule)["result"], "no_main")
 
@@ -480,7 +494,7 @@ class WorkflowTest(unittest.TestCase):
         df = (ROOT / "build" / "Dockerfile.c").read_text()
         self.assertEqual(re.search(r"^ARG BASE=(\S+)$", df, re.M).group(1), pins["BUILD_IMAGE_CROSS"])
         body = [l for l in df.splitlines() if l and not l.startswith("#")]
-        self.assertEqual([l.split()[0] for l in body], ["ARG", "FROM", "COPY", "COPY", "RUN", "&&", "ENV"])
+        self.assertEqual([l.split()[0] for l in body], ["ARG", "FROM", "COPY", "COPY", "COPY", "RUN", "&&", "ENV"])
         self.assertIn("ENV FB_C_RELOC_TRUTH=1", body)
         img = (ROOT / ".github" / "workflows" / "image-c.yml").read_text()
         self.assertIn("build/m2_qualify.py smoke selection/m2-c/rule.json build/m2_smoke_c", img)

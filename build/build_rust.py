@@ -4,6 +4,8 @@
 usage: build_rust <src_dir> <config> <out_dir>
 config: O0 | O2 | Os      rustc opt-level 0 | 2 | s
 FB_RUST_TARGET may select aarch64-unknown-linux-gnu instead of the default x86-64.
+FB_STEP_TIMEOUT is the seconds after which one command is cut (rc -999; recorded as
+step_timeout_s); without it, 3000.
 
 Fixed (docs/rfc-multilang-corpus.md 6.2, D13): `cargo build --release --bins --workspace
 --offline --locked --target x86_64-unknown-linux-gnu`, so only the vendored tree in `vendor/`
@@ -24,6 +26,9 @@ from pathlib import Path
 from rust_mir_capture import pinned, sha
 
 src, cfg, out = sys.argv[1:4]
+STEP_TIMEOUT = int(os.environ.get("FB_STEP_TIMEOUT", "3000"))
+if STEP_TIMEOUT < 1:
+    sys.exit("FB_STEP_TIMEOUT must be a positive number of seconds")
 OPT = {"O0": "0", "O2": "2", "Os": "s"}[cfg]
 TRIPLE = os.environ.get("FB_RUST_TARGET", "x86_64-unknown-linux-gnu")
 ARCH, MACHINE, DEFAULT_LINKER = {
@@ -74,11 +79,11 @@ def tree_digest(path):
     return hashlib.sha256("".join(sorted(rows)).encode()).hexdigest()
 
 
-def run(cmd, timeout=3000):
+def run(cmd):
     global ok
     t = time.time()
     try:
-        p = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=STEP_TIMEOUT)
         rc, o, e = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
         rc, o, e = -999, "", "timeout"
@@ -140,6 +145,7 @@ json.dump({"input_schema": 2, "cargo_lock_sha256": sha(Path(work) / "Cargo.lock"
            "work_dir": work, "mir_reference": {"opt_level": "0", "cargo_metadata_sha256": meta_digest,
                                                 "status": "complete" if ok and bins else "failed",
                                                 "missing_binary_targets": missing_mir_bins,
-                                                "records": mir_records}},
+                                                "records": mir_records},
+           **({"step_timeout_s": STEP_TIMEOUT} if "FB_STEP_TIMEOUT" in os.environ else {})},
           open(os.path.join(out, "build.json"), "w"), indent=1)
 print(json.dumps({"config": f"rustc-{cfg}" if ARCH == "x86_64" else f"{ARCH}-rustc-{cfg}", "ok": ok, "bins": len(bins)}))
