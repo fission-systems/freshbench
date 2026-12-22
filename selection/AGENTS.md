@@ -93,6 +93,13 @@ undecided rule), the snapshot from `enumerate_created.py`, and the windowed `qua
 reuses `build/m2_qualify.py`'s rule and snapshot checks, band walk, fold and infrastructure cap, and
 its `dependency_licenses` (osi-v1) for the vendored modules.
 
+`selection/m2-swift/` (docs/rfc-m2-swift.md) is the same machinery for Swift, under a rule that is
+still `"status": "proposed"`: its snapshot was enumerated by `enumerate_created.py` from that rule (the
+open rule of 2026-12-21: no cutoff, popularity strata) and has no verdict. `build/m2_swift.py` (`qualify-m2-swift.yml`) is `build/m2_qualify.py` with Swift's
+screen and build; the rule check, snapshot audit, windows, attempts, retries, band decision and
+dependency licence gate (`dependency_licenses`) are m2_qualify's own. Do not dispatch it
+before the owner decides the rule; a changed window is a new snapshot, taken before any verdict.
+
 ### The licence gate of an M2 rule
 
 `"license_gate"` in `rule.json` names the screen's licence gate (build/m2_license_osi.py, `gate`):

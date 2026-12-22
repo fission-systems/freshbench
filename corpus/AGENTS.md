@@ -40,6 +40,9 @@ revision with its own README.
 what exists and what does not; no manifest, digest or sample is committed before the data they describe.
 Each M2 corpus is immutable once published like M1, and a rebuild is a new id (`m2-cpp-r2`).
 `corpus/m2-go/` states the same way that it is not yet qualified.
+`corpus/m2-swift/` is a proposed corpus (docs/rfc-m2-swift.md): its README says what exists; it gets
+no `corpus.json` before FreshBench has a Swift source reference (`ci/corpora.py` `LANGUAGES` has no
+`swift` until then).
 
 **Copyleft binaries ship with their source (binding).** A corpus screened under the licence gate
 `osi-v1` (`"license_gate": "osi-v1"` in its rule; build/m2_license_osi.py) may contain binaries
