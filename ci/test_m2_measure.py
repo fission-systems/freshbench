@@ -154,7 +154,7 @@ class PinTest(unittest.TestCase):
         self.assertFalse(mm.plan("swift", 3, PINS)["freshbench"])  # swift and zig count in the image
         with self.assertRaises(SystemExit):
             mm.plan("fortran", 3, PINS)
-        for bad in (0, 6):
+        for bad in (0, 11):
             with self.assertRaises(SystemExit):
                 mm.plan("go", bad, PINS)
 
@@ -165,7 +165,7 @@ class PinTest(unittest.TestCase):
         self.assertIn("first 3", p["selection"])
         self.assertIn("10 candidate(s)", p["selection"])
         self.assertEqual(mm.plan("go", 3, PINS)["tries"], 3)  # no tries given: only the top are screened
-        for bad in (2, 0, 21, "10"):  # fewer than top, or more than a run may screen per language
+        for bad in (2, 0, 41, "10"):  # fewer than top, or more than a run may screen per language
             with self.assertRaises(SystemExit):
                 mm.plan("go", 3, PINS, tries=bad)
 
@@ -627,6 +627,20 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn('--tries "$TRIES"', plan)
         # one matrix holds every screen of `all`: GitHub refuses more than 256 jobs
         self.assertLessEqual(mm.MAX_TRIES * len(LANGS), 256)
+
+    def test_the_largest_run_fits_the_matrices_and_the_environment(self):
+        # the builds matrix has the same limit, and the plan reaches `gather` and `summary` in one
+        # environment variable, which Linux caps at 128 KiB (MAX_ARG_STRLEN)
+        self.assertEqual((mm.MAX_TOP, mm.MAX_TRIES), (10, 40))
+        p = mm.plan("all", mm.MAX_TOP, PINS, tries=mm.MAX_TRIES)
+        self.assertEqual(len(p["screens"]), mm.MAX_TRIES * len(LANGS))
+        self.assertLessEqual(mm.MAX_TOP * sum(len(L["arches"]) for L in p["languages"].values()), 256)
+        self.assertLess(len("PLAN=" + json.dumps(p, separators=(",", ":"))) + 1, 128 << 10)
+        run = "\n".join(s.get("run", "") for s in self.wf["jobs"]["plan"]["steps"])
+        for var, limit in (("TOP", mm.MAX_TOP), ("TRIES", mm.MAX_TRIES)):
+            pattern = re.search(rf'"\${var}" =~ (\S+) \]\]', run).group(1)
+            self.assertTrue(re.fullmatch(pattern.strip("^$"), str(limit)), var)
+            self.assertFalse(re.fullmatch(pattern.strip("^$"), "0"), var)
 
     def test_it_takes_the_qualify_m2_lock_and_the_plan_guard(self):
         self.assertEqual(self.wf["concurrency"], {"group": "qualify-m2", "cancel-in-progress": False})

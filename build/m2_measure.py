@@ -59,7 +59,7 @@ RAISED_OUTPUT_FILES = 1 << 30
 RAISED = ("budget_s", "max_build_output_bytes", "max_build_output_files")
 MARGIN, ROUND_S = 1.5, 300
 GIB = 1 << 30
-MAX_TOP, MAX_TRIES = 5, 20  # `all` screens MAX_TRIES per language in one matrix (GitHub: 256 jobs)
+MAX_TOP, MAX_TRIES = 10, 40  # `all` screens MAX_TRIES per language in one matrix (GitHub: 256 jobs)
 SELECTION = ("the {tries} candidate(s) with the largest `size_kb` pinned in the committed open snapshot, among "
              "the rows inside each band's pinned prefix (the rule's pin_prefix plus the snapshot's checked "
              "extend records) that carry a commit, ties by the selection hash, ascending, are screened; the "
