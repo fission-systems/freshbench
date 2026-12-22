@@ -254,14 +254,6 @@ class Case(unittest.TestCase):
 
 # ---- the rule and the snapshot ----------------------------------------------------------------
 
-def rust_permissive_ids():
-    """The ids `rust_prepare::permissive` accepts, read from its source."""
-    src = (ROOT / "crates/freshbench/src/lang/rust_prepare.rs").read_text()
-    body = src[src.index("fn permissive("):]
-    body = body[body.index("if !matches!("):body.index(") {\n            return false;")]
-    return set(re.findall(r'"([A-Za-z0-9.\-]+)"', body))
-
-
 class RuleTest(unittest.TestCase):
     def test_the_rule_is_proposed_and_a_window_is_refused_until_decided(self):
         self.assertEqual(RULE["status"], "proposed")
@@ -287,7 +279,7 @@ class RuleTest(unittest.TestCase):
         self.assertIn('include_bytes!("../../../../selection/m2-rust/rule.json")',
                       (ROOT / "crates/freshbench/src/lang/rust_prepare.rs").read_text())
 
-    def test_the_dependency_gate_is_osi_v1_and_the_scorers_list_is_an_open_decision(self):
+    def test_the_dependency_gate_is_osi_v1_and_preparation_reads_its_record(self):
         # #289: the vendored crates go through the shared osi-v1 dependency gate
         # (build/m2_qualify.py dependency_licenses), so the rule no longer carries the pilot's id list
         self.assertEqual(RULE["license_gate"], "osi-v1")
@@ -295,14 +287,19 @@ class RuleTest(unittest.TestCase):
         self.assertNotIn("dependency_license_exceptions", RULE)
         mq.check_rule(RULE)
         mr.check_rust_rule(RULE)
-        # preparation still holds every vendored crate to its own list: until that follows osi-v1, a
-        # crate qualification admits (a copyleft one) can fail prepare; the rule says so
-        ids = rust_permissive_ids()
-        self.assertIn("MIT", ids)
-        self.assertNotIn("GPL-3.0-only", ids)
+        # owner decision 2026-12-22: preparation keeps no licence list of its own; it reads the
+        # qualification's osi-v1 records of the tree it prepares (`licence_evidence`), so a crate
+        # qualification admits (a copyleft one) never fails prepare on its licence, and a crate with
+        # no licence file stays discarded (a declared Cargo.toml `license` is never a text)
+        src = (ROOT / "crates/freshbench/src/lang/rust_prepare.rs").read_text()
+        self.assertNotIn("fn permissive(", src)
+        self.assertNotIn('p["license"]', src)  # no declared crate expression is read
+        for word in ("fn licence_evidence(", "dependency_license_record", "license_record", "candidates"):
+            self.assertIn(word, src)
         note = RULE["open_decisions"]["dependency_licenses"]
-        for word in ("rust_prepare::permissive", "M2-D24", "dependency_license_missing"):
+        for word in ("licence_evidence", "M2-D24", "dependency_license_missing", "declared"):
             self.assertIn(word, note)
+        self.assertNotIn("rust_prepare::permissive", note)
 
     def test_only_the_osi_v1_gate_and_no_manifest_licence(self):
         # the only dependency gate this driver has is osi-v1's; M2-D21's manifest licence is refused

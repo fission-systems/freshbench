@@ -567,77 +567,6 @@ fn vendor_hash(root: &Path) -> Result<String> {
     Ok(sha256_bytes(rows.concat().as_bytes()))
 }
 
-// A deliberately conservative subset of the existing SPDX gate: every
-// alternative must be permissive here. The pinned licence audit also has
-// to report no failures. Unsupported expressions require qualification.
-fn permissive(license: &str) -> bool {
-    fn atom(tokens: &[&str], i: &mut usize, depth: usize) -> bool {
-        if depth > 32 {
-            return false;
-        }
-        let Some(word) = tokens.get(*i).copied() else {
-            return false;
-        };
-        *i += 1;
-        if word == "(" {
-            if !expr(tokens, i, depth + 1) || tokens.get(*i) != Some(&")") {
-                return false;
-            }
-            *i += 1;
-            return true;
-        }
-        if !matches!(
-            word,
-            "MIT"
-                | "Apache-2.0"
-                | "BSD-2-Clause"
-                | "BSD-3-Clause"
-                | "ISC"
-                | "Zlib"
-                | "Unlicense"
-                | "0BSD"
-                | "BSL-1.0"
-                | "MIT-0"
-                | "CC0-1.0"
-                | "Unicode-3.0"
-                | "Unicode-DFS-2016"
-                | "BSD-3-Clause-Clear"
-                | "NCSA"
-                | "Python-2.0"
-                | "CC-BY-4.0"
-        ) {
-            return false;
-        }
-        if tokens.get(*i) == Some(&"WITH") {
-            *i += 1;
-            if word != "Apache-2.0" || tokens.get(*i) != Some(&"LLVM-exception") {
-                return false;
-            }
-            *i += 1;
-        }
-        true
-    }
-    fn expr(tokens: &[&str], i: &mut usize, depth: usize) -> bool {
-        if !atom(tokens, i, depth) {
-            return false;
-        }
-        while matches!(tokens.get(*i), Some(&"AND" | &"OR" | &"/")) {
-            *i += 1;
-            if !atom(tokens, i, depth) {
-                return false;
-            }
-        }
-        true
-    }
-    let s = license
-        .replace('(', " ( ")
-        .replace(')', " ) ")
-        .replace('/', " / ");
-    let tokens = s.split_whitespace().collect::<Vec<_>>();
-    let mut i = 0;
-    expr(&tokens, &mut i, 0) && i == tokens.len()
-}
-
 fn value_args(args: &[String], flag: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (i, v) in args.iter().enumerate() {
@@ -652,6 +581,127 @@ fn value_args(args: &[String], flag: &str) -> Vec<String> {
     out
 }
 
+fn metadata_packages(metadata: &serde_json::Value, work_dir: &str) -> Result<()> {
+    for p in metadata["packages"]
+        .as_array()
+        .context("missing cargo package metadata")?
+    {
+        let manifest = p["manifest_path"]
+            .as_str()
+            .context("missing package manifest")?;
+        let rel = Path::new(manifest)
+            .strip_prefix(work_dir)
+            .context("external cargo package")?;
+        // a vendored crate's declared `license` is not read: its licence
+        // files are qualification's decision (`licence_evidence`)
+        ensure!(
+            rel.to_str().is_some_and(safe_rel),
+            "unsafe cargo package path"
+        );
+    }
+    Ok(())
+}
+
+/// Every directory `cargo vendor` wrote under `vendor/` (one crate each),
+/// never through a link: the set qualification held to its dependency gate
+/// (`build/m2_qualify_rust.py` `vendored_crates`).
+fn vendored_dirs(vendor: &Path) -> Result<BTreeSet<String>> {
+    let mut out = BTreeSet::new();
+    let Ok(meta) = vendor.symlink_metadata() else {
+        return Ok(out);
+    };
+    ensure!(meta.is_dir(), "vendor is not a directory");
+    for e in std::fs::read_dir(vendor)? {
+        let e = e?;
+        if e.file_type()?.is_dir() {
+            out.insert(
+                e.file_name()
+                    .into_string()
+                    .ok()
+                    .context("non-UTF-8 crate directory")?,
+            );
+        }
+    }
+    Ok(out)
+}
+
+/// The licence decision is qualification's, made once by the osi-v1 gate
+/// (`build/m2_license_osi.py` on the pinned SPDX list): every OSI licence,
+/// copyleft included and recorded (M2-D24), on whole licence texts. Preparation
+/// keeps no list of its own; it checks that `deps`
+/// (`projects/<project>/dependencies.json`, the screen's records) is that
+/// gate's record of this very tree: the project's licence is one the rule's
+/// screen admits (`candidates.licenses`; `license_not_osi` otherwise) with
+/// its classified files (`license_record`), and the crates are exactly the
+/// directories under `vendor/`, each with licence files inside it, present
+/// in the tree and classified by the gate (`dependency_license_record`). A
+/// crate without a licence file is refused: a declared Cargo.toml `license`
+/// is never a text (owner decision, 2026-12-22).
+fn licence_evidence(deps: &serde_json::Value, tree: &Path, project_license: &str) -> Result<()> {
+    let rule: serde_json::Value = serde_json::from_slice(RULE)?;
+    ensure!(
+        rule["license_gate"].as_str() == Some("osi-v1")
+            && deps["license_gate"].as_str() == Some("osi-v1"),
+        "not an osi-v1 qualification record"
+    );
+    let admitted = rule["candidates"]["licenses"]
+        .as_object()
+        .context("the rule names no candidate licences")?;
+    ensure!(
+        admitted
+            .values()
+            .any(|v| v.as_str() == Some(project_license)),
+        "project licence {project_license:?} is not one the rule's screen admits"
+    );
+    ensure!(
+        deps["license_record"]["expressions"]
+            .as_object()
+            .is_some_and(|e| !e.is_empty()),
+        "no project licence record"
+    );
+    let crates = deps["dependency_license_record"]["dependencies"]
+        .as_object()
+        .context("no dependency licence record")?;
+    ensure!(
+        vendored_dirs(&tree.join("vendor"))? == crates.keys().cloned().collect(),
+        "vendored crates differ from the qualification record"
+    );
+    for (name, d) in crates {
+        let dir = format!("vendor/{name}");
+        ensure!(
+            filename(name) && d["dir"].as_str() == Some(dir.as_str()),
+            "crate directory of {name} differs"
+        );
+        let files = d["files"].as_array().context("no licence file list")?;
+        ensure!(
+            !files.is_empty(),
+            "{name}: no licence file (a declared licence is not a text)"
+        );
+        let expressions = d["expressions"]
+            .as_object()
+            .context("no licence expressions")?;
+        for f in files {
+            let f = f.as_str().context("bad licence file name")?;
+            ensure!(
+                safe_rel(f) && f.starts_with(&format!("{dir}/")),
+                "{name}: licence file {f} outside its crate"
+            );
+            ensure!(
+                tree.join(f).symlink_metadata().is_ok_and(|m| m.is_file()),
+                "{name}: licence file {f} not in the tree"
+            );
+            ensure!(
+                expressions
+                    .get(f)
+                    .and_then(|e| e.as_array())
+                    .is_some_and(|e| !e.is_empty()),
+                "{name}: licence file {f} not classified by the gate"
+            );
+        }
+    }
+    Ok(())
+}
+
 fn references(b: &Build, dir: &Path, tree: &Path) -> Result<Vec<(Reference, Option<String>)>> {
     checked(tree, "Cargo.lock", &b.cargo_lock_sha256)?;
     checked(tree, ".cargo/config.toml", &b.cargo_config_sha256)?;
@@ -664,28 +714,7 @@ fn references(b: &Build, dir: &Path, tree: &Path) -> Result<Vec<(Reference, Opti
         "cargo-metadata.json",
         &b.mir_reference.cargo_metadata_sha256,
     )?)?;
-    for p in metadata["packages"]
-        .as_array()
-        .context("missing cargo package metadata")?
-    {
-        let manifest = p["manifest_path"]
-            .as_str()
-            .context("missing package manifest")?;
-        let rel = Path::new(manifest)
-            .strip_prefix(&b.work_dir)
-            .context("external cargo package")?;
-        if rel.starts_with("vendor") {
-            ensure!(
-                p["license"].as_str().is_some_and(permissive),
-                "unsupported dependency licence in cargo metadata"
-            );
-        } else {
-            ensure!(
-                rel.to_str().is_some_and(safe_rel),
-                "unsafe cargo package path"
-            );
-        }
-    }
+    metadata_packages(&metadata, &b.work_dir)?;
     let mut out = Vec::new();
     let mut indices = BTreeSet::new();
     let mut binary_targets = BTreeSet::new();
@@ -1145,15 +1174,15 @@ pub fn prepare(pilot: &crate::pilot::Opened, out: &Path, zstd: &str) -> Result<S
             .get("source_repo")
             .and_then(|v| v.as_str())
             .context("missing source repository")?;
+        let project_license = source_pin
+            .extra
+            .get("license")
+            .and_then(|v| v.as_str())
+            .context("missing project licence")?;
         ensure!(
             commit.len() == 40
                 && commit.bytes().all(|c| c.is_ascii_hexdigit())
-                && repo.starts_with("https://github.com/")
-                && source_pin
-                    .extra
-                    .get("license")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(permissive),
+                && repo.starts_with("https://github.com/"),
             "invalid project provenance"
         );
         let license: serde_json::Value =
@@ -1163,12 +1192,8 @@ pub fn prepare(pilot: &crate::pilot::Opened, out: &Path, zstd: &str) -> Result<S
                 && license["lang"].as_str() == Some("rust")
                 && license["repo"]
                     .as_str()
-                    .is_some_and(|r| repo == format!("https://github.com/{r}"))
-                && license["dependency_licenses"].as_array().is_some()
-                && license["dependency_license_bad"]
-                    .as_array()
-                    .is_some_and(Vec::is_empty),
-            "dependency licence audit missing or failed"
+                    .is_some_and(|r| repo == format!("https://github.com/{r}")),
+            "dependency licence record is not this project's"
         );
         let licence_prefix = format!("projects/{project}/");
         ensure!(
@@ -1198,6 +1223,7 @@ pub fn prepare(pilot: &crate::pilot::Opened, out: &Path, zstd: &str) -> Result<S
         if !tree.exists() {
             crate::pilot::extract(zstd, &pilot.root.join(&source_archive), &tree)?;
         }
+        licence_evidence(&license, &tree, project_license)?;
         let mir_archive = format!("mir/{build}/{project}.tar.zst");
         ensure!(
             pins.contains_key(mir_archive.as_str()),
@@ -1828,23 +1854,172 @@ mod tests {
     }
 
     #[test]
-    fn strict_license_and_path_gates() {
-        assert!(permissive("(MIT OR Apache-2.0) AND BSD-3-Clause"));
-        assert!(permissive("Apache-2.0 WITH LLVM-exception"));
-        for bad in [
-            "MIT OR",
-            "MIT GPL-2.0-only",
-            "MIT WITH LLVM-exception",
-            "MIT OR GPL-3.0",
-            "(MIT",
-            "OR MIT",
-        ] {
-            assert!(!permissive(bad), "{bad}");
-        }
+    fn strict_path_gates() {
         assert!(project_path("/build", "/build/src/a.rs").is_some());
         assert!(project_path("/build", "/other/src/a.rs").is_none());
         assert!(project_path("/build", "/build/vendor/a.rs").is_none());
         assert!(!safe_rel("../a.rs"));
+    }
+
+    /// A screened tree with vendored crates `a` (copyleft, GPL-3.0) and `b`
+    /// (MIT), and the qualification record osi-v1 wrote for it.
+    fn screened() -> (tempfile::TempDir, serde_json::Value) {
+        let tree = tempfile::tempdir().unwrap();
+        for (rel, text) in [
+            ("LICENSE", "project"),
+            ("vendor/a/COPYING", "gpl"),
+            ("vendor/a/src/lib.rs", ""),
+            ("vendor/b/LICENSE-MIT", "mit"),
+        ] {
+            let p = tree.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let record = serde_json::json!({
+            "commit": "0".repeat(40), "lang": "rust", "repo": "o/r",
+            "license_gate": "osi-v1",
+            "license_record": {"expressions": {"LICENSE": ["MIT"]}, "ids": ["MIT"], "copyleft": []},
+            "dependency_license_record": {
+                "dependencies": {
+                    "a": {"dir": "vendor/a", "files": ["vendor/a/COPYING"],
+                          "expressions": {"vendor/a/COPYING": ["(GPL-3.0-only | GPL-3.0-or-later)"]},
+                          "ids": ["GPL-3.0-only", "GPL-3.0-or-later"],
+                          "copyleft": ["GPL-3.0-only", "GPL-3.0-or-later"]},
+                    "b": {"dir": "vendor/b", "files": ["vendor/b/LICENSE-MIT"],
+                          "expressions": {"vendor/b/LICENSE-MIT": ["MIT"]},
+                          "ids": ["MIT"], "copyleft": []}
+                },
+                "copyleft": ["GPL-3.0-only", "GPL-3.0-or-later"],
+                "copyleft_dependencies": ["a"]
+            }
+        });
+        (tree, record)
+    }
+
+    // the licence decision is qualification's (osi-v1, copyleft included,
+    // M2-D24): preparation accepts what it recorded for this very tree, and
+    // no declared Cargo.toml expression, never a second id list
+    #[test]
+    fn licence_follows_the_qualification_record() {
+        let (tree, record) = screened();
+        licence_evidence(&record, tree.path(), "MIT").unwrap();
+        // `license:other` and a copyleft project are admitted by the rule's screen
+        licence_evidence(&record, tree.path(), "NOASSERTION").unwrap();
+        licence_evidence(&record, tree.path(), "GPL-3.0").unwrap();
+        // what the rule's screen refuses (`license_not_osi`) preparation refuses
+        for bad in ["CC0-1.0", "BSD-3-Clause-Clear", "", "MIT OR Apache-2.0"] {
+            let e = licence_evidence(&record, tree.path(), bad).unwrap_err();
+            assert!(format!("{e:#}").contains("project licence"), "{bad}: {e:#}");
+        }
+    }
+
+    #[test]
+    fn licence_evidence_must_be_this_trees_and_complete() {
+        let (tree, record) = screened();
+        let refused = |r: &serde_json::Value, why: &str| {
+            let e = licence_evidence(r, tree.path(), "MIT").unwrap_err();
+            assert!(format!("{e:#}").contains(why), "{why}: {e:#}");
+        };
+        let edit = |f: &dyn Fn(&mut serde_json::Value)| {
+            let mut r = record.clone();
+            f(&mut r);
+            r
+        };
+        // the pilot's format (declared expressions) is no osi-v1 record
+        refused(
+            &serde_json::json!({"commit": "0".repeat(40), "lang": "rust", "repo": "o/r",
+                                "dependency_licenses": [], "dependency_license_bad": []}),
+            "osi-v1",
+        );
+        refused(&edit(&|r| r["license_gate"] = "cpp7".into()), "osi-v1");
+        refused(
+            &edit(&|r| r["license_record"]["expressions"] = serde_json::json!({})),
+            "project licence record",
+        );
+        // every crate directory under vendor/ is in the record, and nothing else
+        refused(
+            &edit(&|r| {
+                r["dependency_license_record"]["dependencies"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("b");
+            }),
+            "vendored crates differ",
+        );
+        refused(
+            &edit(&|r| {
+                r["dependency_license_record"]["dependencies"]["c"] =
+                    r["dependency_license_record"]["dependencies"]["b"].clone()
+            }),
+            "vendored crates differ",
+        );
+        // a crate without a licence file is discarded: a declared expression is no text
+        refused(
+            &edit(&|r| {
+                let d = &mut r["dependency_license_record"]["dependencies"]["b"];
+                d["files"] = serde_json::json!([]);
+                d["expressions"] = serde_json::json!({});
+            }),
+            "no licence file",
+        );
+        // each file is under its crate, in the tree, and classified by the gate
+        refused(
+            &edit(&|r| {
+                r["dependency_license_record"]["dependencies"]["b"]["dir"] = "vendor/a".into()
+            }),
+            "crate directory",
+        );
+        refused(
+            &edit(&|r| {
+                r["dependency_license_record"]["dependencies"]["b"]["files"] =
+                    serde_json::json!(["vendor/a/COPYING"])
+            }),
+            "outside its crate",
+        );
+        refused(
+            &edit(&|r| {
+                let d = &mut r["dependency_license_record"]["dependencies"]["b"];
+                d["files"] = serde_json::json!(["vendor/b/LICENSE-MIT", "vendor/b/NOTICE"]);
+            }),
+            "not in the tree",
+        );
+        refused(
+            &edit(&|r| {
+                r["dependency_license_record"]["dependencies"]["b"]["expressions"] =
+                    serde_json::json!({})
+            }),
+            "not classified",
+        );
+        std::fs::write(tree.path().join("vendor/b/NOTICE"), "n").unwrap();
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(tree.path().join("vendor/b/LICENSE-MIT")).unwrap();
+            std::os::unix::fs::symlink("NOTICE", tree.path().join("vendor/b/LICENSE-MIT")).unwrap();
+            refused(&record, "not in the tree");
+        }
+    }
+
+    // the cargo metadata step checks paths only: a vendored crate's declared
+    // `license` (absent, copyleft, anything) is not preparation's decision
+    #[test]
+    fn metadata_checks_paths_not_declared_licences() {
+        let pkg = |path: &str, license: serde_json::Value| serde_json::json!({"manifest_path": path, "license": license});
+        for license in [
+            serde_json::Value::Null,
+            "GPL-3.0-only".into(),
+            "MPL-2.0".into(),
+            "LicenseRef-proprietary".into(),
+        ] {
+            let m = serde_json::json!({"packages": [
+                pkg("/build/Cargo.toml", "MIT".into()),
+                pkg("/build/vendor/a/Cargo.toml", license),
+            ]});
+            metadata_packages(&m, "/build").unwrap();
+        }
+        let m = serde_json::json!({"packages": [pkg("/elsewhere/x/Cargo.toml", "MIT".into())]});
+        assert!(format!("{:#}", metadata_packages(&m, "/build").unwrap_err()).contains("external"));
+        let m = serde_json::json!({"packages": [pkg("/build/../x/Cargo.toml", "MIT".into())]});
+        assert!(metadata_packages(&m, "/build").is_err());
     }
 
     // the qualification count reads only a validated schema-2 record: an old
