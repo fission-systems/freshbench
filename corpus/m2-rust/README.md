@@ -116,9 +116,12 @@ A candidate qualifies when, in this order (the first failure is its verdict):
    other is the candidate's `vendor_failed` (a stale lock under `--locked`, a missing crate), with the
    output's tail in `why`;
 7. the dependency gates: a package `cargo metadata` resolves for either target whose manifest is
-   outside the tree (a path dependency pointing out of it) is `dependency_outside_tree`; then every
-   crate directory `cargo vendor` wrote under `vendor/` (resolved for a target or not: cargo vendors
-   every platform's crates, and all of them ship in the screened tree) needs a licence file
+   outside the tree (a path dependency pointing out of it) is `dependency_outside_tree`; a crate
+   neither target resolves (cargo vendors every platform's) is left out of the tree and named in
+   `excluded_crates` (M2-D26): a stub of FreshBench's own replaces it, with the name, version, features
+   and dependencies cargo resolves the lock file with, a `compile_error!` for source and FreshBench's
+   licence, and a second, offline `cargo metadata` must resolve the same packages (`crate_stub_failed`,
+   infrastructure, otherwise); then every crate directory under `vendor/` needs a licence file
    (`build/m2_qualify.py` `dependency_licenses`, `within="vendor"`; `dependency_license_missing`: a
    crate's Cargo.toml `license` field is not one; decided by the owner on 2026-12-22: a candidate with
    such a crate fails, with no path that accepts the declared expression instead). The file is not
@@ -155,7 +158,7 @@ hours; it is 5,300 s now. Both are paper estimates (RFC 11.1 assumes 3-10 min pe
 has measured them on these candidates.
 
 **Infrastructure failures** are `m2-cpp`'s: a fetch that fails after retries, docker itself (a failed
-image pull too), `vendor_fetch_failed`, `image_mismatch`, the count, a missing screened tree, a crash
+image pull too), `vendor_fetch_failed`, `image_mismatch`, `crate_stub_failed`, the count, a missing screened tree, a crash
 or a job that did not finish. Each is retried in a later window; after `max_infrastructure_attempts`
 (2) the final verdict is `infrastructure_failed_twice`. Every attempt is recorded with its run id.
 `plan` and `decide` are `build/m2_qualify.py`'s: `decide` reads only the fixed paths of the window's
@@ -187,7 +190,7 @@ and walk the popularity bands. Still open before the first window:
   `dependency_licenses` as `cargo vendor` lays it out, under the text gate that was then in place): 24
   were `dependency_license_missing` (no licence file, only Cargo.toml's `license`: `objc2-*`, `r-efi`,
   `valuable`, the `winapi-*-gnu` shims ...). They still fail. The 33 (6 after #290) that failed on
-  their texts no longer do, since no text is read. Crates this common sit in many Rust dependency
+  their texts no longer do, since no text is read. Since M2-D26 only the crates of the Linux builds count. Crates this common sit in many Rust dependency
   trees, so a share of candidates is likely to fail on a dependency (an inference from one lock file,
   not measured on the candidates).
 

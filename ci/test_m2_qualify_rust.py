@@ -5,7 +5,7 @@ image (vendoring, builds, strip) and freshbench are stub programs. What build/m2
 itself (root commits, clone, the licence classifier, the snapshot, decide) is ci/test_m2_qualify.py's
 and ci/test_m2_license.py's; this file tests what the Rust qualifier adds and how it uses them.
 """
-import importlib.util
+import importlib.util, tomllib
 import json
 import os
 import re
@@ -148,8 +148,14 @@ if "vendor" in a and a[0] == "env" and "sh" in a:  # the vendoring container
     os.makedirs(os.path.join(src, ".cargo"), exist_ok=True)
     open(os.path.join(src, ".cargo", "config.toml"), "w").write('[source.vendored-sources]\ndirectory = "vendor"\n')
     pkgs = json.loads(os.environ.get("FAKE_PACKAGES", "[]"))
-    for t in triples:
-        json.dump({"packages": pkgs}, open(os.path.join(src, f".fb-metadata-{t}.json"), "w"))
+    json.dump({"packages": pkgs}, open(os.path.join(src, ".fb-metadata.json"), "w"))
+    sys.exit(0)
+if "resolve" in a and a[0] == "env" and "sh" in a:  # the same resolution, over the stubs
+    if os.environ.get("FAKE_RESOLVE_FAIL"):
+        sys.stderr.write("error: failed to parse manifest")
+        sys.exit(101)
+    pkgs = json.loads(os.environ.get("FAKE_PACKAGES_AFTER") or os.environ.get("FAKE_PACKAGES", "[]"))
+    json.dump({"packages": pkgs}, open(os.path.join(mounts["/src"], ".fb-metadata.json"), "w"))
     sys.exit(0)
 if a[:1] == ["timeout"] and "build_rust" in a:
     target = [x for x in a if x.startswith("FB_RUST_TARGET=")][0].split("=", 1)[1]
@@ -429,6 +435,13 @@ def pkg(name, path, lic):
     return {"name": name, "version": "1.0.0", "manifest_path": path, "license": lic}
 
 
+def crate(name, version="1.0.0", manifest="", **files):
+    """What `cargo vendor` writes for one crate, without a licence file."""
+    return {f"{name}/Cargo.toml": f'[package]\nname = "{name}"\nversion = "{version}"\nlicense = "MIT"\n{manifest}',
+            f"{name}/.cargo-checksum.json": json.dumps({"files": {"src/lib.rs": "ab"}, "package": "c" * 64}),
+            f"{name}/src/lib.rs": "pub fn theirs() {}\n", **{f"{name}/{k}": v for k, v in files.items()}}
+
+
 GOOD = [pkg("p", "/src/Cargo.toml", None), pkg("dep", "/src/vendor/dep/Cargo.toml", "MIT OR Apache-2.0")]
 
 
@@ -538,25 +551,93 @@ class ScreenTest(Case):
                          ("vendor_failed", "candidate", 1))
         self.assertIn("--locked", v["why"])
 
-    def test_every_vendored_crate_needs_a_licence_file(self):
-        os.environ["FAKE_PACKAGES"] = json.dumps(GOOD)
+    def test_every_crate_a_target_uses_needs_a_licence_file(self):
         dep = {"dep/Cargo.toml": "[package]\n", "dep/LICENSE-MIT": MIT}
         for extra, want, why in (
                 # a crate with no licence file: its Cargo.toml `license` is not one
-                ({"n/Cargo.toml": '[package]\nlicense = "MIT"\n'}, "dependency_license_missing", ["n"]),
-                # a crate no target resolves (a Windows-only one) still ships in the tree: held too
-                ({"w/Cargo.toml": "[package]\n", "w/NOTICE": "Example\n"}, "dependency_license_missing", ["w"]),
+                (crate("n"), "dependency_license_missing", ["n"]),
+                (crate("n", NOTICE="Example\n"), "dependency_license_missing", ["n"]),
                 # a licence file outside every crate directory is recorded, and a text is never read
-                ({"LICENSE.stray": MIT, "s/Cargo.toml": "[package]\n", "s/LICENSE": ODD}, "screened", None)):
+                ({"LICENSE.stray": MIT, **crate("n", LICENSE=ODD)}, "screened", None)):
+            os.environ["FAKE_PACKAGES"] = json.dumps(GOOD + [pkg("n", "/src/vendor/n/Cargo.toml", "MIT")])
             self.vendor_files({**dep, **extra})
             name = f"dep{len(self.calls())}"
             v = self.screen(name, project())
             self.assertEqual((v["result"], v.get("why")), (want, why), extra)
             self.assertEqual(mq.kind(v["result"]), "pass" if want == "screened" else "candidate")
             self.assertIn("dependency_license_record", v)
+            self.assertEqual(v["excluded_crates"], [])
             self.assertEqual("tree_sha256" in v, want == "screened")
         self.assertEqual(v["dependency_license_record"]["outside_every_dependency"], ["vendor/LICENSE.stray"])
-        self.assertTrue((self.out / name / "vendor" / "s" / "LICENSE").is_file())  # ships with the corpus
+        self.assertTrue((self.out / name / "vendor" / "n" / "LICENSE").is_file())  # ships with the corpus
+
+    def test_a_crate_no_target_uses_is_left_out_and_not_held_to_the_licence_gate(self):
+        # owner, 2026-12-22: only the crates of the Linux builds are held to a licence file. cargo
+        # needs every locked package's name, features and dependencies, so a stub of our own stays
+        os.environ["FAKE_PACKAGES"] = json.dumps(GOOD)
+        win = crate("win", "0.3.1", """description = "their words"
+links = "win"
+build = "build.rs"
+[features]
+default = ["a"]
+a = ["dep:other"]
+bench = ["unused/nightly"]
+[dependencies.other]
+version = "1"
+optional = true
+[dev-dependencies.unused]
+version = "9"
+[target.'cfg(windows)'.dependencies."od\\"d"]
+version = "2"
+default-features = false
+""", COPYRIGHT="theirs\n")
+        self.vendor_files({"dep/Cargo.toml": "[package]\n", "dep/LICENSE-MIT": MIT, **win})
+        v = self.screen("win", project())
+        self.assertEqual(v["result"], "screened", v)
+        self.assertEqual((v["excluded_crates"], v["vendored_crates"], v["resolved_crates"]), (["win"], 2, 1))
+        dest = self.work / "unpacked"
+        self.assertTrue(mq.unpack_tree(str(self.out / "win-tree" / "src.tar.gz"), v["tree_sha256"], str(dest)))
+        stub = dest / "vendor" / "win"
+        self.assertEqual(sorted(str(p.relative_to(stub)) for p in stub.rglob("*") if p.is_file()),
+                         [".cargo-checksum.json", "Cargo.toml", "LICENSE", "src/lib.rs"])
+        self.assertEqual(tomllib.loads((stub / "Cargo.toml").read_text()), {
+            "package": {"name": "win", "version": "0.3.1"},
+            "features": {"default": ["a"], "a": ["dep:other"], "bench": ["unused/nightly"]},
+            # a feature may name a dev-dependency (bumpalo's does): cargo refuses the manifest without it
+            "dev-dependencies": {"unused": {"version": "9"}},
+            "dependencies": {"other": {"version": "1", "optional": True}},
+            "target": {"cfg(windows)": {"dependencies": {'od"d': {"version": "2", "default-features": False}}}}})
+        self.assertEqual(json.loads((stub / ".cargo-checksum.json").read_text()), {"files": {}, "package": "c" * 64})
+        self.assertIn("compile_error!", (stub / "src" / "lib.rs").read_text())  # never compiled unnoticed
+        self.assertEqual((stub / "LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes())
+        # the crate a target uses is untouched, and none of the left-out crate's files ships
+        self.assertEqual((dest / "vendor" / "dep" / "LICENSE-MIT").read_text(), MIT)
+        self.assertFalse((self.out / "win" / "vendor" / "win" / "COPYRIGHT").exists())
+        # the record covers every directory of vendor/, as preparation checks it
+        self.assertEqual(sorted(v["dependency_license_record"]["dependencies"]), ["dep", "win"])
+        self.assertFalse(list(dest.glob(".fb-metadata*")))
+        # the second resolution has no network
+        runs = [" ".join(c) for c in self.calls() if c[0] == "run"]
+        self.assertEqual(len(runs), 2)
+        self.assertIn("--network bridge", runs[0])
+        self.assertIn("--network none", runs[1])
+
+    def test_stubs_cargo_resolves_differently_are_infrastructure_never_the_candidates(self):
+        os.environ["FAKE_PACKAGES"] = json.dumps(GOOD)
+        self.vendor_files({"dep/Cargo.toml": "[package]\n", "dep/LICENSE-MIT": MIT, **crate("win")})
+        os.environ["FAKE_PACKAGES_AFTER"] = json.dumps(GOOD[:1])
+        v = self.screen("differs", project())
+        self.assertEqual((v["result"], mq.kind(v["result"])), ("crate_stub_failed", "infrastructure"), v)
+        os.environ["FAKE_RESOLVE_FAIL"] = "1"
+        v = self.screen("refused", project())
+        self.assertEqual((v["result"], mq.kind(v["result"])), ("crate_stub_failed", "infrastructure"), v)
+        self.assertIn("failed to parse manifest", v["why"])
+
+    def test_the_verdict_keeps_which_crates_were_left_out(self):
+        c = cand(0, "x", "c" * 40)
+        rec = mq.fold(decided(), None, 0, {"run_id": "1", "result": "qualifies", "kind": "pass"},
+                      {"excluded_crates": ["win"]}, {"repos": [c]})
+        self.assertEqual(rec["excluded_crates"], ["win"])
 
     def test_a_package_outside_the_tree_is_refused(self):
         os.environ["FAKE_PACKAGES"] = json.dumps(GOOD + [pkg("o", "/elsewhere/o/Cargo.toml", "MIT")])

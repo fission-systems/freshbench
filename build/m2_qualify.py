@@ -1194,7 +1194,7 @@ def fold(rule, prior, index, attempt, screen_rec, cands):
     rec["attempts"] = list(rec.get("attempts", [])) + [attempt]
     if screen_rec:
         for k in ("root_commits", "root_commit_dates", "root_commit_at", "root_fetch_filter", "submodules",
-                  "license_files", "dependency_license_record", "why", "tree_sha256"):
+                  "license_files", "dependency_license_record", "excluded_crates", "why", "tree_sha256"):
             if k in screen_rec:
                 rec[k] = screen_rec[k]
     infra = sum(1 for a in rec["attempts"] if a["kind"] == "infrastructure")

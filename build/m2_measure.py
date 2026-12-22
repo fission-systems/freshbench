@@ -133,6 +133,7 @@ DRIVER_STEPS = {
         ("driver", "screen", "screen", None, None), ("driver", "has_main", "main", None, None),
         ("driver", "cargo_gates", "cargo_gates", None, None), ("driver", "pull", "pull", None, None),
         ("driver", "vendor", "vendor", None, None), ("driver", "resolved", "cargo_metadata", None, None),
+        ("driver", "leave_out_unused", "leave_out_unused", None, None),
         ("driver", "dependency_gate", "dependency_gate", None, None),
         ("driver", "build", "build_all", None, None), ("driver", "run_build", "build", "name", BUILD_OUT),
         ("driver", "copy_dir_under", "snapshot_mir", "dest", None), ("driver", "eligible", "count", "snap", None)],

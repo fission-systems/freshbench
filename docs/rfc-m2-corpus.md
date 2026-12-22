@@ -1296,6 +1296,22 @@ may contain such code. The recorded licence files and the source archive (M2-D24
 check. The pages of these corpora must say this. `m2-cpp` r1 keeps its own gate (`cpp7`,
 `build/m2_license.py`), and its verdicts stay as recorded.
 
+**M2-D26. Rust: only the crates of the Linux builds are held to the licence-file gate.** *Decided
+2026-12-22 (owner, on the recommendation to narrow it).* `cargo vendor` writes the crates of every
+platform. A Windows-only or macOS-only crate without a licence file therefore failed a project whose
+binaries never contain it. Now:
+* **Used** is what `cargo metadata --filter-platform` resolves for the rule's targets, build and
+  dev-dependencies included. Each of those crates still needs a licence file (M2-D25).
+* **Every other crate is left out of the tree.** Its files are removed, so nothing of it ships. cargo
+  resolves the lock file over every locked package, so a stub written by FreshBench takes its place:
+  the name, version, features and dependency tables, a `compile_error!` for source, and FreshBench's
+  own licence. A build that did use such a crate fails; it cannot pass unnoticed.
+* **Records.** `excluded_crates` lists the stubs. The source archive (M2-D24) is the tree with them.
+
+*What it does not do.* Measured 2026-12-22 on the five of the ten largest candidates that had failed
+this gate (`difftastic`, `microsandbox`, `fframes`, `ardia`, `noir`): 14 to 204 crates were left out of
+each, and all five still fail, on crates the Linux builds do use (`tree-sitter-*`, `accesskit`, `phf`).
+
 ## 13. Implementation order
 
 Each step is its own PR. Nothing is dispatched before its decisions are taken.
@@ -1390,6 +1406,7 @@ Each point of the review of `fdd6da0` was verified before the text changed.
 
 **Revision 5 (2026-12-22).**
 
+* **Rust's licence-file gate covers the crates of the Linux builds only** (M2-D26, new).
 * **The licence text gate is dropped** (owner: "라이선스 검사기는 좀 버리자"). M2-D25 (new) and its
   limitation; M2-D24 now covers every project. Changed to match: the status, M2-D21 and section 13.
 
