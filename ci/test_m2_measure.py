@@ -470,14 +470,37 @@ class SummaryTest(unittest.TestCase):
         rule = mm.rule_and_candidates("go")[0]
         implied = {k: v["implied_s"] if v["implied_s"] is not None else rule["budget_s"][k] for k, v in b.items()}
         self.assertEqual(fit["build_job_worst_s"], mm.worst_build_job("go", rule, implied))
-        self.assertEqual(fit["fits_hosted_job"], fit["build_job_worst_s"] <= mm.HOSTED_JOB_LIMIT_S
-                         and fit["screen_job_worst_s"] <= mm.HOSTED_JOB_LIMIT_S)
+        within = (fit["build_job_worst_s"] <= mm.HOSTED_JOB_LIMIT_S
+                  and fit["screen_job_worst_s"] <= mm.HOSTED_JOB_LIMIT_S)
+        # a cut step and a job without a record make the worst case a lower bound: it can show
+        # that a job does not fit, never that it fits
+        self.assertTrue(fit["lower_bound"])
+        self.assertIs(fit["fits_hosted_job"], None if within else False)
+        self.assertIn("unknown" if within else "does NOT fit", text)
         self.assertEqual(fit["measured_max_build_job_s"], 4000.0)
         self.assertEqual(saved["budgets"], json.loads(json.dumps(b)))
         self.assertEqual(len(saved["jobs"]), 4)
         self.assertIn("partial", text)
         self.assertIn("1.5", text)
         self.assertIn("lower bound", text)
+
+    def test_only_a_complete_uncut_measurement_can_fit(self):
+        plan = mm.plan("go", 1, PINS)
+        t = plan["screens"][0]["index"]
+        builds = [{"lang": "go", "index": t, "arch": a} for a in ("x86_64", "aarch64")]
+        with tempfile.TemporaryDirectory() as d:
+            piece(d, "go", "screen", t, steps=[("screen", None, 100.0)], result="screened",
+                  timing={"elapsed_s": 150.0, "overhead_s": 50.0})
+            for a in ("x86_64", "aarch64"):
+                piece(d, "go", "build", t, a, steps=[("build", "gc-Nl", 30.0), ("strip", "gc-Nl", 2.0)],
+                      timing={"elapsed_s": 90.0, "overhead_s": 40.0, "pack": {"seconds": 5.0, "bytes": 9}})
+            summary, text = mm.summarize(d, plan, builds, str(Path(d) / "out"))
+        fit = summary["go"]["fit"]
+        self.assertFalse(summary["go"]["partial"])
+        self.assertFalse(fit["lower_bound"])
+        self.assertLessEqual(fit["build_job_worst_s"], mm.HOSTED_JOB_LIMIT_S)
+        self.assertIs(fit["fits_hosted_job"], True)
+        self.assertIn(": fits in", text)
 
     def test_a_refused_language_is_in_the_summary(self):
         pins = {k: v for k, v in PINS.items() if k != "BUILD_IMAGE_ZIG"}

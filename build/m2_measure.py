@@ -845,9 +845,15 @@ def summarize(pieces_dir, p, builds, out_dir):
                                                     if r["job_timing"].get("elapsed_s") is not None] or [None],
                                                    key=lambda x: -1 if x is None else x),
                    "hosted_job_limit_s": HOSTED_JOB_LIMIT_S}
-            fit["fits_hosted_job"] = (fit["build_job_worst_s"] is not None
-                                      and fit["build_job_worst_s"] <= HOSTED_JOB_LIMIT_S
-                                      and fit["screen_job_worst_s"] <= HOSTED_JOB_LIMIT_S)
+            # A cut step or a job without a record makes the worst case a lower bound: it can show that a
+            # job does not fit, never that it fits (None = unknown).
+            fit["lower_bound"] = bool(missing) or any(v["lower_bound"] for v in budgets.values())
+            if fit["build_job_worst_s"] is None:
+                fit["fits_hosted_job"] = None
+            elif fit["build_job_worst_s"] > HOSTED_JOB_LIMIT_S or fit["screen_job_worst_s"] > HOSTED_JOB_LIMIT_S:
+                fit["fits_hosted_job"] = False
+            else:
+                fit["fits_hosted_job"] = None if fit["lower_bound"] else True
             disk = [r.get("disk") or {} for r in jobs]
             peaks = [d["peak_used_bytes"] for d in disk if "peak_used_bytes" in d]
             frees = [d["min_free_bytes"] for d in disk if "min_free_bytes" in d]
@@ -884,7 +890,9 @@ def section(lang, s):
         imp = "-" if b["implied_s"] is None else f"{'>= ' if b['lower_bound'] else ''}{b['implied_s']}"
         md.append(f"| {k} | {b['rule_s']} | {secs(b['measured_s'], b['lower_bound'])} | {b['where'] or '-'} | {imp} |")
     f = s["fit"]
-    verdict = "fits" if f["fits_hosted_job"] else "does NOT fit" if f["build_job_worst_s"] is not None else "unknown"
+    verdict = {True: "fits", False: "does NOT fit"}.get(
+        f["fits_hosted_job"], "unknown (a cut step or a missing job makes it a lower bound)"
+        if f.get("lower_bound") and f["build_job_worst_s"] is not None else "unknown")
     md += ["", f"Worst case under the implied budgets: build job {f['build_job_worst_s']} s, screen job "
            f"{f['screen_job_worst_s']} s: {verdict} in a hosted job's {HOSTED_JOB_LIMIT_S} s"
            + (f" (at the rule's value, unmeasured: {', '.join(f['unmeasured_budgets_at_rule_value'])})"
