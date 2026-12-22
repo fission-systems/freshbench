@@ -643,7 +643,7 @@ def run_screen(lang, index, mdir, rule_path=None, snapshot=None):
     argvs = []
     if LANGUAGES[lang]["toolchain"]:  # Zig: the qualify workflow's toolchain job, here in the screen job
         argvs.append(["toolchain", rp, os.path.join(mdir, "zig")])
-        env["FB_ZIG_TARBALL"] = os.path.join(mdir, "zig", "zig.tar.xz")
+        env["FB_ZIG_TOOLCHAINS"] = os.path.join(mdir, "zig")
     argvs.append(["screen", rp, snap, str(index), os.path.join(mdir, "screen"), os.path.join(mdir, "tree"),
                   os.path.join(mdir, "license")])
     return _run(lang, rec, argvs, env, os.path.join(mdir, "screen", "screen.json"), mdir)

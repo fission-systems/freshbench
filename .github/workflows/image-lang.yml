@@ -5,7 +5,7 @@ name: build-image-lang
 # the org's GHCR and records the digest, the toolchain versions and the sha256 of the scripts baked
 # in. The digest is then committed as BUILD_IMAGE_LANG in ci/pins.env; qualify-m2-cpp.yml refuses
 # an image that is not pinned by digest. Before the push, the image builds build/m2_smoke/ with the
-# qualification's own confined `docker run` (build/m2_qualify.py smoke), and the image's Zig (the
+# qualification's own confined `docker run` (build/m2_qualify.py smoke), and each of the image's Zigs (the
 # proposed m2-zig) builds build/m2_zig_smoke/ in every mode of selection/m2-zig/rule.json on both
 # architectures the way build/m2_zig_qualify.py builds a candidate. m2-zig reads its own pin,
 # BUILD_IMAGE_ZIG, so committing a digest for it never moves another corpus's image. Manual only.
@@ -56,7 +56,7 @@ jobs:
               echo "--- g++ / clang++ / llvm-strip"; g++ --version | head -1; /opt/llvm/bin/clang++ --version | head -1
               /opt/llvm/bin/llvm-strip --version | head -2
               for a in x86_64 aarch64; do for c in gcc clang; do printf "%s %s: " "$a" "$c"; FB_ARCH=$a fbcxx-$c --fb-version; done; done
-              echo "--- zig"; /opt/zig/zig version; sha256sum /opt/zig/zig
+              echo "--- zig"; for z in /opt/zig-*/zig; do "$z" version; sha256sum "$z"; done
               echo "--- scripts in the image"; sha256sum /usr/local/bin/fbcc /usr/local/bin/fb_postbuild.py /usr/local/bin/build_project'
           } | tee toolchains.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

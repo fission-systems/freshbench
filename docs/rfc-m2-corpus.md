@@ -82,7 +82,7 @@ the owner's M1 decision of 2026-12-09 and what landed on `main` since revision 2
 records the owner's decisions of 2026-12-21. The first set covers M1's retirement, Swift, parallel
 workstreams, and the `m2-cpp` audit leading to `m2-cpp-r2`. The second set covers the candidate
 scope: no freshness cutoff, OSI licences and larger projects. Revision 5 records the owner's decision
-of 2026-12-22 to drop the licence text gate (M2-D25).
+of 2026-12-22 to drop the licence text gate (M2-D25) and to pin several Zig releases (M2-D27).
 [Section 14](#14-changes-after-review) lists the changes. Facts are as of 2026-12-04 unless a
 paragraph says otherwise; at that date `origin/main` is at `11e2e73`, and #113, #116 and #117 are
 merged. Revision 3's facts are as of 2026-12-09, `origin/main` at `8d8d1aa`. Revision 4's are
@@ -1312,6 +1312,22 @@ binaries never contain it. Now:
 this gate (`difftastic`, `microsandbox`, `fframes`, `ardia`, `noir`): 14 to 204 crates were left out of
 each, and all five still fail, on crates the Linux builds do use (`tree-sitter-*`, `accesskit`, `phf`).
 
+**M2-D27. Zig: several pinned releases, one per candidate.** *Decided 2026-12-22 (owner, on the
+recommendation to support more than one); the choice rule and the oldest series are proposed in
+`selection/m2-zig/rule.json`.* 6.5 and the first rule pinned 0.17.1 alone. In the budget measurement of
+2026-12-22 (run 51038574125) four of the five Zig projects built stopped in a `build.zig` written for
+another Zig. Now:
+* **Pinned:** 0.15.2, 0.16.0 and 0.17.1, the last release of each series from 0.15 on. Earlier ones
+  cannot fetch a lazy package without running the candidate's build script on the runner.
+* **Choice:** the oldest pinned release not below the manifest's `minimum_zig_version`; without one,
+  the newest pinned series released by the pinned commit's date. It is made before anything is fetched
+  or built. No outcome changes it and no second release is tried, so it is not a repair loop.
+* **Records:** each candidate's release and what chose it. A result over `m2-zig` covers binaries of
+  up to three compilers and says so; a difference between them is not a difference between projects.
+
+*What it does not do.* A project written for a series before 0.15 or for 0.18-dev still fails, and so
+does one whose manifest states a minimum older than what its code needs.
+
 ## 13. Implementation order
 
 Each step is its own PR. Nothing is dispatched before its decisions are taken.
@@ -1406,6 +1422,7 @@ Each point of the review of `fdd6da0` was verified before the text changed.
 
 **Revision 5 (2026-12-22).**
 
+* **Zig gets several pinned releases, one per candidate** (M2-D27, new).
 * **Rust's licence-file gate covers the crates of the Linux builds only** (M2-D26, new).
 * **The licence text gate is dropped** (owner: "라이선스 검사기는 좀 버리자"). M2-D25 (new) and its
   limitation; M2-D24 now covers every project. Changed to match: the status, M2-D21 and section 13.

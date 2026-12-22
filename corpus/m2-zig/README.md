@@ -12,8 +12,8 @@ Face. FreshBench has no Zig scorer yet (see [Before truth](#before-truth-scorer-
 | rule | [`selection/m2-zig/rule.json`](../../selection/m2-zig/rule.json), `"status": "proposed"`; its `open_decisions` are the owner's |
 | candidates | [`selection/m2-zig/candidates.json`](../../selection/m2-zig/candidates.json) (header) and `candidates.jsonl.gz`: 600 in three star bands, ordered, every one pinned (each band is shorter than its pinned prefix), no verdict |
 | qualification | `.github/workflows/qualify-m2-zig.yml`, `build/m2_zig_qualify.py` (calls `build/m2_qualify.py`, the shared driver of #289), `build/m2_zig_measure.py` |
-| toolchain | Zig 0.17.1, the newest stable release on 2026-12-21: `zig-x86_64-linux-0.17.1.tar.xz`, 57,411,036 bytes, sha256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a` (`ziglang.org/download/index.json`; its minisign signature verified against ziglang.org's key on 2026-12-21), in `build/Dockerfile.lang` at `/opt/zig` |
-| build image | `build/Dockerfile.lang`, built by `image-lang.yml` (run 50988938485, 2026-12-22) after the Zig smoke (`build/m2_zig_smoke/`) and pinned as `BUILD_IMAGE_ZIG` in `ci/pins.env` (its own pin, so `BUILD_IMAGE_LANG` of the other corpora does not move); toolchain record in [`toolchains.txt`](toolchains.txt) |
+| toolchain | three pinned releases, one per candidate ([below](#which-zig-a-candidate-gets-m2-d27)): Zig 0.15.2, 0.16.0 and 0.17.1, the last of each series from 0.15 on; tarballs, sizes and sha256 in the rule's `zig.releases` (from `ziglang.org/download/index.json`; each minisign signature verified against ziglang.org's key, 2026-12-21 and 2026-12-22), in `build/Dockerfile.lang` at `/opt/zig-<version>` |
+| build image | **the pinned image predates M2-D27: it holds 0.17.1 alone, at `/opt/zig`, so a build stops until `image-lang.yml` runs again and its digest is committed.** `build/Dockerfile.lang`, built by `image-lang.yml` (run 50988938485, 2026-12-22) after the Zig smoke (`build/m2_zig_smoke/`) and pinned as `BUILD_IMAGE_ZIG` in `ci/pins.env` (its own pin, so `BUILD_IMAGE_LANG` of the other corpora does not move); toolchain record in [`toolchains.txt`](toolchains.txt) |
 | dataset | not chosen (one dataset repository per corpus, as M2-D19 decided for `m2-cpp`) |
 
 ## Candidate scope (owner, 2026-12-21)
@@ -93,7 +93,37 @@ decision superseded. Kept as measured; no script reads it.
 
 No Zig yield is measured: no Zig candidate has ever been built by FreshBench.
 
-### Zig versions the candidates declare (measured 2026-12-21, `selection/m2-zig/zon-census.json`)
+### Which Zig a candidate gets (M2-D27)
+
+Zig changes its build API and language in every series, so a project written for one rarely builds with
+another. The rule pins the last release of each series from 0.15 on, and each candidate gets exactly
+one, chosen before anything is fetched or built (`release_for` in `build/m2_zig_qualify.py`):
+
+1. with a `minimum_zig_version` in `build.zig.zon`: the oldest pinned release that is not below it (a
+   minimum above 0.17.1 is `zig_version_mismatch`);
+2. without one: the newest pinned series already released on the pinned commit's date (snapshot
+   `commit_date`), or 0.15.2 when the commit predates them all.
+
+The choice reads the manifest and the snapshot, never a build's outcome, and no candidate is tried with
+a second release. The record keeps it (`zig_release`: the version and which of the two chose it).
+
+Releases before 0.15 are not pinned: they have no `zig build --fetch=all`, so a lazy package could
+only be fetched by running the candidate's build script on the runner, which the screen never does.
+A project for one of them gets 0.15.2 and most likely fails there.
+
+What the choice gives the 600 candidates of the open snapshot (measured 2026-12-22 from each manifest
+at its pin, `selection/m2-zig/zon-census-open.json`; evidence, not a verdict):
+
+| | 0.15.2 | 0.16.0 | 0.17.1 | none |
+|---|---:|---:|---:|---:|
+| by `minimum_zig_version` | 82 | 81 | 176 | 14 (0.18.0-dev) |
+| by the commit date | 122 | 23 | 52 | |
+| no `build.zig` | | | | 50 |
+
+Of the 204 that get 0.15.2, 33 declare a minimum below 0.15 and 95 have no minimum and a commit older
+than 0.15 (2025-08-19): these 128 were most likely written for a series that is not pinned.
+
+### Zig versions the superseded candidates declare (measured 2026-12-21, `selection/m2-zig/zon-census.json`)
 
 `build.zig` and `build.zig.zon` of each of the 306 candidates of the superseded snapshot (created
 on or after 2026-01-01, 10-3,000 stars, permissive licences) at its pin, read from
@@ -129,17 +159,19 @@ failure is the verdict.
    screen budget is `budget_exceeded` (M2-D23), a verdict; one that fails inside it stays an
    infrastructure failure. The budgets are the rule's effective ones (`large_repository_budgets`).
 2. A `build.zig` at the root (`no_build_zig`).
-3. `build.zig.zon`'s `minimum_zig_version`, compared as a semantic version with the pinned 0.17.1: a
-   newer one is `zig_version_mismatch`. An older or missing one is recorded (`zon.fit`) and the build
-   decides. No candidate is ever given another Zig.
+3. The one pinned Zig the candidate gets ([above](#which-zig-a-candidate-gets-m2-d27)); a
+   `minimum_zig_version` newer than 0.17.1 is `zig_version_mismatch`. No candidate is ever given
+   a second Zig.
 4. A Zig source outside vendored and generated directories (`vendor`, `third_party`, `thirdparty`,
    `external`, `deps`, `zig-pkg`, `.zig-cache`, `zig-cache`, `zig-out`) defines `main` (`pub fn main(`
    or `export fn main(`; `no_main`). Test directories are not skipped.
-5. With a `build.zig.zon`, its packages, lazy ones included, are fetched with the pinned Zig
-   (`zig build --fetch=all`). Zig 0.17.1 fetches the package tree and exits before it compiles the
+5. With a `build.zig.zon`, its packages, lazy ones included, are fetched with that Zig
+   (`zig build --fetch=all`). Zig fetches the package tree and exits before it compiles the
    build script (`lib/compiler/Maker.zig`), so nothing of the candidate runs on the runner. The
-   packages land in `zig-pkg/<hash>/`, where Zig 0.17 looks for them, and travel with the tree to the
-   offline builds. A failure Zig reports at a `build.zig.zon` location (an HTTP 404, a hash mismatch,
+   packages land in `zig-pkg/<hash>/`, where Zig 0.16 and later look for them, and travel with the
+   tree to the offline builds. Zig 0.15 keeps them in its global cache: the screen moves them to
+   `zig-pkg/` (a project with a `zig-pkg/` of its own is then `dependency_unavailable`), and the build
+   links that directory back into the cache. A failure Zig reports at a `build.zig.zon` location (an HTTP 404, a hash mismatch,
    an invalid manifest) is `dependency_unavailable`; a network failure (connection, timeout, HTTP 408,
    429 or 5xx) is tried three times, then `dependency_fetch_failed`, an infrastructure result; a
    fetch that runs out of the screen budget is `budget_exceeded`.
@@ -155,7 +187,9 @@ failure is the verdict.
 7. Per architecture (x86_64, aarch64), per mode (`debug` first, then `safe`, `fast`), offline and
    confined (no network, no capabilities, non-root, memory and process limits; the tree read-only, the
    caches and the install prefix in a fresh directory of the build's own):
-   `zig build install -Dtarget=<arch>-linux-gnu -Doptimize=<mode> --prefix /out/prefix --seed=0 --verbose`.
+   `zig build install -Dtarget=<arch>-linux-gnu -Doptimize=<mode> --prefix /out/prefix --seed=0 --verbose`
+   (0.15 and 0.16 call the modes `Debug`, `ReleaseSafe` and `ReleaseFast` and take `--seed 0`; the
+   records keep the rule's names).
    * a `zig build` error `invalid option: "target"` or `"optimize"`: `flags_not_applicable`;
    * an error in a `build.zig` or a failed configure step: `build_script_failed` (an older build API
      shows up here); any other error: `build_failed`; over budget: `build_timeout`;
@@ -190,7 +224,31 @@ remainder, 7/7/6, and ZIG-8), the size strata (S1-S7), a measured large build to
 budgets, then `"status": "decided"`. Until then
 `qualify-m2-zig.yml` refuses to start (the rule is proposed).
 
-## Zig 0.17.1 facts this rule rests on (measured 2026-12-21)
+## Zig facts this rule rests on
+
+### 0.15.2 and 0.16.0 (measured 2026-12-22)
+
+Measured with the official aarch64-linux tarballs in a container, on the smoke project with one lazy
+package, built offline for both targets in all three modes; `CLI` in `build/m2_zig_qualify.py` holds
+the differences.
+
+| | 0.15.2 | 0.16.0 | 0.17.1 |
+|---|---|---|---|
+| `-Doptimize` | `Debug`, `ReleaseSafe`, `ReleaseFast` | same as 0.15.2 | `debug`, `safe`, `fast` |
+| fixed step order | `--seed 0` (`--seed=0` is refused) | same as 0.15.2 | `--seed=0` (`--seed 0` is refused) |
+| packages after `--fetch=all` | the global cache's `p/<hash>/` | `zig-pkg/<hash>/` in the build root | same as 0.16.0 |
+| `--verbose` commands | bare | bare | after `info(verbose): ` |
+| undeclared option | `invalid option: -Doptimize` | same as 0.15.2 | `invalid option: "optimize"` |
+| x86_64 debug / every other build | self-hosted / LLVM, LLD 20.1.2 | self-hosted / LLVM, LLD 21.1.0 | self-hosted / LLVM, LLD 22.1.8 |
+
+0.16.0 cannot save a `.zip` package while the global cache has no `tmp/` (`failed to create temporary
+zip file: FileNotFound`, reported at the manifest's line); the screen creates it for every release.
+
+DWARF is as described for 0.17.1 below, and no build had `.rela.text`. 0.13.0 and 0.14.1 refuse
+`--fetch=all`, and only after they have compiled and started the build script; their plain `--fetch`
+leaves lazy packages out.
+
+### 0.17.1 (measured 2026-12-21)
 
 Measured with the official 0.17.1 tarballs (aarch64-macos, and aarch64-linux in a container) on a
 `zig init` project and the `build/m2_zig_smoke/` project; the Zig source files read are named
@@ -215,7 +273,7 @@ below and in `build/m2_zig_qualify.py`'s module comment.
 * No build had `.rela.text`: nothing asks for `--emit-relocs`, so R1-R3 would be `not_measured`
   unless a project's build.zig sets `link_emit_relocs`, as for Go.
 * Without a libc the executables are static (`ET_EXEC`, no `.interp`).
-* Packages are fetched into `<build root>/zig-pkg/<hash>/` (the global cache's `p/` before 0.17).
+* Packages are fetched into `<build root>/zig-pkg/<hash>/`.
 
 ## Before truth: scorer prerequisites
 

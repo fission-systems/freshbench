@@ -103,7 +103,9 @@ before the owner decides the rule; a changed window is a new snapshot, taken bef
 `selection/m2-zig/` holds the proposed rule (`"status": "proposed"`; its `open_decisions` are the
 owner's) and the candidate snapshot of `m2-zig`, made by the same `enumerate_created.py` under the open
 rule of 2026-12-21 (no cutoff, popularity strata). `supply.json` and `zon-census.json` are measured
-evidence of the superseded window and snapshot; no script reads them and neither is a verdict. `qualify-m2-zig.yml` refuses to start until the rule is decided.
+evidence of the superseded window and snapshot, `zon-census-open.json` of the open one; no script reads
+them and none is a verdict. The rule pins several Zig releases (M2-D27): a candidate gets exactly one,
+chosen before it is fetched or built, never a second one after a failure. `qualify-m2-zig.yml` refuses to start until the rule is decided.
 
 `selection/m2-rust/` is `m2-rust`'s, the same way: `rule.json` (status `proposed` until the owner
 decides; `build/m2_qualify_rust.py plan` refuses a window under any other status, so no verdict is made
