@@ -117,6 +117,8 @@ class RuleTest(unittest.TestCase):
                                                        "aarch64": ".rela.text", "armv7": ".rel.text"})
         self.assertEqual((RULE["o0_min_eligible_functions"], RULE["max_rows_per_project_build"]), (300, 300))
         self.assertEqual((RULE["license_gate"], RULE["require_main"], RULE["count"]), ("github-osi", False, "prepare"))
+        self.assertIs(RULE["exclude_prebuilt"], True)  # M2-D28
+        self.assertNotIn("c_relocations", RULE)  # the m2-c image itself sets FB_C_RELOC_TRUTH
         self.assertEqual(RULE["max_infrastructure_attempts"], CPP_RULE["max_infrastructure_attempts"])
 
     def test_the_fingerprint_exclusions_are_committed_lists(self):

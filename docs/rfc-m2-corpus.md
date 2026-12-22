@@ -1328,6 +1328,29 @@ another Zig. Now:
 *What it does not do.* A project written for a series before 0.15 or for 0.18-dev still fails, and so
 does one whose manifest states a minimum older than what its code needs.
 
+**M2-D28. C and C++: what counts as a build's binaries.** *Decided 2026-12-23 (owner, on the
+recommendation to fix both).* The budget measurement of 2026-12-22 (run 51060180970) rejected nine
+C++ builds from seven projects as `no_rela_text` after a successful GCC `-O0` build. Two of the
+causes were the gate's own:
+* **Committed binaries.** `build_project` collects every ELF file of the target left in the tree,
+  including those the repository commits (`openvr`, `MxEngine`, `chrono`, `Ray`, `WickedEngine`). With
+  `exclude_prebuilt` a collected file whose sha256 is that of an ELF file in the screened tree is
+  dropped before any gate, the count, the strip and the artifact, and is recorded as `prebuilt`. The
+  comparison is by bytes, so a copy the build installed elsewhere is dropped too.
+* **C in a C++ project.** The wrapper gave the relocation-truth flags to C++ only, so a C test
+  (`llama.cpp`) or a bundled C library (`MxEngine`) had no `.rela.text`. With `c_relocations` the driver
+  sets `FB_C_RELOC_TRUTH=1`; `build.json` records it (`cc_fb_version`), and an image whose wrapper lacks
+  the switch is refused. It is a rule key and not an `ENV` of the image, because Go, Rust and Zig share
+  that image. `m2-cpp-r2` therefore has a pin of its own, `BUILD_IMAGE_CPP_R2`.
+
+`m2-cpp-r2` sets both keys and `m2-c` the first (its image already sets the switch). A rule without
+them, `m2-cpp` r1, behaves as before, and its verdicts stay as recorded.
+
+*What it does not do.* A prebuilt file the build changes (strips, patches) or unpacks from an archive
+is still taken for build output. A program built without the wrapper (`ultimatepp`'s `umk`) still
+fails, as it should. Of the seven projects only `MxEngine` got past the GCC `-O0` build on both
+architectures with binaries of its own, so this adds few qualifiers among large projects.
+
 ## 13. Implementation order
 
 Each step is its own PR. Nothing is dispatched before its decisions are taken.
@@ -1422,6 +1445,8 @@ Each point of the review of `fdd6da0` was verified before the text changed.
 
 **Revision 5 (2026-12-22).**
 
+* **Committed binaries are not build output, and C in a C++ project gets the relocation flags**
+  (M2-D28, new; 2026-12-23).
 * **Zig gets several pinned releases, one per candidate** (M2-D27, new).
 * **Rust's licence-file gate covers the crates of the Linux builds only** (M2-D26, new).
 * **The licence text gate is dropped** (owner: "라이선스 검사기는 좀 버리자"). M2-D25 (new) and its

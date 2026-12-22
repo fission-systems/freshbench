@@ -27,15 +27,18 @@ Numbers marked *measured* were counted during the audit; *paper* numbers are est
 | 10 | a failed build keeps `build.json` (bounded step tails) in its artifact and a `failure_class` in its verdict (D5) | §5.1: r1 kept no reason for any of 207 build failures | evidence only |
 | 11 | ~~added licence templates and concatenated canonical texts (D3)~~ superseded: the licence gate is `github-osi`, which reads no licence text | §3.2, §3.4: permissive texts outside the ten templates | paper: about 7 candidates sole-caused, about 0.3 qualifiers |
 | 12 | ~~if the pool runs out before 30 qualifiers, the corpus is every qualifier (D6)~~ superseded: each popularity band is its first 10 qualifiers or, short, every qualifier of the band with its count | §6: the pool is projected to give about 12 (paper) | stop rule only |
+| 13 | an ELF file of the candidate's own source tree is not build output (`exclude_prebuilt`, M2-D28) | budget run 51060180970: `build_project` collects every ELF left in the tree, so one committed library without `.rela.text` rejected the project | not measured on r1's pool |
+| 14 | C gets the relocation-truth flags too (`c_relocations`, M2-D28), from `BUILD_IMAGE_CPP_R2` | the same run: a C test or a bundled C library linked by `fbcc-<cc>` had no `.rela.text` | not measured on r1's pool |
 
 From the owner's candidate scope (not from the audit): the window (no cutoff, no star cap, every
 OSI licence and `other`, 2 GiB), the licence gate `github-osi`, the popularity strata, the size strata
 (proposed) and the large-repository budgets (paper estimate). Every other field (gates, `projects`,
-arches, compilers, configs, thresholds, budgets, container limits, image) is r1's. Nothing is changed to raise the yield alone: items 6 to 9
+arches, compilers, configs, thresholds, budgets, container limits) is r1's; the image has r1's
+compilers and packages and a newer wrapper (item 14). Nothing is changed to raise the yield alone: items 6 to 9
 rename or correctly retry failures, and the licence-policy items (11) are proposals for the owner,
 not fixes.
 
-Items 1 to 5 are implemented in this change. Items 6 to 12 need code after the decisions; the
+Items 1 to 5, 13 and 14 are implemented. Items 6 to 12 need code after the decisions; the
 workflow also needs the rule path as an input instead of the fixed `selection/m2-cpp/rule.json`.
 
 ## Candidate scope (owner, 2026-12-21)
@@ -128,7 +131,9 @@ copyleft included. Since 2026-12-22 the licence is the one GitHub detected (`git
 `docs/rfc-m2-corpus.md` M2-D25); no licence text is read, so the audit's findings for the permissive
 gate (§3.2, §3.4) have no gate to act on in r2. They stay as r1's record.
 
-**D4. Build image.** (a) Keep r1's image (recommended); (b) add a fixed set of C++ development
+**D4. Build image.** (a) Keep r1's compilers and packages (recommended; since M2-D28 the pin is
+`BUILD_IMAGE_CPP_R2`, which differs from r1's image in the wrapper, `fb_postbuild.py`, `build_go.py` and
+the Zig releases, the last two of which C++ does not use; its record is `toolchains.txt` here); (b) add a fixed set of C++ development
 packages from the same Debian snapshot (Eigen, Boost, fmt, nlohmann-json, OpenCV, …), a new
 image digest; (c) allow network fetches during the build (FetchContent, CPM): not recommended,
 the fetched code is not pinned by the candidate's commit. In the 26-candidate sample only 3 show

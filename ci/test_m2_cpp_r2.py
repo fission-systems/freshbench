@@ -39,6 +39,10 @@ class RuleTest(unittest.TestCase):
                     "max_rows_per_project_build", "require_rela_text", "budget_s", "container"):
             self.assertEqual(RULE[key], R1[key], key)
         self.assertEqual(RULE["candidates"]["github_language"], "C++")
+        # M2-D28: r2's gate, not r1's, whose verdicts stay as recorded
+        for key in ("exclude_prebuilt", "c_relocations"):
+            self.assertIs(RULE[key], True, key)
+            self.assertNotIn(key, R1)
         # r1 is unchanged by r2
         self.assertEqual(R1["candidates"]["created_on_or_after"], "2026-01-01T00:00:00Z")
         self.assertEqual(R1["candidates"]["stars"], [50, 3000])
@@ -62,6 +66,20 @@ class RuleTest(unittest.TestCase):
                                                        for k, v in s["share"]["per_band"].items()})
         self.assertEqual(RULE["strata"]["reference_build"], {'config': 'O0', 'arch': 'x86_64', 'compiler': 'gcc'})
         self.assertIn("not decided", RULE["strata"]["status"])
+
+
+class ImageTest(unittest.TestCase):
+    def test_the_pin_is_a_digest_whose_recorded_wrapper_has_the_c_relocation_switch(self):
+        # c_relocations (M2-D28): build/fbcc.py has FB_C_RELOC_TRUTH, and the image was built with it
+        pins = dict(l.split("=", 1) for l in (ROOT / "ci" / "pins.env").read_text().splitlines()
+                    if l and not l.startswith("#"))
+        self.assertIn("BUILD_IMAGE_CPP_R2", RULE["image"])
+        pin = pins["BUILD_IMAGE_CPP_R2"]
+        self.assertRegex(pin, r"^ghcr\.io/fission-systems/freshbench-build-lang@sha256:[0-9a-f]{64}$")
+        record = (SEL / "toolchains.txt").read_text()  # written by the image-lang.yml run that built this digest
+        self.assertIn(f"image={pin}\n", record)
+        # build/fbcc.py at 3fc088a, the image's commit; the drivers also ask the image itself (check_wrapper)
+        self.assertIn("a1ae0c46208affec1d13d4ce1e6c3e18b5f65fb3d5eb7a3de2f6278069dec5e1  /usr/local/bin/fbcc\n", record)
 
 
 class SnapshotTest(unittest.TestCase):

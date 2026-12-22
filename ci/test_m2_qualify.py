@@ -5,6 +5,7 @@ repositories served over file:// (root commits, clone, main, licence files), and
 freshbench are stub programs (builds, the O0 count, .rela.text, strip verification). The licence
 classifier itself is ci/test_m2_license.py.
 """
+import hashlib
 import importlib.util
 import json
 import os
@@ -327,6 +328,9 @@ while a[i].startswith("-"):
     i += 2
 image, a = a[i], a[i + 1:]
 fail = os.environ.get("FAKE_FAIL", "")
+if a == ["fbcc-gcc", "--fb-version"]:
+    print("gcc (GCC) 16.2.0 target=x86_64-linux-gnu" + os.environ.get("FAKE_WRAPPER", ""))
+    sys.exit(0)
 if a[:1] == ["timeout"] and a[2] == "build_project":
     _, _, _, src, comp, cfg, out, arch = a
     d = mounts["/out"] + out[len("/out"):]
@@ -345,6 +349,12 @@ if a[:1] == ["timeout"] and a[2] == "build_project":
     os.makedirs(d + "/bin", exist_ok=True)
     shutil.copy(os.environ["FAKE_ELF_NORELA" if name == os.environ.get("FAKE_NORELA") else "FAKE_ELF"], d + "/bin/prog")
     rec = {"compiler": comp, "config": cfg, "arch": arch, "success": name != fail, "binaries": [{"file": "prog"}]}
+    if os.environ.get("FAKE_PREBUILT"):  # build_project also collects the ELF files of the source tree
+        for k, rel in enumerate(os.environ["FAKE_PREBUILT"].split(",")):
+            shutil.copy(os.path.join(mounts["/src"], rel), d + f"/bin/pre{k}")
+            rec["binaries"].append({"file": f"pre{k}"})
+        if os.environ.get("FAKE_ONLY_PREBUILT"):
+            rec["binaries"] = rec["binaries"][1:]
     if name == os.environ.get("FAKE_BADNAME"):
         rec["binaries"] = [{"file": "../../escape"}]
     if name == os.environ.get("FAKE_NOTDICT"):
@@ -402,6 +412,8 @@ class BuildBase(RepoCase):
         src = t / "tree-src"
         (src / "src").mkdir(parents=True)
         (src / "src" / "main.cpp").write_text(MAIN)
+        (src / "lib").mkdir()  # committed by the project: ELF, no .rela.text
+        (src / "lib" / "libpre.so").write_bytes(elf64([".text", ".dynsym"]))
         self.tree = t / "tree" / "src.tar.gz"
         self.sha = mq.pack_tree(str(src), str(self.tree))
         self.env2 = mock_env(FB_DOCKER=str(t / "docker"), FRESHBENCH_BIN=str(t / "freshbench"),
@@ -469,6 +481,70 @@ class BuildTest(BuildBase):
         # a build that exits 1 without a record is the candidate's failure, not docker's
         os.environ.update(FAKE_RC="aarch64-gcc-O0", FAKE_RC_CODE="1")
         self.assertEqual(self.build()["result"], "build_failed")
+
+    def test_a_prebuilt_elf_of_the_source_tree_is_not_build_output(self):
+        # openvr, Ray, WickedEngine, chrono (run 51060180970): build_project collects every ELF left in
+        # the tree, so one committed libdxcompiler.so without .rela.text rejected the whole project
+        rule = {**RULE, "exclude_prebuilt": True}
+        os.environ["FAKE_PREBUILT"] = "lib/libpre.so"
+        v = self.build(rule=rule)
+        self.assertEqual(v["result"], "qualifies", v)
+        b = v["builds"]["aarch64-gcc-O0"]
+        self.assertEqual((b["binaries"], b["prebuilt"]), (1, 1))
+        snap = self.out / f"job{self.n}" / "snap" / "aarch64-gcc-O0"
+        self.assertEqual(sorted(p.name for p in (snap / "bin").iterdir()), ["prog"])  # what is counted, stripped and packed
+        bj = json.loads((snap / "build.json").read_text())
+        self.assertEqual([x["file"] for x in bj["binaries"]], ["prog"])
+        self.assertEqual([x["file"] for x in bj["prebuilt"]], ["pre0"])
+        self.assertEqual(bj["prebuilt"][0]["sha256"], hashlib.sha256(elf64([".text", ".dynsym"])).hexdigest())
+
+    def test_a_build_that_left_only_prebuilt_files_has_no_binaries(self):
+        os.environ.update(FAKE_PREBUILT="lib/libpre.so", FAKE_ONLY_PREBUILT="1")
+        v = self.build(rule={**RULE, "exclude_prebuilt": True})
+        self.assertEqual((v["result"], v["failed_build"]), ("no_binaries", "aarch64-gcc-O0"))
+
+    def test_a_built_binary_without_relocations_still_fails_beside_a_prebuilt_one(self):
+        os.environ.update(FAKE_PREBUILT="lib/libpre.so", FAKE_NORELA="aarch64-gcc-O0")
+        v = self.build(rule={**RULE, "exclude_prebuilt": True})
+        self.assertEqual((v["result"], v["failed_build"]), ("no_rela_text", "aarch64-gcc-O0"))
+
+    def test_without_the_key_a_prebuilt_file_counts_as_in_r1(self):
+        os.environ["FAKE_PREBUILT"] = "lib/libpre.so"
+        v = self.build()
+        self.assertEqual((v["result"], v["failed_build"]), ("no_rela_text", "aarch64-gcc-O0"))
+        self.assertNotIn("prebuilt", v["builds"]["aarch64-gcc-O0"])
+
+    def test_only_a_regular_elf_file_of_the_tree_is_prebuilt(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "t"
+            (root / "a").mkdir(parents=True)
+            elf = elf64([".text"])
+            (root / "a" / "x.so").write_bytes(elf)
+            (root / "a" / "script").write_text("#!/bin/sh\n")
+            (root / "empty").write_bytes(b"")
+            (Path(d) / "outside").write_bytes(elf64([".data"]))
+            os.symlink(Path(d) / "outside", root / "link")
+            os.symlink(Path(d), root / "dirlink")
+            self.assertEqual(mq.source_elfs(str(root)), {hashlib.sha256(elf).hexdigest()})
+
+    def test_c_relocations_reach_every_build_and_need_a_wrapper_that_has_them(self):
+        # llama.cpp, MxEngine (run 51060180970): a C test program or a bundled C library linked by
+        # fbcc-gcc had no .rela.text, so the C++ project failed on it
+        rule = {**RULE, "c_relocations": True}
+        os.environ["FAKE_WRAPPER"] = " c_reloc_truth=1"
+        self.assertEqual(self.build(rule=rule)["result"], "qualifies")
+        builds = [c for c in self.calls() if "build_project" in c]
+        self.assertEqual(len(builds), 6)
+        for c in builds:
+            self.assertEqual(c[c.index("FB_C_RELOC_TRUTH=1") - 1], "-e")
+        os.environ["FAKE_WRAPPER"] = ""  # an image whose wrapper ignores the switch
+        self.log.write_text("")
+        with self.assertRaisesRegex(SystemExit, "c_relocations"):
+            self.build(rule=rule)
+        self.assertFalse([c for c in self.calls() if "build_project" in c])
+        self.log.write_text("")
+        self.assertEqual(self.build()["result"], "qualifies")  # r1's rule: neither the switch nor the check
+        self.assertFalse([c for c in self.calls() if "FB_C_RELOC_TRUTH=1" in c or "--fb-version" in c])
 
     def test_output_is_bounded(self):
         rule = json.loads(json.dumps(RULE))

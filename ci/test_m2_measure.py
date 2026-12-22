@@ -50,6 +50,7 @@ en = mm.mq.enumerate_created()
 
 DIGEST = "@sha256:" + "a" * 64
 PINS = {"BUILD_IMAGE_LANG": "ghcr.io/fission-systems/freshbench-build-lang" + DIGEST,
+        "BUILD_IMAGE_CPP_R2": "ghcr.io/fission-systems/freshbench-build-lang@sha256:" + "c" * 64,
         "BUILD_IMAGE_M2C": "ghcr.io/fission-systems/freshbench-build-c" + DIGEST,
         "BUILD_IMAGE_GO": "ghcr.io/fission-systems/freshbench-build-lang@sha256:" + "e" * 64,
         "BUILD_IMAGE_ZIG": "ghcr.io/fission-systems/freshbench-build-lang@sha256:" + "b" * 64,
@@ -117,10 +118,14 @@ class PinTest(unittest.TestCase):
                     # strict check below applies to Go as well.
                     self.assertIn("BUILD_IMAGE_LANG", wf)
                     continue
+                if lang == "cpp-r2":  # qualify-m2-cpp.yml is still r1's; r2's rule names its image
+                    self.assertIn(var, rule["image"])
+                    continue
                 self.assertIn(var, wf, lang)  # the very variable its qualify workflow reads
         self.assertEqual(mm.images("swift", PINS)[0], {"x86_64": PINS["BUILD_IMAGE_SWIFT_X86_64"],
                                                        "aarch64": PINS["BUILD_IMAGE_SWIFT_AARCH64"]})
-        self.assertEqual(set(mm.images("cpp-r2", PINS)[0].values()), {PINS["BUILD_IMAGE_LANG"]})
+        # c_relocations (M2-D28) needs a wrapper the image behind BUILD_IMAGE_LANG does not have
+        self.assertEqual(set(mm.images("cpp-r2", PINS)[0].values()), {PINS["BUILD_IMAGE_CPP_R2"]})
         self.assertEqual(set(mm.images("rust", PINS)[0].values()), {PINS["BUILD_IMAGE_LANG"]})
         # Go has its own pin: the image behind BUILD_IMAGE_LANG builds Go for amd64 only (#292)
         self.assertEqual(set(mm.images("go", PINS)[0].values()), {PINS["BUILD_IMAGE_GO"]})

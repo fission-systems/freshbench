@@ -30,6 +30,7 @@ so its behaviour is unchanged:
 | `count: prepare` | the O0 count is `freshbench prepare --count-only`, M1's precheck, with the candidate's submodules and `exclude_fingerprints` left out | M1 |
 | `exclude_fingerprints` | `overlap/decbench_token_fingerprints.json` | M1's precheck |
 | `relocation_sections` | `.rela.text` on x86_64 and AArch64, `.rel.text` on i686 and ARMv7 (ELF32 relocates with REL) | M2-D9 (a) |
+| `exclude_prebuilt` | an ELF file of the candidate's own source tree is not build output | M2-D28 |
 | `status: proposed` | `plan` refuses to open a window | this rule |
 
 The build image is the pinned M1 cross image (`BUILD_IMAGE_CROSS`: the same GCC 16.2.0, Clang

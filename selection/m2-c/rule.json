@@ -181,6 +181,7 @@
   "overlap/decbench_token_fingerprints.json"
  ],
  "require_rela_text": true,
+ "exclude_prebuilt": true,
  "relocation_sections": {
   "x86_64": ".rela.text",
   "i686": ".rel.text",
