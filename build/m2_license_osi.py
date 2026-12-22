@@ -35,6 +35,18 @@ What a licence file must be (`classify`): a sequence of whole SPDX texts, nothin
   under the MIT or Apache-2.0 licenses`), every one of them named by its SPDX id, SPDX name or an
   alias of `ALIASES`; Rust's contribution sentence; `see <file>`. Anything else fails the file:
   unknown prose, an added restriction, a rider in a name, a licence not on the OSI list.
+* **Trailer** (only after the last part, only where the glue above fails): where code came from
+  (`Portions of <name> may have been adapted from <name> and/or <name>.`) and a copyright line
+  labelled with a version range (`<name> 1.8.1 to <name> 57.1 © 1995-2016 <holder>`), the form
+  ICU4X's crates print after Unicode-3.0 (`trailer_line`).
+* **Statement files** (a file of at most `POINTER_MAX` characters without parts, only where the glue
+  above fails): a bare SPDX expression (`MIT OR Apache-2.0`), the choice sentence (`You may use this
+  code under the terms of either license.`), and Rust's COPYRIGHT forms (`Copyrights in the <name>
+  project are retained by their contributors.`, `Except as otherwise noted ..., <name> is licensed
+  under: <licence> <LICENSE-file> or <url>, ... at your option.`; `pointer_ids`). Such a file names
+  texts and holds none: it passes only if every licence and exception it names has a passing whole
+  text or standard header in its own directory (`pointer_text_missing-<id>` otherwise). A file the
+  glue above passes is read exactly as before.
 * **Non-OSI families** (`m2_license.markers`: SSPL, BUSL, Commons Clause, Elastic, PolyForm,
   CC-NC, CC-BY-SA) named anywhere outside the OSI texts fail the file with `not_osi-<family>`
   (EUPL-1.2 and CAL-1.0 name CC-BY-SA in their own texts); a confusable text fails before anything.
@@ -696,6 +708,96 @@ def _pointer_forms():
 POINTERS = _pointer_forms()
 
 
+# ---- statement files that point at the texts beside them, and trailers after a text ----------
+
+# A statement file (rand's and rustix's COPYRIGHT, memchr's COPYING, typenum's bare `MIT OR
+# Apache-2.0`) holds no licence text: it states the licensing and names the texts. Its forms below
+# are read only in a short file without parts (`POINTER_MAX`), and such a file passes only beside
+# a passing whole text of every licence and exception it names, in its own directory (`_scan`):
+# a name is never a text's substitute.
+POINTER_MAX = 2048  # characters of the normalised file
+P_NAME = r"[\w'][\w .'&+-]{0,60}?"
+POINTER_SENTENCES = (
+    # the choice between the licences the file names
+    re.compile(r"you may use this (?:code|project|software|work|crate|library|package) under the terms of "
+               r"(?:either|any) (?:license|one of (?:these|the|those) licenses|of (?:these|the|those) licenses)\."),
+    # Rust's COPYRIGHT file: who holds copyright, where authorship is recorded, what code came from
+    re.compile(rf"copyrights in (?:the )?(?P<n0>{P_NAME}) project are retained by their contributors\."),
+    re.compile(rf"no copyright assignment is required to contribute to (?:the )?(?P<n0>{P_NAME}) project\."),
+    re.compile(r"for full authorship information, see the version control history"
+               r"(?: or (?:[\w-]+\.)+[a-z]{2,}[^\s]*?)?\."),
+    re.compile(rf"some files include code derived from (?P<n0>{P_NAME}); see the comments in the code for details\."),
+    re.compile(rf"the (?P<n0>{P_NAME}) project includes code from the (?P<n1>{P_NAME}) project published under "
+               r"these same licenses\."),
+    re.compile(r"(?:short|long|longer|full) version(?: for non-lawyers)?:"),
+)
+# `<LICENSE-MIT> or <http://opensource.org/licenses/MIT>` after a licence's name: the file and the
+# URL it names, as `STATEMENT` reads them (`(LICENSE-MIT or opensource.org/licenses/mit)`)
+POINTER_REF = re.compile(r" <?([\w.-]*(?:licen[cs]e|copying)[\w./-]*)>? or ((?:[\w-]+\.)+[a-z]{2,}(?:/[^\s,<>()]*)?)")
+
+
+def _pointer_statement(s, parts):
+    """A licensing statement in a statement file's wording, read as `STATEMENT`: an `except as
+    otherwise noted` lead, `triple-licensed`, `licensed under:` before a list, `<file> or <url>`
+    after a name, `... and MIT terms`, a list item's `the` before a name (`... the Apache License,
+    Version 2.0`, which `refs_ids` would read as the versionless family `the apache license`). The
+    ids it names, or None."""
+    s = re.sub(r"^except as otherwise noted(?: \(below and/or in individual files\))?, ", "", s)
+    s = re.sub(r"'([\w.-]+)'", r"\1", s)
+    s = re.sub(r"\btriple[- ]licensed\b", "multi-licensed", s)
+    s = re.sub(r"\blicensed under: ", "licensed under ", s)
+    s = POINTER_REF.sub(r" (\1 or \2)", s)
+    s = re.sub(rf"(?<=[\s(]|,)the (?=(?:{NAME_RX})\b)", "", s)
+    s = re.sub(r"(?<=\w) terms\.$", ".", s)
+    return statement_ids(s, parts)
+
+
+def pointer_ids(s, parts=frozenset()):
+    """The ids a paragraph of a statement file names, or None if it is not one: every sentence is a
+    form of `POINTER_SENTENCES` (its names `holder_ok`, no restricting word) or a licensing statement
+    (`_pointer_statement`)."""
+    s = " ".join(s.split())
+    ids = []
+    for sent in re.split(r"(?<=\.)\s+", s):
+        for rx in POINTER_SENTENCES:
+            m = rx.fullmatch(sent)
+            if m and all(holder_ok(v) and not DESC_STOP.search(v) and not HEADING_STOP.search(v)
+                         for v in m.groupdict().values()):
+                break
+        else:
+            st = _pointer_statement(sent, parts)
+            if st is None:
+                return None
+            ids.extend(st)
+    return ids
+
+
+# A text's attribution trailer, after the last part only (ICU4X's crates end Unicode-3.0 with
+# `Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.` and `ICU 1.8.1 to ICU 57.1 ©
+# 1995-2016 International Business Machines Corporation and others.`): where code came from, and a
+# copyright line labelled with a version range. Every name `holder_ok`, no restricting word.
+T_NAME = r"[\w'][\w .'&+-]{0,60}?"
+TRAILER_PORTIONS = re.compile(
+    rf"portions of (?P<n0>{T_NAME}) (?:may have been|have been|were|are) (?:adapted|derived|ported|taken) from "
+    rf"(?P<n1>{T_NAME}(?:(?:,| and/or| and| or) {T_NAME})*)\.?")
+TRAILER_RANGE = re.compile(r"(?P<n0>[\w][\w .&'-]{0,40}?) v?\d+(?:\.\d+)* (?:to|through|-) "
+                           r"(?P<n1>[\w][\w .&'-]{0,40}?) v?\d+(?:\.\d+)* (?P<c>(?:copyright|\(c\)) .+)")
+
+
+def trailer_line(s):
+    """A line of a text's attribution trailer (`TRAILER_PORTIONS`, `TRAILER_RANGE`)."""
+    m = TRAILER_PORTIONS.fullmatch(s)
+    if m:
+        names = re.split(r",\s*| and/or | and | or ", m.group("n0") + "," + m.group("n1"))
+    else:
+        m = TRAILER_RANGE.fullmatch(s)
+        if not m or copyright_holder(m.group("c")) is None:
+            return False
+        names = [m.group("n0"), m.group("n1")]
+    return all(n.strip() and holder_ok(n) and not DESC_STOP.search(n) and not HEADING_STOP.search(n)
+               for n in names)
+
+
 # words a component label never holds: the vocabulary of a restriction ("Non-transferable",
 # "Usage restricted", "Revocable"), beside DESC_STOP's
 HEADING_STOP = re.compile(
@@ -760,11 +862,14 @@ ATTRIBUTION_SENTENCES = (
 )
 
 
-def glue_ok(lines, ids, found, attribution, holders, parts=False):
+def glue_ok(lines, ids, found, attribution, holders, parts=False, trailer=False, pointer=None):
     """Whether the lines outside the parts are glue. `ids` are the parts' ids (for titles); ids
     named by SPDX lines and statements are added to `found`. `parts`: a part (licence text, header or
     exception) follows these lines, so a short label (`heading_ok`) may head it. `attribution`: a NOTICE or
-    COPYRIGHT file, whose first line may name the product."""
+    COPYRIGHT file, whose first line may name the product. `trailer`: the lines after the last part
+    of a file, which may hold a text's attribution trailer (`trailer_line`). `pointer`: a dict when the
+    lines are a short statement file's (`POINTER_MAX`), which may use the statement-file forms
+    (`pointer_ids`, a bare SPDX expression); `pointer["used"]` is set when one is used."""
     i, state, first = 0, None, True
     lines = [l.strip() for l in lines]
     while i < len(lines):
@@ -829,7 +934,27 @@ def glue_ok(lines, ids, found, attribution, holders, parts=False):
                     i = j
                     break
             else:
-                return False
+                # only what the forms above do not read: a file they pass is read as before
+                if trailer and trailer_line(s):
+                    state, first = None, False
+                    i += 1
+                    continue
+                e = spdx_expression(f"spdx-license-identifier: {s}") if pointer is not None else None
+                if e is not None:  # a bare expression (`MIT OR Apache-2.0`)
+                    found.update(e)
+                    pointer["used"] = True
+                    state, first = None, False
+                    i += 1
+                    continue
+                for j in range(end if pointer is not None else i, i, -1):
+                    # over up to three paragraphs, as a statement
+                    if lines[j - 1] and (st := pointer_ids(" ".join(l for l in lines[i:j] if l), ids)) is not None:
+                        found.update(st)
+                        pointer["used"] = True
+                        i = j
+                        break
+                else:
+                    return False
             state, first = None, False
             continue
         first = False
@@ -899,12 +1024,13 @@ def classify(text, attribution=False):
     """(parts, None) when the whole file is OSI texts and glue, else (None, why). A part is
     (kind, [ids], exception id or None); `why` is `extra_text-<id>` when a text matched with
     anything else, `UNCLASSIFIED` when none did."""
-    parts, why, _ = _classify(text, attribution)
+    parts, why, _, _ = _classify(text, attribution)
     return parts, why
 
 
 def _classify(text, attribution):
-    """`classify`, and the text outside the parts (normalised)."""
+    """`classify`, the text outside the parts (normalised), and whether the file is a statement file
+    that used a statement-file form (`pointer_ids`): it passes only beside the texts it names."""
     t = norm(text)
     flat = " ".join(t.split())
     holders = set()
@@ -938,13 +1064,17 @@ def _classify(text, attribution):
         merged.append(part)
     ids = {i for p in parts for i in p[1]}
     found = set()
+    # statement-file forms only in a short file without parts
+    pointer = {} if not parts and len(t) <= POINTER_MAX else None
     for k, g in enumerate(gaps):
-        # a heading only before a part: the gap after the last text never holds one
-        if not glue_ok(g.split("\n"), ids, found, attribution, holders, k < len(gaps) - 1):
-            return None, (f"extra_text-{seen}" if seen else "UNCLASSIFIED"), residue
+        # a heading only before a part: the gap after the last text never holds one; a trailer only there
+        last = k == len(gaps) - 1
+        if not glue_ok(g.split("\n"), ids, found, attribution, holders, not last, last and bool(parts), pointer):
+            return None, (f"extra_text-{seen}" if seen else "UNCLASSIFIED"), residue, False
     if not parts and not found and not attribution:
-        return None, "UNCLASSIFIED", residue
-    return [(k, i, x) for k, i, x in merged] + [("named", [f], None) for f in sorted(found - ids)], None, residue
+        return None, "UNCLASSIFIED", residue, False
+    named_parts = [("named", [f], None) for f in sorted(found - ids)]
+    return [(k, i, x) for k, i, x in merged] + named_parts, None, residue, bool(pointer and pointer.get("used"))
 
 
 def expression(part):
@@ -963,7 +1093,17 @@ def scan(src, texts):
 
 def _scan(src, texts):
     """`scan`, and the files that hold a whole licence text or standard header (`texted`)."""
-    bad, files, ids, texted = [], {}, set(), []
+    bad, files, ids, texted, pointers, parsed = [], {}, set(), [], {}, {}
+    texts_order = {rel: n for n, rel in enumerate(texts)}
+
+    def record(rel, parts):
+        parsed[rel] = parts
+        files[rel] = [expression(p) for p in parts]
+        for _, i, x in parts:
+            ids.update(i)
+            if x:
+                ids.add(x)
+
     for rel in texts:
         with open(os.path.join(src, rel), errors="replace") as fh:
             text = fh.read()
@@ -971,7 +1111,7 @@ def _scan(src, texts):
             bad.append(f"{rel}:confusable_text")
             continue
         attribution = L.is_attribution(rel)
-        parts, why, residue = _classify(text, attribution)
+        parts, why, residue, points = _classify(text, attribution)
         # a non-OSI family named outside the OSI texts (EUPL-1.2 and CAL-1.0 themselves name
         # CC-BY-SA among compatible licences): the reason, whatever the rest of the file is
         closed = [f for f in L.markers(residue) if f in NOT_OSI_FAMILIES]
@@ -981,15 +1121,32 @@ def _scan(src, texts):
         if parts is None:
             bad.append(f"{rel}:{why}")
             continue
-        files[rel] = [expression(p) for p in parts]
+        if points:
+            pointers[rel] = parts
+            continue
+        record(rel, parts)
         if any(k in ("license", "header") for k, _, _ in parts):
             texted.append(rel)
-        for _, i, x in parts:
-            ids.update(i)
-            if x:
-                ids.add(x)
+    # a statement file passes only if every licence and exception it names has a passing whole text
+    # (or standard header) in its own directory: another package's texts are not its texts
+    for rel, parts in sorted(pointers.items()):
+        here = os.path.dirname(rel)
+        beside = {j for t in texted if os.path.dirname(t) == here
+                  for _, i, x in parsed[t] for j in (*i, *([x] if x else []))}
+        missing = sorted(i for _, n, _ in parts for i in n if not _beside(i, beside))
+        if missing:
+            bad.extend(f"{rel}:pointer_text_missing-{i}" for i in dict.fromkeys(missing))
+            continue
+        record(rel, parts)
+    bad.sort(key=lambda b: texts_order[b.rpartition(":")[0]])  # in the order of `texts`, as before
     copyleft = sorted(i for i in ids if i in OSI and i not in PERMISSIVE)
     return bad, {"expressions": files, "ids": sorted(ids), "copyleft": copyleft}, texted
+
+
+def _beside(ident, beside):
+    """Whether a licence a statement names is among the ids of the texts beside it. A GNU id named
+    without `-only`/`-or-later` (`GPL-2.0`, deprecated) is either one's text."""
+    return ident in beside or any(f"{ident}-{v}" in beside for v in ("only", "or-later"))
 
 
 def counts_as_license(src, rel):
