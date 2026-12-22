@@ -154,7 +154,7 @@ class PinTest(unittest.TestCase):
         self.assertFalse(mm.plan("swift", 3, PINS)["freshbench"])  # swift and zig count in the image
         with self.assertRaises(SystemExit):
             mm.plan("fortran", 3, PINS)
-        for bad in (0, 6):
+        for bad in (0, 65):
             with self.assertRaises(SystemExit):
                 mm.plan("go", bad, PINS)
 
@@ -165,7 +165,7 @@ class PinTest(unittest.TestCase):
         self.assertIn("first 3", p["selection"])
         self.assertIn("10 candidate(s)", p["selection"])
         self.assertEqual(mm.plan("go", 3, PINS)["tries"], 3)  # no tries given: only the top are screened
-        for bad in (2, 0, 21, "10"):  # fewer than top, or more than a run may screen per language
+        for bad in (2, 0, 201, "10"):  # fewer than top, or more than a run may screen per language
             with self.assertRaises(SystemExit):
                 mm.plan("go", 3, PINS, tries=bad)
 
@@ -377,6 +377,34 @@ class RunTest(tq.BuildBase):
         self.assertIsNone(mm.failed_log(str(self.m / "q"), {"result": "qualifies"}))
         self.assertIsNone(mm.failed_log(str(self.m / "q"), {"failed_build": "../../rule"}))
         self.assertIsNone(mm.failed_log(str(self.m / "q"), {"failed_build": "missing"}))
+
+    def test_the_failed_steps_of_a_build_are_kept(self):
+        # the C, C++, Go and Rust builders print one line and put a command's output in build.json
+        d = self.m / "q" / "builds" / "gcc-O0"
+        d.mkdir(parents=True)
+        ok = {"cmd": "cmake -S .", "rc": 0, "secs": 1.0, "tail": "fine"}
+        bad = {"cmd": "ninja " + "a" * 900, "rc": 2, "secs": 3.5, "tail": "y" * 9000 + "zlib.h: No such file"}
+        v = {"result": "build_failed", "failed_build": "gcc-O0"}
+        (d / "build.json").write_text(json.dumps({"steps": [ok, {**ok, "rc": 1, "superseded": True}, bad]}))
+        (got,) = mm.failed_steps(str(self.m / "q"), v)
+        self.assertEqual((got["rc"], got["secs"]), (2, 3.5))
+        self.assertTrue(got["tail"].endswith("zlib.h: No such file"))
+        self.assertLessEqual(len(got["tail"]), mm.LOG_TAIL)
+        self.assertLessEqual(len(got["cmd"]), 500)
+        # no build system: a step without a command
+        (d / "build.json").write_text(json.dumps({"steps": [{"cmd": None, "rc": None, "tail": "no recognised build system"}]}))
+        self.assertEqual([s["tail"] for s in mm.failed_steps(str(self.m / "q"), v)], ["no recognised build system"])
+        (d / "build.json").write_text(json.dumps({"steps": [bad] * 9}))
+        self.assertEqual(len(mm.failed_steps(str(self.m / "q"), v)), 3)
+        for steps in ("x", [1, {"rc": 2, "tail": 7}], None):  # the candidate's container wrote it
+            (d / "build.json").write_text(json.dumps({"steps": steps}))
+            self.assertIsInstance(mm.failed_steps(str(self.m / "q"), v), list)
+        (d / "build.json").unlink()
+        (d / "build.json").symlink_to(self.m / "elsewhere.json")
+        (self.m / "elsewhere.json").write_text(json.dumps({"steps": [bad]}))
+        self.assertEqual(mm.failed_steps(str(self.m / "q"), v), [])
+        self.assertEqual(mm.failed_steps(str(self.m / "q"), {"failed_build": "../../rule"}), [])
+        self.assertEqual(mm.failed_steps(str(self.m / "q"), {"result": "qualifies"}), [])
 
     def test_a_driver_refusal_is_recorded_and_fails_the_step(self):
         os.environ["FB_IMAGE"] = "ghcr.io/fission-systems/freshbench-build-lang:latest"
@@ -626,7 +654,25 @@ class WorkflowTest(unittest.TestCase):
         plan = "\n".join(s.get("run", "") for s in self.wf["jobs"]["plan"]["steps"])
         self.assertIn('--tries "$TRIES"', plan)
         # one matrix holds every screen of `all`: GitHub refuses more than 256 jobs
-        self.assertLessEqual(mm.MAX_TRIES * len(LANGS), 256)
+        self.assertEqual(mm.MAX_JOBS, 256)
+        with self.assertRaisesRegex(SystemExit, "screen jobs"):
+            mm.plan("all", 3, PINS, tries=43)
+
+    def test_the_largest_run_fits_the_matrices_and_the_environment(self):
+        # the builds matrix has the same limit, and the plan reaches `gather` and `summary` in one
+        # environment variable, which Linux caps at 128 KiB (MAX_ARG_STRLEN)
+        for lang, top, tries in (("all", 18, 42), ("c", 64, 200), ("cpp-r2", 64, 200), ("rust", 64, 200)):
+            p = mm.plan(lang, top, PINS, tries=tries)
+            self.assertLessEqual(len(p["screens"]), 256)
+            self.assertLessEqual(top * sum(len(L["arches"]) for L in p["languages"].values()), 256)
+            self.assertLess(len(("PLAN=" + json.dumps(p, separators=(",", ":"))).encode()) + 1, 128 << 10, lang)
+        with self.assertRaisesRegex(SystemExit, "build jobs"):
+            mm.plan("all", 19, PINS, tries=42)
+        run = "\n".join(s.get("run", "") for s in self.wf["jobs"]["plan"]["steps"])
+        for var, limit in (("TOP", mm.MAX_TOP), ("TRIES", mm.MAX_TRIES)):
+            pattern = re.search(rf'"\${var}" =~ (\S+) \]\]', run).group(1)
+            self.assertTrue(re.fullmatch(pattern.strip("^$"), str(limit)), var)
+            self.assertFalse(re.fullmatch(pattern.strip("^$"), "0"), var)
 
     def test_it_takes_the_qualify_m2_lock_and_the_plan_guard(self):
         self.assertEqual(self.wf["concurrency"], {"group": "qualify-m2", "cancel-in-progress": False})
