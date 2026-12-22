@@ -66,6 +66,7 @@ SELECTION = ("the {tries} candidate(s) with the largest `size_kb` pinned in the 
              "first {top} in that order that pass are built")
 MARGIN_TEXT = f"implied budget = max(300 s, measured maximum x {MARGIN}, rounded up to a multiple of {ROUND_S} s)"
 TELEMETRY = ("FRESHBENCH_SENTRY", "FISSION_SENTRY", "SENTRY_DSN")
+LOG_TAIL = 4000  # characters kept of a failed build's log: the qualify workflows keep the whole log, a measurement none
 PACK_TIMEOUT_S = 1080  # inside the workflow's 20-minute pack step
 
 # the image of each language, read from ci/pins.env as its qualify-m2-<lang> workflow reads it
@@ -547,6 +548,20 @@ def verdict_of(path):
     return out
 
 
+def failed_log(qdir, result):
+    """The end of the log of the build that ended this job's verdict, or None. A log is the runner's own
+    file, outside every mount (`run_build`)."""
+    name = (result or {}).get("failed_build")
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.+-]+", name):
+        return None
+    path = os.path.join(qdir, "logs", f"{name}.log")
+    if not mq.regular(path):
+        return None
+    with open(path, "rb") as f:
+        f.seek(max(0, os.path.getsize(path) - LOG_TAIL))
+        return f.read(LOG_TAIL).decode("utf-8", "replace")
+
+
 def meta(lang, kind, c, rule_path, arch=None, image=None):
     return {"language": lang, "corpus": LANGUAGES[lang]["corpus"], "kind": kind, "index": c["index"],
             "repo": c["full_name"], "commit": c.get("commit"), "hash": c["hash"], "size_kb": c.get("size_kb"),
@@ -578,6 +593,7 @@ def _run(lang, rec, argvs, env, result_path, disk_path):
     finally:
         rec.stop_sampler(disk_path)
         rec.data["result"] = verdict_of(result_path)
+        rec.data["failed_build_log"] = failed_log(os.path.dirname(result_path), rec.data["result"])
         rec.save()
     return code
 
@@ -758,6 +774,20 @@ def job_id(r):
     return f"screen {r['index']}" if r.get("kind") == "screen" else f"build {r['index']} {r.get('arch')}"
 
 
+def failed_builds(r):
+    """The builds of a job that ended without a result: how long a build took to fail says nothing of
+    how long one takes. A build a timeout ended ran at least that long, so it stays a lower bound."""
+    builds = (r.get("result") or {}).get("builds")
+    return {n for n, b in (builds if isinstance(builds, dict) else {}).items()
+            if isinstance(b, dict) and b.get("success") is False and b.get("status") != "timeout"}
+
+
+def measured(r):
+    """The job's record without the steps of its failed builds."""
+    bad = failed_builds(r)
+    return {**r, "steps": [e for e in r.get("steps", []) if not (e["step"] == "build" and e.get("label") in bad)]}
+
+
 def step_maxima(jobs):
     """{step: {"seconds", "where", "lower_bound", "calls"}}: a step cut in any job makes its maximum a
     lower bound (it ran at least that long)."""
@@ -822,8 +852,16 @@ def summarize(pieces_dir, p, builds, out_dir):
             have = {job_id(r) for r in jobs}
             missing = [x for x in expected if x not in have]
             built = len({b["index"] for b in builds if b["lang"] == lang})
-            short = built < p["top"]  # too few candidates passed the screen
-            st = step_maxima(jobs)
+            arches = {}
+            for b in builds:
+                if b["lang"] == lang:
+                    arches.setdefault(b["index"], set()).add(b["arch"])
+            whole = {(r["index"], r.get("arch")) for r in jobs if (r.get("result") or {}).get("result") == "qualifies"}
+            qualified = sum(all((i, a) in whole for a in want) for i, want in arches.items())
+            short = qualified < p["top"]  # too few candidates passed the screen, or their builds failed
+            good = [measured(r) for r in jobs]
+            failed = sorted(f"{job_id(r)} {n}" for r in jobs for n in failed_builds(r))
+            st = step_maxima(good)
             bjobs = [r for r in jobs if r.get("kind") == "build" and r.get("job_timing")]
             budgets = {}
             for k, rule_s in L["budgets"].items():
@@ -857,7 +895,7 @@ def summarize(pieces_dir, p, builds, out_dir):
             # A cut step or a job without a record makes the worst case a lower bound: it can show that a
             # job does not fit, never that it fits (None = unknown).
             fit["lower_bound"] = bool(missing) or short or any(v["lower_bound"] for v in budgets.values())
-            if fit["build_job_worst_s"] is None or not bjobs:  # no build: the rule's values prove nothing
+            if fit["build_job_worst_s"] is None or "build" not in st:  # no build: the rule's values prove nothing
                 fit["fits_hosted_job"] = None
             elif fit["build_job_worst_s"] > HOSTED_JOB_LIMIT_S or fit["screen_job_worst_s"] > HOSTED_JOB_LIMIT_S:
                 fit["fits_hosted_job"] = False
@@ -870,9 +908,10 @@ def summarize(pieces_dir, p, builds, out_dir):
             s = {"language": lang, "corpus": L["corpus"], "rule": L["rule"], "rule_sha256": L["rule_sha256"],
                  "status": L["status"], "targets": L["targets"], "selection": p["selection"], "margin": MARGIN_TEXT,
                  "screened_targets": len(L["targets"]), "wanted_targets": p["top"], "built_targets": built,
+                 "qualified_targets": qualified, "failed_builds": failed,
                  "partial": bool(missing) or short, "missing": missing, "cut_or_ended_early": cut,
                  "results": {job_id(r): (r.get("result") or {}).get("result") for r in jobs},
-                 "steps": st, "budgets": budgets, "outputs": output_maxima(jobs),
+                 "steps": st, "budgets": budgets, "outputs": output_maxima(good),
                  "disk": {"peak_used_bytes": max(peaks) if peaks else None, "min_free_bytes": min(frees) if frees else None},
                  "fit": fit}
             summary[lang] = s
@@ -891,9 +930,11 @@ def section(lang, s):
         return "not measured" if v is None else f"{'>= ' if lb else ''}{v:.0f}"
 
     md = [f"### {lang} (`{s['corpus']}`, `{s['rule']}`, {s['status']})", ""]
-    if s["built_targets"] < s["wanted_targets"]:
-        md += [f"**partial**: {s['built_targets']} of the {s['wanted_targets']} wanted targets were built: too few of "
-               f"the {s['screened_targets']} screened passed", ""]
+    if s["qualified_targets"] < s["wanted_targets"]:
+        md += [f"**partial**: {s['qualified_targets']} of the {s['wanted_targets']} wanted targets built on every "
+               f"architecture; of the {s['screened_targets']} screened, {s['built_targets']} went to the build jobs", ""]
+    if s["failed_builds"]:
+        md += [f"failed builds, whose times are not counted: {', '.join(s['failed_builds'])}", ""]
     if s["missing"]:
         md += [f"**partial**: no record of {', '.join(s['missing'])}", ""]
     if s["cut_or_ended_early"]:
@@ -904,7 +945,7 @@ def section(lang, s):
         md.append(f"| {k} | {b['rule_s']} | {secs(b['measured_s'], b['lower_bound'])} | {b['where'] or '-'} | {imp} |")
     f = s["fit"]
     verdict = {True: "fits", False: "does NOT fit"}.get(
-        f["fits_hosted_job"], "unknown (a cut step, a missing job or too few built targets make it a lower bound)"
+        f["fits_hosted_job"], "unknown (a cut step, a missing job or too few whole targets make it a lower bound)"
         if f.get("lower_bound") and f["build_job_worst_s"] is not None else "unknown")
     md += ["", f"Worst case under the implied budgets: build job {f['build_job_worst_s']} s, screen job "
            f"{f['screen_job_worst_s']} s: {verdict} in a hosted job's {HOSTED_JOB_LIMIT_S} s"

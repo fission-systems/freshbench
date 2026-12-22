@@ -367,6 +367,17 @@ class RunTest(tq.BuildBase):
         for p in self.m.rglob("*"):
             self.assertNotIn(p.name, ("qualification.jsonl", "decision.json"))
 
+    def test_the_log_of_a_failed_build_is_kept(self):
+        logs = self.m / "q" / "logs"
+        logs.mkdir(parents=True)
+        (logs / "gcc-O0.log").write_text("x" * 9000 + "\nfatal error: zlib.h: No such file\n")
+        got = mm.failed_log(str(self.m / "q"), {"result": "build_failed", "failed_build": "gcc-O0"})
+        self.assertTrue(got.endswith("fatal error: zlib.h: No such file\n"))
+        self.assertLessEqual(len(got), mm.LOG_TAIL)
+        self.assertIsNone(mm.failed_log(str(self.m / "q"), {"result": "qualifies"}))
+        self.assertIsNone(mm.failed_log(str(self.m / "q"), {"failed_build": "../../rule"}))
+        self.assertIsNone(mm.failed_log(str(self.m / "q"), {"failed_build": "missing"}))
+
     def test_a_driver_refusal_is_recorded_and_fails_the_step(self):
         os.environ["FB_IMAGE"] = "ghcr.io/fission-systems/freshbench-build-lang:latest"
         (self.m / "s" / "screen").mkdir(parents=True)
@@ -453,6 +464,48 @@ class SummaryTest(unittest.TestCase):
             self.assertEqual(got, [(2, order[1]), (4, order[3])])  # never the 5th, which also passed
             self.assertEqual(len(builds), 2 * len(plan["languages"]["cpp-r2"]["arches"]))
 
+    def test_a_failed_build_measures_nothing(self):
+        # run 51016372810: every build failed within 105 s, and the summary implied a 300 s build
+        # budget from those failures and said that the language fits a hosted job
+        plan = mm.plan("go", 1, PINS)
+        t = plan["screens"][0]["index"]
+        builds = [{"lang": "go", "index": t, "arch": a} for a in ("x86_64", "aarch64")]
+        with tempfile.TemporaryDirectory() as d:
+            piece(d, "go", "screen", t, steps=[("screen", None, 100.0)], result="screened",
+                  timing={"elapsed_s": 150.0, "overhead_s": 50.0})
+            for a in ("x86_64", "aarch64"):
+                p = piece(d, "go", "build", t, a, result="build_failed",
+                          steps=[("build", "gc-Nl", 400.0, {"bytes": 5, "files": 1}),
+                                 ("build", "gc-default", 60.0, {"bytes": 9 << 30, "files": 1})],
+                          timing={"elapsed_s": 500.0, "overhead_s": 40.0})
+                m = json.loads((p / "measurement.json").read_text())
+                m["result"]["builds"] = {"gc-Nl": {"success": True, "status": "ok"},
+                                         "gc-default": {"success": False, "status": "ok"}}
+                m["steps"][1]["seconds"] = 900.0  # the failed build ran longest: still no measurement
+                (p / "measurement.json").write_text(json.dumps(m))
+            summary, text = mm.summarize(d, plan, builds, str(Path(d) / "out"))
+        go = summary["go"]
+        self.assertEqual(go["budgets"]["build"]["measured_s"], 400.0)
+        self.assertEqual(go["outputs"]["max_out_bytes"], 5)
+        self.assertEqual(go["failed_builds"], [f"build {t} {a} gc-default" for a in ("aarch64", "x86_64")])
+        self.assertEqual((go["built_targets"], go["qualified_targets"]), (1, 0))
+        self.assertTrue(go["partial"])
+        self.assertIsNone(go["fit"]["fits_hosted_job"])
+        self.assertIn("0 of the 1 wanted targets built on every architecture", text)
+
+    def test_a_language_whose_every_build_failed_has_no_build_measurement(self):
+        plan = mm.plan("go", 1, PINS)
+        t = plan["screens"][0]["index"]
+        with tempfile.TemporaryDirectory() as d:
+            p = piece(d, "go", "build", t, "x86_64", result="build_failed", steps=[("build", "gc-Nl", 60.0)],
+                      timing={"elapsed_s": 500.0, "overhead_s": 40.0})
+            m = json.loads((p / "measurement.json").read_text())
+            m["result"]["builds"] = {"gc-Nl": {"success": False, "status": "ok"}}
+            (p / "measurement.json").write_text(json.dumps(m))
+            summary, _ = mm.summarize(d, plan, [{"lang": "go", "index": t, "arch": "x86_64"}], str(Path(d) / "out"))
+        self.assertIsNone(summary["go"]["budgets"]["build"]["implied_s"])
+        self.assertIsNone(summary["go"]["fit"]["fits_hosted_job"])
+
     def test_the_summary_says_when_fewer_than_top_passed_the_screen(self):
         plan = mm.plan("go", 2, PINS, tries=3)
         order = [s["index"] for s in plan["screens"]]
@@ -465,7 +518,7 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual((go["built_targets"], go["wanted_targets"], go["screened_targets"]), (0, 2, 3))
         self.assertTrue(go["partial"])
         self.assertIsNone(go["fit"]["fits_hosted_job"])  # nothing was built: the rule's values prove nothing
-        self.assertIn("0 of the 2 wanted targets were built", text)
+        self.assertIn("0 of the 2 wanted targets built on every architecture", text)
 
     def test_the_summary_takes_the_maximum_and_states_what_is_unmeasured(self):
         plan = mm.plan("go", 2, PINS)
