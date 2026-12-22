@@ -82,9 +82,16 @@ CPP-8, decided 2026-12-04):
 `selection/m2-c/` holds the rule and candidates of `m2-c` (docs/rfc-m2-corpus.md 6.1), the same way.
 Its `rule.json` is `"status": "proposed"` until the owner decides its open items
 (`corpus/m2-c/README.md`); `build/m2_qualify.py plan` refuses to open a window while it is. Deciding
-the rule changes only its `status` and the items decided; a decision that changes the window (the cutoff,
-the licences) needs a new snapshot. `supply.json` is `m2_supply.py`'s measured search counts at each
-candidate cutoff, the evidence for the cutoff decision; regenerate it, never edit it.
+the rule changes only its `status` and the items decided; a decision that changes the window needs a
+new snapshot. The candidate scope of 2026-12-21 (no cutoff, OSI licences and `other`, popularity strata)
+did: the snapshot is the open-rule snapshot of `enumerate_created.py`, and the per-cutoff supply counts
+of the superseded window were removed with the cutoff.
+
+`selection/m2-go/` is `m2-go`'s, the same way: `rule.json` (status `proposed` until the owner decides;
+`build/m2_qualify_go.py plan` refuses a window under any other status, so no verdict is made under an
+undecided rule), the snapshot from `enumerate_created.py`, and the windowed `qualify-m2-go.yml`, which
+reuses `build/m2_qualify.py`'s rule and snapshot checks, band walk, fold and infrastructure cap, and
+its `dependency_licenses` (osi-v1) for the vendored modules.
 
 `selection/m2-swift/` (docs/rfc-m2-swift.md) is the same machinery for Swift, under a rule that is
 still `"status": "proposed"`: its snapshot was enumerated by `enumerate_created.py` from that rule (the
