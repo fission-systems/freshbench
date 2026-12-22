@@ -135,6 +135,17 @@ def smoke(cli, directory, linkers, strip, require_pinned=False):
         if build.startswith(("rustc-O0/", "aarch64-rustc-O0/")):
             assert sum(f["qualified_name"] == "read" for f in functions) == 2, functions
             assert any(f["qualified_name"].startswith("generic<") for f in functions), functions
+    # The qualification count (build/m2_qualify_rust.py) runs the selection prepare runs, on the
+    # raw build directory and the tree it was built from: it must see the same population.
+    for arch, cfg in builds:
+        build = build_name(arch, cfg)
+        got = json.loads(subprocess.run([str(cli), "pilot", "count-rust", str(directory / "built" / build),
+                                         "--tree", str(fixture)], check=True, capture_output=True,
+                                        text=True).stdout)
+        want = summary["units"][f"{build}/smoke"]
+        assert got["build"] == build, got
+        assert got["eligible_source_functions"] == want["eligible_source_functions"], (build, got, want)
+        assert got["rows"] == want["rows"], (build, got, want)
     # Ordinary scoring must remain blocked until a qualified full pilot exists.
     gate = subprocess.run([str(cli), "truth", "build", str(prepared), str(directory / "ranked")],
                           capture_output=True, text=True)

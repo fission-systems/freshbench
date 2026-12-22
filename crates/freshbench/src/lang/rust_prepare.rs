@@ -14,7 +14,7 @@ use crate::manifest::{self, sha256_bytes};
 use crate::prepare::{PreparedBinary, PreparedBuild, SelectedFunction};
 use crate::{dataset, language::Language};
 
-const RULE: &[u8] = include_bytes!("../../../../selection/m3-rust/rule.json");
+const RULE: &[u8] = include_bytes!("../../../../selection/m2-rust/rule.json");
 const PRODUCER: &str = "clang LLVM (rustc version 1.100.1 (20ddd0171 2026-11-25))";
 
 #[derive(Deserialize)]
@@ -913,6 +913,152 @@ fn copy(root: &Path, out: &Path, rel: &str) -> Result<()> {
     Ok(())
 }
 
+/// The references of one build (`references`), their parses and the corpus
+/// path of each: what the selection of every binary of the build reads.
+struct Inputs {
+    refs: Vec<(Reference, Option<String>)>,
+    parsed: Vec<Result<Parsed>>,
+    paths: Vec<(String, String, Vec<u8>)>,
+}
+
+fn inputs(b: &Build, project: &str, mir_dir: &Path, tree: &Path) -> Result<Inputs> {
+    let refs = references(b, mir_dir, tree)?;
+    let parsed = refs.iter().map(|(r, _)| r.parse()).collect::<Vec<_>>();
+    let mut paths = Vec::new();
+    for (r, _) in &refs {
+        let bytes = serde_json::to_vec(r)?;
+        let sha = sha256_bytes(&bytes);
+        paths.push((
+            format!("sources/{}/{project}/{sha}.rust.json", b.arch),
+            sha,
+            bytes,
+        ));
+    }
+    Ok(Inputs {
+        refs,
+        parsed,
+        paths,
+    })
+}
+
+/// The selection `prepare` runs on one binary `bin` (its unstripped bytes
+/// `data`) of one build: every concrete DIE is either an eligible instance,
+/// kept in `chosen` when it has the lowest rank of its source function, or a
+/// refusal counted in `stats` (and listed in `refused` when it is a project
+/// site). `prepare` and `count` share it, so qualification counts exactly
+/// the population preparation selects from.
+#[allow(clippy::too_many_arguments)]
+fn select_binary(
+    b: &Build,
+    build: &str,
+    project: &str,
+    bin: &str,
+    data: &[u8],
+    inputs: &Inputs,
+    stats: &mut BTreeMap<String, u64>,
+    refused: &mut Vec<Refused>,
+    chosen: &mut BTreeMap<(String, u32, String), Chosen>,
+) -> Result<()> {
+    let (sites, inlined) = sites(data, &b.work_dir)?;
+    *stats.entry("inlined_dies_not_targets".into()).or_default() += inlined;
+    let subs = crate::dwarf::subprograms(data)?;
+    let mut entries = BTreeMap::<u64, usize>::new();
+    for s in &subs {
+        *entries.entry(s.entry).or_default() += 1;
+    }
+    for s in subs {
+        add(stats, "concrete_dies");
+        let result: Result<_, &'static str> = (|| {
+            let site = sites
+                .get(&s.die_offset)
+                .ok_or("outside_project_or_inlined")?;
+            let name = s.name.as_deref().ok_or("missing_dwarf_name")?;
+            if entries[&s.entry] != 1 || s.entry == 0 {
+                return Err("ambiguous_entry");
+            }
+            let possible = inputs
+                .refs
+                .iter()
+                .enumerate()
+                .filter(|(_, (r, target))| {
+                    r.crate_root == site.crate_root
+                        && r.sources.contains_key(&site.source)
+                        && target.as_ref().is_none_or(|t| t == bin)
+                })
+                .collect::<Vec<_>>();
+            if possible.len() != 1 {
+                return Err("missing_or_ambiguous_crate");
+            }
+            let idx = possible[0].0;
+            let p = inputs.parsed[idx].as_ref().map_err(|_| "unsupported_mir")?;
+            let body = p.find(&site.source, site.line, name)?;
+            let graph =
+                rust_cfg::build(rust_cfg::SourceAssociation::Unique(body)).map_err(cfg_refusal)?;
+            let starts = crate::evidence::starts_in(data, &b.arch, s.entry, Some(&s.ranges))
+                .ok_or("missing_instruction_index")?;
+            if starts.parts() != s.ranges || starts.addresses().is_empty() {
+                return Err("incomplete_instruction_index");
+            }
+            Ok((site, idx, graph, name))
+        })();
+        let (site, idx, graph, name) = match result {
+            Ok(v) => v,
+            Err(reason) => {
+                add(stats, reason);
+                if sites.contains_key(&s.die_offset) {
+                    refused.push(Refused {
+                        build: build.to_owned(),
+                        project: project.to_owned(),
+                        binary: bin.to_owned(),
+                        entry: s.entry,
+                        die: s.die_offset,
+                        reason: reason.into(),
+                    });
+                }
+                continue;
+            }
+        };
+        add(stats, "eligible_instances");
+        let key = (site.source.clone(), site.line, dwarf_leaf(name).to_owned());
+        let selection_key = sha256_bytes(&serde_json::to_vec(&(&project, &key))?);
+        let rank = sha256_bytes(&serde_json::to_vec(&(
+            &selection_key,
+            &bin,
+            s.entry,
+            s.die_offset,
+        ))?);
+        let selected = SelectedFunction {
+            name: format!("{name}@{:x}", s.entry),
+            source: site.source.clone(),
+            address: s.entry,
+            high_pc: s.ranges.last().map(|r| r.1),
+            selection_key,
+            thumb: false,
+            tu_sha256: inputs.paths[idx].1.clone(),
+            source_path: inputs.paths[idx].0.clone(),
+            die_offset: Some(s.die_offset),
+            cu_offset: Some(s.cu_offset),
+            ranges: s.ranges,
+            line: Some(site.line),
+            qualified_name: Some(name.into()),
+            linkage_name: s.linkage_name,
+        };
+        if chosen.get(&key).is_none_or(|c| rank < c.rank) {
+            chosen.insert(
+                key,
+                Chosen {
+                    binary: bin.to_owned(),
+                    selected,
+                    reference: idx,
+                    graph,
+                    rank,
+                },
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Validate path identities before the shared pilot verifier reads inputs.
 pub fn open(root: &Path, pin: &str) -> Result<crate::pilot::Opened> {
     let path = root.join(crate::pilot::MANIFEST);
@@ -1059,18 +1205,7 @@ pub fn prepare(pilot: &crate::pilot::Opened, out: &Path, zstd: &str) -> Result<S
         );
         let mir_dir = work.path().join("mir").join(&build).join(&project);
         crate::pilot::extract(zstd, &pilot.root.join(&mir_archive), &mir_dir)?;
-        let refs = references(&b, &mir_dir, &tree)?;
-        let parsed = refs.iter().map(|(r, _)| r.parse()).collect::<Vec<_>>();
-        let mut paths = Vec::new();
-        for (r, _) in &refs {
-            let bytes = serde_json::to_vec(r)?;
-            let sha = sha256_bytes(&bytes);
-            paths.push((
-                format!("sources/{}/{project}/{sha}.rust.json", b.arch),
-                sha,
-                bytes,
-            ));
-        }
+        let inputs = inputs(&b, &project, &mir_dir, &tree)?;
         let mut chosen: BTreeMap<(String, u32, String), Chosen> = BTreeMap::new();
         let mut pb = PreparedBuild {
             project: project.clone(),
@@ -1096,103 +1231,17 @@ pub fn prepare(pilot: &crate::pilot::Opened, out: &Path, zstd: &str) -> Result<S
                 "binary build record differs"
             );
             verify_strip(&data, &stripped, &b.arch)?;
-            let (sites, inlined) = sites(&data, &b.work_dir)?;
-            *stats.entry("inlined_dies_not_targets".into()).or_default() += inlined;
-            let subs = crate::dwarf::subprograms(&data)?;
-            let mut entries = BTreeMap::<u64, usize>::new();
-            for s in &subs {
-                *entries.entry(s.entry).or_default() += 1;
-            }
-            for s in subs {
-                add(&mut stats, "concrete_dies");
-                let result: Result<_, &'static str> = (|| {
-                    let site = sites
-                        .get(&s.die_offset)
-                        .ok_or("outside_project_or_inlined")?;
-                    let name = s.name.as_deref().ok_or("missing_dwarf_name")?;
-                    if entries[&s.entry] != 1 || s.entry == 0 {
-                        return Err("ambiguous_entry");
-                    }
-                    let possible = refs
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, (r, target))| {
-                            r.crate_root == site.crate_root
-                                && r.sources.contains_key(&site.source)
-                                && target.as_ref().is_none_or(|t| t == &bin.file)
-                        })
-                        .collect::<Vec<_>>();
-                    if possible.len() != 1 {
-                        return Err("missing_or_ambiguous_crate");
-                    }
-                    let idx = possible[0].0;
-                    let p = parsed[idx].as_ref().map_err(|_| "unsupported_mir")?;
-                    let body = p.find(&site.source, site.line, name)?;
-                    let graph = rust_cfg::build(rust_cfg::SourceAssociation::Unique(body))
-                        .map_err(cfg_refusal)?;
-                    let starts =
-                        crate::evidence::starts_in(&data, &b.arch, s.entry, Some(&s.ranges))
-                            .ok_or("missing_instruction_index")?;
-                    if starts.parts() != s.ranges || starts.addresses().is_empty() {
-                        return Err("incomplete_instruction_index");
-                    }
-                    Ok((site, idx, graph, name))
-                })();
-                let (site, idx, graph, name) = match result {
-                    Ok(v) => v,
-                    Err(reason) => {
-                        add(&mut stats, reason);
-                        if sites.contains_key(&s.die_offset) {
-                            summary.refused.push(Refused {
-                                build: build.clone(),
-                                project: project.clone(),
-                                binary: bin.file.clone(),
-                                entry: s.entry,
-                                die: s.die_offset,
-                                reason: reason.into(),
-                            });
-                        }
-                        continue;
-                    }
-                };
-                add(&mut stats, "eligible_instances");
-                let key = (site.source.clone(), site.line, dwarf_leaf(name).to_owned());
-                let selection_key = sha256_bytes(&serde_json::to_vec(&(&project, &key))?);
-                let rank = sha256_bytes(&serde_json::to_vec(&(
-                    &selection_key,
-                    &bin.file,
-                    s.entry,
-                    s.die_offset,
-                ))?);
-                let selected = SelectedFunction {
-                    name: format!("{name}@{:x}", s.entry),
-                    source: site.source.clone(),
-                    address: s.entry,
-                    high_pc: s.ranges.last().map(|r| r.1),
-                    selection_key,
-                    thumb: false,
-                    tu_sha256: paths[idx].1.clone(),
-                    source_path: paths[idx].0.clone(),
-                    die_offset: Some(s.die_offset),
-                    cu_offset: Some(s.cu_offset),
-                    ranges: s.ranges,
-                    line: Some(site.line),
-                    qualified_name: Some(name.into()),
-                    linkage_name: s.linkage_name,
-                };
-                if chosen.get(&key).is_none_or(|c| rank < c.rank) {
-                    chosen.insert(
-                        key,
-                        Chosen {
-                            binary: bin.file.clone(),
-                            selected,
-                            reference: idx,
-                            graph,
-                            rank,
-                        },
-                    );
-                }
-            }
+            select_binary(
+                &b,
+                &build,
+                &project,
+                &bin.file,
+                &data,
+                &inputs,
+                &mut stats,
+                &mut summary.refused,
+                &mut chosen,
+            )?;
             copy(&pilot.root, &root, &rel)?;
             copy(&pilot.root, &root, &stripped_rel)?;
             pb.binaries.insert(
@@ -1249,7 +1298,7 @@ pub fn prepare(pilot: &crate::pilot::Opened, out: &Path, zstd: &str) -> Result<S
                     (None, Some(format!("{e:?}")))
                 }
             };
-            let (path, _, bytes) = &paths[c.reference];
+            let (path, _, bytes) = &inputs.paths[c.reference];
             write(&root.join(path), bytes)?;
             rows.push(RowTruth {
                 binary: c.binary.clone(),
@@ -1258,7 +1307,7 @@ pub fn prepare(pilot: &crate::pilot::Opened, out: &Path, zstd: &str) -> Result<S
                 die: f.die_offset.context("selected DIE absent")?,
                 source: f.source.clone(),
                 line: f.line.context("selected line absent")?,
-                mir_record_sha256: refs[c.reference].0.record_sha256.clone(),
+                mir_record_sha256: inputs.refs[c.reference].0.record_sha256.clone(),
                 graph: crate::truth::GraphRec::of(&c.graph),
                 abi,
                 abi_error,
@@ -1310,6 +1359,77 @@ pub fn prepare(pilot: &crate::pilot::Opened, out: &Path, zstd: &str) -> Result<S
     );
     std::fs::rename(&root, out)?;
     Ok(summary)
+}
+
+/// What `count` reports for one raw build directory.
+#[derive(Debug, Serialize)]
+pub struct Count {
+    pub build: String,
+    pub arch: String,
+    pub config: String,
+    pub binaries: usize,
+    /// distinct eligible source functions: the population `prepare` selects from
+    pub eligible_source_functions: u64,
+    /// the rows `prepare` would write: the population, capped by the rule
+    pub rows: u64,
+    pub stats: BTreeMap<String, u64>,
+    pub refused: usize,
+}
+
+/// Count the eligible source functions of one raw Rust build directory
+/// (`build.json`, `bin/`, `mir/`, as `build_rust.py` writes it and a
+/// qualification job snapshots it) against `tree`, the source tree it was
+/// built from (with `vendor/`, `Cargo.lock`, `.cargo/config.toml`). It runs
+/// the selection `prepare` runs (`select_binary`), on the same validated
+/// build record and references, so a qualification minimum is a minimum on
+/// what preparation selects from. Nothing is written and nothing is run.
+pub fn count(build_dir: &Path, tree: &Path) -> Result<Count> {
+    let record = std::fs::read(build_dir.join("build.json"))
+        .with_context(|| format!("read {}/build.json", build_dir.display()))?;
+    let b: Build = serde_json::from_slice(&record).context("not a schema-2 Rust build record")?;
+    let build = crate::rows::build_name(&b.arch, &b.compiler, &b.config);
+    build_valid(&b, &build)?;
+    let project = "count";
+    let inputs = inputs(&b, project, &build_dir.join("mir"), tree)?;
+    let mut stats = BTreeMap::new();
+    let mut refused = Vec::new();
+    let mut chosen = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for bin in &b.binaries {
+        ensure!(
+            filename(&bin.file) && seen.insert(&bin.file),
+            "duplicate/unsafe binary name"
+        );
+        let data = std::fs::read(build_dir.join("bin").join(&bin.file))
+            .with_context(|| format!("read bin/{}", bin.file))?;
+        ensure!(
+            sha256_bytes(&data) == bin.sha256 && data.len() as u64 == bin.size,
+            "binary build record differs"
+        );
+        select_binary(
+            &b,
+            &build,
+            project,
+            &bin.file,
+            &data,
+            &inputs,
+            &mut stats,
+            &mut refused,
+            &mut chosen,
+        )?;
+    }
+    let eligible = chosen.len() as u64;
+    let cap = crate::pilot::rule_row_cap(RULE)? as u64;
+    Ok(Count {
+        build,
+        arch: b.arch,
+        config: b.config,
+        binaries: b.binaries.len(),
+        eligible_source_functions: eligible,
+        rows: eligible.min(cap),
+        stats,
+        refused: refused.len(),
+    })
 }
 
 /// Rebuild the diagnostic corpus and compare every byte through its manifest.
@@ -1725,5 +1845,21 @@ mod tests {
         assert!(project_path("/build", "/other/src/a.rs").is_none());
         assert!(project_path("/build", "/build/vendor/a.rs").is_none());
         assert!(!safe_rel("../a.rs"));
+    }
+
+    // the qualification count reads only a validated schema-2 record: an old
+    // or unpinned record is an error, never a count of zero
+    #[test]
+    fn count_refuses_what_prepare_refuses() {
+        let dir = tempfile::tempdir().unwrap();
+        let tree = tempfile::tempdir().unwrap();
+        assert!(count(dir.path(), tree.path()).is_err());
+        std::fs::write(
+            dir.path().join("build.json"),
+            r#"{"input_schema": 1, "language": "rust"}"#,
+        )
+        .unwrap();
+        let e = count(dir.path(), tree.path()).unwrap_err();
+        assert!(format!("{e:#}").contains("schema-2"), "{e:#}");
     }
 }

@@ -1162,6 +1162,16 @@ enum PilotCmd {
         #[arg(long, default_value = "zstd")]
         zstd: String,
     },
+    /// Count the eligible source functions of one raw Rust build directory
+    /// (`build.json`, `bin/`, `mir/`, as a qualification job snapshots it)
+    /// with the selection `rust-prepare` runs. Prints JSON; writes nothing.
+    CountRust {
+        /// the build directory
+        build: PathBuf,
+        /// the source tree it was built from (with `vendor/` and `Cargo.lock`)
+        #[arg(long)]
+        tree: PathBuf,
+    },
     /// Verify all prepared Rust files and independently rebuild from the pinned raw pilot.
     RustVerify {
         pilot: PathBuf,
@@ -2909,6 +2919,9 @@ fn run() -> Result<ExitCode> {
                 print_json(&freshbench::lang::rust_prepare::prepare(
                     &opened, &out, &zstd,
                 )?)?;
+            }
+            PilotCmd::CountRust { build, tree } => {
+                print_json(&freshbench::lang::rust_prepare::count(&build, &tree)?)?
             }
             PilotCmd::RustVerify {
                 pilot,

@@ -45,6 +45,7 @@ no `corpus.json` before FreshBench has a Swift source reference (`ci/corpora.py`
 `swift` until then).
 `corpus/m2-zig/` is not yet qualified: its README lists what its rule measures and the scorer work
 needed before it can have truth.
+`corpus/m2-rust/` likewise states that it is not yet qualified.
 
 **Copyleft binaries ship with their source (binding).** A corpus screened under the licence gate
 `osi-v1` (`"license_gate": "osi-v1"` in its rule; build/m2_license_osi.py) may contain binaries
