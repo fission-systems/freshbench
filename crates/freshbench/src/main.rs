@@ -1142,6 +1142,16 @@ enum PilotCmd {
         #[arg(long, default_value = "zstd")]
         zstd: String,
     },
+    /// Count the eligible source functions of one raw Go build directory
+    /// (`build.json`, `bin/`, as a qualification job snapshots it) with the
+    /// selection `prepare-go` runs. Prints JSON; writes nothing.
+    CountGo {
+        /// the build directory
+        build: PathBuf,
+        /// the source tree it was built from (with `vendor/`)
+        #[arg(long)]
+        tree: PathBuf,
+    },
     /// Prepare an unpublished Rust diagnostic corpus from a rebuilt, pinned raw pilot.
     RustPrepare {
         pilot: PathBuf,
@@ -2885,6 +2895,9 @@ fn run() -> Result<ExitCode> {
                 print_json(&freshbench::lang::go_prepare::prepare(
                     &opened, &out, &builds, &zstd,
                 )?)?;
+            }
+            PilotCmd::CountGo { build, tree } => {
+                print_json(&freshbench::lang::go_prepare::count(&build, &tree)?)?
             }
             PilotCmd::RustPrepare {
                 pilot,

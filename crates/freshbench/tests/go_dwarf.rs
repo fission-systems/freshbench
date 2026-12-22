@@ -254,3 +254,76 @@ fn go_type_evidence_is_scored_position_by_position_against_the_abi() {
     assert_eq!(abi.params_right, 0);
     assert!(!types_applicable(shape));
 }
+
+/// m2-go's qualification count (`freshbench pilot count-go`) on what the
+/// image's builder records: `build/build_go.py` for linux/amd64 and, with
+/// `FB_GO_ARCH=arm64`, linux/arm64. Both builds name their architecture and
+/// count the same project functions; a record for another architecture than
+/// its environment says is refused, as `prepare-go` refuses it.
+#[test]
+fn qualification_count_reads_build_go_records_of_both_architectures() {
+    let Some(go) = std::env::var_os("FRESHBENCH_GO") else {
+        eprintln!("SKIPPED: set FRESHBENCH_GO to Go 1.25.5");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let src = root.join("src");
+    std::fs::create_dir_all(src.join("cmd/hello")).unwrap();
+    std::fs::write(src.join("go.mod"), "module example.org/hello\n\ngo 1.22\n").unwrap();
+    std::fs::write(
+        src.join("cmd/hello/main.go"),
+        "package main\n\nfunc add(a, b int) int {\n\tif a > b {\n\t\treturn a - b\n\t}\n\treturn a + b\n}\n\nfunc main() { println(add(1, 2)) }\n",
+    )
+    .unwrap();
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/build_go.py");
+    let bin_dir = std::path::Path::new(&go).parent().unwrap().to_owned();
+    let path = std::env::join_paths(
+        std::iter::once(bin_dir).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let mut counts = Vec::new();
+    for (goarch, arch, build) in [
+        ("amd64", "x86_64", "gc-Nl"),
+        ("arm64", "aarch64", "aarch64-gc-Nl"),
+    ] {
+        let out = root.join(build);
+        let run = Command::new("python3")
+            .arg(&script)
+            .arg(&src)
+            .arg("Nl")
+            .arg(&out)
+            .env("PATH", &path)
+            .env("FB_GO_ARCH", goarch)
+            .env("FB_GO_WORK_ROOT", root.join("work"))
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let c = freshbench::lang::go_prepare::count(&out, &src).unwrap();
+        assert_eq!((c.build.as_str(), c.arch.as_str()), (build, arch));
+        assert_eq!(c.binaries, 1);
+        counts.push(c.eligible_source_functions);
+        // the record must say what its environment says
+        let record = out.join("build.json");
+        let text = std::fs::read_to_string(&record).unwrap();
+        let other = if arch == "x86_64" {
+            "aarch64"
+        } else {
+            "x86_64"
+        };
+        std::fs::write(
+            &record,
+            text.replace(
+                &format!("\"arch\": \"{arch}\""),
+                &format!("\"arch\": \"{other}\""),
+            ),
+        )
+        .unwrap();
+        assert!(freshbench::lang::go_prepare::count(&out, &src).is_err());
+    }
+    assert_eq!(counts, vec![2, 2], "main.add and main.main on both");
+}
