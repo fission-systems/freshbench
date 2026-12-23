@@ -43,10 +43,10 @@ jobs:
         run: |
           # shellcheck disable=SC1091
           source ci/pins.env
-          if ! [[ "${BUILD_IMAGE_LANG:-}" =~ ^ghcr\.io/fission-systems/freshbench-build-lang@sha256:[0-9a-f]{64}$ ]]; then
-            echo "BUILD_IMAGE_LANG in ci/pins.env is not pinned by digest" >&2; exit 1
+          if ! [[ "${BUILD_IMAGE_RUST:-}" =~ ^ghcr\.io/fission-systems/freshbench-build-lang@sha256:[0-9a-f]{64}$ ]]; then
+            echo "BUILD_IMAGE_RUST in ci/pins.env is not pinned by digest" >&2; exit 1
           fi
-          echo "image=$BUILD_IMAGE_LANG" >> "$GITHUB_OUTPUT"
+          echo "image=$BUILD_IMAGE_RUST" >> "$GITHUB_OUTPUT"
       - name: pull
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -13,7 +13,7 @@ untouched.
 | rule | [`selection/m2-go/rule.json`](../../selection/m2-go/rule.json), proposed; its `open_decisions` name the RFC decision behind each undecided item |
 | candidates | [`selection/m2-go/candidates.json`](../../selection/m2-go/candidates.json) (header) and `candidates.jsonl.gz`: 27,207 in three star bands, ordered; a prefix of each band pinned |
 | qualification | `.github/workflows/qualify-m2-go.yml`, `build/m2_qualify_go.py` (reuses `build/m2_qualify.py` unchanged: the rule and snapshot checks, the band walk of `plan` and `decide`, the licence gates), `freshbench pilot count-go` |
-| build image | `BUILD_IMAGE_GO` in `ci/pins.env` (Go 1.27.4, pinned by sha256 in `build/Dockerfile.lang`), built by `image-lang.yml` run 50988938485 on 2026-12-22; its own pin, so `m2-cpp`'s `BUILD_IMAGE_LANG` does not move; toolchain record in [`toolchains.txt`](toolchains.txt) |
+| build image | `BUILD_IMAGE_GO` in `ci/pins.env` (Go 1.27.4, pinned by sha256 in `build/Dockerfile.lang`), built by `image-lang.yml` run 51205968227 on 2026-12-23; its own pin, so `m2-cpp`'s `BUILD_IMAGE_LANG` does not move; toolchain record in [`toolchains.txt`](toolchains.txt) |
 | dataset | one dataset repository for this corpus (M2-D19), at a revision this README will pin |
 
 ## Candidate scope (owner, 2026-12-21)
@@ -156,9 +156,8 @@ The longest build took 3,416 s (`terraform-provider-azurerm`) and the longest co
 (`terraform-provider-google`), which the earlier 900 s would have cut as a `count_failed`. Every other
 build took at most 458 s. Each budget is at least 1.5 times the measured maximum. The measurement is
 partial: repository size is not build time, so a candidate outside those 200 may need more.
-`build_go.py` in the pinned image also stops any single `go` command after 1,800 s; no build reached
-that. The next image takes the build budget as that limit (M2-D29); a command the pinned one cuts stops
-the job instead of giving a verdict.
+`build_go.py` in the image of that run also stopped any single `go` command after 1,800 s; no build
+reached that. The pinned image takes the build budget as that limit (M2-D29).
 
 **Infrastructure failures** are `m2-cpp`'s: a fetch that fails after retries, docker itself (a failed
 image pull too), `vendor_fetch_failed`, `image_mismatch`, the count, a missing screened tree, a crash
@@ -224,7 +223,7 @@ reserve (not applied by the shared driver either), and the owner decisions of th
 1. The owner decides the rule (each item of `open_decisions`; the PR that added this README lists
    them with options), and sets
    `"status": "decided"`.
-2. The image: done on 2026-12-22 (`BUILD_IMAGE_GO`; the run smoked `build/m2_smoke_go` through every
+2. The image: done on 2026-12-23 (`BUILD_IMAGE_GO`; the run smoked `build/m2_smoke_go` through every
    Go configuration on both architectures). `BUILD_IMAGE_LANG` predates `build_go`'s `FB_GO_ARCH`
    and builds amd64 only; `plan` refuses it while the rule has `aarch64`.
 3. Dispatch `qualify-m2-go.yml` one window at a time and commit each window's `qualification.jsonl`

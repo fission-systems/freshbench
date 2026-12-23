@@ -81,6 +81,24 @@ class BuilderTest(unittest.TestCase):
             text = (BUILD / name).read_text()
             self.assertIn("COPY build_project.py /usr/local/bin/build_project\n", text, name)
 
+    def test_every_pinned_image_of_an_open_rule_was_built_with_the_limit(self):
+        # each pin is the image its toolchain record names, and the record has the sha256 of the builder
+        # with FB_STEP_TIMEOUT (build/ at e04e33b, the images' commit)
+        pins = dict(l.split("=", 1) for l in (ROOT / "ci" / "pins.env").read_text().splitlines()
+                    if l and not l.startswith("#"))
+        project = "f7b8b74ac848bdea54996599b04f1b92dd73fb4666b3b948d11506857c3df7c4  /usr/local/bin/build_project\n"
+        go = "f899aab366a36d99c5c97b6e4a37278ba010cbe2d2c927d50f2e4b645b409b8f  /usr/local/bin/build_go.py\n"
+        rust = "d8467a610bd1a1a6cb8ada2ffbb1f386497bee837818d6498ab276fe1893394f  /usr/local/bin/build_rust.py\n"
+        for var, record, builder in (("BUILD_IMAGE_M2C", "corpus/m2-c", project),
+                                     ("BUILD_IMAGE_CPP_R2", "selection/m2-cpp-r2", project),
+                                     ("BUILD_IMAGE_GO", "corpus/m2-go", go), ("BUILD_IMAGE_RUST", "corpus/m2-rust", rust)):
+            text = (ROOT / record / "toolchains.txt").read_text()
+            self.assertIn(f"image={pins[var]}\n", text, var)
+            self.assertIn(builder, text, var)
+        # what m2-cpp r1 was qualified with does not move
+        self.assertEqual(pins["BUILD_IMAGE_LANG"], "ghcr.io/fission-systems/freshbench-build-lang@sha256:"
+                         "a6329a7bd3fa2eb82c9851108b0656fb111c24c46adb458214a15fcfcbecc155")
+
 
 FAKE_DOCKER = r'''#!/usr/bin/env python3
 import json, os, sys

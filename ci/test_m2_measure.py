@@ -53,6 +53,7 @@ PINS = {"BUILD_IMAGE_LANG": "ghcr.io/fission-systems/freshbench-build-lang" + DI
         "BUILD_IMAGE_CPP_R2": "ghcr.io/fission-systems/freshbench-build-lang@sha256:" + "c" * 64,
         "BUILD_IMAGE_M2C": "ghcr.io/fission-systems/freshbench-build-c" + DIGEST,
         "BUILD_IMAGE_GO": "ghcr.io/fission-systems/freshbench-build-lang@sha256:" + "e" * 64,
+        "BUILD_IMAGE_RUST": "ghcr.io/fission-systems/freshbench-build-lang@sha256:" + "f" * 64,
         "BUILD_IMAGE_ZIG": "ghcr.io/fission-systems/freshbench-build-lang@sha256:" + "b" * 64,
         "BUILD_IMAGE_SWIFT_X86_64": "ghcr.io/fission-systems/freshbench-build-swift@sha256:" + "c" * 64,
         "BUILD_IMAGE_SWIFT_AARCH64": "ghcr.io/fission-systems/freshbench-build-swift@sha256:" + "d" * 64}
@@ -152,7 +153,8 @@ class PinTest(unittest.TestCase):
                                                        "aarch64": PINS["BUILD_IMAGE_SWIFT_AARCH64"]})
         # c_relocations (M2-D28) needs a wrapper the image behind BUILD_IMAGE_LANG does not have
         self.assertEqual(set(mm.images("cpp-r2", PINS)[0].values()), {PINS["BUILD_IMAGE_CPP_R2"]})
-        self.assertEqual(set(mm.images("rust", PINS)[0].values()), {PINS["BUILD_IMAGE_LANG"]})
+        # Rust has its own too: BUILD_IMAGE_LANG stays what m2-cpp r1 was qualified with (M2-D29)
+        self.assertEqual(set(mm.images("rust", PINS)[0].values()), {PINS["BUILD_IMAGE_RUST"]})
         # Go has its own pin: the image behind BUILD_IMAGE_LANG builds Go for amd64 only (#292)
         self.assertEqual(set(mm.images("go", PINS)[0].values()), {PINS["BUILD_IMAGE_GO"]})
 
