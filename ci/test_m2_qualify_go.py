@@ -146,6 +146,9 @@ if a[0] == "env" and any(x.startswith("GOPROXY=") for x in a):  # the vendoring 
     if os.environ.get("FAKE_VENDOR_SLEEP"):
         import time
         time.sleep(float(os.environ["FAKE_VENDOR_SLEEP"]))
+    if os.environ.get("FAKE_VENDOR_BYTES"):
+        sys.stderr.buffer.write(b"go: d\xf6: malformed import path\n")
+        sys.exit(1)
     fail = os.environ.get("FAKE_VENDOR_FAIL")
     if fail:
         sys.stderr.write(fail)
@@ -174,6 +177,8 @@ if a[:1] == ["timeout"] and "build_go" in a:
     d = mounts["/out"]
     name = os.path.basename(d)
     arch = {"amd64": "x86_64", "arm64": "aarch64"}[goarch]
+    if name == os.environ.get("FAKE_CRASH"):
+        sys.exit(70)
     if name == os.environ.get("FAKE_FAIL"):
         json.dump({"success": False, "binaries": []}, open(d + "/build.json", "w"))
         sys.exit(0)
@@ -446,6 +451,12 @@ def mod(path, version="v1.0.0", replace=None, packages=1, licence=MIT):
 
 
 class ScreenTest(Case):
+    def test_vendoring_output_that_is_not_utf8_is_still_the_candidates(self):
+        os.environ["FAKE_VENDOR_BYTES"] = "1"
+        v = self.screen("bytes", project())
+        self.assertEqual((v["result"], mq.kind(v["result"])), ("vendor_failed", "candidate"), v)
+        self.assertIn("d\ufffd", v["why"])
+
     def screen(self, name, files, rule=None, **kw):
         head = make_repo(self.base, name, files)
         return mg.screen(rule or decided(), cand(0, name, head, **kw), str(self.out / name), str(self.work / name),
@@ -733,6 +744,12 @@ class BuildTest(Case):
         v = self.build()
         self.assertEqual((v["result"], v["failed_build"]), ("too_few_functions", "aarch64-gc-Nl"))
         self.assertNotIn("aarch64-gc-default", v["builds"])  # nothing more is built
+
+    def test_a_builder_that_crashed_is_infrastructure(self):
+        os.environ["FAKE_CRASH"] = "aarch64-gc-default"
+        v = self.build()
+        self.assertEqual((v["result"], v["failed_build"], mq.kind(v["result"])),
+                         ("infrastructure_error", "aarch64-gc-default", "infrastructure"))
 
     def test_gates_and_their_kinds(self):
         os.environ["FAKE_FAIL"] = "aarch64-gc-default"

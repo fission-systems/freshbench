@@ -136,6 +136,9 @@ if "vendor" in a and a[0] == "env" and "sh" in a:  # the vendoring container
     if n is not None:
         c = int(open(n).read() or 0) + 1 if os.path.exists(n) else 1
         open(n, "w").write(str(c))
+    if os.environ.get("FAKE_VENDOR_BYTES"):
+        sys.stderr.buffer.write(b"error: d\xf6: invalid manifest\n")
+        sys.exit(101)
     fail = os.environ.get("FAKE_VENDOR_FAIL")
     if fail:
         sys.stderr.write(fail)
@@ -163,6 +166,8 @@ if a[:1] == ["timeout"] and "build_rust" in a:
     d = mounts["/out"]
     name = os.path.basename(d)
     arch = "x86_64" if target.startswith("x86_64") else "aarch64"
+    if name == os.environ.get("FAKE_CRASH"):
+        sys.exit(70)
     if name == os.environ.get("FAKE_FAIL"):
         json.dump({"success": False, "binaries": []}, open(d + "/build.json", "w"))
         sys.exit(0)
@@ -517,6 +522,12 @@ class ScreenTest(Case):
         v = mr.screen(decided(), cand(0, "slow", "f" * 40), str(self.out / "slow2"), str(self.work / "slow2"))
         self.assertEqual((v["result"], mq.kind(v["result"])), ("root_fetch_failed", "infrastructure"))
 
+    def test_vendoring_output_that_is_not_utf8_is_still_the_candidates(self):
+        os.environ["FAKE_VENDOR_BYTES"] = "1"
+        v = self.screen("bytes", project())
+        self.assertEqual((v["result"], mq.kind(v["result"])), ("vendor_failed", "candidate"), v)
+        self.assertIn("d\ufffd", v["why"])
+
     def test_a_committed_vendor_directory_is_replaced(self):
         # cargo vendor writes vendor/ anew; what the repository committed there never ships
         os.environ["FAKE_PACKAGES"] = json.dumps(GOOD)
@@ -690,6 +701,12 @@ class BuildTest(Case):
         os.environ["FAKE_ROWS"] = "49"
         v = self.build()
         self.assertEqual((v["result"], v["failed_build"]), ("too_few_functions", "aarch64-rustc-O0"))
+
+    def test_a_builder_that_crashed_is_infrastructure(self):
+        os.environ["FAKE_CRASH"] = "aarch64-rustc-Os"
+        v = self.build()
+        self.assertEqual((v["result"], v["failed_build"], mq.kind(v["result"])),
+                         ("infrastructure_error", "aarch64-rustc-Os", "infrastructure"))
 
     def test_gates_and_their_kinds(self):
         os.environ["FAKE_FAIL"] = "aarch64-rustc-Os"

@@ -36,7 +36,8 @@ def sections(data):
     out = []
     for r in raw:
         end = data.index(b"\0", stroff + r[0])
-        out.append((data[stroff + r[0]:end].decode(), r))
+        # a section name is any bytes: keep distinct names distinct, with no lone surrogate
+        out.append((data[stroff + r[0]:end].decode("utf-8", "backslashreplace"), r))
     return out
 
 
@@ -65,7 +66,7 @@ def main(out, go):
         src = os.path.join(bindir, fn)
         dst = os.path.join(sdir, fn)
         r = subprocess.run([STRIP, "--strip-all", "-R", ".comment", "-R", ".note.gnu.build-id", src,
-                            "-o", dst], capture_output=True, text=True)
+                            "-o", dst], capture_output=True, encoding="utf-8", errors="replace")
         if r.returncode:
             rep.append({"file": fn, "error": r.stderr[-500:]}); continue
         a, b = open(src, "rb").read(), open(dst, "rb").read()

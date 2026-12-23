@@ -46,6 +46,10 @@ jobs:
           # m2-cpp-r2: the same, with the C relocation switch and a builder that takes the rule's
           # limit for one command (M2-D28, M2-D29)
           FB_IMAGE="$img" python3 build/m2_qualify.py smoke selection/m2-cpp-r2/rule.json build/m2_smoke | tee -a smoke.txt
+          # the builder on the inputs that broke it (M2-D31): every cross compiler name, bytes that are
+          # not UTF-8 and an autogen.sh that configures itself, confined as a build is
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+            -v "$PWD/build/builder_smoke.py:/builder_smoke.py:ro" "$img" python3 /builder_smoke.py | tee -a smoke.txt
           # build_rust has no smoke here (rust-smoke.yml builds with the pinned image): that it takes the limit
           docker run --rm --network none "$img" grep -q FB_STEP_TIMEOUT /usr/local/bin/build_rust.py
           # and m2-go's: both configurations on both architectures (build_go's FB_GO_ARCH), the

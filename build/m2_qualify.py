@@ -115,6 +115,9 @@ DIGEST_IMAGE = re.compile(r"^[a-z0-9.-]+(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}$")
 # results that are not the candidate's: retried, at most max_infrastructure_attempts times
 INFRASTRUCTURE = {"root_fetch_failed", "clone_failed", "count_failed", "docker_error", "strip_error",
                   "tree_missing", "infrastructure_error", "unfinished"}
+# The exit status of an in-image builder that crashed (build_project.py, build_go.py, build_rust.py):
+# our defect, so `infrastructure_error`, never the candidate's `build_failed` (M2-D31).
+BUILDER_CRASH = 70
 FINAL_INFRA = "infrastructure_failed_twice"
 PASS = {"screened", "qualifies"}
 # has_main: the C++ pilot's rule (lang_pilot.qualify), on regular files only
@@ -381,8 +384,9 @@ def git_config():
 
 def git(*args, cwd=None, timeout=600):
     env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1", GIT_TERMINAL_PROMPT="0")
-    return subprocess.run(["git", *git_config(), *args], cwd=cwd, capture_output=True, text=True,
-                          timeout=timeout, env=env)
+    # what git prints of a candidate (a path, a message) need not be UTF-8
+    return subprocess.run(["git", *git_config(), *args], cwd=cwd, capture_output=True, encoding="utf-8",
+                          errors="replace", timeout=timeout, env=env)
 
 
 def git_retry(args, cwd, deadline, tries=3):
@@ -860,8 +864,8 @@ def outside(path, roots):
 
 def run_build(rule, image, src, builds_dir, name, comp, cfg, arch, logs=None):
     """One build in the image, with a fresh `builds_dir/name` of its own as /out and its log
-    outside every mount. Returns (status, build.json): `ok`, `timeout`, `docker_error` or
-    `no_record`."""
+    outside every mount. Returns (status, build.json): `ok`, `timeout`, `docker_error`,
+    `builder_crash` or `no_record`."""
     os.makedirs(builds_dir, exist_ok=True)
     d = fresh_dir(os.path.join(builds_dir, name))
     logs = logs or os.path.join(os.path.dirname(os.path.abspath(builds_dir)), "logs")
@@ -885,6 +889,8 @@ def run_build(rule, image, src, builds_dir, name, comp, cfg, arch, logs=None):
         return "timeout", None
     if p.returncode in (125, 126, 127):
         return "docker_error", None
+    if p.returncode == BUILDER_CRASH:
+        return "builder_crash", None
     return "no_record", None
 
 
@@ -1174,6 +1180,8 @@ def build(rule, c, arch, out, work, tree, tree_sha, submodules=()):
             return {**v, "result": "docker_error", "failed_build": name}
         if status == "timeout":
             return {**v, "result": "build_timeout", "failed_build": name}
+        if status == "builder_crash":
+            return {**v, "result": "infrastructure_error", "failed_build": name, "why": "the builder crashed"}
         if bj is None or bj.get("success") is not True:
             return {**v, "result": "build_failed", "failed_build": name}
         snap = os.path.join(sdir, name)

@@ -70,6 +70,12 @@ def filt(args):
     return out
 
 
+def text(s):
+    """`s` as a string a JSON parser reads: a byte that is not UTF-8 becomes U+FFFD, as the scorer
+    reads the same path from DWARF."""
+    return os.fsencode(s).decode("utf-8", "replace")
+
+
 args = filt(sys.argv[1:])
 # GCC 15+ defaults to C23 (bool/true/false keywords), which breaks code that
 # typedefs bool; a project that names no -std gets gnu17, the default of every
@@ -112,13 +118,13 @@ if log and outdir:
             base.append(a)
         for s in srcs:
             src = os.path.realpath(s)
-            tag = hashlib.sha256((src + "\0" + " ".join(base)).encode()).hexdigest()[:16]
-            ipath = os.path.join(outdir, f"{os.path.splitext(os.path.basename(src))[0]}.{tag}"
-                                 + (".ii" if cxx else ".i"))
+            tag = hashlib.sha256(os.fsencode(src + "\0" + " ".join(base))).hexdigest()[:16]
+            stem = os.path.splitext(os.path.basename(src))[0].encode("utf-8", "replace").decode()
+            ipath = os.path.join(outdir, f"{stem}.{tag}" + (".ii" if cxx else ".i"))
             r = subprocess.call([REAL] + TGT + base + STD + BASE + FB_FLAGS + ["-E", s, "-o", ipath],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if r == 0:
                 with open(log, "a") as f:
-                    f.write(json.dumps({"cwd": os.getcwd(), "src": src, "i": ipath,
-                                        "args": final, "arch": ARCH}) + "\n")
+                    f.write(json.dumps({"cwd": text(os.getcwd()), "src": text(src), "i": text(ipath),
+                                        "args": [text(a) for a in final], "arch": ARCH}) + "\n")
 sys.exit(0)
