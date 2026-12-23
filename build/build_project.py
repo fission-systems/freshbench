@@ -22,11 +22,19 @@ between configs). The build system is detected in a fixed order:
 CC/CXX are the fbcc wrappers, which pin the flags (see fbcc.py).
 Every ELF executable / shared object of the target machine left in the tree
 is collected.
+
+FB_STEP_TIMEOUT is the seconds after which one command is cut (its rc is -999);
+build.json then records it as step_timeout_s. Without it the limit is 1500 s and
+the record is M1's. FB_PROJECT_WORK_ROOT moves the scratch tree out of /tmp/fbwork
+(a test on a host).
 """
 import json, os, shutil, struct, subprocess, sys, time
 
 src, fam, cfg, out = sys.argv[1:5]
 arch = sys.argv[5] if len(sys.argv) > 5 else "x86_64"
+STEP_TIMEOUT = int(os.environ.get("FB_STEP_TIMEOUT", "1500"))
+if STEP_TIMEOUT < 1:
+    sys.exit("FB_STEP_TIMEOUT must be a positive number of seconds")
 # arch -> (GNU triplet, Debian multiarch dir, ELF class, e_machine, CMake/meson cpu)
 ARCHES = {"x86_64": ("x86_64-linux-gnu", "x86_64-linux-gnu", 2, 0x3E, "x86_64"),
           "i686": ("i686-linux-gnu", "i386-linux-gnu", 1, 0x03, "x86"),
@@ -38,7 +46,8 @@ FLAGS = {"O0": "-O0", "O1": "-O1", "O2": "-O2", "O3": "-O3", "Os": "-Os",
          "O2-noinline": "-O2 -fno-inline"}[cfg]
 if fam == "clang":
     FLAGS += " -grecord-command-line"
-work = f"/tmp/fbwork/{fam}-{cfg}"
+work_root = os.environ.get("FB_PROJECT_WORK_ROOT", "/tmp/fbwork")
+work = f"{work_root}/{fam}-{cfg}"
 shutil.rmtree(work, ignore_errors=True)
 shutil.copytree(src, work, symlinks=True)
 os.makedirs(out, exist_ok=True)
@@ -56,7 +65,7 @@ if cross:
     env["PKG_CONFIG_PATH"] = ""
     # Hand-written configure scripts look for <triplet>-gcc / -cc on PATH: give them
     # this build's wrapper under those names (C and C++), first on PATH.
-    tdir = f"/tmp/fbwork/bin-{arch}-{fam}"
+    tdir = f"{work_root}/bin-{arch}-{fam}"
     os.makedirs(tdir, exist_ok=True)
     for name, target in [("gcc", f"fbcc-{fam}"), ("cc", f"fbcc-{fam}"), ("clang", f"fbcc-{fam}"),
                          ("g++", f"fbcxx-{fam}"), ("c++", f"fbcxx-{fam}"), ("clang++", f"fbcxx-{fam}")]:
@@ -67,12 +76,12 @@ if cross:
 steps, ok, system = [], True, None
 
 
-def run(cmd, timeout=1500):
+def run(cmd):
     global ok
     t = time.time()
     try:
         p = subprocess.run(cmd, shell=True, cwd=work, env=env, capture_output=True, text=True,
-                           timeout=timeout)
+                           timeout=STEP_TIMEOUT)
         rc, tail = p.returncode, (p.stdout[-3000:] + "\n--stderr--\n" + p.stderr[-6000:])
     except subprocess.TimeoutExpired:
         rc, tail = -999, "timeout"
@@ -177,6 +186,7 @@ json.dump({"compiler": fam, "config": cfg, "flags": FLAGS, "build_system": syste
            "cc_fb_version": ver(f"FB_ARCH={arch} fbcc-{fam} --fb-version"),
            "success": ok, "steps": steps, "binaries": bins,
            "cc_version": ver("/usr/local/bin/gcc --version" if fam == "gcc" else "/opt/llvm/bin/clang --version"),
-           "work_dir": work},
+           "work_dir": work,
+           **({"step_timeout_s": STEP_TIMEOUT} if "FB_STEP_TIMEOUT" in os.environ else {})},
           open(os.path.join(out, "build.json"), "w"), indent=1)
 print(json.dumps({"config": f"{fam}-{cfg}", "ok": ok, "system": system, "bins": len(bins)}))

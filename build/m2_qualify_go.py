@@ -370,7 +370,7 @@ def run_build(rule, image, src, builds_dir, name, cfg, goarch, logs):
             return "timeout", None
     bj = mq.read_record(os.path.join(d, "build.json"), dict)
     if bj is not None:
-        return "ok", bj
+        return ("timeout", None) if mq.step_cut(rule, image, bj) else ("ok", bj)
     if p.returncode == 124:
         return "timeout", None
     if p.returncode in (125, 126, 127):
@@ -525,8 +525,9 @@ def smoke(rule, project):
             status, bj = run_build(rule, image, os.path.abspath(project), bdir, name, cfg, goarch, ldir)
             snap = os.path.join(sdir, name)
             why = status if status != "ok" else (
-                mq.snapshot(os.path.join(bdir, name), snap, bj, rule["max_build_output_bytes"],
-                            rule["max_build_output_files"])
+                mq.limit_problem(rule, bj)
+                or mq.snapshot(os.path.join(bdir, name), snap, bj, rule["max_build_output_bytes"],
+                               rule["max_build_output_files"])
                 or mq.check_build(bj, snap, rule["require_rela_text"])
                 or image_problem(bj, snap, arch, goarch))
             if not why:

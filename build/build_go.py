@@ -7,7 +7,8 @@ config: Nl       -gcflags=all=-N -l   (optimizations and inlining off; the runti
 FB_GO_ARCH may select arm64 (GOARM64 v8.0) instead of the default amd64 (GOAMD64 v1); gc
 cross-compiles itself, as CGO_ENABLED=0 needs no C toolchain. Without it the build and its record
 are exactly the pilot's. FB_GO_WORK_ROOT moves the work tree and the build cache out of
-/tmp/fbwork (a test on a host whose /tmp is a link).
+/tmp/fbwork (a test on a host whose /tmp is a link). FB_STEP_TIMEOUT is the seconds after which
+one `go` command is cut (rc -999; recorded as step_timeout_s); without it, 1800.
 
 Fixed (docs/rfc-multilang-corpus.md 6.2, D13): CGO_ENABLED=0, GOOS=linux, GOARCH=amd64 (GOAMD64
 v1) or arm64 (GOARM64 v8.0), -trimpath, -buildmode=exe, -mod=vendor, GOTOOLCHAIN=local, GOFLAGS
@@ -20,6 +21,9 @@ Nothing built is ever run.
 import hashlib, json, os, shutil, subprocess, sys, time
 
 src, cfg, out = sys.argv[1:4]
+STEP_TIMEOUT = int(os.environ.get("FB_STEP_TIMEOUT", "1800"))
+if STEP_TIMEOUT < 1:
+    sys.exit("FB_STEP_TIMEOUT must be a positive number of seconds")
 GC = {"Nl": ["-gcflags=all=-N -l"], "default": []}[cfg]
 work_root = os.environ.get("FB_GO_WORK_ROOT", "/tmp/fbwork")
 work = f"{work_root}/go-{cfg}"
@@ -39,11 +43,11 @@ env[LEVEL[0]] = LEVEL[1]
 steps, ok = [], True
 
 
-def run(cmd, timeout=1800):
+def run(cmd):
     global ok
     t = time.time()
     try:
-        p = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=STEP_TIMEOUT)
         rc, o, e = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
         rc, o, e = -999, "", "timeout"
@@ -109,6 +113,7 @@ json.dump({"language": "go", "compiler": "gc", "config": cfg,
            "fixed_args": f"{MOD} -trimpath -buildmode=exe -buildvcs=false",
            "build_tags": [], "input_schema": 1,
            "arch": ARCH, "success": ok and bool(bins), "main_packages": [m[0] for m in mains],
-           "steps": steps, "binaries": bins, "work_dir": work},
+           "steps": steps, "binaries": bins, "work_dir": work,
+           **({"step_timeout_s": STEP_TIMEOUT} if "FB_STEP_TIMEOUT" in os.environ else {})},
           open(os.path.join(out, "build.json"), "w"), indent=1)
 print(json.dumps({"config": f"gc-{cfg}", "ok": ok, "bins": len(bins)}))

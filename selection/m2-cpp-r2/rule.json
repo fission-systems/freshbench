@@ -176,6 +176,7 @@
  "max_rows_per_project_build": 150,
  "require_rela_text": true,
  "exclude_prebuilt": true,
+ "require_build_system": true,
  "c_relocations": true,
  "sample_rule": "m2-cpp-sample-v1",
  "code": {
