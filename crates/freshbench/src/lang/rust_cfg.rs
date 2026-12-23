@@ -393,7 +393,13 @@ mod tests {
         let bodies = parsed(include_str!(
             "../../tests/fixtures/rust/constructs_inputs.mir"
         ));
-        for name in ["has_asm", "asm_lines", "asm_noreturn"] {
+        for name in [
+            "has_asm",
+            "asm_lines",
+            "asm_noreturn",
+            "asm_goto",
+            "asm_goto_two",
+        ] {
             assert_eq!(
                 build(SourceAssociation::Unique(body(&bodies, name))).unwrap_err(),
                 Ineligible::UnsupportedTerminator {

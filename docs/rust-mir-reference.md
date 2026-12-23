@@ -89,9 +89,9 @@ refuse a whole crate:
 | An anonymous constant (inline const, array length) | `f::{constant#0}: u32 = {` | A constant; only a path holding `::{constant#` may omit the keyword |
 | `->` in a type | `_0 = id as fn(u32) -> u32 (...)` | Part of the statement: a terminator's arrow is followed by a block, an unwind action or a list of them |
 | The character literal `'"'` | `String::push(copy _1, const '"')` | Opens no string |
-| Allocations with no bytes | `alloc1 (fn: id)`, `(vtable: impl T for A)`, `(extern static: E)`, `(static: S)` in a constant's body, `(size: 0, align: 4) {}` | Non-code, one line |
+| Allocations with no bytes | `alloc1 (fn: id)`, `(vtable: impl T for A)`, `(typeid for T)`, `(extern static: E)`, `(static: S)` in a constant's body, `(size: 0, align: 4) {}` | Non-code, one line |
 | `ConstEvalCounter;` | | A statement |
-| `asm!`, over one or more lines (the template is not escaped) | `asm!("nop\nnop", options()) -> [return: bb1, unwind unreachable]` | An `InlineAsm` terminator; `rust_cfg` refuses its function |
+| `asm!`, over one or more lines (the template is not escaped) | `asm!("nop\nnop", options()) -> [return: bb1, unwind unreachable]` | An `InlineAsm` terminator, with one successor for each `label` block; `rust_cfg` refuses its function |
 
 rustc prints a lone successor without brackets, so a bare `-> bbN` is only
 accepted on a call or `asm!`; on any other terminator it is still refused. The parser

@@ -236,11 +236,14 @@ fn terminator(s: &str) -> Result<Option<Terminator>, String> {
                 let (label, dest) = edge.split_once(": ").ok_or_else(malformed)?;
                 let valid = match kind {
                     SwitchInt => label == "otherwise" || label.parse::<u128>().is_ok(),
-                    Drop | Call | InlineAsm => label == "return",
+                    Drop | Call => label == "return",
+                    InlineAsm => label == "return" || label == "label",
                     Assert => label == "success",
                     _ => false,
                 };
-                if !valid || !labels.insert(label) {
+                // `asm!` prints `label` once for each of its label blocks
+                let repeats = kind == InlineAsm && label == "label";
+                if !valid || (!labels.insert(label) && !repeats) {
                     return Err(malformed());
                 }
                 normal.push((label.to_owned(), bb(dest).ok_or_else(malformed)?));
@@ -352,13 +355,19 @@ pub fn parse(text: &str, rustc_version: &str) -> Result<Vec<Body>, String> {
                 // A function, a vtable, a foreign static and a static named
                 // by a constant have no bytes to dump, and an empty allocation
                 // closes on its own line.
-                let one_line = ["fn: ", "vtable: impl ", "extern static: ", "static: "]
-                    .iter()
-                    .any(|p| {
-                        rest.strip_prefix(p)
-                            .and_then(|r| r.strip_suffix(')'))
-                            .is_some_and(|r| !r.is_empty())
-                    });
+                let one_line = [
+                    "fn: ",
+                    "vtable: impl ",
+                    "typeid for ",
+                    "extern static: ",
+                    "static: ",
+                ]
+                .iter()
+                .any(|p| {
+                    rest.strip_prefix(p)
+                        .and_then(|r| r.strip_suffix(')'))
+                        .is_some_and(|r| !r.is_empty())
+                });
                 // The allocation behind a `static` names it first:
                 // `allocN (static: PATH, size: S, align: A) {`.
                 let sized = match rest.strip_prefix("static: ") {
@@ -897,6 +906,7 @@ mod tests {
             ("(fn: id)", "(mystery: id)"),
             ("(vtable: impl Value for Q)", "(vtable: impl Value for Q) {"),
             ("(extern static: OUTSIDE)", "(extern static: )"),
+            ("(typeid for u32)", "(typeid u32)"),
         ] {
             assert!(CONSTRUCTS.contains(header), "{header}");
             assert!(
@@ -940,6 +950,9 @@ mod tests {
             ("fn has_asm(", 1),
             ("fn asm_lines(", 1),
             ("fn asm_noreturn(", 0),
+            // `label` blocks are successors, and their label repeats
+            ("fn asm_goto(", 2),
+            ("fn asm_goto_two(", 2),
         ] {
             let body = &items(start)[0];
             let term = &body.blocks[&0].terminator;

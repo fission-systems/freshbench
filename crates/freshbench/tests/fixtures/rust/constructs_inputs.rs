@@ -54,4 +54,16 @@ pub static SOURCE: u32 = 5;
 pub const ALIAS: &u32 = &SOURCE;
 pub fn through_alias() -> u32 { *ALIAS }
 pub fn read_source() -> u32 { SOURCE }
+pub fn asm_goto() -> u32 {
+    let mut r = 0;
+    unsafe { std::arch::asm!("jmp {}", label { r = 1; }) }
+    r
+}
+pub fn asm_goto_two(r: &mut u32) {
+    unsafe {
+        std::arch::asm!("jmp {}", "jmp {}", label { *r = 1 }, label { *r = 2 }, options(noreturn))
+    }
+}
+pub static ID: std::any::TypeId = std::any::TypeId::of::<u32>();
+pub fn read_id() -> std::any::TypeId { ID }
 pub fn control(x: u32) -> u32 { if x > 1 { x - 1 } else { x + 1 } }
