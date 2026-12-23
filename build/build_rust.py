@@ -56,6 +56,16 @@ linker = os.environ.get("FB_RUST_DIAGNOSTIC_LINKER", DEFAULT_LINKER)
 if not Path(linker).is_absolute() or any(c.isspace() for c in linker):
     sys.exit("invalid linker path")
 RUSTFLAGS = f"-C linker={linker} -C link-arg=-Wl,--emit-relocs"
+# C and C++ that a dependency's build script compiles for the target (cc-rs, and whatever configure or
+# CMake it runs with that compiler). The native build finds GCC 16.2.0 as `cc`/`c++`, binutils' `ar`
+# and the system pkg-config on PATH; a cross target takes the same releases of each. The names carry
+# the target triple, so host build scripts and proc-macros keep the native tools.
+TARGET_TOOLS = {"aarch64": {"CC": "/opt/gcc-cross/bin/aarch64-linux-gnu-gcc",
+                            "CXX": "/opt/gcc-cross/bin/aarch64-linux-gnu-g++",
+                            "AR": "/usr/bin/aarch64-linux-gnu-ar",
+                            "RANLIB": "/usr/bin/aarch64-linux-gnu-ranlib",
+                            "PKG_CONFIG": "/usr/bin/aarch64-linux-gnu-pkg-config"}}
+target_tools = {f"{k}_{TRIPLE.replace('-', '_')}": v for k, v in TARGET_TOOLS.get(ARCH, {}).items()}
 prof = {"OPT_LEVEL": OPT, "CODEGEN_UNITS": "1", "LTO": "off", "DEBUG": "2", "STRIP": "none",
         "INCREMENTAL": "false", "PANIC": "unwind", "DEBUG_ASSERTIONS": "false",
         "OVERFLOW_CHECKS": "false"}
@@ -66,6 +76,7 @@ for k in ("CARGO_ENCODED_RUSTFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
     env.pop(k, None)
 for k, v in prof.items():
     env[f"CARGO_PROFILE_RELEASE_{k}"] = v
+env.update(target_tools)
 shutil.rmtree(env["CARGO_TARGET_DIR"], ignore_errors=True)
 mir_dir = os.path.abspath(os.path.join(out, "mir"))
 shutil.rmtree(mir_dir, ignore_errors=True)
@@ -158,6 +169,7 @@ json.dump({"input_schema": 2, "cargo_lock_sha256": sha(Path(work) / "Cargo.lock"
                                                 "status": "complete" if ok and bins else "failed",
                                                 "missing_binary_targets": missing_mir_bins,
                                                 "records": mir_records},
+           **({"target_tools": target_tools} if target_tools else {}),
            **({"step_timeout_s": STEP_TIMEOUT} if "FB_STEP_TIMEOUT" in os.environ else {})},
           open(os.path.join(out, "build.json"), "w"), indent=1)
 print(json.dumps({"config": f"rustc-{cfg}" if ARCH == "x86_64" else f"{ARCH}-rustc-{cfg}", "ok": ok, "bins": len(bins)}))

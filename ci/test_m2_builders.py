@@ -344,5 +344,57 @@ class CrashTest(Case):
         self.assertEqual(p.returncode, 1)
 
 
+class RustCrossToolsTest(Case):
+    """A dependency's build script compiles C for the target (cc-rs, configure, CMake). `-C linker`
+    does not reach it: the AArch64 build ran with the x86-64 `cc` and failed."""
+    A64 = "aarch64_unknown_linux_gnu"
+    WANT = {f"CC_{A64}": "/opt/gcc-cross/bin/aarch64-linux-gnu-gcc",
+            f"CXX_{A64}": "/opt/gcc-cross/bin/aarch64-linux-gnu-g++",
+            f"AR_{A64}": "/usr/bin/aarch64-linux-gnu-ar",
+            f"RANLIB_{A64}": "/usr/bin/aarch64-linux-gnu-ranlib",
+            f"PKG_CONFIG_{A64}": "/usr/bin/aarch64-linux-gnu-pkg-config"}
+    TOOLS = ("CC", "CXX", "AR", "RANLIB", "PKG_CONFIG", "TARGET_", "CROSS_", "HOST_")
+
+    def build(self, triple):
+        """The environment `cargo build` gets, and build.json."""
+        rmc = load("rust_mir_capture")
+        bin_, seen, out = self.t / "bin", self.t / "env.json", self.t / "out"
+        script(bin_ / "rustc",
+               f"#!/bin/sh\necho 'release: {rmc.RELEASE}'\necho 'commit-hash: {rmc.COMMIT}'\n")
+        script(bin_ / "cargo",
+               f"#!{sys.executable}\nimport json, os, sys\n"
+               "if sys.argv[1] == 'build':\n"
+               f"    json.dump(dict(os.environ), open({str(seen)!r}, 'w'))\n"
+               "    sys.exit(101)\n"
+               "print('{}')\n")
+        script(bin_ / "linker", "#!/bin/sh\necho linker\n")
+        src = self.project({"Cargo.lock": ""})
+        (src / "vendor").mkdir()
+        (src / ".cargo").mkdir()
+        (src / ".cargo/config.toml").write_text("")
+        env = {k: v for k, v in self.env.items() if not k.startswith(self.TOOLS)}
+        env.update(PATH=f"{bin_}:{env['PATH']}", FB_RUST_TARGET=triple,
+                   FB_RUST_WORK_ROOT=str(self.t / "work"), FB_RUST_DIAGNOSTIC_LINKER=str(bin_ / "linker"))
+        p = subprocess.run([sys.executable, str(BUILD / "build_rust.py"), str(src), "O0", str(out)],
+                           env=env, capture_output=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr.decode(errors="replace"))
+        return json.loads(seen.read_text()), json.loads((out / "build.json").read_text())
+
+    def test_aarch64_build_scripts_get_the_aarch64_tools_under_target_names(self):
+        env, record = self.build("aarch64-unknown-linux-gnu")
+        self.assertEqual({k: env.get(k) for k in self.WANT}, self.WANT)
+        # a name without the target would reach host build scripts and proc-macros too
+        self.assertEqual([k for k in ("CC", "CXX", "AR", "RANLIB", "PKG_CONFIG") if k in env], [])
+        self.assertEqual(record.get("target_tools"), self.WANT)
+        # the C compiler is the GCC that links
+        self.assertEqual(record["linker"], str(self.t / "bin" / "linker"))
+        self.assertIn(f'"aarch64", 0xB7, "{self.WANT["CC_" + self.A64]}"',
+                      (BUILD / "build_rust.py").read_text())
+
+    def test_the_native_build_is_unchanged(self):
+        env, record = self.build("x86_64-unknown-linux-gnu")
+        self.assertEqual([k for k in env if k.startswith(("CC", "CXX", "AR_", "RANLIB", "PKG_CONFIG"))], [])
+        self.assertNotIn("target_tools", record)
+
 if __name__ == "__main__":
     unittest.main()
