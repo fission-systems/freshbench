@@ -19,6 +19,8 @@ The source tree is copied to a scratch dir (in-tree builds must not leak
 between configs). The build system is detected in a fixed order:
   CMakeLists.txt -> meson.build -> configure -> configure.ac/.in (autoreconf)
   -> Makefile/makefile/GNUmakefile.
+In a cross build, an autogen.sh that fails is run once more from a clean copy, with a site file
+(CONFIG_SITE) that names the target to a configure the script ran without --host (M2-D31).
 CC/CXX are the fbcc wrappers, which pin the flags (see fbcc.py).
 Every ELF executable / shared object of the target machine left in the tree
 is collected.
@@ -27,8 +29,23 @@ FB_STEP_TIMEOUT is the seconds after which one command is cut (its rc is -999);
 build.json then records it as step_timeout_s. Without it the limit is 1500 s and
 the record is M1's. FB_PROJECT_WORK_ROOT moves the scratch tree out of /tmp/fbwork
 (a test on a host).
+
+A crash of this builder exits 70, which the drivers record as infrastructure, never as the
+project's failed build. Output and file names that are not UTF-8 are recorded with U+FFFD.
 """
-import json, os, shutil, struct, subprocess, sys, time
+import hashlib, json, os, shlex, shutil, struct, subprocess, sys, time, traceback
+
+
+def crashed(kind, value, trace):
+    """A defect of this builder is not the project's failed build: its own exit status says so
+    (m2_qualify.BUILDER_CRASH, docs/rfc-m2-corpus.md M2-D31)."""
+    traceback.print_exception(kind, value, trace)
+    sys.stderr.flush()
+    os._exit(70)
+
+
+sys.excepthook = crashed
+
 
 src, fam, cfg, out = sys.argv[1:5]
 arch = sys.argv[5] if len(sys.argv) > 5 else "x86_64"
@@ -64,14 +81,20 @@ if cross:
     env["PKG_CONFIG_LIBDIR"] = f"/usr/lib/{multiarch}/pkgconfig:/usr/share/pkgconfig"
     env["PKG_CONFIG_PATH"] = ""
     # Hand-written configure scripts look for <triplet>-gcc / -cc on PATH: give them
-    # this build's wrapper under those names (C and C++), first on PATH.
+    # this build's wrapper under those names (C and C++), first on PATH. A script that execs
+    # the wrapper, not a link to it: fbcc.py reads the compiler and the language from the name
+    # it runs under, and through a link that name is <triplet>-<name> (M2-D31: -g++ ran the C
+    # driver, and -gcc ran GCC in a clang build).
     tdir = f"{work_root}/bin-{arch}-{fam}"
     os.makedirs(tdir, exist_ok=True)
     for name, target in [("gcc", f"fbcc-{fam}"), ("cc", f"fbcc-{fam}"), ("clang", f"fbcc-{fam}"),
                          ("g++", f"fbcxx-{fam}"), ("c++", f"fbcxx-{fam}"), ("clang++", f"fbcxx-{fam}")]:
-        link = os.path.join(tdir, f"{triplet}-{name}")
-        if not os.path.lexists(link):
-            os.symlink(f"/usr/local/bin/{target}", link)
+        shim = os.path.join(tdir, f"{triplet}-{name}")
+        if os.path.lexists(shim):
+            os.remove(shim)  # opening a link for writing would overwrite the wrapper it names
+        with open(shim, "w") as f:
+            f.write(f'#!/bin/sh\nexec /usr/local/bin/{target} "$@"\n')
+        os.chmod(shim, 0o755)
     env["PATH"] = tdir + ":" + env.get("PATH", "")
 steps, ok, system = [], True, None
 
@@ -80,8 +103,8 @@ def run(cmd):
     global ok
     t = time.time()
     try:
-        p = subprocess.run(cmd, shell=True, cwd=work, env=env, capture_output=True, text=True,
-                           timeout=STEP_TIMEOUT)
+        p = subprocess.run(cmd, shell=True, cwd=work, env=env, capture_output=True, encoding="utf-8",
+                           errors="replace", timeout=STEP_TIMEOUT)
         rc, tail = p.returncode, (p.stdout[-3000:] + "\n--stderr--\n" + p.stderr[-6000:])
     except subprocess.TimeoutExpired:
         rc, tail = -999, "timeout"
@@ -142,8 +165,28 @@ elif has("configure") and os.access(os.path.join(work, "configure"), os.X_OK):
     configured and run(f"make -j4 CC={CC} CXX={CXX}")
 elif has("configure.ac", "configure.in"):
     system = "autoreconf"
-    (run("./autogen.sh") if has("autogen.sh") else run("autoreconf -fi")) and \
-        run(f"./configure{HOST}") and run(f"make -j4 CC={CC} CXX={CXX}")
+    if has("autogen.sh"):
+        generated = run("./autogen.sh")
+        if not generated and HOST and steps[-1]["rc"] > 0:
+            # autogen.sh may run ./configure itself, without --host, and a target program does not
+            # run here. Run it again, from a clean copy and with none of the first run's records,
+            # with a site file that names the target to a configure that was given no --host. The
+            # ./configure{HOST} below is the one that counts. A native build, or an autogen.sh
+            # that passes, never reaches this.
+            steps[-1]["superseded"] = True
+            ok = True
+            site = os.path.join(os.path.abspath(out), "config.site")
+            with open(site, "w") as f:
+                f.write(f'test -n "$host_alias" || {{ host_alias={triplet}; cross_compiling=maybe; }}\n')
+            shutil.rmtree(work, ignore_errors=True)
+            shutil.copytree(src, work, symlinks=True)
+            open(log, "w").close()
+            shutil.rmtree(idir, ignore_errors=True)
+            os.makedirs(idir)
+            generated = run(f"CONFIG_SITE={shlex.quote(site)} ./autogen.sh")
+    else:
+        generated = run("autoreconf -fi")
+    generated and run(f"./configure{HOST}") and run(f"make -j4 CC={CC} CXX={CXX}")
 elif has("Makefile", "makefile", "GNUmakefile"):
     system = "make"
     run(f"make -j4 CC={CC} CXX={CXX}")
@@ -176,7 +219,14 @@ for root, dirs, files in os.walk(work):
         if k is None:
             continue
         rel = os.path.relpath(p, work)
-        dest = rel.replace("/", "__")
+        dest = raw = rel.replace("/", "__")
+        # build.json is UTF-8 and a file name holds 255 bytes. A name that is not UTF-8 gets U+FFFD in
+        # the record; the copy of such a name, or of a path too long flattened, is cut to fit and ends
+        # in a hash of the original, which keeps two of them apart
+        rel, dest = (os.fsencode(x).decode("utf-8", "replace") for x in (rel, raw))
+        if dest != raw or len(os.fsencode(raw)) > 255:
+            tail = "." + hashlib.sha256(os.fsencode(raw)).hexdigest()[:8]
+            dest = os.fsencode(dest.replace("\ufffd", "_"))[:255 - len(tail)].decode("utf-8", "ignore") + tail
         shutil.copy2(p, os.path.join(bindir, dest))
         bins.append({"rel": rel, "file": dest, "e_type": k, "size": os.path.getsize(p)})
 

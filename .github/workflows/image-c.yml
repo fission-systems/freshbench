@@ -42,6 +42,10 @@ jobs:
           # architecture with qualify-m2-c's own confined docker run (non-root, no capabilities,
           # no network), the relocation section and the strip verification
           FB_IMAGE="$img" python3 build/m2_qualify.py smoke selection/m2-c/rule.json build/m2_smoke_c | tee smoke.txt
+          # the builder on the inputs that broke it (M2-D31): every cross compiler name, bytes that are
+          # not UTF-8 and an autogen.sh that configures itself, confined as a build is
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+            -v "$PWD/build/builder_smoke.py:/builder_smoke.py:ro" "$img" python3 /builder_smoke.py | tee -a smoke.txt
           docker push "$img"
           docker inspect --format '{{index .RepoDigests 0}}' "$img" | tee digest.txt
           {

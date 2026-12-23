@@ -21,9 +21,20 @@ producer carries no opt-level, so the effective flags are recorded here (build.j
 Build scripts and proc-macros run at build time (inside `--network none`); no built target
 binary is ever run.
 """
-import hashlib, json, os, shutil, struct, subprocess, sys, time
+import hashlib, json, os, shutil, struct, subprocess, sys, time, traceback
 from pathlib import Path
 from rust_mir_capture import pinned, sha
+
+
+def crashed(kind, value, trace):
+    """A defect of this builder is not the project's failed build: its own exit status says so
+    (m2_qualify.BUILDER_CRASH, docs/rfc-m2-corpus.md M2-D31)."""
+    traceback.print_exception(kind, value, trace)
+    sys.stderr.flush()
+    os._exit(70)
+
+
+sys.excepthook = crashed
 
 src, cfg, out = sys.argv[1:4]
 STEP_TIMEOUT = int(os.environ.get("FB_STEP_TIMEOUT", "3000"))
@@ -83,7 +94,8 @@ def run(cmd):
     global ok
     t = time.time()
     try:
-        p = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=STEP_TIMEOUT)
+        p = subprocess.run(cmd, cwd=work, env=env, capture_output=True, encoding="utf-8", errors="replace",
+                           timeout=STEP_TIMEOUT)
         rc, o, e = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
         rc, o, e = -999, "", "timeout"

@@ -1397,6 +1397,47 @@ dependency and not project-owned, so it gives no rows. `prepare-go` sees the sou
 no submodule marks, so the submodule boundary is checked in qualification only. How many of the 42 now
 qualify is not measured: the other gates still apply to them.
 
+**M2-D31. Three defects of our builders.** *Decided 2026-12-23 (owner,
+on the recommendation to fix them).* Found in the C measurement in selection order (run 51235449885)
+and reproduced on projects of our own in the image.
+* **Compiler names in a cross build.** `<triplet>-gcc`, `-cc`, `-clang`, `-g++`, `-c++` and `-clang++`
+  were links to the wrapper, which reads the compiler and the language from the name it runs under. 9
+  of the 12 pairs of name and configuration ran another compiler or the other language: in a clang
+  build `-gcc` ran GCC, in a gcc build `-clang` ran Clang, and every `-g++`, `-c++` and `-clang++`
+  compiled with GCC's C driver. Code of the other compiler is not counted (the producer check), so its
+  functions were dropped, counted only as `x_producer`, and a configure test that failed under the
+  wrong compiler could change what a clang build contains. `OpenDUNE` failed its three cross clang builds. The names are now
+  scripts that run the wrapper. M1 is not affected: all 195,455 project compile units of its 8,594
+  unstripped binaries name their configuration's compiler family, version and `-O` level and carry
+  the wrapper's `-g -fno-builtin` (read from the published files by range requests, so their hashes
+  were not checked).
+* **Bytes that are not UTF-8.** Build output, a compiler argument, a file name or an ELF section name
+  that is not UTF-8 crashed the builder, the wrapper or `fb_postbuild`. A crashed builder leaves no
+  record, which was `build_failed`, so a build that succeeds but prints such a byte was lost. In the
+  measurement it happened on `cc65` (aarch64), while reading the error of a build that was already
+  failing: the record of the failing step was lost, not the build. Build output is now read as U+FFFD
+  by all three builders and the drivers, and so are compiler arguments and file names in C and C++
+  builds (a section name gets escapes). A collected binary whose flattened path is longer than a file
+  name holds, which crashed too, is cut and ends in a hash. A builder that crashes for any other
+  reason exits 70, which is `infrastructure_error`.
+* **`autogen.sh`.** A script that runs `./configure` itself ran it without `--host`, and a target
+  program does not run on the build host (`aircrack-ng`, aarch64 and armv7). In a cross build only, a
+  failed `autogen.sh` runs once more from a clean copy, with a `CONFIG_SITE` file that names the target
+  to a configure that was given none. The `./configure --host` that follows is unchanged. This relies
+  on autoconf taking `host_alias` from a site file, which its manual does not promise, so the image
+  smoke test fails if an image's autoconf stops doing it.
+
+An image has the fix once it is rebuilt and repinned. `m2-cpp` r1 and M1 keep their pinned images.
+Before a push, `build/builder_smoke.py` builds the three cases with the image's own compilers and
+autoconf.
+
+*What it does not do.* A name that is not UTF-8 among a Go build's source files or a Rust build's
+vendored files still crashes that builder, now as `infrastructure_error`. Other failures seen in the
+same measurement are open:
+`$CC -v` fails because the wrapper adds a linker flag, a hand-written configure that words its rejection of `--host`
+differently gets no fallback, the added `-fno-builtin` breaks a link that leaves out `-lm`, and a
+compile that names `gcc` itself in a native build bypasses the wrapper.
+
 ## 13. Implementation order
 
 Each step is its own PR. Nothing is dispatched before its decisions are taken.

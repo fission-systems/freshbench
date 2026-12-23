@@ -186,8 +186,8 @@ def vendor(rule, image, src, deadline):
     for i in range(rule["vendor_attempts"]):
         name = f"m2q-{os.getpid()}-vendor-{i}"
         try:
-            p = subprocess.run(vendor_cmd(rule, image, src, name), capture_output=True, text=True,
-                               timeout=deadline.left(rule["budget_s"]["screen"]))
+            p = subprocess.run(vendor_cmd(rule, image, src, name), capture_output=True, encoding="utf-8",
+                               errors="replace", timeout=deadline.left(rule["budget_s"]["screen"]))
         except subprocess.TimeoutExpired:
             mq.docker_kill(name)
             return "vendor_fetch_failed", {"why": "vendoring ran past the screen budget"}
@@ -397,7 +397,7 @@ def build_names(rule, arch):
 
 def run_build(rule, image, src, builds_dir, name, cfg, goarch, logs):
     """One `build_go` in the image, with a fresh `builds_dir/name` of its own as /out and its log
-    outside every mount: (`ok`, `timeout`, `docker_error` or `no_record`, build.json)."""
+    outside every mount: (`ok`, `timeout`, `docker_error`, `builder_crash` or `no_record`, build.json)."""
     os.makedirs(builds_dir, exist_ok=True)
     d = mq.fresh_dir(os.path.join(builds_dir, name))
     os.makedirs(logs, exist_ok=True)
@@ -420,6 +420,8 @@ def run_build(rule, image, src, builds_dir, name, cfg, goarch, logs):
         return "timeout", None
     if p.returncode in (125, 126, 127):
         return "docker_error", None
+    if p.returncode == mq.BUILDER_CRASH:
+        return "builder_crash", None
     return "no_record", None
 
 
@@ -524,6 +526,8 @@ def build(rule, c, arch, out, work, tree, tree_sha):
             return {**v, "result": "docker_error", "failed_build": name}
         if status == "timeout":
             return {**v, "result": "build_timeout", "failed_build": name}
+        if status == "builder_crash":
+            return {**v, "result": "infrastructure_error", "failed_build": name, "why": "the builder crashed"}
         if bj is None or bj.get("success") is not True:
             return {**v, "result": "build_failed", "failed_build": name}
         snap = os.path.join(sdir, name)

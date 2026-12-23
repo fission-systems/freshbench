@@ -481,6 +481,11 @@ class BuildTest(BuildBase):
         # a build that exits 1 without a record is the candidate's failure, not docker's
         os.environ.update(FAKE_RC="aarch64-gcc-O0", FAKE_RC_CODE="1")
         self.assertEqual(self.build()["result"], "build_failed")
+        # a builder that crashed is our defect (M2-D31), never the candidate's build
+        os.environ["FAKE_RC_CODE"] = str(mq.BUILDER_CRASH)
+        v = self.build()
+        self.assertEqual((v["result"], v["failed_build"], mq.kind(v["result"])),
+                         ("infrastructure_error", "aarch64-gcc-O0", "infrastructure"))
 
     def test_a_prebuilt_elf_of_the_source_tree_is_not_build_output(self):
         # openvr, Ray, WickedEngine, chrono (run 51060180970): build_project collects every ELF left in
