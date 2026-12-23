@@ -41,6 +41,8 @@ pub enum TerminatorKind {
     Unreachable,
     Resume,
     UnwindTerminate,
+    /// Parsed so that the artifact's other bodies survive; `rust_cfg` refuses it.
+    InlineAsm,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +87,7 @@ fn assignment(s: &str) -> bool {
 fn statement(s: &str) -> bool {
     assignment(s)
         || s == "nop"
+        || s == "ConstEvalCounter"
         || [
             "StorageLive(",
             "StorageDead(",
@@ -115,6 +118,40 @@ fn unwind(s: &str) -> Option<Unwind> {
     }
 }
 
+/// What follows a terminator's ` -> `: one block, one unwind action, or a list
+/// of them. A `->` followed by anything else belongs to a type, as in
+/// `f as fn(u32) -> u32`.
+fn edge_list(s: &str) -> bool {
+    bb(s).is_some()
+        || unwind(s).is_some()
+        || s.strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .is_some_and(|inner| {
+                inner.split(", ").any(|edge| {
+                    edge.starts_with("unwind")
+                        || edge.split_once(": ").and_then(|(_, to)| bb(to)).is_some()
+                })
+            })
+}
+
+/// Split an item header into its path and the rest at the first `: ` outside
+/// angle brackets: `<impl at FILE:L:C: L:C>` holds one of its own.
+fn split_path(item: &str) -> Option<(&str, &str)> {
+    let (mut depth, mut previous) = (0u32, ' ');
+    for (i, c) in item.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' if previous != '-' => depth = depth.saturating_sub(1),
+            ':' if depth == 0 && item[i..].starts_with(": ") => {
+                return Some((&item[..i], &item[i + 2..]))
+            }
+            _ => {}
+        }
+        previous = c;
+    }
+    None
+}
+
 // Ignore arrows inside string literals. We do not interpret MIR expressions.
 fn edge_suffix(s: &str) -> Option<(&str, &str)> {
     let (mut quoted, mut escaped, mut arrow) = (false, false, None);
@@ -123,7 +160,8 @@ fn edge_suffix(s: &str) -> Option<(&str, &str)> {
             escaped = false;
         } else if quoted && c == '\\' {
             escaped = true;
-        } else if c == '"' {
+        } else if c == '"' && !(!quoted && s[..i].ends_with('\'') && s[i + 1..].starts_with('\'')) {
+            // (the `"` of the character literal `'"'` opens no string)
             quoted = !quoted;
         } else if !quoted && s[i..].starts_with(" -> ") {
             arrow = Some(i);
@@ -150,12 +188,21 @@ fn terminator(s: &str) -> Result<Option<Terminator>, String> {
     if let Some(kind) = simple {
         return Ok(Some(make(kind, vec![], None)));
     }
-    // The actual edge suffix is last, even if the operand contains " -> ".
-    let Some((op, edges)) = edge_suffix(s) else {
+    // The actual edge suffix is last, even if the operand contains " -> ". An
+    // `asm!` template is printed unescaped, so its quotes are not trusted.
+    let asm = s.starts_with("asm!(");
+    let split = if asm {
+        s.rsplit_once(" -> ")
+    } else {
+        edge_suffix(s).filter(|(_, edges)| edge_list(edges))
+    };
+    let Some((op, edges)) = split else {
         return Ok(None);
     };
     let malformed = || format!("unsupported or malformed terminator: {s}");
-    let kind = if op == "goto" {
+    let kind = if asm && op.ends_with(')') {
+        InlineAsm
+    } else if op == "goto" {
         Goto
     } else if op.starts_with("switchInt(") && op.ends_with(')') {
         SwitchInt
@@ -189,7 +236,7 @@ fn terminator(s: &str) -> Result<Option<Terminator>, String> {
                 let (label, dest) = edge.split_once(": ").ok_or_else(malformed)?;
                 let valid = match kind {
                     SwitchInt => label == "otherwise" || label.parse::<u128>().is_ok(),
-                    Drop | Call => label == "return",
+                    Drop | Call | InlineAsm => label == "return",
                     Assert => label == "success",
                     _ => false,
                 };
@@ -199,7 +246,7 @@ fn terminator(s: &str) -> Result<Option<Terminator>, String> {
                 normal.push((label.to_owned(), bb(dest).ok_or_else(malformed)?));
             }
         }
-    } else if kind == Call {
+    } else if matches!(kind, Call | InlineAsm) {
         // rustc prints a lone successor without brackets. A call with no
         // normal target whose unwind action is a cleanup block has exactly
         // that one successor (`-> bbN`); `parse` checks it is a cleanup block.
@@ -284,8 +331,10 @@ pub fn parse(text: &str, rustc_version: &str) -> Result<Vec<Body>, String> {
         .and_then(|s| s.strip_prefix('\n'))
         .ok_or("unknown MIR header")?;
     let mut lines = text.lines().enumerate();
+    // Item paths are not unique: statics in sibling blocks share one, and so
+    // do the impls one macro writes. Every body is kept, and a consumer that
+    // looks a path up refuses it when more than one body answers.
     let mut bodies = Vec::new();
-    let mut names = BTreeSet::new();
     let mut allocations = BTreeMap::new();
     let mut ctfe = false;
     while let Some((line, header)) = lines.next() {
@@ -300,6 +349,15 @@ pub fn parse(text: &str, rustc_version: &str) -> Result<Vec<Body>, String> {
         // Allocation dumps aren't code bodies. Retain no graph for them.
         if let Some((id, rest)) = header.split_once(" (") {
             if id.strip_prefix("alloc").and_then(number).is_some() {
+                // A function, a vtable and a foreign static have no bytes to
+                // dump, and an empty allocation closes on its own line.
+                let one_line = ["fn: ", "vtable: impl ", "extern static: "]
+                    .iter()
+                    .any(|p| {
+                        rest.strip_prefix(p)
+                            .and_then(|r| r.strip_suffix(')'))
+                            .is_some_and(|r| !r.is_empty())
+                    });
                 // The allocation behind a `static` names it first:
                 // `allocN (static: PATH, size: S, align: A) {`.
                 let sized = match rest.strip_prefix("static: ") {
@@ -309,15 +367,18 @@ pub fn parse(text: &str, rustc_version: &str) -> Result<Vec<Body>, String> {
                         .map(|(_, r)| r),
                     None => rest.strip_prefix("size: "),
                 };
-                if ctfe || !sized.is_some_and(|r| r.ends_with(") {")) {
+                let empty = sized.is_some_and(|r| r.starts_with("0, ") && r.ends_with(") {}"));
+                if ctfe || !(one_line || empty || sized.is_some_and(|r| r.ends_with(") {"))) {
                     return Err(err("invalid allocation"));
                 }
                 let mut dump = vec![header];
-                loop {
-                    match lines.next() {
-                        Some((_, "}")) => break,
-                        Some((_, l)) if l.starts_with("    ") => dump.push(l),
-                        _ => return Err(err("unterminated allocation")),
+                if !(one_line || empty) {
+                    loop {
+                        match lines.next() {
+                            Some((_, "}")) => break,
+                            Some((_, l)) if l.starts_with("    ") => dump.push(l),
+                            _ => return Err(err("unterminated allocation")),
+                        }
                     }
                 }
                 // rustc repeats the same constant allocation dump after
@@ -344,32 +405,31 @@ pub fn parse(text: &str, rustc_version: &str) -> Result<Vec<Body>, String> {
                 },
                 name,
             )
-        } else if let Some(c) = header
-            .strip_prefix("const ")
-            .or_else(|| header.strip_prefix("static "))
-        {
+        } else {
+            let keyword = header
+                .strip_prefix("const ")
+                .map(|item| (BodyKind::Constant, item))
+                .or_else(|| {
+                    header
+                        .strip_prefix("static ")
+                        .map(|item| (BodyKind::Static, item))
+                });
+            // An anonymous constant (an inline const, an array length) is
+            // printed with no keyword.
+            let (kind, item) = keyword.unwrap_or((BodyKind::Constant, header));
+            if keyword.is_none() && !header.contains("::{constant#") {
+                return Err(err("unknown top-level item"));
+            }
             if ctfe {
                 return Err(err("CTFE marker outside function"));
             }
-            let (name, rest) = c.split_once(": ").ok_or_else(|| err("invalid constant"))?;
+            let (name, rest) = split_path(item).ok_or_else(|| err("invalid constant"))?;
             if !rest.contains(" = ") || !(rest.ends_with(" = {") || rest.ends_with(';')) {
                 return Err(err("invalid constant"));
             }
-            (
-                if header.starts_with("const ") {
-                    BodyKind::Constant
-                } else {
-                    BodyKind::Static
-                },
-                name,
-            )
-        } else {
-            return Err(err("unknown top-level item"));
+            (kind, name)
         };
         ctfe = false;
-        if !names.insert((kind, name)) {
-            return Err(err("duplicate body"));
-        }
         let mut blocks = BTreeMap::new();
         if header.ends_with(" {") {
             let mut scopes = 0;
@@ -398,6 +458,26 @@ pub fn parse(text: &str, rustc_version: &str) -> Result<Vec<Body>, String> {
                     let mut statements = Vec::new();
                     let term = loop {
                         let (_, l) = lines.next().ok_or_else(|| err("unterminated block"))?;
+                        // An `asm!` template is printed unescaped, over as
+                        // many lines as it has. The terminator ends the block.
+                        if l.starts_with("        asm!(") {
+                            let mut text = l.trim_start().to_owned();
+                            loop {
+                                let (_, l) =
+                                    lines.next().ok_or_else(|| err("unterminated block"))?;
+                                if l == "    }" {
+                                    break;
+                                }
+                                text.push('\n');
+                                text.push_str(l);
+                            }
+                            break text
+                                .strip_suffix(';')
+                                .map(terminator)
+                                .transpose()?
+                                .flatten()
+                                .ok_or_else(|| err("invalid statement or missing terminator"))?;
+                        }
                         let s = l
                             .strip_prefix("        ")
                             .and_then(|s| s.strip_suffix(';'))
@@ -698,6 +778,152 @@ mod tests {
             .contains("conflicting allocation"));
     }
 
+    const CONSTRUCTS: &str = include_str!("../../tests/fixtures/rust/constructs_inputs.mir");
+
+    /// The top-level items of the constructs fixture whose header starts with
+    /// `start`, as their own artifact, so that each construct fails alone.
+    fn only(start: &str) -> String {
+        let mut text = format!("{HEADER}\n");
+        let mut lines = CONSTRUCTS.lines();
+        while let Some(line) = lines.next() {
+            if !line.starts_with(start) {
+                continue;
+            }
+            text = text + "\n" + line + "\n";
+            if line.ends_with('{') {
+                for body in lines.by_ref() {
+                    text = text + body + "\n";
+                    if body == "}" {
+                        break;
+                    }
+                }
+            }
+        }
+        text
+    }
+
+    fn items(start: &str) -> Vec<Body> {
+        let bodies = parse(&only(start), &version()).unwrap();
+        assert!(!bodies.is_empty(), "{start}");
+        bodies
+    }
+
+    fn statements(body: &Body) -> String {
+        body.blocks
+            .values()
+            .flat_map(|b| b.statements.iter())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    // The span in `<impl at F:L:C: L:C>` holds ": ", which is not the end of
+    // the path.
+    #[test]
+    fn an_impl_span_is_part_of_a_constant_name() {
+        const IMPL: &str = "<impl at constructs_inputs.rs:8:1: 8:7>";
+        let names: Vec<_> = items(&format!("const {IMPL}::"))
+            .into_iter()
+            .map(|b| b.name)
+            .collect();
+        for tail in ["A", "B", "first::promoted[0]", "second::promoted[0]"] {
+            assert!(names.contains(&format!("{IMPL}::{tail}")), "{names:?}");
+        }
+    }
+
+    // rustc gives two items one path: statics in sibling blocks, and the
+    // impls one macro writes. Both bodies are kept; a consumer that looks a
+    // path up refuses it as ambiguous.
+    #[test]
+    fn items_that_share_a_path_are_all_kept() {
+        assert_eq!(items("static same_path::V").len(), 2);
+        let methods = items("fn <impl at constructs_inputs.rs:15:36: 15:43>::v(");
+        assert_eq!(methods.len(), 2);
+        assert_eq!(methods[0].signature, methods[1].signature);
+    }
+
+    // An inline const's body is printed with no `const` keyword.
+    #[test]
+    fn an_anonymous_const_has_no_keyword() {
+        let bodies = items("inline_const::{constant#0}");
+        assert_eq!(bodies[0].kind, BodyKind::Constant);
+        assert_eq!(bodies[0].name, "inline_const::{constant#0}");
+        let unmarked = only("inline_const::{constant#0}").replace("::{constant#0}", "");
+        assert!(parse(&unmarked, &version())
+            .unwrap_err()
+            .contains("unknown top-level item"));
+    }
+
+    // `->` in a function pointer or `dyn Fn` type is not a terminator edge.
+    #[test]
+    fn an_arrow_in_a_type_is_not_an_edge() {
+        for (start, text) in [
+            ("fn reify(", "id as fn(u32) -> u32 ("),
+            ("fn reify_array(", "arr as fn() -> [u8; 4] ("),
+            ("fn boxed(", "dyn std::ops::FnMut(u32) -> u32> ("),
+            ("fn through_pointer(", "&fn() -> u32}"),
+        ] {
+            let body = &items(start)[0];
+            assert!(statements(body).contains(text), "{start}: {body:?}");
+        }
+    }
+
+    #[test]
+    fn a_quote_character_does_not_open_a_string() {
+        let body = &items("fn quote(")[0];
+        let calls = body
+            .blocks
+            .values()
+            .filter(|b| b.terminator.kind == TerminatorKind::Call)
+            .count();
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn one_line_and_empty_allocations() {
+        assert!(parse(CONSTRUCTS, &version()).is_ok());
+        for (header, unknown) in [
+            ("(size: 0, align: 4) {}", "(size: 4, align: 4) {}"),
+            ("(fn: id)", "(mystery: id)"),
+            ("(vtable: impl Value for Q)", "(vtable: impl Value for Q) {"),
+            ("(extern static: OUTSIDE)", "(extern static: )"),
+        ] {
+            assert!(CONSTRUCTS.contains(header), "{header}");
+            assert!(
+                parse(&CONSTRUCTS.replacen(header, unknown, 1), &version()).is_err(),
+                "{header} -> {unknown}"
+            );
+        }
+    }
+
+    #[test]
+    fn const_eval_counter_statement() {
+        let body = &items("const DELAY: Duration")[0];
+        assert!(statements(body).contains("ConstEvalCounter"));
+    }
+
+    // `asm!` is a terminator, and its template is printed unescaped, over as
+    // many lines as it has.
+    #[test]
+    fn inline_asm_terminators() {
+        for (start, successors) in [
+            ("fn has_asm(", 1),
+            ("fn asm_lines(", 1),
+            ("fn asm_noreturn(", 0),
+        ] {
+            let body = &items(start)[0];
+            let term = &body.blocks[&0].terminator;
+            assert_eq!(term.kind, TerminatorKind::InlineAsm, "{start}");
+            assert_eq!(term.normal.len(), successors, "{start}");
+        }
+    }
+
+    #[test]
+    fn pinned_compiler_constructs_parse() {
+        let bodies = parse(CONSTRUCTS, &version()).unwrap();
+        assert!(bodies.iter().any(|b| b.name == "control"));
+    }
+
     #[test]
     fn rejects_unqualified_or_malformed_inputs() {
         assert!(parse(MIR, "release: 1.100.1").is_err());
@@ -708,7 +934,6 @@ mod tests {
             ("_0 = copy _1;", "future_statement(_1);"),
             ("unwind: bb4", "unwind: bb1"),
             ("otherwise: bb1", "0: bb1"),
-            ("fn choose(", "fn generic("),
             ("scope 3 {", "scope 1 {"),
             ("let _5: std::result", "let _6: std::result"),
             ("return;\n    }", "return;\n        return;\n    }"),

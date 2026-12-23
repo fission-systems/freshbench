@@ -176,7 +176,9 @@ fn span_site(s: &str, work: &str) -> Option<(String, u32)> {
 
 struct Parsed {
     bodies: Vec<rust_mir::Body>,
-    spans: BTreeMap<String, Option<(String, u32)>>,
+    /// The source site of each `Function` body, in the order of `bodies`. Two
+    /// bodies can print one header, so the header is not their key.
+    spans: Vec<Option<(String, u32)>>,
     declarations: BTreeMap<String, Vec<Decl>>,
 }
 
@@ -208,8 +210,8 @@ impl Reference {
             .map(|b| b.signature.as_str())
             .collect();
         let mut headers = Vec::new();
-        let mut spans = BTreeMap::new();
-        let mut current = None;
+        let mut spans = Vec::new();
+        let mut inside = false;
         let mut ctfe = false;
         for l in self.spans.lines() {
             if l == "// MIR FOR CTFE" {
@@ -217,21 +219,18 @@ impl Reference {
             } else if l.starts_with("fn ") {
                 if ctfe {
                     ctfe = false;
-                    current = None;
+                    inside = false;
                 } else {
                     headers.push(l);
-                    current = Some(l);
-                    ensure!(
-                        spans.insert(l.to_owned(), None).is_none(),
-                        "duplicate span body"
-                    );
+                    spans.push(None);
+                    inside = true;
                 }
             } else if l == "}" {
-                current = None;
-            } else if let Some(h) = current {
-                if l.trim_start().starts_with("let mut _0:") {
-                    if let Some((_, span)) = l.split_once("// return place in scope 0 at ") {
-                        spans.insert(h.to_owned(), span_site(span, &self.work_dir));
+                inside = false;
+            } else if inside && l.trim_start().starts_with("let mut _0:") {
+                if let Some((_, span)) = l.split_once("// return place in scope 0 at ") {
+                    if let Some(site) = spans.last_mut() {
+                        *site = span_site(span, &self.work_dir);
                     }
                 }
             }
@@ -272,16 +271,19 @@ impl Parsed {
         if decls.next().is_some() {
             return Err("ambiguous_declaration");
         }
-        let mut bodies = self.bodies.iter().filter(|b| {
-            b.kind == rust_mir::BodyKind::Function
-                && !b.name.contains("::{closure#")
-                && leaf(&b.name) == name
-                && self
-                    .spans
-                    .get(&b.signature)
-                    .and_then(Option::as_ref)
-                    .is_some_and(|(p, l)| p == source && *l >= d.line && *l <= d.end)
-        });
+        let mut bodies = self
+            .bodies
+            .iter()
+            .filter(|b| b.kind == rust_mir::BodyKind::Function)
+            .zip(&self.spans)
+            .filter(|(b, span)| {
+                !b.name.contains("::{closure#")
+                    && leaf(&b.name) == name
+                    && span
+                        .as_ref()
+                        .is_some_and(|(p, l)| p == source && *l >= d.line && *l <= d.end)
+            })
+            .map(|(b, _)| b);
         let b = bodies.next().ok_or("missing_mir_source_span")?;
         if bodies.next().is_some() {
             return Err("ambiguous_mir");
@@ -1843,6 +1845,36 @@ mod tests {
             cfg_refusal(rust_cfg::Ineligible::Closure),
             "unsupported_cfg"
         );
+    }
+
+    // Two items can share one MIR header (`fn` items of one name in sibling
+    // blocks). Each keeps its own source span.
+    #[test]
+    fn bodies_that_share_a_header_keep_their_own_spans() {
+        let mut r = reference();
+        let header = r.mir[..r.mir.find("fn foo").unwrap()].to_owned();
+        let body = |value: &str, line: u32| {
+            format!("fn f::g(_1: u32) -> u32 {{\n    let mut _0: u32;\n    bb0: {{\n        _0 = {value};\n        return;\n    }}\n}}\n")
+                .replace(
+                    "let mut _0: u32;",
+                    &if line == 0 {
+                        "let mut _0: u32;".into()
+                    } else {
+                        format!("let mut _0: u32; // return place in scope 0 at src/main.rs:{line}:1: {line}:9")
+                    },
+                )
+        };
+        r.mir = header.clone() + &body("copy _1", 0) + "\n" + &body("const 2_u32", 0);
+        r.spans = header + &body("copy _1", 2) + "\n" + &body("const 2_u32", 3);
+        r.sources.insert(
+            "src/main.rs".into(),
+            "fn f(x: bool) {\n    if x { fn g(x: u32) -> u32 { x } }\n    else { fn g(_: u32) -> u32 { 2 } }\n}\n".into(),
+        );
+        let p = r.parse().unwrap();
+        for (line, statement) in [(2, "_0 = copy _1"), (3, "_0 = const 2_u32")] {
+            let found = p.find("src/main.rs", line, "g").unwrap();
+            assert_eq!(found.blocks[&0].statements, [statement]);
+        }
     }
 
     #[test]

@@ -1,0 +1,584 @@
+// WARNING: This output format is intended for human consumers only
+// and is subject to change without notice. Knock yourself out.
+// HINT: See also -Z dump-mir for MIR at specific points during compilation.
+const <impl at constructs_inputs.rs:8:1: 8:7>::A: u32 = const 1_u32;
+
+const <impl at constructs_inputs.rs:8:1: 8:7>::B: u32 = const 2_u32;
+
+fn <impl at constructs_inputs.rs:8:1: 8:7>::first() -> &u32 {
+    let mut _0: &u32;
+
+    bb0: {
+        _0 = const P::first::promoted[0];
+        return;
+    }
+}
+
+const <impl at constructs_inputs.rs:8:1: 8:7>::first::promoted[0]: &u32 = {
+    let mut _0: &u32;
+    let mut _1: u32;
+
+    bb0: {
+        _1 = const 1_u32;
+        _0 = &_1;
+        return;
+    }
+}
+
+fn <impl at constructs_inputs.rs:8:1: 8:7>::second() -> &u32 {
+    let mut _0: &u32;
+
+    bb0: {
+        _0 = const P::second::promoted[0];
+        return;
+    }
+}
+
+const <impl at constructs_inputs.rs:8:1: 8:7>::second::promoted[0]: &u32 = {
+    let mut _0: &u32;
+    let mut _1: u32;
+
+    bb0: {
+        _1 = const 2_u32;
+        _0 = &_1;
+        return;
+    }
+}
+
+fn <impl at constructs_inputs.rs:15:36: 15:43>::v(_1: u32) -> u32 {
+    debug x => _1;
+    let mut _0: u32;
+
+    bb0: {
+        _0 = copy _1;
+        return;
+    }
+}
+
+fn <impl at constructs_inputs.rs:15:36: 15:43>::v(_1: u32) -> u32 {
+    debug x => _1;
+    let mut _0: u32;
+
+    bb0: {
+        _0 = copy _1;
+        return;
+    }
+}
+
+fn same_path(_1: bool) -> u32 {
+    debug x => _1;
+    let mut _0: u32;
+    let mut _2: &u32;
+    let mut _3: &u32;
+
+    bb0: {
+        switchInt(copy _1) -> [0: bb2, otherwise: bb1];
+    }
+
+    bb1: {
+        _2 = const {alloc1: &u32};
+        _0 = copy (*_2);
+        goto -> bb3;
+    }
+
+    bb2: {
+        _3 = const {alloc2: &u32};
+        _0 = copy (*_3);
+        goto -> bb3;
+    }
+
+    bb3: {
+        return;
+    }
+}
+
+alloc2 (static: same_path::V, size: 4, align: 4) {
+    02 00 00 00                                     │ ....
+}
+
+alloc1 (static: same_path::V, size: 4, align: 4) {
+    01 00 00 00                                     │ ....
+}
+
+static same_path::V: u32 = {
+    let mut _0: u32;
+
+    bb0: {
+        _0 = const 1_u32;
+        return;
+    }
+}
+
+static same_path::V: u32 = {
+    let mut _0: u32;
+
+    bb0: {
+        _0 = const 2_u32;
+        return;
+    }
+}
+
+fn id(_1: u32) -> u32 {
+    debug x => _1;
+    let mut _0: u32;
+
+    bb0: {
+        _0 = copy _1;
+        return;
+    }
+}
+
+fn arr() -> [u8; 4] {
+    let mut _0: [u8; 4];
+
+    bb0: {
+        _0 = [const 0_u8; 4];
+        return;
+    }
+}
+
+const arr::{constant#0}: usize = const 4_usize;
+
+const arr::{constant#1}: usize = const 4_usize;
+
+fn reify() -> fn(u32) -> u32 {
+    let mut _0: fn(u32) -> u32;
+
+    bb0: {
+        _0 = id as fn(u32) -> u32 (PointerCoercion(ReifyFnPointer(Safe), Implicit));
+        return;
+    }
+}
+
+fn reify_array() -> fn() -> [u8; 4] {
+    let mut _0: fn() -> [u8; 4];
+
+    bb0: {
+        _0 = arr as fn() -> [u8; 4] (PointerCoercion(ReifyFnPointer(Safe), Implicit));
+        return;
+    }
+}
+
+const reify_array::{constant#0}: usize = const 4_usize;
+
+fn boxed(_1: u32) -> Box<dyn FnMut(u32) -> u32> {
+    debug y => _1;
+    let mut _0: std::boxed::Box<dyn std::ops::FnMut(u32) -> u32>;
+    let mut _2: std::boxed::Box<{closure@constructs_inputs.rs:26:63: 26:71}>;
+    let mut _3: {closure@constructs_inputs.rs:26:63: 26:71};
+
+    bb0: {
+        _3 = {closure@constructs_inputs.rs:26:63: 26:71} { y: copy _1 };
+        _2 = Box::<{closure@constructs_inputs.rs:26:63: 26:71}>::new(move _3) -> [return: bb1, unwind continue];
+    }
+
+    bb1: {
+        _0 = move _2 as std::boxed::Box<dyn std::ops::FnMut(u32) -> u32> (PointerCoercion(Unsize, Implicit));
+        return;
+    }
+}
+
+fn boxed::{closure#0}(_1: &mut {closure@constructs_inputs.rs:26:63: 26:71}, _2: u32) -> u32 {
+    debug z => _2;
+    debug y => ((*_1).0: u32);
+    let mut _0: u32;
+    let mut _3: u32;
+
+    bb0: {
+        _3 = copy ((*_1).0: u32);
+        _0 = Add(copy _2, move _3);
+        return;
+    }
+}
+
+static TABLE: [fn(u32) -> u32; 1] = {
+    let mut _0: [fn(u32) -> u32; 1];
+    let mut _1: fn(u32) -> u32;
+
+    bb0: {
+        StorageLive(_1);
+        _1 = id as fn(u32) -> u32 (PointerCoercion(ReifyFnPointer(Safe), Implicit));
+        _0 = [move _1];
+        StorageDead(_1);
+        return;
+    }
+}
+
+const TABLE::{constant#0}: usize = const 1_usize;
+
+fn through_table(_1: usize) -> u32 {
+    debug i => _1;
+    let mut _0: u32;
+    let mut _2: fn(u32) -> u32;
+    let mut _3: &[fn(u32) -> u32; 1];
+    let mut _4: bool;
+
+    bb0: {
+        _3 = const {alloc3: &[fn(u32) -> u32; 1]};
+        _4 = Lt(copy _1, const 1_usize);
+        assert(move _4, "index out of bounds: the length is {} but the index is {}", const 1_usize, copy _1) -> [success: bb1, unwind continue];
+    }
+
+    bb1: {
+        _2 = copy (*_3)[_1];
+        _0 = move _2(const 1_u32) -> [return: bb2, unwind continue];
+    }
+
+    bb2: {
+        return;
+    }
+}
+
+alloc3 (static: TABLE, size: 8, align: 8) {
+    ╾───────alloc4────────╼                         │ ╾──────╼
+}
+
+alloc4 (fn: id)
+
+static EMPTY: &[u32] = {
+    let mut _0: &[u32];
+    let mut _1: &[u32; 0];
+    let _2: &[u32; 0];
+    let _3: [u32; 0];
+    let mut _4: &[u32; 0];
+
+    bb0: {
+        StorageLive(_1);
+        StorageLive(_2);
+        _4 = const EMPTY::promoted[0];
+        _2 = &(*_4);
+        _1 = &(*_2);
+        _0 = move _1 as &[u32] (PointerCoercion(Unsize, Implicit));
+        StorageDead(_2);
+        StorageDead(_1);
+        return;
+    }
+}
+
+const EMPTY::promoted[0]: &[u32; 0] = {
+    let mut _0: &[u32; 0];
+    let mut _1: [u32; 0];
+
+    bb0: {
+        _1 = [];
+        _0 = &_1;
+        return;
+    }
+}
+
+fn empty_len() -> usize {
+    let mut _0: usize;
+    let _1: &&[u32];
+    let mut _2: &[u32];
+
+    bb0: {
+        _1 = const {alloc6: &&[u32]};
+        _2 = no_retag copy (*_1);
+        _0 = PtrMetadata(copy _2);
+        return;
+    }
+}
+
+alloc6 (static: EMPTY, size: 16, align: 8) {
+    ╾─────alloc8<imm>─────╼ 00 00 00 00 00 00 00 00 │ ╾──────╼........
+}
+
+alloc8 (size: 0, align: 4) {}
+
+fn <impl at constructs_inputs.rs:33:1: 33:17>::value(_1: &Q) -> u32 {
+    debug self => _1;
+    let mut _0: u32;
+
+    bb0: {
+        _0 = const 1_u32;
+        return;
+    }
+}
+
+static DYNAMIC: &dyn Value = {
+    let mut _0: &dyn Value;
+    let mut _1: &Q;
+    let _2: &Q;
+    let _3: Q;
+    let mut _4: &Q;
+
+    bb0: {
+        StorageLive(_1);
+        StorageLive(_2);
+        _4 = const DYNAMIC::promoted[0];
+        _2 = &(*_4);
+        _1 = &(*_2);
+        _0 = move _1 as &dyn Value (PointerCoercion(Unsize, Implicit));
+        StorageDead(_2);
+        StorageDead(_1);
+        return;
+    }
+}
+
+const DYNAMIC::promoted[0]: &Q = {
+    let mut _0: &Q;
+    let mut _1: Q;
+
+    bb0: {
+        _1 = Q;
+        _0 = &_1;
+        return;
+    }
+}
+
+fn through_vtable() -> u32 {
+    let mut _0: u32;
+    let _1: &&dyn Value;
+    let mut _2: &dyn Value;
+
+    bb0: {
+        _1 = const {alloc9: &&dyn Value};
+        _2 = no_retag copy (*_1);
+        _0 = <dyn Value as Value>::value(copy _2) -> [return: bb1, unwind continue];
+    }
+
+    bb1: {
+        return;
+    }
+}
+
+alloc9 (static: DYNAMIC, size: 16, align: 8) {
+    ╾────alloc11<imm>─────╼ ╾───────alloc12───────╼ │ ╾──────╼╾──────╼
+}
+
+alloc11 (size: 0, align: 1) {}
+
+alloc12 (vtable: impl Value for Q)
+
+static BORROWED: &u32 = {
+    let mut _0: &u32;
+    let _1: &u32;
+    let _2: *const u32;
+
+    bb0: {
+        StorageLive(_1);
+        StorageLive(_2);
+        _2 = const {alloc13: *const u32};
+        _1 = &(*_2);
+        _0 = &(*_1);
+        StorageDead(_1);
+        return;
+    }
+}
+
+alloc13 (extern static: OUTSIDE)
+
+fn outside() -> u32 {
+    let mut _0: u32;
+    let mut _1: &&u32;
+    let mut _2: &u32;
+
+    bb0: {
+        _1 = const {alloc14: &&u32};
+        _2 = no_retag copy (*_1);
+        _0 = copy (*_2);
+        return;
+    }
+}
+
+alloc14 (static: BORROWED, size: 8, align: 8) {
+    ╾────alloc13<imm>─────╼                         │ ╾──────╼
+}
+
+alloc13 (extern static: OUTSIDE)
+
+const DELAY: Duration = {
+    let mut _0: std::time::Duration;
+
+    bb0: {
+        ConstEvalCounter;
+        _0 = Duration::from_secs(const 3_u64) -> [return: bb1, unwind continue];
+    }
+
+    bb1: {
+        return;
+    }
+}
+
+fn delay() -> u64 {
+    let mut _0: u64;
+    let mut _1: &std::time::Duration;
+
+    bb0: {
+        _1 = const delay::promoted[0];
+        _0 = Duration::as_secs(move _1) -> [return: bb1, unwind continue];
+    }
+
+    bb1: {
+        return;
+    }
+}
+
+const delay::promoted[0]: &Duration = {
+    let mut _0: &std::time::Duration;
+    let mut _1: std::time::Duration;
+
+    bb0: {
+        _1 = const DELAY;
+        _0 = &_1;
+        return;
+    }
+}
+
+fn inline_const() -> u32 {
+    let mut _0: u32;
+
+    bb0: {
+        _0 = const inline_const::{constant#0};
+        return;
+    }
+}
+
+inline_const::{constant#0}: u32 = {
+    let mut _0: u32;
+    let mut _1: (u32, bool);
+
+    bb0: {
+        _1 = AddWithOverflow(const 3_u32, const 4_u32);
+        assert(!move (_1.1: bool), "attempt to compute `{} + {}`, which would overflow", const 3_u32, const 4_u32) -> [success: bb1, unwind continue];
+    }
+
+    bb1: {
+        _0 = move (_1.0: u32);
+        return;
+    }
+}
+
+fn quote(_1: &mut String) -> () {
+    debug out => _1;
+    let mut _0: ();
+    let _2: ();
+    let _3: ();
+    let _4: ();
+    let mut _5: &str;
+
+    bb0: {
+        _2 = String::push(copy _1, const '"') -> [return: bb1, unwind continue];
+    }
+
+    bb1: {
+        _3 = String::push(copy _1, const '\'') -> [return: bb2, unwind continue];
+    }
+
+    bb2: {
+        _5 = const "a -> b";
+        _4 = String::push_str(copy _1, move _5) -> [return: bb3, unwind continue];
+    }
+
+    bb3: {
+        return;
+    }
+}
+
+alloc29 (size: 6, align: 1) {
+    61 20 2d 3e 20 62                               │ a -> b
+}
+
+fn one() -> u32 {
+    let mut _0: u32;
+
+    bb0: {
+        _0 = const 1_u32;
+        return;
+    }
+}
+
+static POINTER: fn() -> u32 = {
+    let mut _0: fn() -> u32;
+
+    bb0: {
+        _0 = one as fn() -> u32 (PointerCoercion(ReifyFnPointer(Safe), Implicit));
+        return;
+    }
+}
+
+fn through_pointer() -> u32 {
+    let mut _0: u32;
+    let mut _1: fn() -> u32;
+    let mut _2: &fn() -> u32;
+
+    bb0: {
+        _2 = const {alloc20: &fn() -> u32};
+        _1 = copy (*_2);
+        _0 = move _1() -> [return: bb1, unwind continue];
+    }
+
+    bb1: {
+        return;
+    }
+}
+
+alloc20 (static: POINTER, size: 8, align: 8) {
+    ╾───────alloc21───────╼                         │ ╾──────╼
+}
+
+alloc21 (fn: one)
+
+fn has_asm(_1: u64) -> u64 {
+    debug x => _1;
+    let mut _0: u64;
+    let _2: u64;
+    scope 1 {
+        debug y => _2;
+    }
+
+    bb0: {
+        asm!("mov {0}, {1} /* -> */", out(reg) _2, in(reg) copy _1, options()) -> [return: bb1, unwind unreachable];
+    }
+
+    bb1: {
+        _0 = copy _2;
+        return;
+    }
+}
+
+fn asm_lines() -> () {
+    let mut _0: ();
+
+    bb0: {
+        asm!("nop
+nop /* " */", options()) -> [return: bb1, unwind unreachable];
+    }
+
+    bb1: {
+        return;
+    }
+}
+
+fn asm_noreturn() -> ! {
+    let mut _0: !;
+
+    bb0: {
+        asm!("ud2", options(NORETURN)) -> unwind unreachable;
+    }
+}
+
+fn control(_1: u32) -> u32 {
+    debug x => _1;
+    let mut _0: u32;
+    let mut _2: bool;
+
+    bb0: {
+        _2 = Gt(copy _1, const 1_u32);
+        switchInt(move _2) -> [0: bb2, otherwise: bb1];
+    }
+
+    bb1: {
+        _0 = Sub(copy _1, const 1_u32);
+        goto -> bb3;
+    }
+
+    bb2: {
+        _0 = Add(copy _1, const 1_u32);
+        goto -> bb3;
+    }
+
+    bb3: {
+        return;
+    }
+}

@@ -79,10 +79,24 @@ also accepts three forms that ordinary crates produce:
 | The allocation behind a `static` | `alloc1 (static: G, size: 4, align: 4) {` | An allocation dump like any other; a repeated ID must still repeat byte for byte (#197) |
 | A coroutine body's layout (`async fn`, `async` block, async closure) | `coroutine layout { ... }`, `coroutine debug v => _s0;` | Metadata. Its shape is checked: the layout opens a closure body, its fields are numbered in order, and each `coroutine debug` names one of them (#198) |
 
+The pinned rustc also prints these, and each of them once made the parser
+refuse a whole crate:
+
+| Form | Example | Parsed as |
+|---|---|---|
+| An impl span inside an item path | `const <impl at src/a.rs:2:1: 2:9>::B: u32 = const 2_u32;` | The path ends at the first `: ` outside angle brackets |
+| One path for two items (statics in sibling blocks, the impls one macro writes) | `static f::V: u32 = {` twice | Both bodies are kept. A consumer that looks a path up refuses it when more than one body answers |
+| An anonymous constant (inline const, array length) | `f::{constant#0}: u32 = {` | A constant; only a path holding `::{constant#` may omit the keyword |
+| `->` in a type | `_0 = id as fn(u32) -> u32 (...)` | Part of the statement: a terminator's arrow is followed by a block, an unwind action or a list of them |
+| The character literal `'"'` | `String::push(copy _1, const '"')` | Opens no string |
+| Allocations with no bytes | `alloc1 (fn: id)`, `(vtable: impl T for A)`, `(extern static: E)`, `(size: 0, align: 4) {}` | Non-code, one line |
+| `ConstEvalCounter;` | | A statement |
+| `asm!`, over one or more lines (the template is not escaped) | `asm!("nop\nnop", options()) -> [return: bb1, unwind unreachable]` | An `InlineAsm` terminator; `rust_cfg` refuses its function |
+
 rustc prints a lone successor without brackets, so a bare `-> bbN` is only
-accepted on a call; on any other terminator it is still refused. The parser
+accepted on a call or `asm!`; on any other terminator it is still refused. The parser
 rejects an unknown header/compiler, unknown statement or terminator shape,
-duplicate body/block identifiers and missing or malformed successors. It
+duplicate block identifiers and missing or malformed successors. It
 does not attempt expression semantics or support every rustc MIR construct:
 unsupported shapes fail closed for the artifact. Coverage on the entire
 pilot remains a qualification task. No score is enabled by successful parsing or lowering.
@@ -100,7 +114,10 @@ rustc --crate-name forms_inputs --crate-type lib --edition 2021 \
   --emit=mir forms_inputs.rs
 ```
 
-`forms_inputs.mir` holds the three forms above: an unwind-only call,
+`constructs_inputs.mir` holds the forms of the second table; its command is at
+the top of `constructs_inputs.rs` and needs an x86-64 target (`asm!`).
+
+`forms_inputs.mir` holds the three forms of the first table: an unwind-only call,
 statics (one whose path is `<Unit as Get>::get::X`), `async fn`s, an `async`
 block and an async closure.
 
@@ -146,6 +163,7 @@ Lowering rules:
 | Explicit panic/assert/debug_assert (when compiled) | Ordinary source switch/call structure retained, including diverging EXIT |
 | Return | Edge to EXIT |
 | Cleanup or unwinder-only path | Excluded; reached unsupported non-cleanup resume/terminate is ineligible |
+| `asm!` | Ineligible (`UnsupportedTerminator`): it has no source-level edge rule |
 | `async fn` (also `gen fn`, `async gen fn`): return type `{async fn body of ...}` | Ineligible (`CoroutineFunction`). Its MIR body only builds the coroutine; the source body is the coroutine's closure body, which is a closure and also ineligible |
 | A function returning an `async` block or closure | Eligible. Its own body is the source body, and the block is opaque in it like a closure |
 
@@ -165,7 +183,7 @@ boundaries, explicit panic/assert/assert_eq and debug_assert, as well as
 implicit overflow/bounds checks. Only the `debug_assert!` graph changes
 between the two builds. The pinned compiler can repeat non-code allocation
 dumps for distinct bodies; identical dumps are accepted, conflicting
-duplicate IDs are rejected. Duplicate function/block IDs remain errors.
+duplicate IDs are rejected. A duplicate block ID remains an error.
 
 Reproduce both artifacts in `crates/freshbench/tests/fixtures/rust`:
 
