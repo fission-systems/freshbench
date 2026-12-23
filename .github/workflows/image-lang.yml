@@ -3,7 +3,8 @@ name: build-image-lang
 # (BUILD_IMAGE_CROSS: GCC 16.2.0, Clang 23.1.6, llvm-strip, cross toolchains for aarch64) with the
 # repository's fbcc.py, so fbcxx-* add -ffunction-sections and -Wl,--emit-relocs (CPP-6). Pushes to
 # the org's GHCR and records the digest, the toolchain versions and the sha256 of the scripts baked
-# in. The digest is then committed as BUILD_IMAGE_LANG in ci/pins.env; qualify-m2-cpp.yml refuses
+# in. The digest is then committed in ci/pins.env under the pin of each corpus that takes it
+# (BUILD_IMAGE_CPP_R2, _GO, _RUST, _ZIG; BUILD_IMAGE_LANG is m2-cpp r1's and stays); the workflows refuse
 # an image that is not pinned by digest. Before the push, the image builds build/m2_smoke/ with the
 # qualification's own confined `docker run` (build/m2_qualify.py smoke), and each of the image's Zigs (the
 # proposed m2-zig) builds build/m2_zig_smoke/ in every mode of selection/m2-zig/rule.json on both

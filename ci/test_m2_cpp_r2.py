@@ -78,7 +78,7 @@ class ImageTest(unittest.TestCase):
         self.assertRegex(pin, r"^ghcr\.io/fission-systems/freshbench-build-lang@sha256:[0-9a-f]{64}$")
         record = (SEL / "toolchains.txt").read_text()  # written by the image-lang.yml run that built this digest
         self.assertIn(f"image={pin}\n", record)
-        # build/fbcc.py at 3fc088a, the image's commit; the drivers also ask the image itself (check_wrapper)
+        # build/fbcc.py at e04e33b, the image's commit; the drivers also ask the image itself (check_wrapper)
         self.assertIn("a1ae0c46208affec1d13d4ce1e6c3e18b5f65fb3d5eb7a3de2f6278069dec5e1  /usr/local/bin/fbcc\n", record)
 
 

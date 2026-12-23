@@ -131,7 +131,7 @@ narrows it), and requires every build to be a prepared unit with rows and
 at least one ABI-applicable signature.
 
 `.github/workflows/rust-smoke.yml` runs it in the pinned language image
-(`BUILD_IMAGE_LANG`) with the image's own linkers, so no build is
+(`BUILD_IMAGE_RUST`) with the image's own linkers, so no build is
 diagnostic. It runs on pull requests that touch the Rust preparation path,
 and by hand; it is a test, never a benchmark result. Outside the image, with
 the pinned compiler and its AArch64 target on PATH, an AArch64 cross GCC,

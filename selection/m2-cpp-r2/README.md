@@ -40,7 +40,7 @@ compilers and packages and a newer wrapper (item 14). Nothing is changed to rais
 rename or correctly retry failures, and the licence-policy items (11) are proposals for the owner,
 not fixes.
 
-Items 1 to 5 and 13 to 16 are implemented (16 needs the next image). Items 6 to 12 need code after the decisions; the
+Items 1 to 5 and 13 to 16 are implemented. Items 6 to 12 need code after the decisions; the
 workflow also needs the rule path as an input instead of the fixed `selection/m2-cpp/rule.json`.
 
 ## Candidate scope (owner, 2026-12-21)
@@ -134,8 +134,8 @@ copyleft included. Since 2026-12-22 the licence is the one GitHub detected (`git
 gate (§3.2, §3.4) have no gate to act on in r2. They stay as r1's record.
 
 **D4. Build image.** (a) Keep r1's compilers and packages (recommended; since M2-D28 the pin is
-`BUILD_IMAGE_CPP_R2`, which differs from r1's image in the wrapper, `fb_postbuild.py`, `build_go.py` and
-the Zig releases, the last two of which C++ does not use; its record is `toolchains.txt` here); (b) add a fixed set of C++ development
+`BUILD_IMAGE_CPP_R2`, which differs from r1's image in the wrapper, `fb_postbuild.py`, the builders and the Zig
+releases, of which C++ uses the wrapper, `fb_postbuild.py` and `build_project`; its record is `toolchains.txt` here); (b) add a fixed set of C++ development
 packages from the same Debian snapshot (Eigen, Boost, fmt, nlohmann-json, OpenCV, …), a new
 image digest; (c) allow network fetches during the build (FetchContent, CPM): not recommended,
 the fetched code is not pinned by the candidate's commit. In the 26-candidate sample only 3 show
