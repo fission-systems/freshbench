@@ -349,9 +349,10 @@ pub fn parse(text: &str, rustc_version: &str) -> Result<Vec<Body>, String> {
         // Allocation dumps aren't code bodies. Retain no graph for them.
         if let Some((id, rest)) = header.split_once(" (") {
             if id.strip_prefix("alloc").and_then(number).is_some() {
-                // A function, a vtable and a foreign static have no bytes to
-                // dump, and an empty allocation closes on its own line.
-                let one_line = ["fn: ", "vtable: impl ", "extern static: "]
+                // A function, a vtable, a foreign static and a static named
+                // by a constant have no bytes to dump, and an empty allocation
+                // closes on its own line.
+                let one_line = ["fn: ", "vtable: impl ", "extern static: ", "static: "]
                     .iter()
                     .any(|p| {
                         rest.strip_prefix(p)
@@ -381,14 +382,23 @@ pub fn parse(text: &str, rustc_version: &str) -> Result<Vec<Body>, String> {
                         }
                     }
                 }
-                // rustc repeats the same constant allocation dump after
-                // different bodies (e.g. assert! and debug_assert!). Only
-                // byte-identical repetitions are valid, not conflicts.
-                if let Some(previous) = allocations.insert(id, dump.clone()) {
-                    if previous != dump {
-                        return Err(err("conflicting allocation dump"));
-                    }
+                // rustc repeats an allocation after each body that reaches it
+                // (e.g. assert! and debug_assert!). Repeats must agree: on the
+                // static they name, and byte for byte between dumps. A body
+                // that only names a static has no dump to compare.
+                let path = rest
+                    .strip_prefix("static: ")
+                    .map(|r| match r.split_once(", size: ") {
+                        Some((path, _)) => (path, false),
+                        None => (r.strip_suffix(')').unwrap_or(r), true),
+                    });
+                let what = path.map_or(header, |(path, _)| path);
+                let dump = (!path.is_some_and(|(_, bare)| bare)).then_some(dump);
+                let seen = allocations.entry(id).or_insert((what, None));
+                if seen.0 != what || (seen.1.is_some() && dump.is_some() && seen.1 != dump) {
+                    return Err(err("conflicting allocation dump"));
                 }
+                seen.1 = seen.1.take().or(dump);
                 continue;
             }
         }
@@ -894,6 +904,26 @@ mod tests {
                 "{header} -> {unknown}"
             );
         }
+    }
+
+    // In a constant's body rustc names a static and does not evaluate it.
+    #[test]
+    fn a_static_named_by_a_constant_has_no_dump() {
+        let line = CONSTRUCTS
+            .lines()
+            .find(|l| l.ends_with("(static: SOURCE)"))
+            .unwrap();
+        let text = only("const ALIAS") + "\n" + line + "\n";
+        assert!(parse(&text, &version()).is_ok());
+        // Another body dumps the same allocation in full. The two agree when
+        // they name the same static.
+        let id = line.split_once(' ').unwrap().0;
+        assert!(CONSTRUCTS.contains(&format!("{id} (static: SOURCE, size: 4, align: 4) {{")));
+        assert!(parse(CONSTRUCTS, &version()).is_ok());
+        let other = CONSTRUCTS.replacen("(static: SOURCE)", "(static: OTHER)", 1);
+        assert!(parse(&other, &version())
+            .unwrap_err()
+            .contains("conflicting allocation"));
     }
 
     #[test]

@@ -50,4 +50,8 @@ pub fn has_asm(x: u64) -> u64 {
 }
 pub fn asm_lines() { unsafe { std::arch::asm!("nop", "nop /* \" */") } }
 pub fn asm_noreturn() -> ! { unsafe { std::arch::asm!("ud2", options(noreturn)) } }
+pub static SOURCE: u32 = 5;
+pub const ALIAS: &u32 = &SOURCE;
+pub fn through_alias() -> u32 { *ALIAS }
+pub fn read_source() -> u32 { SOURCE }
 pub fn control(x: u32) -> u32 { if x > 1 { x - 1 } else { x + 1 } }
