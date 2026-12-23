@@ -83,12 +83,12 @@ class BuilderTest(unittest.TestCase):
 
     def test_every_pinned_image_of_an_open_rule_was_built_with_the_limit(self):
         # each pin is the image its toolchain record names, and the record has the sha256 of the builder
-        # with FB_STEP_TIMEOUT (build/ at e04e33b, the images' commit)
+        # with FB_STEP_TIMEOUT (build/ at 905dc44, the images' commit)
         pins = dict(l.split("=", 1) for l in (ROOT / "ci" / "pins.env").read_text().splitlines()
                     if l and not l.startswith("#"))
-        project = "f7b8b74ac848bdea54996599b04f1b92dd73fb4666b3b948d11506857c3df7c4  /usr/local/bin/build_project\n"
-        go = "f899aab366a36d99c5c97b6e4a37278ba010cbe2d2c927d50f2e4b645b409b8f  /usr/local/bin/build_go.py\n"
-        rust = "d8467a610bd1a1a6cb8ada2ffbb1f386497bee837818d6498ab276fe1893394f  /usr/local/bin/build_rust.py\n"
+        project = "5aa06ff5e9222baad91352d7726fa27a1ca0f3b9c091fc5bc0d0a7137025fedb  /usr/local/bin/build_project\n"
+        go = "498fd4ce21c252d7c1d84864f4ceeaf047d4b881f54ae7b3e323846dd96b3f59  /usr/local/bin/build_go.py\n"
+        rust = "589e3755a58c7970b0cb15da98de4ebb6f37bb306a46b560186ba2bad9d371bb  /usr/local/bin/build_rust.py\n"
         for var, record, builder in (("BUILD_IMAGE_M2C", "corpus/m2-c", project),
                                      ("BUILD_IMAGE_CPP_R2", "selection/m2-cpp-r2", project),
                                      ("BUILD_IMAGE_GO", "corpus/m2-go", go), ("BUILD_IMAGE_RUST", "corpus/m2-rust", rust)):

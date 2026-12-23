@@ -12,7 +12,7 @@ on Hugging Face. M1 is untouched.
 | rule | [`selection/m2-c/rule.json`](../../selection/m2-c/rule.json) (proposed) |
 | candidates | [`selection/m2-c/candidates.json`](../../selection/m2-c/candidates.json) (header) and `candidates.jsonl.gz`: 20,563 in three star bands, ordered; a prefix of each band pinned |
 | qualification | `.github/workflows/qualify-m2-c.yml`, `build/m2_qualify.py` |
-| build image | `build/Dockerfile.c`, built by `.github/workflows/image-c.yml` (run 51205974831, 2026-12-23) and pinned as `BUILD_IMAGE_M2C` in `ci/pins.env`; toolchain record in [`toolchains.txt`](toolchains.txt) |
+| build image | `build/Dockerfile.c`, built by `.github/workflows/image-c.yml` (run 51348774460, 2026-12-23) and pinned as `BUILD_IMAGE_M2C` in `ci/pins.env`; toolchain record in [`toolchains.txt`](toolchains.txt) |
 | dataset | `sjkim1127/freshbench-m2-c` (one dataset repository per corpus, M2-D19), at a revision this README will pin |
 
 ## What m2-c takes from M1 and from m2-cpp
@@ -206,7 +206,7 @@ Until then nothing is dispatched: the rule is proposed, and the workflow refuses
 
 1. The owner decides the items above and the qualification code reads the open rule (above); the
    rule's `status` changes in a reviewed commit.
-2. **Image.** Done on 2026-12-23: `image-c.yml` run 51205974831 (its smoke built `build/m2_smoke_c/`
+2. **Image.** Done on 2026-12-23: `image-c.yml` run 51348774460 (its smoke built `build/m2_smoke_c/`
    at O0 with both compilers on all four architectures and checked the relocation section and the
    strip before the push); digest in `ci/pins.env`, toolchain record in `toolchains.txt`.
 3. **Qualification**, one `qualify-m2-c.yml` window at a time (at most 64 candidates: four
