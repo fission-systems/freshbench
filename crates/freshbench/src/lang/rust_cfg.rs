@@ -133,6 +133,7 @@ pub fn build(source: SourceAssociation<'_>) -> Result<Graph, Ineligible> {
             | TerminatorKind::Unreachable
             | TerminatorKind::Resume
             | TerminatorKind::UnwindTerminate => term.normal.is_empty(),
+            TerminatorKind::InlineAsm => return Err(unsupported()),
         };
         let requires_unwind = matches!(
             term.kind,
@@ -165,7 +166,8 @@ pub fn build(source: SourceAssociation<'_>) -> Result<Graph, Ineligible> {
             // constructs have no qualified source rule.
             TerminatorKind::Unreachable
             | TerminatorKind::Resume
-            | TerminatorKind::UnwindTerminate => {
+            | TerminatorKind::UnwindTerminate
+            | TerminatorKind::InlineAsm => {
                 return Err(unsupported());
             }
         }
@@ -382,6 +384,32 @@ mod tests {
 
     fn graph(bodies: &[Body], name: &str) -> Graph {
         build(SourceAssociation::Unique(body(bodies, name))).unwrap()
+    }
+
+    // `asm!` has no source-level edge rule. Its function is refused; the other
+    // functions of the artifact keep their graphs.
+    #[test]
+    fn inline_asm_refuses_only_its_own_function() {
+        let bodies = parsed(include_str!(
+            "../../tests/fixtures/rust/constructs_inputs.mir"
+        ));
+        for name in [
+            "has_asm",
+            "asm_lines",
+            "asm_noreturn",
+            "asm_goto",
+            "asm_goto_two",
+        ] {
+            assert_eq!(
+                build(SourceAssociation::Unique(body(&bodies, name))).unwrap_err(),
+                Ineligible::UnsupportedTerminator {
+                    block: 0,
+                    kind: TerminatorKind::InlineAsm
+                },
+                "{name}"
+            );
+        }
+        assert_invariants(&graph(&bodies, "control"));
     }
 
     fn assert_invariants(g: &Graph) {
