@@ -1438,6 +1438,11 @@ same measurement are open:
 differently gets no fallback, the added `-fno-builtin` breaks a link that leaves out `-lm`, and a
 compile that names `gcc` itself in a native build bypasses the wrapper.
 
+**M2-D32. More architectures for the language corpora.** *Decided 2026-12-23 (owner).* i686,
+ARMv7, RISC-V 64, MIPS and PowerPC are added to C++, Rust, Go, Zig and Swift where a toolchain
+exists, with a project accepted per architecture. Amends M2-D6 and CPP-3 for the new architectures.
+Design and blockers: `rfc-m2-architectures.md`. No rule is amended yet.
+
 ## 13. Implementation order
 
 Each step is its own PR. Nothing is dispatched before its decisions are taken.
