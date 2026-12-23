@@ -29,6 +29,8 @@ Numbers marked *measured* were counted during the audit; *paper* numbers are est
 | 12 | ~~if the pool runs out before 30 qualifiers, the corpus is every qualifier (D6)~~ superseded: each popularity band is its first 10 qualifiers or, short, every qualifier of the band with its count | §6: the pool is projected to give about 12 (paper) | stop rule only |
 | 13 | an ELF file of the candidate's own source tree is not build output (`exclude_prebuilt`, M2-D28) | budget run 51060180970: `build_project` collects every ELF left in the tree, so one committed library without `.rela.text` rejected the project | not measured on r1's pool |
 | 14 | C gets the relocation-truth flags too (`c_relocations`, M2-D28), from `BUILD_IMAGE_CPP_R2` | the same run: a C test or a bundled C library linked by `fbcc-<cc>` had no `.rela.text` | not measured on r1's pool |
+| 15 | a tree with nothing in its root that `build_project` builds from is `no_build_system` in the screen (`require_build_system`, M2-D29) | the same run: 20 of 64 projects took a job per architecture to say so | verdicts named by their cause; none qualifies either way |
+| 16 | a build command is cut by the build budget, as `build_timeout`, not after 1,500 s as `build_failed` (M2-D29) | the same run: `grpc` | not measured on r1's pool |
 
 From the owner's candidate scope (not from the audit): the window (no cutoff, no star cap, every
 OSI licence and `other`, 2 GiB), the licence gate `github-osi`, the popularity strata, the size strata
@@ -38,7 +40,7 @@ compilers and packages and a newer wrapper (item 14). Nothing is changed to rais
 rename or correctly retry failures, and the licence-policy items (11) are proposals for the owner,
 not fixes.
 
-Items 1 to 5, 13 and 14 are implemented. Items 6 to 12 need code after the decisions; the
+Items 1 to 5 and 13 to 16 are implemented (16 needs the next image). Items 6 to 12 need code after the decisions; the
 workflow also needs the rule path as an input instead of the fixed `selection/m2-cpp/rule.json`.
 
 ## Candidate scope (owner, 2026-12-21)

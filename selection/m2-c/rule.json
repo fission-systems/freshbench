@@ -182,6 +182,7 @@
  ],
  "require_rela_text": true,
  "exclude_prebuilt": true,
+ "require_build_system": true,
  "relocation_sections": {
   "x86_64": ".rela.text",
   "i686": ".rel.text",

@@ -53,6 +53,9 @@ What a rule may change (each key absent means the C++ behaviour above; m2-c sets
                        source tree is not build output. build_project collects every ELF left in the
                        tree, committed ones included; such a file is dropped from the snapshot
                        before any gate, the count and the strip, and recorded (`prebuilt`)
+  require_build_system true: a tree whose root has no file `build_project` builds from (BUILD_FILES, or
+                       an executable `configure`) is `no_build_system` in the screen. Without the key
+                       every architecture's build job finds that out (`build_failed`)
   c_relocations        true: the wrapper gives C the relocation-truth flags C++ always gets
                        (FB_C_RELOC_TRUTH, build/fbcc.py), so a C program or library of a C++ project
                        carries .rela.text too. Refused when the image's wrapper has no such switch
@@ -80,6 +83,9 @@ unless `audit_open` finds it to be the rule's (`load_candidates`). Then:
   large_repository_budgets  replaces `budget_s` and the output caps (`effective_rule`, M2-D23); the
                        workflows' `timeout-minutes` hold `screen_job_seconds` and `build_job_seconds`
                        (ci/test_m2_qualify_open.py fails when they drift).
+  FB_STEP_TIMEOUT      every container gets the rule's build budget as the limit of one build command
+                       (M2-D29); a command cut there is `build_timeout`, and an image whose builder
+                       cut one at a limit of its own is refused (`step_cut`).
   github-osi           a rule may not keep M2-D21's `manifest_license` (superseded); a language's
                        fetched dependencies go through `dependency_licenses` (a licence file each).
 A rule without `popularity_strata` (m2-cpp r1) plans and decides exactly as before.
@@ -114,6 +120,8 @@ PASS = {"screened", "qualifies"}
 # has_main: the C++ pilot's rule (lang_pilot.qualify), on regular files only
 MAIN_RE = re.compile(r"\bmain\s*\(", re.M)
 MAIN_EXT = (".cc", ".cpp", ".cxx", ".c++")
+# what build_project.py detects in the root, `configure` (which must be executable) apart
+BUILD_FILES = ("CMakeLists.txt", "meson.build", "configure.ac", "configure.in", "Makefile", "makefile", "GNUmakefile")
 MAIN_SKIP = ("vendor", "third_party", "thirdparty", "external", "deps", "test", "tests")
 
 
@@ -507,6 +515,15 @@ def has_main(src, exts=MAIN_EXT):
     return False
 
 
+def has_build_system(src):
+    """Whether build_project finds something to build in the root of `src`. A link counts, wherever it
+    leads: only a tree the builder is certain to refuse is refused here."""
+    if any(os.path.lexists(os.path.join(src, n)) for n in BUILD_FILES):
+        return True
+    p = os.path.join(src, "configure")
+    return os.path.islink(p) or os.access(p, os.X_OK)
+
+
 def license_texts(src):
     """Every licence file of the tree, submodules and vendored directories included, relative to
     it: regular files only, never a symlink, never a path outside the tree."""
@@ -620,6 +637,8 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     v["submodules"] = subs
     if rule.get("require_main", True) and not has_main(src, rule.get("main_extensions", MAIN_EXT)):
         return {**v, "result": "no_main"}
+    if rule.get("require_build_system") and not has_build_system(src):
+        return {**v, "result": "no_build_system"}
     texts = license_texts(src)
     v["license_files"] = texts
     for rel in texts:  # CPP-7: licence files ship with the corpus
@@ -714,6 +733,8 @@ def docker_cmd(rule, image, mounts, args, name):
            "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp"]
     if rule.get("c_relocations"):
         cmd += ["-e", "FB_C_RELOC_TRUTH=1"]
+    if is_open(rule):
+        cmd += ["-e", f"FB_STEP_TIMEOUT={rule['budget_s']['build']}"]
     for m in mounts:
         cmd += ["-v", m]
     return cmd + [image] + args
@@ -729,6 +750,28 @@ def check_wrapper(rule, image):
     if p.returncode or "c_reloc_truth=1" not in p.stdout.split():
         raise SystemExit(f"{rule['corpus']} sets c_relocations, but the wrapper of {image} does not have "
                          f"FB_C_RELOC_TRUTH (exit {p.returncode}): {(p.stdout + p.stderr).strip()[-300:]}")
+
+
+def step_cut(rule, image, bj):
+    """Whether the builder cut a command of this build (rc -999), which is a timeout and no failure of
+    the candidate's. Refuses an image whose builder cut it at a limit other than the rule's budget:
+    the verdict would blame the candidate for the image. A rule without strata keeps its record."""
+    steps = bj.get("steps")
+    if not is_open(rule) or not isinstance(steps, list) or \
+            not any(isinstance(s, dict) and s.get("rc") == -999 for s in steps):
+        return False
+    if bj.get("step_timeout_s") != rule["budget_s"]["build"]:
+        raise SystemExit(f"{rule['corpus']}: the builder of {image} cut a command at its own limit "
+                         f"({bj.get('step_timeout_s')}), not at the rule's {rule['budget_s']['build']} s: it does "
+                         "not take FB_STEP_TIMEOUT")
+    return True
+
+
+def limit_problem(rule, bj):
+    """Why the builder that wrote this record does not take the rule's limit for one command, or None."""
+    if not is_open(rule) or bj.get("step_timeout_s") == rule["budget_s"]["build"]:
+        return None
+    return "build.json has no step_timeout_s of the rule's build budget: the builder does not take FB_STEP_TIMEOUT"
 
 
 def docker_kill(name):
@@ -837,7 +880,7 @@ def run_build(rule, image, src, builds_dir, name, comp, cfg, arch, logs=None):
             return "timeout", None
     bj = read_record(os.path.join(d, "build.json"), dict)
     if bj is not None:
-        return "ok", bj
+        return ("timeout", None) if step_cut(rule, image, bj) else ("ok", bj)
     if p.returncode == 124:
         return "timeout", None
     if p.returncode in (125, 126, 127):
@@ -1181,8 +1224,9 @@ def smoke(rule, project):
                 continue
             status, bj = run_build(rule, image, os.path.abspath(project), bdir, name, comp, cfg, arch)
             snap = os.path.join(sdir, name)
-            why = status if status != "ok" else (snapshot(os.path.join(bdir, name), snap, bj, rule["max_build_output_bytes"],
-                                                          rule["max_build_output_files"])
+            why = status if status != "ok" else (limit_problem(rule, bj)
+                                                 or snapshot(os.path.join(bdir, name), snap, bj, rule["max_build_output_bytes"],
+                                                             rule["max_build_output_files"])
                                                  or check_build(bj, snap, True, reloc_section(rule, arch)))
             if not why:
                 infra, p = strip_and_verify(rule, image, snap, os.path.join(out, "strip"))

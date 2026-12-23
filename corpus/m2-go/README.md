@@ -156,7 +156,9 @@ The longest build took 3,416 s (`terraform-provider-azurerm`) and the longest co
 (`terraform-provider-google`), which the earlier 900 s would have cut as a `count_failed`. Every other
 build took at most 458 s. Each budget is at least 1.5 times the measured maximum. The measurement is
 partial: repository size is not build time, so a candidate outside those 200 may need more.
-`build_go.py` in the image also stops any single `go` command after 1,800 s; no build reached that.
+`build_go.py` in the pinned image also stops any single `go` command after 1,800 s; no build reached
+that. The next image takes the build budget as that limit (M2-D29); a command the pinned one cuts stops
+the job instead of giving a verdict.
 
 **Infrastructure failures** are `m2-cpp`'s: a fetch that fails after retries, docker itself (a failed
 image pull too), `vendor_fetch_failed`, `image_mismatch`, the count, a missing screened tree, a crash

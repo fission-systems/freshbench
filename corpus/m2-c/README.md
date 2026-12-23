@@ -31,10 +31,12 @@ so its behaviour is unchanged:
 | `exclude_fingerprints` | `overlap/decbench_token_fingerprints.json` | M1's precheck |
 | `relocation_sections` | `.rela.text` on x86_64 and AArch64, `.rel.text` on i686 and ARMv7 (ELF32 relocates with REL) | M2-D9 (a) |
 | `exclude_prebuilt` | an ELF file of the candidate's own source tree is not build output | M2-D28 |
+| `require_build_system` | a tree with nothing in its root that `build_project` builds from is `no_build_system` in the screen | M2-D29 |
 | `status: proposed` | `plan` refuses to open a window | this rule |
 
 The build image is the pinned M1 cross image (`BUILD_IMAGE_CROSS`: the same GCC 16.2.0, Clang
-23.1.6, sysroots and `build_project` that built M1) with two of this repository's scripts:
+23.1.6 and sysroots that built M1) with three of this repository's scripts (`build_project.py`, M1's
+builder with `FB_STEP_TIMEOUT` (M2-D29), is in the Dockerfile and in the next image, not in the pinned one):
 `build/fbcc.py`, whose `FB_C_RELOC_TRUTH=1` (set by the image) gives C the
 `-ffunction-sections -Wl,--emit-relocs` C++ always gets and adds `c_reloc_truth=1` to
 `--fb-version` (so every `build.json` records it), and `build/fb_postbuild.py`, which now reads the

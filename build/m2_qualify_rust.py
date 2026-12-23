@@ -508,7 +508,7 @@ def run_build(rule, image, src, builds_dir, name, cfg, triple, logs):
             return "timeout", None
     bj = mq.read_record(os.path.join(d, "build.json"), dict)
     if bj is not None:
-        return "ok", bj
+        return ("timeout", None) if mq.step_cut(rule, image, bj) else ("ok", bj)
     if p.returncode == 124:
         return "timeout", None
     if p.returncode in (125, 126, 127):

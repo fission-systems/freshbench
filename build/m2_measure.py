@@ -22,10 +22,13 @@ largest `size_kb` of the committed open snapshot, among the rows inside each ban
 (the rule's `pin_prefix` plus the snapshot's checked `extend` records, `m2_qualify.load_candidates`)
 that carry a commit; ties by the selection hash, ascending. All of them are screened, and the first
 `--top` in that order that pass are built (`gather`): qualification builds only what passes the
-screen, so the budgets must hold for the largest of those.
+screen, so the budgets must hold for the largest of those. `--order selection` takes instead the
+first `--tries` candidates of the rule's first qualification window (`m2_qualify.window`: hash order,
+the bands in turn): it shows what a qualification will meet, and its maxima never lower a budget.
 
 Commands (each one step of .github/workflows/measure-m2-budgets.yml):
-  plan    <language|all> [--top N] [--tries M] [--pins ci/pins.env] [--out plan.json] [--summary file.md]
+  plan    <language|all> [--top N] [--tries M] [--order size|selection] [--pins ci/pins.env]
+          [--out plan.json] [--summary file.md]
           the targets, rule, images and runners of each language; a language whose image is not pinned
           by digest in ci/pins.env is refused (alone: the command fails; under `all`: reported)
   screen  <lang> <index> <dir>          the driver's screen; <dir>/measurement.json, screen/, tree/
@@ -65,6 +68,12 @@ SELECTION = ("the {tries} candidate(s) with the largest `size_kb` pinned in the 
              "the rows inside each band's pinned prefix (the rule's pin_prefix plus the snapshot's checked "
              "extend records) that carry a commit, ties by the selection hash, ascending, are screened; the "
              "first {top} in that order that pass are built")
+IN_ORDER = ("the first {tries} candidate(s) of the rule's first qualification window (hash order inside each band's "
+            "pinned prefix, the bands taking one candidate each in turn) are screened; the first {top} in that "
+            "order that pass are built")
+ORDERS = {"size": SELECTION, "selection": IN_ORDER}
+ORDER_NOTE = ("The targets are in selection order, not the largest: a maximum here can raise a budget and must never "
+              "lower a budget.")
 MARGIN_TEXT = f"implied budget = max(300 s, measured maximum x {MARGIN}, rounded up to a multiple of {ROUND_S} s)"
 TELEMETRY = ("FRESHBENCH_SENTRY", "FISSION_SENTRY", "SENTRY_DSN")
 LOG_TAIL = 4000  # characters kept of a failed build's log: the qualify workflows keep the whole log, a measurement none
@@ -426,13 +435,23 @@ def largest(cands, top):
         raise SystemExit("the snapshot has no pinned prefix: only an open rule's snapshot is measured")
     rows = [r for r in cands["repos"] if r.get("commit") and r["band_index"] < prefix[r["band"]]]
     rows.sort(key=lambda r: (-r["size_kb"], r["hash"]))
+    return ranked(rows[:top])
+
+
+def in_order(rule, cands, top):
+    """The first `top` candidates `plan` of the qualification would open a window on."""
+    return ranked([cands["repos"][i] for i in mq.window(cands, {}, top, mq.decide_bands(rule, cands, {}))])
+
+
+def ranked(rows):
     return [{"rank": k + 1, "index": r["index"], "repo": r["full_name"], "hash": r["hash"], "commit": r["commit"],
              "size_kb": r["size_kb"], "band": r["band"], "band_index": r["band_index"], "stars": r["stars"],
-             "license": r["license"]} for k, r in enumerate(rows[:top])]
+             "license": r["license"]} for k, r in enumerate(rows)]
 
 
-def targets(lang, top=3, rule_path=None, snapshot=None):
-    return largest(rule_and_candidates(lang, rule_path, snapshot)[1], top)
+def targets(lang, top=3, rule_path=None, snapshot=None, order="size"):
+    rule, cands = rule_and_candidates(lang, rule_path, snapshot)
+    return in_order(rule, cands, top) if order == "selection" else largest(cands, top)
 
 
 def read_pins(path):
@@ -475,7 +494,9 @@ def rel(path):
     return os.path.relpath(p, REPO) if p.startswith(REPO + os.sep) else p
 
 
-def plan(language, top, pins, rule_paths=None, tries=None):
+def plan(language, top, pins, rule_paths=None, tries=None, order="size"):
+    if order not in ORDERS:
+        raise SystemExit(f"order {order!r} is not one of {', '.join(ORDERS)}")
     if language != "all" and language not in LANGUAGES:
         raise SystemExit(f"language {language!r} is not one of all, {', '.join(LANGUAGES)}")
     if not isinstance(top, int) or not 1 <= top <= MAX_TOP:
@@ -483,8 +504,8 @@ def plan(language, top, pins, rule_paths=None, tries=None):
     tries = top if tries is None else tries
     if not isinstance(tries, int) or not top <= tries <= MAX_TRIES:
         raise SystemExit(f"tries must be from top ({top}) to {MAX_TRIES}")
-    out = {"language": language, "top": top, "tries": tries,
-           "selection": SELECTION.format(top=top, tries=tries), "margin": MARGIN_TEXT,
+    out = {"language": language, "top": top, "tries": tries, "order": order,
+           "selection": ORDERS[order].format(top=top, tries=tries), "margin": MARGIN_TEXT,
            "hosted_job_limit_s": HOSTED_JOB_LIMIT_S, "languages": {}, "refused": {}, "screens": []}
     for lang in (LANGUAGES if language == "all" else [language]):
         spec = LANGUAGES[lang]
@@ -496,7 +517,7 @@ def plan(language, top, pins, rule_paths=None, tries=None):
                 raise SystemExit(why)
             out["refused"][lang] = why
             continue
-        ts = largest(cands, tries)
+        ts = in_order(rule, cands, tries) if order == "selection" else largest(cands, tries)
         out["languages"][lang] = {
             "corpus": rule["corpus"], "rule": rel(rp), "rule_sha256": sha256_of(rp), "status": rule.get("status"),
             "driver": f"build/{spec['driver']}.py", "arches": rule["arches"],
@@ -520,6 +541,8 @@ def plan_markdown(p):
              "Not a qualification: no verdict here is qualification evidence, nothing is committed.",
              f"Targets per language: {p['selection']}.",
              f"Every budget of the rule is raised to {HOSTED_JOB_LIMIT_S} s for the run; {p['margin']}.", ""]
+    if p["order"] == "selection":
+        lines += [ORDER_NOTE, ""]
     for lang, why in p["refused"].items():
         lines.append(f"* **{lang} refused**: {why}")
     for lang, L in p["languages"].items():
@@ -865,6 +888,8 @@ def summarize(pieces_dir, p, builds, out_dir):
           f"Not a qualification. Budgets raised to {HOSTED_JOB_LIMIT_S} s per step for the run; {MARGIN_TEXT} "
           f"(margin {MARGIN}). A value marked `>=` is a lower bound: the step was cut. The proposed rule edits come "
           "in a later reviewed change; nothing here edits a rule.", ""]
+    if p.get("order") == "selection":
+        md += [ORDER_NOTE, ""]
     for lang in LANGUAGES:
         if lang in p["refused"]:
             s = {"language": lang, "refused": p["refused"][lang], "partial": True, "missing": [], "jobs": []}
@@ -932,7 +957,7 @@ def summarize(pieces_dir, p, builds, out_dir):
             frees = [d["min_free_bytes"] for d in disk if "min_free_bytes" in d]
             cut = [job_id(r) for r in jobs if r.get("open") or r.get("exit")]
             s = {"language": lang, "corpus": L["corpus"], "rule": L["rule"], "rule_sha256": L["rule_sha256"],
-                 "status": L["status"], "targets": L["targets"], "selection": p["selection"], "margin": MARGIN_TEXT,
+                 "status": L["status"], "targets": L["targets"], "order": p.get("order", "size"), "selection": p["selection"], "margin": MARGIN_TEXT,
                  "screened_targets": len(L["targets"]), "wanted_targets": p["top"], "built_targets": built,
                  "qualified_targets": qualified, "failed_builds": failed,
                  "partial": bool(missing) or short, "missing": missing, "cut_or_ended_early": cut,
@@ -1008,9 +1033,9 @@ def main(argv):
         raise SystemExit(__doc__)
     cmd = argv[0]
     if cmd == "plan":
-        o, rest = opts(argv[1:], ("--top", "--tries", "--pins", "--out", "--summary"))
+        o, rest = opts(argv[1:], ("--top", "--tries", "--order", "--pins", "--out", "--summary"))
         p = plan(rest[0], int(o.get("--top", "3")), read_pins(o.get("--pins", os.path.join(REPO, "ci", "pins.env"))),
-                 tries=int(o["--tries"]) if "--tries" in o else None)
+                 tries=int(o["--tries"]) if "--tries" in o else None, order=o.get("--order", "size"))
         text = json.dumps(p, sort_keys=True)
         if "--out" in o:
             with open(o["--out"], "w") as f:

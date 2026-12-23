@@ -82,6 +82,32 @@ class TargetTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             mm.largest({"repos": rows}, 3)  # a snapshot without a pinned prefix is not an open rule's
 
+    def test_the_selection_order_is_the_first_qualification_windows(self):
+        for lang in LANGS:
+            rule, cands = mm.rule_and_candidates(lang)
+            want = mq.window(cands, {}, 12, mq.decide_bands(rule, cands, {}))
+            got = mm.targets(lang, 12, order="selection")
+            self.assertEqual([t["index"] for t in got], want, lang)
+            self.assertEqual([t["rank"] for t in got], list(range(1, 13)))
+            # the bands in turn, each in hash order from its start
+            names = [b["name"] for b in rule["popularity_strata"]["bands"]]
+            self.assertEqual([t["band"] for t in got[:len(names)]], names)
+            self.assertEqual({t["band_index"] for t in got[:len(names)]}, {0})
+
+    def test_a_plan_says_which_order_it_took(self):
+        p = mm.plan("c", 2, PINS, tries=6, order="selection")
+        self.assertEqual(p["order"], "selection")
+        self.assertEqual([t["index"] for t in p["languages"]["c"]["targets"]],
+                         [t["index"] for t in mm.targets("c", 6, order="selection")])
+        self.assertIn("qualification window", p["selection"])
+        self.assertNotIn("largest", p["selection"])
+        self.assertIn("never lower a budget", mm.plan_markdown(p))
+        size = mm.plan("c", 2, PINS, tries=6)
+        self.assertEqual(size["order"], "size")
+        self.assertNotIn("never lower a budget", mm.plan_markdown(size))
+        with self.assertRaisesRegex(SystemExit, "order"):
+            mm.plan("c", 2, PINS, tries=6, order="stars")
+
     def test_every_language_takes_its_targets_from_its_committed_snapshot(self):
         for lang in LANGS:
             rule, cands = mm.rule_and_candidates(lang)
@@ -653,6 +679,12 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(lang["options"], ["all", *LANGS])
         self.assertEqual(list(mm.LANGUAGES), list(LANGS))
         self.assertFalse(WORKFLOW.name.startswith("qualify-m2-"))  # not a qualification (test_m2_qualify_open)
+
+    def test_plan_gets_the_order(self):
+        o = self.on["workflow_dispatch"]["inputs"]["order"]
+        self.assertEqual((o["type"], o["options"], o["default"]), ("choice", ["size", "selection"], "size"))
+        plan = "\n".join(s.get("run", "") for s in self.wf["jobs"]["plan"]["steps"])
+        self.assertIn('--order "$ORDER"', plan)
 
     def test_plan_gets_the_number_of_candidates_to_screen(self):
         self.assertEqual(self.on["workflow_dispatch"]["inputs"]["tries"]["default"], "10")

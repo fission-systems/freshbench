@@ -42,6 +42,11 @@ jobs:
           # architecture with qualify-m2-cpp's own confined docker run (non-root, no capabilities,
           # no network), .rela.text and the strip verification
           FB_IMAGE="$img" python3 build/m2_qualify.py smoke selection/m2-cpp/rule.json build/m2_smoke | tee smoke.txt
+          # m2-cpp-r2: the same, with the C relocation switch and a builder that takes the rule's
+          # limit for one command (M2-D28, M2-D29)
+          FB_IMAGE="$img" python3 build/m2_qualify.py smoke selection/m2-cpp-r2/rule.json build/m2_smoke | tee -a smoke.txt
+          # build_rust has no smoke here (rust-smoke.yml builds with the pinned image): that it takes the limit
+          docker run --rm --network none "$img" grep -q FB_STEP_TIMEOUT /usr/local/bin/build_rust.py
           # and m2-go's: both configurations on both architectures (build_go's FB_GO_ARCH), the
           # architecture check and the as-built and no-pclntab strip
           FB_IMAGE="$img" python3 build/m2_qualify_go.py smoke selection/m2-go/rule.json build/m2_smoke_go | tee -a smoke.txt
@@ -57,7 +62,7 @@ jobs:
               /opt/llvm/bin/llvm-strip --version | head -2
               for a in x86_64 aarch64; do for c in gcc clang; do printf "%s %s: " "$a" "$c"; FB_ARCH=$a fbcxx-$c --fb-version; done; done
               echo "--- zig"; for z in /opt/zig-*/zig; do "$z" version; sha256sum "$z"; done
-              echo "--- scripts in the image"; sha256sum /usr/local/bin/fbcc /usr/local/bin/fb_postbuild.py /usr/local/bin/build_project'
+              echo "--- scripts in the image"; sha256sum /usr/local/bin/fbcc /usr/local/bin/fb_postbuild.py /usr/local/bin/build_project /usr/local/bin/build_go.py /usr/local/bin/build_rust.py'
           } | tee toolchains.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
