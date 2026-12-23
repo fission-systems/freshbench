@@ -1376,6 +1376,27 @@ architectures with binaries of its own, so this adds few qualifiers among large 
 *What it does not do.* A project whose build file is in a subdirectory, or that needs a library the
 image does not have, still fails.
 
+**M2-D30. Go: a replaced module is admitted when what replaces it is fixed.** *Decided 2026-12-23
+(owner, together with the Go scorer id change it causes).* The gate refused every `replace` that
+reached the build (`dependency_replaced`), which dropped 42 of the 200 candidates of the budget
+measurement (run 51102774809). None of the 42 pointed outside its repository. Now:
+* a replacement by a module at a version is admitted (go.sum fixes its content), and so is one by a
+  directory inside the repository (the pinned commit fixes it). A path that leaves the repository, by
+  its text or through a link, and anything else is still `dependency_replaced`;
+* the licence-file gate (M2-D25) looks at the code that is compiled: `vendor/<module>` holds the
+  replacement's files. A directory of the repository without a licence file of its own is covered by
+  the nearest one above it in the repository, never across a submodule's root, and the record names
+  these files (`repository_files`);
+* `prepare-go` admits a replaced module only with the same replacement in the build record and in the
+  qualification record. It also stops reading the SPDX records of the licence text gate, which M2-D25
+  dropped: with them no `m2-go` project could have been prepared. It checks the `github-osi` record
+  instead: the project's detected licence, and a licence file in the tree for every compiled module.
+
+*What it does not do.* Code from a replaced module, a directory of the repository included, is a
+dependency and not project-owned, so it gives no rows. `prepare-go` sees the source archive, which has
+no submodule marks, so the submodule boundary is checked in qualification only. How many of the 42 now
+qualify is not measured: the other gates still apply to them.
+
 ## 13. Implementation order
 
 Each step is its own PR. Nothing is dispatched before its decisions are taken.
@@ -1470,6 +1491,8 @@ Each point of the review of `fdd6da0` was verified before the text changed.
 
 **Revision 5 (2026-12-22).**
 
+* **Go admits a replaced module when a version or the repository fixes it** (M2-D30, new;
+  2026-12-23).
 * **A build is cut by its budget only, and a tree without a build system is refused in the screen**
   (M2-D29, new; 2026-12-23).
 * **Committed binaries are not build output, and C in a C++ project gets the relocation flags**

@@ -1,7 +1,7 @@
 //! Diagnostic Go corpus preparation from a pinned, compiler-input-recorded
 //! raw pilot. Selection never reads the stripped/decompiler outputs.
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
 use gimli::{AttributeValue, EndianSlice, RunTimeEndian};
@@ -454,6 +454,119 @@ fn select_binary(
     Ok(out)
 }
 
+/// The directory of the repository a `replace` path names, relative to its
+/// root: read by its text alone, it must never leave the repository.
+fn repository_dir(path: &str) -> Result<PathBuf> {
+    let mut out = PathBuf::new();
+    for c in Path::new(path).components() {
+        match c {
+            Component::CurDir => {}
+            Component::Normal(n) => out.push(n),
+            Component::ParentDir if out.pop() => {}
+            _ => bail!("replacement {path:?} leaves the repository"),
+        }
+    }
+    Ok(out)
+}
+
+/// The licence decision is qualification's `github-osi` gate
+/// (`build/m2_qualify_go.py`): the licence GitHub detected for the project, and
+/// a licence file for every vendored module a build can link. No licence text
+/// is read, there or here, so a non-OSI licence on vendored code is not
+/// detected. Preparation checks that `deps` (`projects/<project>/
+/// dependencies.json`, the screen's records) is that gate's record of this
+/// very tree, and that every module the compiler read is in it
+/// (`dependency_license_record`) with the replacement the build recorded. A
+/// replaced module is admitted when what replaces it is fixed: a module at a
+/// version (go.sum), or a directory of the repository (the pinned commit). Its
+/// code is `vendor/<module>`, whose files `sources` checks. A directory of the
+/// repository without a licence file of its own is covered by one above it
+/// (`repository_files`).
+fn licence_evidence(
+    deps: &serde_json::Value,
+    tree: &Path,
+    project_license: &str,
+    binaries: &[Binary],
+) -> Result<()> {
+    ensure!(
+        deps["license_gate"].as_str() == Some("github-osi"),
+        "not a github-osi qualification record"
+    );
+    ensure!(
+        !project_license.is_empty()
+            && project_license != "NOASSERTION"
+            && deps["license"].as_str() == Some(project_license),
+        "project licence {project_license:?} is not the one qualification admitted"
+    );
+    let in_tree =
+        |f: &str| safe_rel(f) && tree.join(f).symlink_metadata().is_ok_and(|m| m.is_file());
+    let files = |v: &serde_json::Value| -> Result<Vec<String>> {
+        v.as_array()
+            .context("no licence file list")?
+            .iter()
+            .map(|f| {
+                let f = f.as_str().context("bad licence file name")?;
+                ensure!(in_tree(f), "licence file {f} not in the tree");
+                Ok(f.to_owned())
+            })
+            .collect()
+    };
+    ensure!(
+        !files(&deps["license_files"])?.is_empty(),
+        "no project licence files"
+    );
+    let record = deps["dependency_license_record"]["dependencies"]
+        .as_object()
+        .context("no dependency licence record")?;
+    for p in binaries.iter().flat_map(|b| &b.compilation_inputs) {
+        let Some(module) = p.module.as_deref().filter(|_| !p.project_owned) else {
+            continue;
+        };
+        let name = format!("{module}@{}", p.version.as_deref().unwrap_or_default());
+        let d = record
+            .get(&name)
+            .with_context(|| format!("compiled dependency {name} has no qualification record"))?;
+        let dir = format!("vendor/{module}");
+        ensure!(
+            safe_rel(&dir) && d["dir"].as_str() == Some(dir.as_str()),
+            "module directory of {name} differs"
+        );
+        let built = p.replacement.as_ref().unwrap_or(&serde_json::Value::Null);
+        ensure!(
+            d["replacement"] == *built,
+            "{name}: the build and the qualification record differ on what replaces it"
+        );
+        let mut replaced_by = None;
+        if !built.is_null() {
+            let path = built["Path"].as_str().context("bad replacement")?;
+            match built["Version"].as_str() {
+                Some(v) if !v.is_empty() => {}
+                _ => replaced_by = Some(repository_dir(path)?),
+            }
+        }
+        let own = files(&d["files"])?;
+        ensure!(
+            own.iter().all(|f| f.starts_with(&format!("{dir}/"))),
+            "{name}: licence file outside its module"
+        );
+        if !own.is_empty() {
+            continue;
+        }
+        let replaced_by =
+            replaced_by.with_context(|| format!("{name}: no licence file of its own"))?;
+        let above = files(&d["repository_files"])?;
+        ensure!(!above.is_empty(), "{name}: no licence file");
+        ensure!(
+            above.iter().all(|f| !f.starts_with("vendor/")
+                && Path::new(f)
+                    .parent()
+                    .is_some_and(|d| replaced_by.starts_with(d))),
+            "{name}: licence file not above its directory"
+        );
+    }
+    Ok(())
+}
+
 /// What `count` reports for one raw Go build.
 #[derive(Debug, Serialize)]
 pub struct Count {
@@ -599,64 +712,15 @@ pub fn prepare(
         let license: serde_json::Value =
             serde_json::from_slice(&std::fs::read(pilot.root.join(&licpath))?)?;
         ensure!(
-            license.get("commit").and_then(|v| v.as_str()) == Some(commit)
-                && license.get("lang").and_then(|v| v.as_str()) == Some("go")
-                && license
-                    .get("dependency_licenses")
-                    .and_then(|v| v.as_array())
-                    .is_some()
-                && license
-                    .get("dependency_license_bad")
-                    .and_then(|v| v.as_array())
-                    .is_some_and(Vec::is_empty),
-            "dependency licence gate missing or failed"
+            license["commit"].as_str() == Some(commit) && license["lang"].as_str() == Some("go"),
+            "dependency licence evidence is not this project's"
         );
-        let licensed: BTreeSet<_> = license["dependency_licenses"]
-            .as_array()
-            .context("dependency list missing")?
-            .iter()
-            .filter_map(|d| {
-                let spdx = d.get("license")?.as_str()?;
-                if !matches!(
-                    spdx,
-                    "MIT"
-                        | "Apache-2.0"
-                        | "BSD-2-Clause"
-                        | "BSD-3-Clause"
-                        | "ISC"
-                        | "Zlib"
-                        | "Unlicense"
-                        | "0BSD"
-                        | "BSL-1.0"
-                        | "MIT-0"
-                        | "CC0-1.0"
-                        | "Unicode-3.0"
-                        | "Unicode-DFS-2016"
-                        | "BSD-3-Clause-Clear"
-                        | "NCSA"
-                        | "Python-2.0"
-                        | "CC-BY-4.0"
-                ) {
-                    return None;
-                }
-                Some((d.get("module")?.as_str()?, d.get("version")?.as_str()?))
-            })
-            .collect();
-        for b in &meta.binaries {
-            for p in &b.compilation_inputs {
-                if !p.project_owned {
-                    if let Some(m) = p.module.as_deref() {
-                        ensure!(
-                            p.replacement.is_none()
-                                && p.version
-                                    .as_deref()
-                                    .is_some_and(|v| licensed.contains(&(m, v))),
-                            "unlicensed or replaced compiled dependency {m}"
-                        );
-                    }
-                }
-            }
+        let tree = work.path().join(&project);
+        if !tree.exists() {
+            crate::pilot::extract(zstd, &pilot.root.join(&archive), &tree)?;
         }
+        let project_license = pin.extra["license"].as_str().unwrap_or_default();
+        licence_evidence(&license, &tree, project_license, &meta.binaries)?;
         provenance
             .projects
             .insert(project.clone(), pin.extra.clone());
@@ -676,10 +740,6 @@ pub fn prepare(
                     &std::fs::read(pilot.root.join(&e.path))?,
                 )?;
             }
-        }
-        let tree = work.path().join(&project);
-        if !tree.exists() {
-            crate::pilot::extract(zstd, &pilot.root.join(&archive), &tree)?;
         }
         let mut prepared = PreparedBuild {
             language: Language::Go,
@@ -843,6 +903,182 @@ mod tests {
         assert!(sources(dir.path(), &b).is_err());
         b.compilation_inputs[0].files[0].path = "../outside.go".into();
         assert!(sources(dir.path(), &b).is_err());
+    }
+
+    /// A screened tree, the qualification record the github-osi gate wrote for
+    /// it, and a build that read one plain and three replaced modules.
+    fn screened() -> (tempfile::TempDir, serde_json::Value, Vec<Binary>) {
+        let tree = tempfile::tempdir().unwrap();
+        for rel in [
+            "LICENSE",
+            "staging/COPYING",
+            "staging/api/a.go",
+            "vendor/a.org/x/LICENSE",
+            "vendor/f.org/y/COPYING",
+            "vendor/r.org/api/a.go",
+            "vendor/r.org/own/LICENSE",
+        ] {
+            let p = tree.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        }
+        let record = serde_json::json!({
+            "commit": "0".repeat(40), "lang": "go", "license": "GPL-3.0",
+            "license_gate": "github-osi", "license_files": ["LICENSE", "staging/COPYING"],
+            "dependency_license_record": {"dependencies": {
+                "a.org/x@v1.0.0": {"dir": "vendor/a.org/x", "files": ["vendor/a.org/x/LICENSE"]},
+                "f.org/y@v1.0.0": {"dir": "vendor/f.org/y", "files": ["vendor/f.org/y/COPYING"],
+                                   "replacement": {"Path": "s.org/y", "Version": "v1.2.0"}},
+                "r.org/api@v0.0.0": {"dir": "vendor/r.org/api", "files": [],
+                                     "replacement": {"Path": "./staging/api", "Version": null},
+                                     "repository_files": ["staging/COPYING"]},
+                "r.org/own@v0.0.0": {"dir": "vendor/r.org/own", "files": ["vendor/r.org/own/LICENSE"],
+                                     "replacement": {"Path": "./own", "Version": null}}
+            }, "outside_every_dependency": []}
+        });
+        let pkg =
+            |module: Option<&str>, version: Option<&str>, owned: bool, r: serde_json::Value| {
+                serde_json::json!({
+                    "import_path": module.unwrap_or("fmt"), "name": "n", "project_owned": owned,
+                    "module": module, "version": version, "replacement": r, "files": []
+                })
+            };
+        let null = serde_json::Value::Null;
+        let build = serde_json::json!([{"file": "p", "import_path": "example.org/p", "compilation_inputs": [
+            pkg(None, None, false, null.clone()),
+            pkg(Some("example.org/p"), None, true, null.clone()),
+            pkg(Some("a.org/x"), Some("v1.0.0"), false, null),
+            pkg(Some("f.org/y"), Some("v1.0.0"), false, serde_json::json!({"Path": "s.org/y", "Version": "v1.2.0"})),
+            pkg(Some("r.org/api"), Some("v0.0.0"), false, serde_json::json!({"Path": "./staging/api", "Version": null})),
+            pkg(Some("r.org/own"), Some("v0.0.0"), false, serde_json::json!({"Path": "./own", "Version": null})),
+        ]}]);
+        (tree, record, serde_json::from_value(build).unwrap())
+    }
+
+    // M2-D25 and M2-D30: qualification decided the licences (copyleft
+    // included) and which replaced modules are pinned; preparation holds the
+    // build to that record, with no licence list of its own
+    #[test]
+    fn licence_and_replacements_follow_the_qualification_record() {
+        let (tree, record, bins) = screened();
+        licence_evidence(&record, tree.path(), "GPL-3.0", &bins).unwrap();
+        for bad in ["NOASSERTION", "", "MIT"] {
+            let e = licence_evidence(&record, tree.path(), bad, &bins).unwrap_err();
+            assert!(format!("{e:#}").contains("project licence"), "{bad}: {e:#}");
+        }
+        let mut other = record.clone();
+        other["license"] = "NOASSERTION".into();
+        assert!(licence_evidence(&other, tree.path(), "NOASSERTION", &bins).is_err());
+    }
+
+    #[test]
+    fn licence_evidence_must_be_this_trees_and_this_builds() {
+        type Edit<'a> = &'a dyn Fn(&mut serde_json::Value);
+        let refused = |edit: Edit, why: &str| {
+            let (tree, mut record, bins) = screened();
+            edit(&mut record);
+            let e = licence_evidence(&record, tree.path(), "GPL-3.0", &bins).unwrap_err();
+            assert!(format!("{e:#}").contains(why), "{why}: {e:#}");
+        };
+        fn dep<'a>(r: &'a mut serde_json::Value, name: &str) -> &'a mut serde_json::Value {
+            &mut r["dependency_license_record"]["dependencies"][name]
+        }
+        // the pilot's format (classified texts) is no github-osi record
+        refused(
+            &|r| *r = serde_json::json!({"dependency_licenses": [], "dependency_license_bad": []}),
+            "github-osi",
+        );
+        refused(&|r| r["license_gate"] = "cpp7".into(), "github-osi");
+        refused(
+            &|r| r["license_files"] = serde_json::json!([]),
+            "no project licence files",
+        );
+        refused(
+            &|r| r["license_files"] = serde_json::json!(["../LICENSE"]),
+            "not in the tree",
+        );
+        refused(
+            &|r| {
+                r["dependency_license_record"]["dependencies"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("a.org/x@v1.0.0");
+            },
+            "no qualification record",
+        );
+        refused(
+            &|r| dep(r, "a.org/x@v1.0.0")["dir"] = "vendor/f.org/y".into(),
+            "module directory",
+        );
+        refused(
+            &|r| dep(r, "a.org/x@v1.0.0")["files"] = serde_json::json!([]),
+            "no licence file of its own",
+        );
+        refused(
+            &|r| dep(r, "a.org/x@v1.0.0")["files"] = serde_json::json!(["LICENSE"]),
+            "outside its module",
+        );
+        // a fork needs its own licence file: the project's never covers it
+        refused(
+            &|r| {
+                let d = dep(r, "f.org/y@v1.0.0");
+                d["files"] = serde_json::json!([]);
+                d["repository_files"] = serde_json::json!(["LICENSE"]);
+            },
+            "no licence file of its own",
+        );
+        // what replaces a module is what qualification saw
+        for r in [
+            serde_json::Value::Null,
+            serde_json::json!({"Path": "s.org/y", "Version": "v1.2.1"}),
+        ] {
+            refused(
+                &|x| dep(x, "f.org/y@v1.0.0")["replacement"] = r.clone(),
+                "what replaces it",
+            );
+        }
+        refused(
+            &|r| {
+                dep(r, "a.org/x@v1.0.0")["replacement"] =
+                    serde_json::json!({"Path": "./a", "Version": null})
+            },
+            "what replaces it",
+        );
+        // a repository directory: a licence file at or above it, in the tree
+        for (files, why) in [
+            (serde_json::json!([]), "no licence file"),
+            (serde_json::json!(["vendor/a.org/x/LICENSE"]), "not above"),
+            (
+                serde_json::json!(["staging/api/COPYING"]),
+                "not in the tree",
+            ),
+        ] {
+            refused(
+                &|r| dep(r, "r.org/api@v0.0.0")["repository_files"] = files.clone(),
+                why,
+            );
+        }
+    }
+
+    #[test]
+    fn a_replacement_directory_never_leaves_the_repository() {
+        for (path, want) in [
+            ("./staging/api", "staging/api"),
+            ("./a/../b", "b"),
+            ("./", ""),
+        ] {
+            assert_eq!(repository_dir(path).unwrap(), Path::new(want), "{path}");
+        }
+        for path in ["../x", "/etc", "./a/../../b", ".."] {
+            assert!(repository_dir(path).is_err(), "{path}");
+        }
+        let (tree, mut record, mut bins) = screened();
+        let out = serde_json::json!({"Path": "../own", "Version": null});
+        record["dependency_license_record"]["dependencies"]["r.org/own@v0.0.0"]["replacement"] =
+            out.clone();
+        bins[0].compilation_inputs[5].replacement = Some(out);
+        let e = licence_evidence(&record, tree.path(), "GPL-3.0", &bins).unwrap_err();
+        assert!(format!("{e:#}").contains("leaves the repository"), "{e:#}");
     }
 
     fn record(arch: &str, goarch: &str, level: (&str, &str)) -> Build {

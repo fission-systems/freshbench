@@ -583,8 +583,7 @@ class ScreenTest(Case):
     def test_the_dependency_gates(self):
         # mq.dependency_licenses(rule, src, deps, within="vendor"): a licence file per vendored module
         for mods, want, why in (
-                ([mod("a.org/x"), mod("r.org/y", replace="../y")], "dependency_replaced", None),
-                ([mod("a.org/x"), mod("r.org/y", replace="s.org/y v1.2.0")], "dependency_replaced", None),
+                ([mod("a.org/x"), mod("r.org/y", replace="../y")], "dependency_replaced", ["r.org/y@v1.0.0 => ../y"]),
                 ([mod("a.org/x"), mod("n.org/y", licence=None)], "dependency_license_missing", ["n.org/y@v1.0.0"]),
                 # a text no gate knows passes: it is not read
                 ([mod("a.org/x"), mod("s.org/y", licence=ODD)], "screened", None),
@@ -601,6 +600,76 @@ class ScreenTest(Case):
             if want != "dependency_replaced":
                 stray = ["vendor/u.org/y/LICENSE"] if mods[-1]["path"] == "u.org/y" else []
                 self.assertEqual(v["dependency_license_record"]["outside_every_dependency"], stray)
+
+    def replaced(self, name, mods, **files):
+        os.environ["FAKE_MODULES"] = json.dumps(mods)
+        return self.screen(name, project(**files))
+
+    def test_a_module_replaced_by_a_pinned_module_is_held_to_the_same_gate(self):
+        # M2-D30: 42 of the 200 measured candidates replace a module; go.sum pins what replaces it
+        v = self.replaced("fork", [mod("a.org/x"), mod("r.org/y", replace="s.org/y v1.2.0")])
+        self.assertEqual(v["result"], "screened", v)
+        deps = v["dependency_license_record"]["dependencies"]
+        self.assertEqual(deps["r.org/y@v1.0.0"], {"dir": "vendor/r.org/y", "files": ["vendor/r.org/y/LICENSE"],
+                                                  "replacement": {"Path": "s.org/y", "Version": "v1.2.0"}})
+        self.assertNotIn("replacement", deps["a.org/x@v1.0.0"])
+        # its own licence file, never the project's
+        v = self.replaced("bare", [mod("r.org/y", replace="s.org/y v1.2.0", licence=None)])
+        self.assertEqual((v["result"], v["why"]), ("dependency_license_missing", ["r.org/y@v1.0.0"]))
+
+    def test_a_module_replaced_by_a_directory_of_the_repository_is_the_repositorys(self):
+        api = {"staging/api/go.mod": "module r.org/api\n", "staging/api/a.go": "package api\n"}
+        r = mod("r.org/api", replace="./staging/api", licence=None)
+        v = self.replaced("own", [r], **api)  # no licence of its own: the nearest directory's above it
+        self.assertEqual(v["result"], "screened", v)
+        want = {"dir": "vendor/r.org/api", "files": [], "replacement": {"Path": "./staging/api", "Version": None}}
+        self.assertEqual(v["dependency_license_record"]["dependencies"]["r.org/api@v1.0.0"],
+                         {**want, "repository_files": ["LICENSE"]})
+        v = self.replaced("near", [r], **api, **{"staging/COPYING": ODD})
+        self.assertEqual(v["dependency_license_record"]["dependencies"]["r.org/api@v1.0.0"]["repository_files"],
+                         ["staging/COPYING"])
+        # the licence `go mod vendor` copied is the module's own
+        v = self.replaced("copied", [mod("r.org/api", replace="./staging/api")], **api)
+        self.assertEqual(v["dependency_license_record"]["dependencies"]["r.org/api@v1.0.0"],
+                         {**want, "files": ["vendor/r.org/api/LICENSE"]})
+        # no licence file in the directory or above it, although the tree has one elsewhere
+        v = self.replaced("none", [r], LICENSE=None, **api, **{"cmd/LICENSE": MIT})
+        self.assertEqual((v["result"], v["why"]), ("dependency_license_missing", ["r.org/api@v1.0.0"]))
+
+    def test_a_submodules_directory_is_not_the_repositorys(self):
+        with tempfile.TemporaryDirectory() as d:
+            for rel in ("LICENSE", "ext/fork/sub/a.go", "vendor/r.org/y/a.go"):
+                p = Path(d) / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("x\n")
+            (Path(d) / "vendor" / "modules.txt").write_text("# r.org/y v1.0.0 => ./ext/fork/sub\n## explicit\nr.org/y\n")
+            self.assertEqual(mg.dependency_gate(decided(), d)[0], None)
+            (Path(d) / "ext" / "fork" / ".git").write_text("gitdir: ../../.git/modules/ext/fork\n")  # as git checks one out
+            res, why, _ = mg.dependency_gate(decided(), d)
+            self.assertEqual((res, why), ("dependency_license_missing", ["r.org/y@v1.0.0"]))
+            (Path(d) / "ext" / "fork" / "LICENSE").write_text("x\n")
+            res, _, rec = mg.dependency_gate(decided(), d)
+            self.assertEqual((res, rec["dependency_license_record"]["dependencies"]["r.org/y@v1.0.0"]["repository_files"]),
+                             (None, ["ext/fork/LICENSE"]))
+
+    def test_what_a_replacement_may_be(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d).resolve() / "t"
+            (t / "a" / "b c").mkdir(parents=True)
+            (t.parent / "out").mkdir()
+            (t / "file").write_text("")
+            os.symlink(t.parent / "out", t / "link")
+            for text, want in (("s.org/y v1.2.0", {"Path": "s.org/y", "Version": "v1.2.0"}),
+                               ("s.org/y v0.0.0-20260101000000-abcdefabcdef",
+                                {"Path": "s.org/y", "Version": "v0.0.0-20260101000000-abcdefabcdef"}),
+                               ("./a", {"Path": "./a", "Version": None}),
+                               ("./a/b c", {"Path": "./a/b c", "Version": None}),
+                               ("./a/../a", {"Path": "./a/../a", "Version": None}),
+                               ("./", {"Path": "./", "Version": None}),
+                               ("../t/a", None), ("../out", None), ("/etc", None), (str(t / "a"), None),
+                               ("./a/../../out", None), ("./link", None), ("./file", None), ("./absent", None),
+                               ("s.org/y", None), ("s.org/y main", None), ("s.org/y v1.0.0 x", None), ("", None)):
+                self.assertEqual(mg.replacement(str(t), text), want, text)
 
     def test_a_nested_modules_licence_is_never_its_parents(self):
         parent = {**mod("a.org/x", licence=None), "files": {"x.go": "package x\n", "v2/LICENSE": MIT}}

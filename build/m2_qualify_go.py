@@ -16,17 +16,17 @@ place of `budget_s`). The steps and their arguments are `build/m2_qualify.py`'s,
   stale  <q.jsonl or -> <runs.json>           as m2_qualify
   screen <rule> <candidates> <index> <out> <tree-dir> [<licence-dir>]
          no build: the rule re-checks (the licence GitHub detected, m2_qualify `license_refused`; a
-         cutoff only when the rule names one), the root commits (CPP-2's fetch; their dates recorded), the clone at the pin with
-         submodules, the module gates (a root `go.mod` whose `go` line the pinned Go can build, a
-         `package main`), the licence files of the project's own tree (m2_qualify `project_licences`:
-         at least one, none read), then the only step with a network: `go mod vendor` and `go mod
-         verify` in the pinned image, and the dependency gates on what was vendored (no replaced
-         module; then m2_qualify `dependency_licenses` with `within="vendor"`: a licence file for
-         every vendored module a package of the build comes from, none read). A fetch, clone or
-         vendoring that uses up the screen budget of an open rule is the candidate's
-         `budget_exceeded` (M2-D23). Writes <out>/screen.json; every licence file, the vendored
-         modules' too, goes to <licence-dir>; a candidate that passes leaves the vendored tree in
-         <tree-dir>/src.tar.gz.
+         cutoff only when the rule names one), the root commits (CPP-2's fetch; their dates recorded),
+         the clone at the pin with submodules, the module gates (a root `go.mod` whose `go` line the
+         pinned Go can build, a `package main`), the licence files of the project's own tree
+         (m2_qualify `project_licences`: at least one, none read), then the only step with a network:
+         `go mod vendor` and `go mod verify` in the pinned image, and the dependency gates on what was
+         vendored (M2-D30: a module may be replaced only by a module at a version or by a directory of
+         the repository; then m2_qualify `dependency_licenses` with `within="vendor"`: a licence file
+         for every vendored module a package of the build comes from, none read). A fetch, clone or
+         vendoring that uses up the screen budget of an open rule is the candidate's `budget_exceeded`
+         (M2-D23). Writes <out>/screen.json; every licence file, the vendored modules' too, goes to
+         <licence-dir>; a candidate that passes leaves the vendored tree in <tree-dir>/src.tar.gz.
   passed <screen-dir>                          as m2_qualify
   build  <rule> <candidates> <index> <arch> <out> <tree.tar.gz> <screen.json>
          the builds (`gc` with `-N -l` and with its defaults) of one architecture in the pinned image
@@ -82,6 +82,9 @@ SKIP_DIRS = {"vendor", "testdata"}
 
 
 # ---- the module -------------------------------------------------------------------------------
+
+MODULE_VERSION = re.compile(r"^v\d+\.\d+\.\d+\S*$")  # a pseudo-version too; never a branch
+
 
 def go_version(v):
     """A `go` line's version as a comparable tuple (a pre-release sorts before its release), or
@@ -227,24 +230,66 @@ def vendored_modules(src):
     return [tuple(m) for m in mods]
 
 
+def replacement(src, text):
+    """What `text`, the right side of a `=>` in vendor/modules.txt, names, as build_go records it
+    ({"Path", "Version"}): a module at a fixed version, which `go mod verify` checked against go.sum, or
+    (Version None) a directory of the repository, which the pinned commit fixes. None for anything
+    else: a path that leaves the repository, a link, a file."""
+    if text.startswith((".", "/")):  # go: a directory path starts with ./ or ../, or is absolute
+        rel = os.path.normpath(text)
+        root = os.path.realpath(src)
+        p = os.path.join(root, rel)
+        if os.path.isabs(text) or rel.split(os.sep)[0] == ".." or os.path.realpath(p) != os.path.normpath(p) \
+                or not os.path.isdir(p):
+            return None
+        return {"Path": text, "Version": None}
+    parts = text.split()
+    if len(parts) != 2 or not MODULE_VERSION.match(parts[1]):
+        return None
+    return {"Path": parts[0], "Version": parts[1]}
+
+
+def repository_licences(src, rel, texts):
+    """The licence files that cover the directory `rel` of the repository: those of the nearest
+    directory, from `rel` up, that has any. Never past the root of a submodule, which is another
+    repository. `texts` are the tree's licence files outside vendor/."""
+    rel = "" if rel == "." else rel
+    while True:
+        own = [t for t in texts if os.path.dirname(t) == rel]
+        if own or not rel or os.path.lexists(os.path.join(src, rel, ".git")):
+            return own
+        rel = os.path.dirname(rel)
+
+
 def dependency_gate(rule, src):
-    """The vendored modules a build can link (those with a package in vendor/modules.txt): none may
-    be replaced (`prepare-go` refuses a replaced compiled dependency); then m2_qualify
-    `dependency_licenses` on them, each module `<path>@<version>` owning its directory
-    `vendor/<path>` (a nested module's licence is never its parent's): one without a licence file is
-    `dependency_license_missing`. Returns (result or None, problems, record)."""
+    """The vendored modules a build can link (those with a package in vendor/modules.txt). One may be
+    replaced only by what the pinned commit and go.sum fix (`replacement`; M2-D30), else
+    `dependency_replaced`. Then m2_qualify `dependency_licenses` on them, each module `<path>@<version>`
+    owning its directory `vendor/<path>`, which holds the replacement's files (a nested module's licence
+    is never its parent's): one without a licence file is `dependency_license_missing`. A directory of the
+    repository without one of its own is the repository's code, under the licence files nearest above
+    it (`repository_files`). Returns (result or None, problems, record)."""
     try:
         mods = [m for m in vendored_modules(src) if m[3]]
     except ValueError as e:
         return "vendor_failed", str(e)[-500:], {}
     rec = {"vendored_modules": len(mods)}
-    replaced = sorted(f"{m}@{v} => {r}" for m, v, r, _ in mods if r)
-    if replaced:
-        return "dependency_replaced", replaced[:20], rec
+    repl = {f"{m}@{v}": replacement(src, r) for m, v, r, _ in mods if r}
+    refused = sorted(f"{m}@{v} => {r}" for m, v, r, _ in mods if r and repl[f"{m}@{v}"] is None)
+    if refused:
+        return "dependency_replaced", refused[:20], rec
     deps = {f"{m}@{v}": f"vendor/{m}" for m, v, _, _ in mods}
-    result, bad, record = mq.dependency_licenses(rule, src, deps, within="vendor")
+    _, bad, record = mq.dependency_licenses(rule, src, deps, within="vendor")
+    texts = [t for t in mq.license_texts(src) if not t.startswith("vendor/")] if repl else []
+    for name, r in repl.items():
+        d = record["dependencies"][name]
+        d["replacement"] = r
+        if name in bad and r["Version"] is None:
+            d["repository_files"] = repository_licences(src, os.path.normpath(r["Path"]), texts)
+            if d["repository_files"]:
+                bad.remove(name)
     rec["dependency_license_record"] = record
-    return result, bad[:20], rec
+    return ("dependency_license_missing" if bad else None), bad[:20], rec
 
 
 # ---- screen -----------------------------------------------------------------------------------

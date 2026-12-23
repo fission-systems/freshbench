@@ -9,9 +9,12 @@ permission to put a Go tool on the leaderboard.
 
 The published `corpus/pilot-go/` is a raw sizing pilot, **not** an evaluation
 population. Its Go 1.27.4 build records predate the input schema; it cannot be
-prepared by pretending that all files under a module were compiled. Rebuild
-from the pinned source archives and existing permissive dependency-license
-gate in `build/lang_pilot.py` using the new `build/build_go.py`. Do not edit the
+prepared by pretending that all files under a module were compiled. Its
+`dependencies.json` is also not the record preparation reads now: that is the
+`github-osi` record of `build/m2_qualify_go.py` (`docs/rfc-m2-corpus.md`,
+M2-D25 and M2-D30), with `license`, `license_gate`, `license_files` and
+`dependency_license_record`. A raw corpus for preparation is therefore built
+from screened candidates with the new `build/build_go.py`. Do not edit the
 old manifest or the old image-script hashes.
 
 The new builder records per executable the dependency closure and
@@ -47,8 +50,9 @@ stripped variants. The raw files are verified before being read. A candidate
 must have a project-owned, compiler-selected file with matching hash, exact
 DWARF declaration file and line, exact package/receiver/function name and
 unique DIE / entry / symbol identity. Vendored inputs are checked against the
-source archive and their module versions against the license record. Do not
-join on basename, short name or nearby lines. The same source function in two
+source archive, and their module versions and replacements against the
+qualification record, which must name a license file for each. Do not join on
+basename, short name or nearby lines. The same source function in two
 binaries is represented by the smallest SHA-256 of its binary/entry/DIE identity,
 independent of tool output. The audit records every refused code DIE and the
 reason; unsupported source forms never become zero-distance rows.
