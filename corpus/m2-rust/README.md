@@ -12,7 +12,7 @@ untouched.
 | rule | [`selection/m2-rust/rule.json`](../../selection/m2-rust/rule.json), proposed; its `open_decisions` name the RFC decision behind each undecided item |
 | candidates | [`selection/m2-rust/candidates.json`](../../selection/m2-rust/candidates.json) (header) and `candidates.jsonl.gz`: 22,271 in three star bands, ordered; a prefix of each band pinned |
 | qualification | `.github/workflows/qualify-m2-rust.yml`, `build/m2_qualify_rust.py` (reuses `build/m2_qualify.py` unchanged: the rule check, the snapshot audit, the per-band plan and decide, the screen's cutoffs and budget verdict, and the licence gate for the project and its crates), `freshbench pilot count-rust` |
-| build image | `BUILD_IMAGE_RUST` in `ci/pins.env` (rustc and cargo 1.100.1 with the AArch64 std, pinned by sha256 in `build/Dockerfile.lang`), built by `image-lang.yml` run 51205968227 on 2026-12-23; its own pin, so `m2-cpp`'s `BUILD_IMAGE_LANG` does not move; toolchain record in [`toolchains.txt`](toolchains.txt) |
+| build image | `BUILD_IMAGE_RUST` in `ci/pins.env` (rustc and cargo 1.100.1 with the AArch64 std, pinned by sha256 in `build/Dockerfile.lang`), built by `image-lang.yml` run 51348768308 on 2026-12-23; its own pin, so `m2-cpp`'s `BUILD_IMAGE_LANG` does not move; toolchain record in [`toolchains.txt`](toolchains.txt) |
 | dataset | one dataset repository for this corpus (M2-D19), at a revision this README will pin |
 
 ## Candidate scope (owner, 2026-12-21)

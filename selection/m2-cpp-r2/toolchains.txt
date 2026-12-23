@@ -1,5 +1,5 @@
 base_image=ghcr.io/fission-systems/freshbench-build-cross@sha256:83f041f7a522f4012b7fe756a22c26000a424791a29ebac9dcf0af3df3ec3407
-image=ghcr.io/fission-systems/freshbench-build-lang@sha256:87ceb496f21675de623cad69f62275d488f5d1361b3ba379862870b12dcbf186
+image=ghcr.io/fission-systems/freshbench-build-lang@sha256:0b99400ddbc3d09437f7ccbba16046c65b18ef7597f98cb8635b8f3502974777
 dockerfile=build/Dockerfile.lang sha256=dea280222976cbb37e672e8791c6c8efc92cb625448ab17fc63d6f4b15d120f6
 --- g++ / clang++ / llvm-strip
 g++ (GCC) 16.2.0
@@ -18,8 +18,8 @@ aarch64 clang: clang version 23.1.6 (https://github.com/llvm/llvm-project 5b10d2
 0.17.1
 58959f01285c05a74276f09327b551d42ed6006bf325a78dc661a024e314987b  /opt/zig-0.17.1/zig
 --- scripts in the image
-a1ae0c46208affec1d13d4ce1e6c3e18b5f65fb3d5eb7a3de2f6278069dec5e1  /usr/local/bin/fbcc
-3c46855d291eb8bfdcfef9b55eb79169df418d0958156f3990938a3447ba5f33  /usr/local/bin/fb_postbuild.py
-f7b8b74ac848bdea54996599b04f1b92dd73fb4666b3b948d11506857c3df7c4  /usr/local/bin/build_project
-f899aab366a36d99c5c97b6e4a37278ba010cbe2d2c927d50f2e4b645b409b8f  /usr/local/bin/build_go.py
-d8467a610bd1a1a6cb8ada2ffbb1f386497bee837818d6498ab276fe1893394f  /usr/local/bin/build_rust.py
+186a3fc819de7dd510ae0c860decfe66567dd57765ad3eb9dbf62b6ab87f59a6  /usr/local/bin/fbcc
+ebefb9f01285c5b0a96a7964dd72e45a8278e877224e7771b1947e9ac31cc5c9  /usr/local/bin/fb_postbuild.py
+5aa06ff5e9222baad91352d7726fa27a1ca0f3b9c091fc5bc0d0a7137025fedb  /usr/local/bin/build_project
+498fd4ce21c252d7c1d84864f4ceeaf047d4b881f54ae7b3e323846dd96b3f59  /usr/local/bin/build_go.py
+589e3755a58c7970b0cb15da98de4ebb6f37bb306a46b560186ba2bad9d371bb  /usr/local/bin/build_rust.py
