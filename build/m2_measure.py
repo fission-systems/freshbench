@@ -95,7 +95,7 @@ IMAGE_RE = {
 LANGUAGES = {
     "c": {"corpus": "m2-c", "workflow": "c", "driver": "m2_qualify", "image": {"*": "BUILD_IMAGE_M2C"},
           "freshbench": True, "screen_image": False, "toolchain": False},
-    "cpp-r2": {"corpus": "m2-cpp-r2", "workflow": "cpp", "driver": "m2_qualify", "image": {"*": "BUILD_IMAGE_CPP_R2"},
+    "cpp-r2": {"corpus": "m2-cpp-r2", "workflow": "cpp-r2", "driver": "m2_qualify", "image": {"*": "BUILD_IMAGE_CPP_R2"},
                "freshbench": True, "screen_image": False, "toolchain": False},
     "go": {"corpus": "m2-go", "workflow": "go", "driver": "m2_qualify_go", "image": {"*": "BUILD_IMAGE_GO"},
            "freshbench": True, "screen_image": True, "toolchain": False},

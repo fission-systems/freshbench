@@ -1,7 +1,7 @@
 # `m2-cpp-r2` (proposed)
 
 `rule.json` here is a **proposal** (`"status": "proposed"`). Nothing in it is decided, no
-qualification runs from it, and `qualify-m2-cpp.yml` still reads `selection/m2-cpp/rule.json`.
+qualification runs from it: `qualify-m2-cpp-r2.yml` refuses to open a window while it is proposed.
 It follows the owner's decision of 2026-12-21 (docs/rfc-m2-corpus.md, revision 4): audit
 `m2-cpp` first, then fix a new rule, a new corpus id, before any r2 verdict exists. The audit is
 [`../m2-cpp/audit-2026-12-21.md`](../m2-cpp/audit-2026-12-21.md); section numbers below (§)
@@ -40,8 +40,7 @@ compilers and packages and a newer wrapper (item 14). Nothing is changed to rais
 rename or correctly retry failures, and the licence-policy items (11) are proposals for the owner,
 not fixes.
 
-Items 1 to 5 and 13 to 16 are implemented. Items 6 to 12 need code after the decisions; the
-workflow also needs the rule path as an input instead of the fixed `selection/m2-cpp/rule.json`.
+Items 1 to 5 and 13 to 16 are implemented. Items 6 to 12 need code after the decisions.
 
 ## Candidate scope (owner, 2026-12-21)
 
@@ -155,20 +154,17 @@ band's share), the size strata S1-S7 of `docs/rfc-stratification.md` and how the
 the popularity bands, the large-repository budgets (M2-D23, a paper estimate), and corresponding
 source for every project (M2-D24).
 
-## Before qualification: the open rule
+## Before qualification
 
-The qualification code predates the scope decision and does not read the open rule yet. Before the
-first window:
+`qualify-m2-cpp-r2.yml` runs the shared driver on this rule. The driver reads the open rule and the
+compressed snapshot and walks the popularity bands (`build/m2_qualify.py`). Not implemented:
 
-* the screen (`build/m2_qualify.py`, shared) must read a rule without `created_on_or_after` and
-  `root_commit_on_or_after` as having no cutoff, still recording `root_commit_at`, and check the
-  repository's licence against the rule's OSI list and `other`;
-* `plan` and `decide` must read the compressed snapshot (`enumerate_created.load_open`) and walk the
-  popularity bands: each band in hash order up to its share, only within its pinned prefix, with a
-  short band reported and never filled from another band;
-* the size-strata reserve and the large-repository budgets apply once decided.
+* items 6 to 10 of the table above (`repository_unavailable`, the delayed second attempt,
+  `submodule_unavailable`, the `git@` / `ssh://` rewrite, the failed build's record): the rule names
+  them and no code reads them;
+* the size-strata reserve.
 
-Until then nothing is dispatched: the rule is proposed, and the workflow refuses it.
+Nothing is dispatched: the rule is proposed, and `plan` refuses it.
 
 ## Not in this directory
 

@@ -145,9 +145,6 @@ class PinTest(unittest.TestCase):
                     # strict check below applies to Go as well.
                     self.assertIn("BUILD_IMAGE_LANG", wf)
                     continue
-                if lang == "cpp-r2":  # qualify-m2-cpp.yml is still r1's; r2's rule names its image
-                    self.assertIn(var, rule["image"])
-                    continue
                 self.assertIn(var, wf, lang)  # the very variable its qualify workflow reads
         self.assertEqual(mm.images("swift", PINS)[0], {"x86_64": PINS["BUILD_IMAGE_SWIFT_X86_64"],
                                                        "aarch64": PINS["BUILD_IMAGE_SWIFT_AARCH64"]})
