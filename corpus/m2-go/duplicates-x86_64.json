@@ -1,0 +1,35 @@
+{
+  "arch": "x86_64",
+  "rows": 7354,
+  "functions": 4440,
+  "unreadable": 4440,
+  "levels": [
+    {
+      "level": "exact",
+      "groups": 0,
+      "cross_project_groups": 0,
+      "redundant_functions": 0,
+      "redundant_rows": 0,
+      "redundant_functions_50_tokens": 0,
+      "top": []
+    },
+    {
+      "level": "renamed",
+      "groups": 0,
+      "cross_project_groups": 0,
+      "redundant_functions": 0,
+      "redundant_rows": 0,
+      "redundant_functions_50_tokens": 0,
+      "top": []
+    },
+    {
+      "level": "shape",
+      "groups": 0,
+      "cross_project_groups": 0,
+      "redundant_functions": 0,
+      "redundant_rows": 0,
+      "redundant_functions_50_tokens": 0,
+      "top": []
+    }
+  ]
+}

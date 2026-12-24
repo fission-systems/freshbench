@@ -1,0 +1,20 @@
+{
+  "id": "m2-go",
+  "label": "M2 Go",
+  "language": "go",
+  "dataset": "sjkim1127/freshbench-m2-go",
+  "subtree": "m2-go",
+  "revision": "956c136f1b27880e5e7372cc23c43a19476391ba",
+  "qualify_run": "51611812206",
+  "manifest_sha256": "2cfe7ab8a57a946cb940b0558743354bb3e92ac5791f523334363896d38eb5b4",
+  "arches": ["x86_64", "aarch64"],
+  "compilers": ["gc"],
+  "configs": ["Nl", "default"],
+  "projects": 30,
+  "truth_files": 120,
+  "targets": 14708,
+  "recompile": false,
+  "site_path": "m2-go/",
+  "split": ["openimsdk__open-im-server", "anchore__grype"],
+  "dedup": ["duplicates-x86_64.json", "duplicates-aarch64.json"]
+}
