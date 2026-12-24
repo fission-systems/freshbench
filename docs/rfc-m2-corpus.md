@@ -1270,6 +1270,10 @@ command after 1,500 s whatever the budget was (M2-D29). Those numbers stay paper
 next (run 51478759122), and 1.5 times either rounds up to 600 s; in the second run one build job's
 image step was also cut at 480 s three times. The build job's image step uses the same limit, so
 `build_job_overhead` is 1,980 s. The other Rust budgets are unchanged.
+An earlier measurement (run 51259100754) had one screen pull of 706 s among its 106, the next
+longest taking 343 s; 1.5 times it would round up to 1,200 s. The limit is not raised to that: the
+recorded time covers every attempt of the pull, so it may include a failed one, and the same
+candidate took 258 s and 269 s in the two later measurements. A pull cut at 600 s is run again.
 
 **M2-D24. Corresponding source for every project.** *Proposed; required by the "OSI 승인
 전체" decision.* The gate reads no licence text (M2-D25), so it does not know which trees hold
