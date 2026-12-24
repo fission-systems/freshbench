@@ -133,6 +133,7 @@ pub fn micro(parent: &Sample, parent_text: &str) -> Result<Sample> {
             .len(),
         distinct_functions_after_clone_dedup: 0,
         unbanded_functions: 0,
+        stratified: None,
         tier: Some(Tier {
             rule: MICRO.into(),
             parent_rule: rule.clone(),

@@ -31,6 +31,24 @@
 //! scorer builds for the same function; a function `lang::cpp` cannot build
 //! a graph for is unbanded, as an unreadable C definition is in M1.
 //!
+//! Rule `m2-go-sample-v2` (`docs/rfc-stratification.md` 6.6) is stratified by
+//! size band and matched across configurations:
+//!
+//! 1. A unit is an (arch, compiler, project, binary) whose binary is banded in
+//!    the corpus rule's reference build (project code bytes of
+//!    `provenance/code-bytes.json`) and has at least [`MIN_BINARY_FUNCTIONS`]
+//!    selected functions in the reference configuration of its arch.
+//! 2. There is one slot per (size band, arch, compiler), filled in the rule's
+//!    order. Its candidates are ordered by
+//!    sha256(`m2-go-sample-v2/unit/<arch>-<compiler>/<project>/<binary>`); a
+//!    project already taken in the band is skipped while another is left, and
+//!    no project takes more than [`PROJECT_CAP`] slots.
+//! 3. The binary is used at every configuration, with the quotas of v1 and the
+//!    hash sha256(`m2-go-sample-v2/function/<project>/<source>/<name>`), which
+//!    names no build: the same functions where they exist.
+//! 4. A slot without a candidate, or a configuration in which the binary has
+//!    no row, is listed in the header and never filled from another.
+//!
 //! The rule is chosen by the language of the corpus truth
 //! ([`Rule::for_language`]), never by a flag: a language without a rule here
 //! has no sample set, and a corpus that mixes languages is refused.
@@ -70,11 +88,21 @@ pub const M2_CPP: Rule = Rule {
     corpus: "m2-cpp",
     language: Language::Cpp,
 };
-pub const RULES: [Rule; 2] = [M1, M2_CPP];
+pub const M2_GO: Rule = Rule {
+    name: "m2-go-sample-v2",
+    corpus: "m2-go",
+    language: Language::Go,
+};
+pub const RULES: [Rule; 3] = [M1, M2_CPP, M2_GO];
 /// The M1 rule's name.
 pub const RULE: &str = M1.name;
 
 impl Rule {
+    /// The `*-v2` rules of `docs/rfc-stratification.md` 6.6.
+    fn stratified(&self) -> bool {
+        self.name.ends_with("-v2")
+    }
+
     pub fn named(name: &str) -> Result<Rule> {
         RULES
             .into_iter()
@@ -150,6 +178,30 @@ pub struct Header {
     /// disjoint from the samples it names. Absent in the sample set itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derivation: Option<crate::sample_rotation::Derivation>,
+    /// the cells of a `*-v2` rule; absent in every other sample file
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stratified: Option<Stratified>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stratified {
+    /// (name, lowest, highest) project code bytes, as the corpus rule has them
+    pub size_bands: Vec<(String, u64, Option<u64>)>,
+    /// the binary of every filled slot
+    pub binaries: Vec<StratifiedBinary>,
+    /// `<size band>/<arch>-<compiler>` without a binary, `<size band>/<build>`
+    /// where the slot's binary has no row
+    pub short_cells: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StratifiedBinary {
+    pub project: String,
+    pub arch: String,
+    pub compiler: String,
+    pub binary: String,
+    pub size_band: String,
+    pub project_code_bytes: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -511,6 +563,17 @@ fn source_nodes(
                     out.insert((sp.to_string(), f.name.clone()), nodes);
                 }
             }
+            Language::Go => {
+                for f in fs {
+                    let nodes = f.line.and_then(|line| {
+                        let name = f.qualified_name.as_deref().unwrap_or(&f.name);
+                        crate::lang::go::function(&text, &f.source, line, name)
+                            .ok()
+                            .map(|(graph, ..)| graph.nodes() as u32)
+                    });
+                    out.insert((sp.to_string(), f.name.clone()), nodes);
+                }
+            }
             other => bail!("no sample size bands for language {other}"),
         }
     }
@@ -523,6 +586,9 @@ pub struct Inputs<'a> {
     pub manifest: Option<&'a Path>,
     pub revision: &'a str,
     pub clone_audits: &'a [Report],
+    /// `selection/<corpus>/rule.json`, which a `*-v2` sample rule reads its
+    /// size bands, reference build and configurations from
+    pub rule: Option<&'a Path>,
 }
 
 pub fn generate(inp: &Inputs) -> Result<Sample> {
@@ -562,6 +628,15 @@ pub fn generate_with(inp: &Inputs, sel: &Selection) -> Result<(Sample, Vec<Strin
     let us = units(inp.root)?;
     anyhow::ensure!(!us.is_empty(), "no truth under {}", inp.root.display());
     let rule = Rule::of_languages(us.iter().map(|u| u.targets.language), "the corpus builds")?;
+    if rule.stratified() {
+        anyhow::ensure!(
+            !sel.derived(),
+            "rotating samples and holdouts are not defined for rule {}",
+            rule.name
+        );
+        let s = generate_stratified(inp, rule, &us, &copies, manifest_sha)?;
+        return Ok((s, Vec::new()));
+    }
     let (picked, left_out) = choose_binaries(&us, rule, sel)?;
     let prefix = sel.prefix(rule);
     let by_unit: BTreeMap<(&str, &str), &Unit> = us
@@ -576,52 +651,20 @@ pub fn generate_with(inp: &Inputs, sel: &Selection) -> Result<(Sample, Vec<Strin
             .map(|(build, (project, bin))| {
                 let u = by_unit[&(build.as_str(), project.as_str())];
                 let pb = &u.targets;
-                let nodes = source_nodes(inp.root, pb, bin, rule.language)?;
-                let mut unbanded = 0;
-                let mut bands: Vec<Vec<(String, SampleRow)>> = vec![Vec::new(); BANDS.len()];
-                for f in &pb.binaries[bin.as_str()].functions {
-                    let Some(Some(n)) = nodes.get(&(f.source_path.clone(), f.name.clone())) else {
-                        unbanded += 1;
-                        continue;
-                    };
-                    if copies.get(&pb.arch).is_some_and(|s| {
-                        s.contains(&(pb.project.clone(), f.source.clone(), f.name.clone()))
-                    }) {
-                        continue;
-                    }
-                    if sel.exclude_functions.contains(&(
-                        pb.project.clone(),
-                        f.source.clone(),
-                        f.name.clone(),
-                    )) {
-                        continue;
-                    }
-                    let label = crate::bands::band(Some(*n));
-                    let bi = BANDS.iter().position(|b| b.0 == label).unwrap_or(0);
-                    bands[bi].push((
-                        h(format!(
+                binary_rows(
+                    inp.root,
+                    pb,
+                    bin,
+                    rule.language,
+                    &copies,
+                    &sel.exclude_functions,
+                    |f| {
+                        format!(
                             "{prefix}/function/{build}/{}/{}/{}",
                             pb.project, f.source, f.name
-                        )),
-                        SampleRow {
-                            project: pb.project.clone(),
-                            arch: pb.arch.clone(),
-                            compiler: pb.compiler.clone(),
-                            config: pb.config.clone(),
-                            binary: (*bin).clone(),
-                            function: f.name.clone(),
-                            source: f.source.clone(),
-                            band: label.to_string(),
-                            source_nodes: *n,
-                        },
-                    ));
-                }
-                let mut rows = Vec::new();
-                for (bi, mut c) in bands.into_iter().enumerate() {
-                    c.sort_by(|a, b| a.0.cmp(&b.0));
-                    rows.extend(c.into_iter().take(QUOTA[bi]).map(|(_, r)| r));
-                }
-                Ok((rows, unbanded))
+                        )
+                    },
+                )
             })
             .collect()
     });
@@ -678,10 +721,269 @@ pub fn generate_with(inp: &Inputs, sel: &Selection) -> Result<(Sample, Vec<Strin
         unbanded_functions: unbanded,
         tier: None,
         derivation: None,
+        stratified: None,
     };
     let s = Sample { header, rows };
     s.validate()?;
     Ok((s, left_out))
+}
+
+/// The sample rows of one binary of one build, and the functions of it without
+/// a source CFG: clones and `exclude` set aside, the rest put in the source
+/// CFG size bands, each band keeping its [`QUOTA`] smallest hashes of `key`.
+fn binary_rows(
+    root: &Path,
+    pb: &PreparedBuild,
+    bin: &str,
+    language: Language,
+    copies: &BTreeMap<String, HashSet<Identity>>,
+    exclude: &BTreeSet<Identity>,
+    key: impl Fn(&crate::prepare::SelectedFunction) -> String,
+) -> Result<(Vec<SampleRow>, usize)> {
+    let nodes = source_nodes(root, pb, bin, language)?;
+    let mut unbanded = 0;
+    let mut bands: Vec<Vec<(String, SampleRow)>> = vec![Vec::new(); BANDS.len()];
+    for f in &pb.binaries[bin].functions {
+        let Some(Some(n)) = nodes.get(&(f.source_path.clone(), f.name.clone())) else {
+            unbanded += 1;
+            continue;
+        };
+        let identity = (pb.project.clone(), f.source.clone(), f.name.clone());
+        if copies.get(&pb.arch).is_some_and(|s| s.contains(&identity))
+            || exclude.contains(&identity)
+        {
+            continue;
+        }
+        let label = crate::bands::band(Some(*n));
+        let bi = BANDS.iter().position(|b| b.0 == label).unwrap_or(0);
+        bands[bi].push((
+            h(key(f)),
+            SampleRow {
+                project: pb.project.clone(),
+                arch: pb.arch.clone(),
+                compiler: pb.compiler.clone(),
+                config: pb.config.clone(),
+                binary: bin.to_string(),
+                function: f.name.clone(),
+                source: f.source.clone(),
+                band: label.to_string(),
+                source_nodes: *n,
+            },
+        ));
+    }
+    let mut rows = Vec::new();
+    for (bi, mut c) in bands.into_iter().enumerate() {
+        c.sort_by(|a, b| a.0.cmp(&b.0));
+        rows.extend(c.into_iter().take(QUOTA[bi]).map(|(_, r)| r));
+    }
+    Ok((rows, unbanded))
+}
+
+/// The parts of `selection/<corpus>/rule.json` a `*-v2` sample rule reads.
+#[derive(Deserialize)]
+struct CorpusRule {
+    corpus: String,
+    arches: Vec<String>,
+    compilers: Vec<String>,
+    configs: Vec<String>,
+    strata: CorpusStrata,
+}
+
+#[derive(Deserialize)]
+struct CorpusStrata {
+    reference_build: ReferenceBuild,
+    size_bands: Vec<(String, u64, Option<u64>)>,
+}
+
+#[derive(Deserialize)]
+struct ReferenceBuild {
+    config: String,
+    arch: String,
+    compiler: String,
+}
+
+/// One entry of `provenance/code-bytes.json`, as preparation writes it.
+#[derive(Deserialize)]
+struct CodeSize {
+    build: String,
+    project: String,
+    file: String,
+    project_code_bytes: u64,
+    banded: bool,
+}
+
+const CODE_BYTES: &str = "provenance/code-bytes.json";
+
+fn generate_stratified(
+    inp: &Inputs,
+    rule: Rule,
+    us: &[Unit],
+    copies: &BTreeMap<String, HashSet<Identity>>,
+    manifest_sha: String,
+) -> Result<Sample> {
+    let path = inp
+        .rule
+        .with_context(|| format!("sample rule {} needs the corpus rule", rule.name))?;
+    let corpus: CorpusRule = serde_json::from_slice(
+        &std::fs::read(path).with_context(|| format!("read {}", path.display()))?,
+    )
+    .with_context(|| format!("parse {}", path.display()))?;
+    anyhow::ensure!(
+        corpus.corpus == rule.corpus,
+        "sample rule {} is defined for corpus {}, not {}",
+        rule.name,
+        rule.corpus,
+        corpus.corpus
+    );
+    let sizes = inp.root.join(CODE_BYTES);
+    let bytes = std::fs::read(&sizes).with_context(|| format!("read {}", sizes.display()))?;
+    if let Some(m) = inp.manifest {
+        let listed = crate::manifest::read(m)?
+            .into_iter()
+            .find(|e| e.path == CODE_BYTES)
+            .with_context(|| format!("the manifest does not list {CODE_BYTES}"))?;
+        anyhow::ensure!(
+            listed.sha256 == sha256_bytes(&bytes),
+            "{CODE_BYTES} differs from the manifest"
+        );
+    }
+    let reference = &corpus.strata.reference_build;
+    let reference_build =
+        crate::rows::build_name(&reference.arch, &reference.compiler, &reference.config);
+    // (project, binary) -> project code bytes in the reference build
+    let code: BTreeMap<(String, String), u64> = serde_json::from_slice::<Vec<CodeSize>>(&bytes)
+        .with_context(|| format!("parse {}", sizes.display()))?
+        .into_iter()
+        .filter(|c| c.banded && c.build == reference_build)
+        .map(|c| ((c.project, c.file), c.project_code_bytes))
+        .collect();
+    let by_unit: BTreeMap<(&str, &str), &Unit> = us
+        .iter()
+        .map(|u| ((u.build.as_str(), u.targets.project.as_str()), u))
+        .collect();
+
+    let mut used: BTreeMap<String, usize> = BTreeMap::new();
+    let mut slots = Vec::new();
+    let mut short = Vec::new();
+    let mut rows = Vec::new();
+    let mut unbanded = 0;
+    for (band, lowest, highest) in &corpus.strata.size_bands {
+        let mut in_band: BTreeSet<String> = BTreeSet::new();
+        for arch in &corpus.arches {
+            for compiler in &corpus.compilers {
+                let build = crate::rows::build_name(arch, compiler, &reference.config);
+                let mut candidates: Vec<(String, &str, &str, u64)> = Vec::new();
+                for u in us.iter().filter(|u| u.build == build) {
+                    let project = u.targets.project.as_str();
+                    for (binary, b) in &u.targets.binaries {
+                        let Some(&bytes) = code.get(&(project.to_string(), binary.clone())) else {
+                            continue;
+                        };
+                        if bytes < *lowest
+                            || highest.is_some_and(|h| bytes > h)
+                            || b.functions.len() < MIN_BINARY_FUNCTIONS
+                            || used.get(project).copied().unwrap_or(0) >= PROJECT_CAP
+                        {
+                            continue;
+                        }
+                        let order = h(format!(
+                            "{}/unit/{arch}-{compiler}/{project}/{binary}",
+                            rule.name
+                        ));
+                        candidates.push((order, project, binary, bytes));
+                    }
+                }
+                candidates.sort();
+                let chosen = candidates
+                    .iter()
+                    .find(|c| !in_band.contains(c.1))
+                    .or(candidates.first());
+                let Some(&(_, project, binary, bytes)) = chosen else {
+                    short.push(format!("{band}/{arch}-{compiler}"));
+                    continue;
+                };
+                *used.entry(project.to_string()).or_default() += 1;
+                in_band.insert(project.to_string());
+                slots.push(StratifiedBinary {
+                    project: project.to_string(),
+                    arch: arch.clone(),
+                    compiler: compiler.clone(),
+                    binary: binary.to_string(),
+                    size_band: band.clone(),
+                    project_code_bytes: bytes,
+                });
+                for config in &corpus.configs {
+                    let build = crate::rows::build_name(arch, compiler, config);
+                    let found = by_unit
+                        .get(&(build.as_str(), project))
+                        .filter(|u| u.targets.binaries.contains_key(binary));
+                    let drawn = match found {
+                        Some(u) => binary_rows(
+                            inp.root,
+                            &u.targets,
+                            binary,
+                            rule.language,
+                            copies,
+                            &BTreeSet::new(),
+                            |f| format!("{}/function/{project}/{}/{}", rule.name, f.source, f.name),
+                        )?,
+                        None => (Vec::new(), 0),
+                    };
+                    if drawn.0.is_empty() {
+                        short.push(format!("{band}/{build}"));
+                    }
+                    rows.extend(drawn.0);
+                    unbanded += drawn.1;
+                }
+            }
+        }
+    }
+    anyhow::ensure!(!rows.is_empty(), "no size band has an eligible binary");
+    rows.sort_by_key(|r| r.key());
+    let ids: BTreeSet<_> = rows.iter().map(|r| r.identity()).collect();
+    let after = ids
+        .iter()
+        .filter(|id| !copies.values().any(|set| set.contains(*id)))
+        .count();
+    let builds: BTreeSet<_> = rows.iter().map(|r| r.build()).collect();
+    let binaries: BTreeSet<_> = rows
+        .iter()
+        .map(|r| (r.build(), &r.project, &r.binary))
+        .collect();
+    let header = Header {
+        rule: rule.name.into(),
+        corpus: rule.corpus.into(),
+        corpus_revision: inp.revision.into(),
+        manifest_sha256: manifest_sha,
+        min_binary_functions: MIN_BINARY_FUNCTIONS,
+        project_cap: PROJECT_CAP,
+        quota: BANDS
+            .iter()
+            .zip(QUOTA)
+            .map(|(b, q)| (b.0.to_string(), q))
+            .collect(),
+        builds: builds.len(),
+        binaries: binaries.len(),
+        projects: rows
+            .iter()
+            .map(|r| &r.project)
+            .collect::<BTreeSet<_>>()
+            .len(),
+        rows: rows.len(),
+        distinct_functions: ids.len(),
+        distinct_functions_after_clone_dedup: after,
+        unbanded_functions: unbanded,
+        tier: None,
+        derivation: None,
+        stratified: Some(Stratified {
+            size_bands: corpus.strata.size_bands,
+            binaries: slots,
+            short_cells: short,
+        }),
+    };
+    let s = Sample { header, rows };
+    s.validate()?;
+    Ok(s)
 }
 
 /// Corpus-relative files a sample run needs. Without `root`, the truth,
@@ -2703,16 +3005,22 @@ mod tests {
         language: Language,
     ) {
         let cpp = language == Language::Cpp;
+        let go = language == Language::Go;
         for (arch, b) in builds {
             let (compiler, config) = b.split_once('-').unwrap();
             let bn = crate::rows::build_name(arch, compiler, config);
             for p in projects {
-                let tu = if cpp {
+                let tu = if go {
+                    format!("sources/{arch}/{p}/0123.main.go")
+                } else if cpp {
                     format!("sources/{arch}/{p}/0123.a.ii")
                 } else {
                     format!("sources/{arch}/{p}/0123.main.c")
                 };
                 let mut text = String::new();
+                if go {
+                    text.push_str("package main\n");
+                }
                 if cpp {
                     text.push_str("# 0 \"/w/src/a.cpp\"\n# 1 \"/w/src/a.cpp\"\nnamespace n {\n");
                 }
@@ -2728,7 +3036,17 @@ mod tests {
                                       try { return x; } catch (...) { return 0; }"
                             .to_string(),
                     };
-                    text.push_str(&format!("int f{i}(int x) {{ {body} }}\n"));
+                    if go {
+                        let body = match i % 3 {
+                            0 => "return 1".to_string(),
+                            1 => format!("if x > {i} {{ return 2 }}; return 3"),
+                            _ => "for x > 0 { if x&1 == 1 { x-- } else { x -= 2 } }; return x"
+                                .to_string(),
+                        };
+                        text.push_str(&format!("func f{i}(x int) int {{ {body} }}\n"));
+                    } else {
+                        text.push_str(&format!("int f{i}(int x) {{ {body} }}\n"));
+                    }
                 }
                 if cpp {
                     text.push_str("}\n");
@@ -2740,8 +3058,21 @@ mod tests {
                     format!("_ZN1n{}{f}Ei", f.len())
                 };
                 let mk = |i: usize| SelectedFunction {
-                    name: if cpp { mangled(i) } else { format!("f{i}") },
-                    source: if cpp { "src/a.cpp" } else { "main.c" }.into(),
+                    name: if cpp {
+                        mangled(i)
+                    } else if go {
+                        format!("main.f{i}")
+                    } else {
+                        format!("f{i}")
+                    },
+                    source: if cpp {
+                        "src/a.cpp"
+                    } else if go {
+                        "example.org/p/main.go"
+                    } else {
+                        "main.c"
+                    }
+                    .into(),
                     address: 0x1000 + i as u64 * 16,
                     high_pc: None,
                     selection_key: String::new(),
@@ -2752,8 +3083,12 @@ mod tests {
                     cu_offset: None,
                     ranges: Vec::new(),
                     // the definition of f<i> is on line i + 2 of src/a.cpp
-                    line: cpp.then_some(i as u32 + 2),
-                    qualified_name: cpp.then(|| format!("n::f{i}")),
+                    line: (cpp || go).then_some(i as u32 + 2),
+                    qualified_name: if go {
+                        Some(format!("main.f{i}"))
+                    } else {
+                        cpp.then(|| format!("n::f{i}"))
+                    },
                     linkage_name: cpp.then(|| mangled(i)),
                 };
                 std::fs::create_dir_all(dir.join(format!("sources/{arch}/{p}"))).unwrap();
@@ -2802,6 +3137,7 @@ mod tests {
             manifest: None,
             revision: "rev",
             clone_audits: &[],
+            rule: None,
         })
         .unwrap()
     }
@@ -2875,6 +3211,7 @@ mod tests {
             manifest: None,
             revision: "rev",
             clone_audits: &[audit],
+            rule: None,
         })
         .unwrap();
         assert!(!s
@@ -2948,6 +3285,7 @@ mod tests {
             manifest: Some(&dir.join("manifest.jsonl.gz")),
             revision: &want.header.corpus_revision,
             clone_audits: &audits,
+            rule: None,
         })
         .unwrap();
         assert_eq!(
@@ -3107,6 +3445,7 @@ mod tests {
             manifest: None,
             revision: "rev",
             clone_audits: &[],
+            rule: None,
         })
         .unwrap_err()
         .to_string();
@@ -3118,18 +3457,19 @@ mod tests {
             &[("x86_64", "gcc-O0")],
             &["a__a"],
             &[("big", 70)],
-            Language::Go,
+            Language::Rust,
         );
         let e = generate(&Inputs {
             root: g.path(),
             manifest: None,
             revision: "rev",
             clone_audits: &[],
+            rule: None,
         })
         .unwrap_err()
         .to_string();
         assert!(
-            e.contains("no sample rule is defined for language go"),
+            e.contains("no sample rule is defined for language rust"),
             "{e}"
         );
     }
@@ -3207,6 +3547,7 @@ mod tests {
             manifest: None,
             revision: "rev",
             clone_audits: &[],
+            rule: None,
         })
         .unwrap_err();
         assert!(e.to_string().contains("no eligible binary"), "{e}");
@@ -3238,6 +3579,7 @@ mod tests {
             manifest: None,
             revision: "rev",
             clone_audits: &[],
+            rule: None,
         })
         .unwrap_err();
         assert!(e.to_string().contains("no eligible binary left"), "{e}");
@@ -5024,6 +5366,7 @@ mod tests {
             manifest: None,
             revision: "rev",
             clone_audits: &[],
+            rule: None,
         }
     }
 
@@ -5267,5 +5610,244 @@ mod tests {
             format!("{e:#}").contains("rotating sample or a holdout"),
             "{e:#}"
         );
+    }
+
+    const GO_PROJECTS: [(&str, u64); 5] = [
+        ("a__a", 1_000),
+        ("b__b", 1_000),
+        ("c__c", 70_000),
+        ("d__d", 200_000),
+        ("e__e", 300_000),
+    ];
+    const GO_BUILDS: [(&str, &str); 4] = [
+        ("x86_64", "gc-Nl"),
+        ("x86_64", "gc-default"),
+        ("aarch64", "gc-Nl"),
+        ("aarch64", "gc-default"),
+    ];
+
+    /// The parts of `selection/m2-go/rule.json` the sample rule reads.
+    fn go_rule(dir: &Path) -> PathBuf {
+        let path = dir.join("rule.json");
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "corpus": "m2-go",
+                "arches": ["x86_64", "aarch64"],
+                "compilers": ["gc"],
+                "configs": ["Nl", "default"],
+                "strata": {
+                    "reference_build": {"config": "Nl", "arch": "x86_64", "compiler": "gc"},
+                    "size_bands": [
+                        ["small", 0, 65535], ["medium", 65536, 131071],
+                        ["large", 131072, 262143], ["huge", 262144, null]
+                    ]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        path
+    }
+
+    /// `provenance/code-bytes.json` as `prepare-go` writes it: every binary of
+    /// every build; only the reference build's numbers may decide a band.
+    fn code_bytes(dir: &Path, binaries: &[(&str, &str, u64, bool)]) {
+        let mut all = Vec::new();
+        for (arch, b) in GO_BUILDS {
+            let (compiler, config) = b.split_once('-').unwrap();
+            let build = crate::rows::build_name(arch, compiler, config);
+            for (project, file, bytes, banded) in binaries {
+                let bytes = if build == "gc-Nl" { *bytes } else { 1 };
+                all.push(serde_json::json!({
+                    "build": build, "project": project, "file": file,
+                    "project_code_bytes": bytes, "banded": banded,
+                }));
+            }
+        }
+        std::fs::create_dir_all(dir.join("provenance")).unwrap();
+        std::fs::write(
+            dir.join("provenance/code-bytes.json"),
+            serde_json::to_vec(&all).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn go_corpus(dir: &Path, projects: &[(&str, u64)]) {
+        let names: Vec<&str> = projects.iter().map(|p| p.0).collect();
+        corpus_in(dir, &GO_BUILDS, &names, &[("app", 70)], Language::Go);
+        let sizes: Vec<_> = projects
+            .iter()
+            .map(|(p, b)| (*p, "app", *b, true))
+            .collect();
+        code_bytes(dir, &sizes);
+    }
+
+    fn go_sample(dir: &Path) -> Sample {
+        let rule = go_rule(dir);
+        generate(&Inputs {
+            root: dir,
+            manifest: None,
+            revision: "rev",
+            clone_audits: &[],
+            rule: Some(&rule),
+        })
+        .unwrap()
+    }
+
+    /// (size band, arch) -> the projects that have rows there.
+    fn go_slots(s: &Sample) -> BTreeMap<(String, String), BTreeSet<String>> {
+        let strata = s.header.stratified.as_ref().unwrap();
+        let mut out: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+        for b in &strata.binaries {
+            out.entry((b.size_band.clone(), b.arch.clone()))
+                .or_default()
+                .insert(b.project.clone());
+        }
+        out
+    }
+
+    #[test]
+    fn go_v2_takes_one_binary_per_size_band_and_arch_and_uses_it_in_every_config() {
+        let d = tempfile::tempdir().unwrap();
+        go_corpus(d.path(), &GO_PROJECTS);
+        let s = go_sample(d.path());
+        assert_eq!(s.header.rule, "m2-go-sample-v2");
+        assert_eq!(s.header.corpus, "m2-go");
+        let slots = go_slots(&s);
+        assert_eq!(slots.len(), 8);
+        assert!(slots.values().all(|p| p.len() == 1), "{slots:?}");
+        // the two small projects: the second slot of the band takes the unused one
+        let small: BTreeSet<&String> = slots
+            .iter()
+            .filter(|((band, _), _)| band == "small")
+            .flat_map(|(_, p)| p)
+            .collect();
+        assert_eq!(small.len(), 2);
+        // 2 straight-line + 4 of 3-5 + 6 of 6-20, per binary and build
+        assert_eq!(s.rows.len(), 8 * 2 * 12);
+        // the same functions at both configurations
+        let at = |config: &str| -> BTreeSet<(String, String, String)> {
+            s.rows
+                .iter()
+                .filter(|r| r.config == config)
+                .map(|r| (r.arch.clone(), r.project.clone(), r.function.clone()))
+                .collect()
+        };
+        assert_eq!(at("Nl"), at("default"));
+        let strata = s.header.stratified.as_ref().unwrap();
+        assert!(strata.short_cells.is_empty(), "{:?}", strata.short_cells);
+        assert_eq!(go_sample(d.path()), s);
+        assert_eq!(Sample::parse(&s.render().unwrap()).unwrap(), s);
+        // a change here is a change of the rule and needs a new rule version
+        assert_eq!(
+            sha256_bytes(s.render().unwrap().as_bytes()),
+            "6addef5602575f8d4d10fd84365d21a5a242d97b6832eb64bb4b65f8f3d91348"
+        );
+    }
+
+    #[test]
+    fn go_v2_lists_a_short_cell_and_never_fills_it_from_another() {
+        let d = tempfile::tempdir().unwrap();
+        go_corpus(d.path(), &GO_PROJECTS[..4]);
+        std::fs::remove_file(d.path().join("truth/aarch64-gc-default/d__d/targets.json")).unwrap();
+        let s = go_sample(d.path());
+        assert_eq!(
+            s.header.stratified.as_ref().unwrap().short_cells,
+            [
+                "large/aarch64-gc-default",
+                "huge/x86_64-gc",
+                "huge/aarch64-gc"
+            ]
+        );
+        assert!(go_slots(&s).keys().all(|(band, _)| band != "huge"));
+    }
+
+    #[test]
+    fn go_v2_takes_at_most_three_binaries_of_a_project() {
+        let d = tempfile::tempdir().unwrap();
+        let bins = [("s", 70), ("m", 70), ("l", 70), ("h", 70)];
+        corpus_in(d.path(), &GO_BUILDS, &["a__a"], &bins, Language::Go);
+        code_bytes(
+            d.path(),
+            &[
+                ("a__a", "s", 1_000, true),
+                ("a__a", "m", 70_000, true),
+                ("a__a", "l", 200_000, true),
+                ("a__a", "h", 300_000, true),
+            ],
+        );
+        let s = go_sample(d.path());
+        let strata = s.header.stratified.as_ref().unwrap();
+        // slots fill by size band, then arch
+        assert_eq!(
+            go_slots(&s).keys().cloned().collect::<Vec<_>>(),
+            [
+                ("medium".to_string(), "x86_64".to_string()),
+                ("small".to_string(), "aarch64".to_string()),
+                ("small".to_string(), "x86_64".to_string()),
+            ]
+        );
+        assert_eq!(strata.short_cells.len(), 5);
+    }
+
+    #[test]
+    fn go_v2_takes_only_banded_binaries_with_enough_functions() {
+        let d = tempfile::tempdir().unwrap();
+        let names = ["a__a", "c__c"];
+        corpus_in(
+            d.path(),
+            &GO_BUILDS,
+            &names,
+            &[("app", 70), ("few", 59)],
+            Language::Go,
+        );
+        code_bytes(
+            d.path(),
+            &[
+                ("a__a", "app", 1_000, true),
+                ("a__a", "few", 200_000, true),
+                ("c__c", "app", 70_000, false),
+                ("c__c", "few", 300_000, true),
+            ],
+        );
+        let s = go_sample(d.path());
+        let chosen: BTreeSet<(String, String)> = s
+            .header
+            .stratified
+            .unwrap()
+            .binaries
+            .into_iter()
+            .map(|b| (b.project, b.binary))
+            .collect();
+        assert_eq!(chosen, BTreeSet::from([("a__a".into(), "app".into())]));
+    }
+
+    #[test]
+    fn go_v2_needs_the_corpus_rule_and_the_code_bytes() {
+        let d = tempfile::tempdir().unwrap();
+        go_corpus(d.path(), &GO_PROJECTS);
+        let none = generate(&Inputs {
+            root: d.path(),
+            manifest: None,
+            revision: "rev",
+            clone_audits: &[],
+            rule: None,
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(none.contains("needs the corpus rule"), "{none}");
+        std::fs::remove_file(d.path().join("provenance/code-bytes.json")).unwrap();
+        let rule = go_rule(d.path());
+        let missing = generate(&Inputs {
+            root: d.path(),
+            manifest: None,
+            revision: "rev",
+            clone_audits: &[],
+            rule: Some(&rule),
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(missing.contains("code-bytes.json"), "{missing}");
     }
 }
