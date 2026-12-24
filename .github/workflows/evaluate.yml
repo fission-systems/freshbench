@@ -316,8 +316,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$TRACK" = decompile  # no non-C analysis-track declaration yet
-          python3 -m pip install -q 'huggingface_hub==0.36.0'
-          python3 ci/language_inputs.py --corpus "$CORPUS" --project "$PROJECT" --arch "$MATRIX_ARCH" --build "$BUILD" --out "$RUNNER_TEMP/language-inputs" > "$RUNNER_TEMP/language-inputs.sha256"
+          # its own venv: the tool's Python must hold nothing this step installs
+          python3 -m venv "$RUNNER_TEMP/inputs-venv"
+          "$RUNNER_TEMP/inputs-venv/bin/python" -m pip install -q 'huggingface_hub==0.36.0'
+          "$RUNNER_TEMP/inputs-venv/bin/python" ci/language_inputs.py --corpus "$CORPUS" --project "$PROJECT" --arch "$MATRIX_ARCH" --build "$BUILD" --out "$RUNNER_TEMP/language-inputs" > "$RUNNER_TEMP/language-inputs.sha256"
       - run: ci/setup_tool.sh "$MATRIX_TOOL"
       # Every tool runs under one cap of the runner's memory (ci/capped.sh):
       # a tool that exceeds it loses its call, not the job its rows. The cap is
