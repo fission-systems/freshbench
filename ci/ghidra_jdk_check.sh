@@ -4,8 +4,8 @@
 # Ghidra's launcher runs on the JDK its LaunchSupport picks: JAVA_HOME when
 # Ghidra supports that version (application.java.min), otherwise, with only a
 # warning, any supported JDK it finds on the machine (on ubuntu-24.04 runners,
-# the image's own JDK 25 under /usr/lib/jvm). setup-java sets JAVA_HOME to
-# ci/pins.env's JAVA_VERSION, and ci/setup_tool.sh records that JDK in the
+# the image's own JDK 25 under /usr/lib/jvm). The job sets JAVA_HOME to
+# ci/pins.env's JAVA_VERSION (ci/setup_jdk.sh in evaluate.yml), and ci/setup_tool.sh records that JDK in the
 # tool's environment (part of the reuse key), so a fallback would run Ghidra on
 # an unpinned JVM that no record names. This asks LaunchSupport itself, with
 # the same arguments as Ghidra's launch.sh but without -save.
