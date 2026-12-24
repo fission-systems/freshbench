@@ -38,22 +38,33 @@ has). The steps and their arguments are `build/m2_qualify.py`'s, each one job of
 build/m2_qualify.py is imported, not changed: git, the root-commit fetch, the clone, the licence gate,
 the dependency licence gate, the confined `docker run`, the no-follow snapshot, the strip verification
 and the plan/decide machinery are its own. What is Rust's is here. The infrastructure results this adds
-(`vendor_fetch_failed`, `image_mismatch`, `crate_stub_failed`) join m2_qualify's INFRASTRUCTURE for this process, so they
-are retried and capped like its own.
+(`vendor_fetch_failed`, `image_mismatch`, `crate_stub_failed`, `upstream_fetch_failed`) join m2_qualify's INFRASTRUCTURE
+for this process, so they are retried and capped like its own.
 
-Dependency licences (`m2_qualify.dependency_licenses`; docs/rfc-m2-corpus.md M2-D26). `cargo vendor`
-writes every platform's crates. The ones `cargo metadata` resolves for the rule's targets
-(`--filter-platform`, all of them in one call, so a build-time path that mixes two targets counts) must
-each hold a licence file (`dependency_license_missing` otherwise: a crate's Cargo.toml `license` field is
-not one). The others (Windows, macOS, unused optional ones) are not in the builds: their files are removed
-from the tree and are not held to the gate. cargo still needs each locked package's name, version,
-features and dependencies, so `leave_out` puts a stub of FreshBench's own there: those facts, a
-`compile_error!` in place of the source, so that a build that did use one fails instead of passing
-unnoticed, and FreshBench's LICENSE. `excluded_crates` names them; a second `cargo metadata`, offline, must
-resolve the same packages as before (`crate_stub_failed`, infrastructure, otherwise). No licence file is
-read, so a crate's licence is not known. The record (`dependency_license_record`) has each directory's
-licence files, which ship with the corpus. A package whose manifest is outside the tree is still refused
-(`dependency_outside_tree`).
+Dependency licences (`m2_qualify.dependency_licenses`; docs/rfc-m2-corpus.md M2-D26, M2-D33). `cargo
+vendor` writes every platform's crates. The ones the builds compile must each hold a licence file
+(`dependency_license_missing` otherwise: a crate's Cargo.toml `license` field is not one): what the
+workspace members reach over normal and build dependencies in the resolve graph of `cargo metadata` for
+the rule's targets (`--filter-platform`, all of them in one call, so a build-time path that mixes two
+targets counts). The others (Windows, macOS, unused optional ones, and what only dev-dependencies reach,
+which `cargo build --bins` compiles nothing of) are not in the builds: their files are removed from the
+tree and are not held to the gate. cargo still needs each locked package's name, version, features and
+dependencies, so `leave_out` puts a stub of FreshBench's own there: those facts, a `compile_error!` in
+place of the source, so that a build that did use one fails instead of passing unnoticed, and
+FreshBench's LICENSE. `excluded_crates` names them; a second `cargo metadata`, offline, must resolve the
+same packages as before (`crate_stub_failed`, infrastructure, otherwise).
+
+A registry crate without a licence file may have one in its repository (`upstream_licences`): at the
+commit cargo recorded when the crate was published (`.cargo_vcs_info.json`, which the crate's checksum
+pins), in the crate's directory there or the nearest one above it, of the GitHub repository its
+Cargo.toml names. Those files are added to the crate under `freshbench-upstream-license/`, and the record
+has where they are from (`upstream`). A repository or commit that is not there leaves the crate without
+one; one that cannot be fetched is `upstream_fetch_failed` (infrastructure). The crate's link to that
+repository and commit is its publisher's own statement and is not verified.
+
+No licence file is read, so a crate's licence is not known. The record (`dependency_license_record`) has
+each directory's licence files, which ship with the corpus. A package whose manifest is outside the tree
+is still refused (`dependency_outside_tree`).
 
 Execution. On the runner nothing the candidate built is executed. `cargo vendor` and `cargo metadata`
 run no build script; the project's own `.cargo/config*` is removed before them (it could name a
@@ -62,14 +73,14 @@ the build container (`--network none`) the project's build scripts and proc-macr
 runs them. Environment: m2_qualify's, plus FB_VENDOR_NETWORK (the vendoring container's docker
 network, default `bridge`).
 """
-import json, os, re, shutil, struct, subprocess, sys, time, tomllib
+import json, os, re, shutil, struct, subprocess, sys, tempfile, time, tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUR_LICENSE = os.path.join(os.path.dirname(HERE), "LICENSE")
 sys.path.insert(0, HERE)
 import m2_qualify as mq  # noqa: E402
 
-RUST_INFRA = {"vendor_fetch_failed", "image_mismatch", "crate_stub_failed"}
+RUST_INFRA = {"vendor_fetch_failed", "image_mismatch", "crate_stub_failed", "upstream_fetch_failed"}
 mq.INFRASTRUCTURE = mq.INFRASTRUCTURE | RUST_INFRA
 MAIN_RE = re.compile(r"\bfn\s+main\s*\(")
 MAIN_SKIP = {"vendor", "target", "tests", "test", "benches", "examples", "third_party", "thirdparty"}
@@ -247,15 +258,29 @@ def vendor(rule, image, src, deadline):
     return "vendor_fetch_failed", {**rec, "vendor_attempts": rule["vendor_attempts"], "why": last[-1500:]}
 
 
+def compiled(meta):
+    """The manifest paths of the packages the builds compile: the workspace members and what they reach
+    over normal and build dependencies (`cargo build --bins` compiles no dev-dependency)."""
+    nodes = {n["id"]: n["deps"] for n in meta["resolve"]["nodes"]}
+    seen, todo = set(), list(meta["workspace_members"])
+    while todo:
+        i = todo.pop()
+        if i not in seen:
+            seen.add(i)
+            todo += [d["pkg"] for d in nodes[i] if any(k["kind"] in (None, "build") for k in d["dep_kinds"])]
+    return {p.get("manifest_path") for p in meta["packages"] if p.get("id") in seen}
+
+
 def resolved(src):
     """What `cargo metadata` resolved for the rule's targets: (result or None, record, {package: its
-    directory name under `vendor/`, or None for the project's own}). A package whose manifest is outside
-    the tree is refused (`dependency_outside_tree`, as rust_prepare refuses it). The metadata file is
-    removed from the tree."""
+    directory name under `vendor/`, or None for the project's own}, the directory names of the crates the
+    builds compile). A package whose manifest is outside the tree is refused (`dependency_outside_tree`,
+    as rust_prepare refuses it). The metadata file is removed from the tree."""
     try:
         meta = json.loads(mq.read_under(src, METADATA, 256 << 20))
-    except (OSError, ValueError):
-        return "infrastructure_error", {"why": f"{METADATA}: no metadata"}, {}
+        built = compiled(meta)
+    except (OSError, ValueError, KeyError, TypeError):
+        return "infrastructure_error", {"why": f"{METADATA}: no metadata"}, {}, set()
     finally:
         if os.path.lexists(os.path.join(src, METADATA)):
             os.remove(os.path.join(src, METADATA))
@@ -268,9 +293,10 @@ def resolved(src):
         parts = path[len("/src/"):].split("/")
         packages[path] = parts[1] if parts[0] == "vendor" and len(parts) > 2 else None
     rec = {"resolved_crates": sum(1 for d in packages.values() if d is not None)}
+    used = {packages[p] for p in built if p in packages} - {None}
     if outside:
-        return "dependency_outside_tree", {**rec, "why": sorted(outside)[:20]}, packages
-    return None, rec, packages
+        return "dependency_outside_tree", {**rec, "why": sorted(outside)[:20]}, packages, used
+    return None, rec, packages, used
 
 
 def vendored_crates(src):
@@ -301,9 +327,9 @@ def toml_value(v):
 
 # dev-dependencies too: cargo refuses a manifest whose feature names a dependency it does not list
 DEP_TABLES = ("dependencies", "build-dependencies", "build_dependencies", "dev-dependencies", "dev_dependencies")
-STUB_NOTE = ("# A stub by FreshBench (build/m2_qualify_rust.py leave_out), not the crate: no target of the corpus "
-             "uses it.\n# cargo needs the name, version, features and dependencies of every locked package.\n")
-STUB_LIB = 'compile_error!("FreshBench left this crate out: no target of the corpus uses it");\n'
+STUB_NOTE = ("# A stub by FreshBench (build/m2_qualify_rust.py leave_out), not the crate: no build of the corpus "
+             "compiles it.\n# cargo needs the name, version, features and dependencies of every locked package.\n")
+STUB_LIB = 'compile_error!("FreshBench left this crate out: no build of the corpus compiles it");\n'
 
 
 def leave_out(src, name):
@@ -331,10 +357,9 @@ def leave_out(src, name):
     shutil.copyfile(OUR_LICENSE, os.path.join(d, "LICENSE"))
 
 
-def leave_out_unused(rule, image, src, packages, deadline):
-    """A stub for every crate directory none of `packages` (`resolved`) is in, then the same resolution,
-    offline: it must give the same packages. Returns (result or None, record)."""
-    used = set(packages.values())
+def leave_out_unused(rule, image, src, packages, used, deadline):
+    """A stub for every crate directory the builds compile nothing of (`used`, `resolved`), then the same
+    resolution, offline: it must give the same `packages`. Returns (result or None, record)."""
     unused = [n for n in vendored_crates(src) if n not in used]
     rec = {"excluded_crates": unused}
     if not unused:
@@ -355,28 +380,172 @@ def leave_out_unused(rule, image, src, packages, deadline):
         return "docker_error", {**rec, "why": p.stderr[-1500:]}
     if p.returncode:
         return "crate_stub_failed", {**rec, "why": p.stderr[-1500:]}
-    res, _, again = resolved(src)
+    res, _, again, _ = resolved(src)
     if res or again != packages:
         return "crate_stub_failed", {**rec, "why": f"resolved differently with the stubs: "
                                                    f"{sorted(set(packages) ^ set(again))[:20]}"}
     return None, rec
 
 
+# ---- the licence file of the upstream repository (M2-D33) --------------------------------------
+
+UPSTREAM_DIR = "freshbench-upstream-license"
+UPSTREAM_MAX_BYTES = 1 << 20  # of one licence file
+GITHUB_REPO = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?(?:[/#?].*)?", re.A)
+PLAIN_NAME = re.compile(r"[\w.+-]+", re.A)
+# git's words for a repository or a commit that is not there; every other failure is the network's
+GONE = re.compile(r"repository not found|repository '[^']*' not found|not our ref|couldn't find remote ref"
+                  r"|could not read username|repository access blocked|does not appear to be a git repository", re.I)
+
+
+def upstream_source(src, name):
+    """Where the registry crate `vendor/<name>` was published from: (owner/repository on GitHub, commit,
+    directory in it, whether the publisher's tree was dirty), or None when the crate does not say. A git
+    dependency has no registry checksum pinning these files and gives None."""
+    rel = f"vendor/{name}"
+    try:
+        if not json.loads(mq.read_under(src, f"{rel}/.cargo-checksum.json", 64 << 20)).get("package"):
+            return None
+        info = json.loads(mq.read_under(src, f"{rel}/.cargo_vcs_info.json", 1 << 20))
+        sha, sub = info["git"]["sha1"], info.get("path_in_vcs", "")
+        dirty = info["git"].get("dirty") is True
+        repo = GITHUB_REPO.fullmatch(read_toml(src, f"{rel}/Cargo.toml")["package"]["repository"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    parts = sub.split("/") if isinstance(sub, str) and sub else []
+    if not (repo and isinstance(sha, str) and SHA1.fullmatch(sha) and isinstance(sub, str)):
+        return None
+    if any(not PLAIN_NAME.fullmatch(p) or p in (".", "..") for p in (*parts, *repo.groups())):
+        return None
+    return "/".join(repo.groups()), sha, "/".join(parts), dirty
+
+
+def upstream_git(args, cwd, deadline, tries):
+    """A git command that may use the network, retried inside the deadline: its output (bytes), or None
+    when what it asks for is not there (`GONE`). Raises RuntimeError when it cannot be had."""
+    pause = float(os.environ.get("FB_RETRY_SLEEP", "15"))
+    env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1", GIT_TERMINAL_PROMPT="0")
+    last = ""
+    for i in range(tries):
+        try:
+            p = subprocess.run(["git", *mq.git_config(), *args], cwd=cwd, capture_output=True, env=env,
+                               timeout=deadline.left(600))
+        except subprocess.TimeoutExpired:
+            last = f"timeout: git {args[0]}"
+        else:
+            if p.returncode == 0:
+                return p.stdout
+            last = p.stderr.decode("utf-8", "replace")[-500:]
+            if GONE.search(last):
+                return None
+        if i + 1 < tries:
+            deadline.sleep(pause * (2 ** i))
+    raise RuntimeError(last)
+
+
+def fetch_upstream(repo, sha, dest, deadline, tries):
+    """`dest`, a new bare repository with the trees of commit `sha` of `repo` (a file is fetched when it
+    is read), or None when the repository or the commit is not there."""
+    os.makedirs(dest)
+    for args in (["init", "-q", "--bare"], ["remote", "add", "origin", mq.repo_url(repo)],
+                 ["config", "remote.origin.promisor", "true"],
+                 ["config", "remote.origin.partialclonefilter", "blob:none"]):
+        r = mq.git(*args, cwd=dest)
+        if r.returncode:
+            raise RuntimeError(r.stderr[-500:])
+    out = upstream_git(["fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", sha], dest, deadline, tries)
+    return None if out is None else dest
+
+
+def upstream_files(git_dir, sha, sub, deadline, tries):
+    """(directory, {name: bytes}): the licence files of the nearest directory, from `sub` up to the root,
+    that holds one at `sha` (attribution alone is passed over; links are not files); (None, {}) without one."""
+    parts = sub.split("/") if sub else []
+    for n in range(len(parts), -1, -1):
+        d = "/".join(parts[:n])
+        p = mq.git("ls-tree", "-z", f"{sha}:{d}" if d else sha, cwd=git_dir)
+        if p.returncode:  # no such directory at this commit
+            continue
+        blobs = {}
+        for entry in filter(None, p.stdout.split("\0")):
+            meta, _, name = entry.partition("\t")
+            mode, kind, oid = meta.split()
+            if (kind == "blob" and mode.startswith("100") and PLAIN_NAME.fullmatch(name)
+                    and mq.m2_license.is_license_file(name)):
+                blobs[name] = oid
+        if not mq.has_license_file(list(blobs)):
+            continue
+        files = {}
+        for name, oid in blobs.items():
+            size = upstream_git(["cat-file", "-s", oid], git_dir, deadline, tries)
+            if size is not None and int(size) <= UPSTREAM_MAX_BYTES:
+                data = upstream_git(["cat-file", "blob", oid], git_dir, deadline, tries)
+                if data is not None:
+                    files[name] = data
+        if mq.has_license_file(list(files)):
+            return d, files
+    return None, {}
+
+
+def upstream_licences(rule, src, names, deadline):
+    """For each crate of `names` (directories under `vendor/` without a licence file) whose repository has
+    one at the publish commit, add it under `vendor/<name>/freshbench-upstream-license/`. Returns (None or
+    `upstream_fetch_failed`, why, {name: where its files are from})."""
+    found, repos = {}, {}
+    tries = rule["vendor_attempts"]
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(src))) as work:
+        for name in names:
+            source = upstream_source(src, name)
+            if source is None:
+                continue
+            repo, sha, sub, dirty = source
+            try:
+                if (repo, sha) not in repos:
+                    repos[repo, sha] = fetch_upstream(repo, sha, os.path.join(work, str(len(repos))), deadline, tries)
+                if repos[repo, sha] is None:
+                    continue
+                d, files = upstream_files(repos[repo, sha], sha, sub, deadline, tries)
+            except (RuntimeError, subprocess.TimeoutExpired) as e:
+                return "upstream_fetch_failed", f"{name}: {repo}@{sha}: {e}"[-500:], {}
+            if not files:
+                continue
+            dest = os.path.join(src, "vendor", name, UPSTREAM_DIR)
+            try:
+                os.mkdir(dest)
+            except FileExistsError:  # the crate's own: nothing of ours goes into it
+                continue
+            for f, data in files.items():
+                with open(os.path.join(dest, f), "xb") as fh:
+                    fh.write(data)
+            found[name] = {"repository": f"https://github.com/{repo}", "commit": sha, "path": d,
+                           "files": sorted(files), **({"dirty": True} if dirty else {})}
+    return None, None, found
+
+
 def dependency_gate(rule, image, src, deadline):
-    """`resolved`, the stubs of the crates no target uses (`leave_out_unused`), then a licence file for
-    every crate directory (`m2_qualify.dependency_licenses`, `within="vendor"`; a stub has
-    FreshBench's). Returns (result or None, record): `dependency_outside_tree`, `crate_stub_failed`, or
+    """`resolved`, the stubs of the crates the builds compile nothing of (`leave_out_unused`), then a
+    licence file for every crate directory (`m2_qualify.dependency_licenses`, `within="vendor"`; a stub has
+    FreshBench's), from the crate or else from its upstream repository (`upstream_licences`). Returns
+    (result or None, record): `dependency_outside_tree`, `crate_stub_failed`, `upstream_fetch_failed`, or
     `dependency_license_missing` with the crates that have none in `why`; the shared step's record is
     `dependency_license_record`."""
-    res, rec, packages = resolved(src)
+    res, rec, packages, used = resolved(src)
     if res:
         return res, rec
-    res, out = leave_out_unused(rule, image, src, packages, deadline)
+    res, out = leave_out_unused(rule, image, src, packages, used, deadline)
     rec.update(out)
     if res:
         return res, rec
     deps = vendored_crates(src)
     res, bad, record = mq.dependency_licenses(rule, src, deps, within="vendor")
+    if res:
+        failed, why, found = upstream_licences(rule, src, bad, deadline)
+        if failed:
+            return failed, {**rec, "why": why}
+        if found:
+            res, bad, record = mq.dependency_licenses(rule, src, deps, within="vendor")
+            for name, source in found.items():
+                record["dependencies"][name]["upstream"] = source
     rec.update(vendored_crates=len(deps), dependency_license_record=record)
     if res:
         return res, {**rec, "why": bad[:20]}
