@@ -1,10 +1,13 @@
 # FreshBench corpus `m2-go`
 
-**Not yet qualified.** The candidate snapshot is committed and the qualification pipeline exists.
-The owner decided the rule on 2026-12-24 (`"status": "decided"`), so `qualify-m2-go.yml` can plan a
-window; none has been dispatched. No candidate has a verdict, no build of the corpus, manifest, truth
-or sample exists, and nothing is on Hugging Face. M1 is untouched. A verdict fixes the rule it was
-made under: a change after the first one is a new corpus id.
+**Qualification in progress.** The owner decided the rule on 2026-12-24 (`"status": "decided"`). One
+window has run (`qualify-m2-go.yml` run 51611812206, 128 candidates): 127 have a final verdict and one
+is to be retried (`clone_failed`, infrastructure); the verdicts are
+[`selection/m2-go/qualification.jsonl`](../../selection/m2-go/qualification.jsonl). The bands
+500-4999 and >=5000 have their 10 qualifiers. The band 50-499 counts 4 (the walk stops at the pending
+candidate; 5 more have qualified beyond it), so another window is needed. No build of the corpus,
+manifest, truth or sample exists, and nothing is on Hugging Face. M1 is untouched. A verdict fixes the
+rule it was made under: a change after the first one is a new corpus id.
 
 | | |
 |---|---|

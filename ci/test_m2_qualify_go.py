@@ -410,7 +410,16 @@ class SnapshotTest(unittest.TestCase):
         # a slice whose pages held fewer results than its total_count is recorded, never hidden
         leaves = [q for q in rows["queries.jsonl.gz"] if q.get("leaf")]
         self.assertEqual(head["counts"]["search_shortfall"], sum(q["shortfall"] for q in leaves))
-        self.assertFalse(os.path.exists(os.path.join(sel, "qualification.jsonl")))  # no verdict yet
+
+    def test_the_committed_verdicts_are_of_the_committed_snapshot(self):
+        sel = str(ROOT / "selection" / "m2-go")
+        rule, cands = mq.rule_and_candidates(str(ROOT / "selection/m2-go/rule.json"), sel)
+        verdicts = mq.prior_verdicts(os.path.join(sel, "qualification.jsonl"), cands)  # checks each identity
+        self.assertTrue(verdicts)
+        self.assertTrue(all(v["attempts"][-1]["run_id"] for v in verdicts.values()))
+        # no band ever counts more than its share
+        bands = mq.decide_bands(rule, cands, verdicts)["bands"]
+        self.assertTrue(all(b["qualifiers"] <= b["share"] for b in bands.values()))
 
 
 # ---- the module gates -------------------------------------------------------------------------
