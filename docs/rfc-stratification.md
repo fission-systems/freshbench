@@ -469,6 +469,7 @@ in a scoring file, it changes the id too, so it goes in a `NON_SCORING` module.
    rules).
 3. **Qualification.** Implement the corpus-level reserve in `m2_qualify.py`.
 4. **Row cap.** Implement the stratified `cap_rows`, with per-band counts in the summary.
-5. **Sample rule v2.** Implement it in `sample.rs`, with its `docs/sample-set.md` section.
+5. **Sample rule v2.** Implement it in `sample.rs`, with its `docs/sample-set.md` section. Done for
+   Go (`m2-go-sample-v2`).
 6. **Report.** Add cross tables, `insufficient` and the unbanded column, in `report.rs` and the
    site, in all three READMEs where the report is described.

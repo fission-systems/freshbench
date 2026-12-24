@@ -682,9 +682,12 @@ enum SampleCmd {
     /// Write the sample file from a corpus download (truth and the sources of
     /// the chosen binaries) and the checked-in clone audits. The rule follows
     /// the truth's language: `m1-sample-v1` for M1 (C), `m2-cpp-sample-v1`
-    /// for `m2-cpp`.
+    /// for `m2-cpp`, `m2-go-sample-v2` for `m2-go`.
     Generate {
         corpus: PathBuf,
+        /// `selection/<corpus>/rule.json`, for a `*-v2` sample rule
+        #[arg(long)]
+        rule: Option<PathBuf>,
         /// the corpus manifest (corpus/m1/manifest.jsonl.gz): the truth files
         /// are checked against it
         #[arg(long)]
@@ -3584,6 +3587,7 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
             revision,
             duplicates,
             out,
+            rule,
         } => {
             let audits: Vec<freshbench::clones::Report> = duplicates
                 .iter()
@@ -3594,6 +3598,7 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
                 manifest: Some(&manifest),
                 revision: &revision,
                 clone_audits: &audits,
+                rule: rule.as_deref(),
             })?;
             std::fs::write(&out, s.render()?)?;
             eprintln!("{} ({} binaries)", s.label(), s.header.binaries);
@@ -3622,6 +3627,7 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
                     manifest: Some(&manifest),
                     revision: &revision,
                     clone_audits: &audits,
+                    rule: None,
                 },
                 &period,
                 &others,
@@ -3663,6 +3669,7 @@ fn sample_cmd(action: SampleCmd) -> Result<ExitCode> {
                     manifest: Some(&manifest),
                     revision: &revision,
                     clone_audits: &audits,
+                    rule: None,
                 },
                 &salt,
                 &others,

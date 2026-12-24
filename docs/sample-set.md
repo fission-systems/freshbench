@@ -26,6 +26,7 @@ builds are of more than one language.
 |---|---|---|---|
 | `m1-sample-v1` | `M1` | C | the C source CFG (`csyntax`, `cfg`) |
 | `m2-cpp-sample-v1` | `m2-cpp` | C++ | the C++ source CFG (`lang::cpp`): the function at its declaration line, checked by its qualified name, the graph the C++ scorer builds |
+| `m2-go-sample-v2` | `m2-go` | Go | the Go source CFG (`lang::go`): the function at its declaration line, checked by its name, the graph the Go scorer builds |
 
 `m2-cpp-sample-v1` is `m1-sample-v1` with its name as the prefix of both hashes (RFC M2, CPP-8): one
 binary per build, at most three binaries per project, at least 60 selected functions in a binary, and
@@ -38,6 +39,30 @@ No `m2-cpp` sample exists yet: it is generated from the corpus truth once the co
 built (`corpus/m2-cpp/README.md`). `sample report` labels a report with its rule's corpus and
 language. The sample page (`sample site`) is written for M1's sample and refuses another rule's
 sample until it has its own text.
+
+### `m2-go-sample-v2`
+
+The first stratified rule (`docs/rfc-stratification.md` 6.6). It needs the corpus rule
+(`sample generate --rule selection/m2-go/rule.json`) for the size bands, the reference build and the
+configurations, and reads each binary's project code bytes from `provenance/code-bytes.json`, which
+`prepare-go` writes and the manifest pins.
+
+* A unit is an (arch, compiler, project, binary) whose binary is banded in the reference build
+  (`gc-Nl`, x86-64) and has at least 60 selected functions in the reference configuration of its arch.
+* There is one slot per (size band, arch, compiler), filled in the rule's order, with candidates
+  ordered by sha256(`m2-go-sample-v2/unit/<arch>-<compiler>/<project>/<binary>`). A project already
+  taken in the band is skipped while another is left, and no project takes more than three slots.
+* The binary is used at every configuration. The quotas are v1's, and the function hash
+  `m2-go-sample-v2/function/<project>/<source>/<name>` names no build, so the configurations draw the
+  same functions where they exist.
+* A slot without a candidate, or a configuration in which the binary has no row, is listed under
+  `stratified.short_cells` in the header and never filled from another.
+
+With 4 size bands, 2 architectures and 2 configurations the rule gives at most 16 (binary, build)
+pairs of 20 rows each. Rotating samples and holdouts are not defined for it.
+
+**Limit.** The clone audit (`duplicates`) reads C. It reads no Go definition, so no renamed clone is
+set aside from a Go sample. No `m2-go` sample exists yet, and `sample.yml` runs M1's sample only.
 
 ## Sample tiers
 
