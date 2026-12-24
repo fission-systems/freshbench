@@ -64,7 +64,11 @@ Status:
     cap rises from 200 MB to about 2 GB, and the build budgets rise with it (M2-D23). Size
     stratification ([`rfc-stratification.md`](rfc-stratification.md), proposed in #281) keeps
     large projects from taking over the rows.
-* **Everything else is proposed, not decided.** That covers the per-language rules of C, Go, Rust,
+* **`m2-go`'s rule: decided on 2026-12-24.** M2-D3 (a), 30 projects; M2-D6 (a), x86-64 and
+  AArch64; the M2-D23 budgets from the measured builds; the M2-D24 archive for every project from the
+  first upload; and the size strata of [`rfc-stratification.md`](rfc-stratification.md), section 10.
+  These are decisions for `m2-go` only.
+* **Everything else is proposed, not decided.** That covers the per-language rules of C, Rust,
   Zig and Swift and the remaining shared items in
   [section 12](#12-decisions-shared-and-for-the-other-languages).
 * **Implemented since revision 2, each in its own PR:** the `m2-cpp` enumeration, rule and

@@ -1,16 +1,15 @@
 # FreshBench corpus `m2-go`
 
-**Not yet qualified.** The candidate snapshot is committed and the qualification pipeline exists, but
-the rule is a proposal (`"status": "proposed"`): `qualify-m2-go.yml` refuses to plan a window until
-the owner decides it, because a verdict fixes the rule it was made under. It also refuses while the
-pinned language image is the one whose `build_go` cannot build for arm64. No candidate has a verdict,
-no build of the corpus, manifest, truth or sample exists, and nothing is on Hugging Face. M1 is
-untouched.
+**Not yet qualified.** The candidate snapshot is committed and the qualification pipeline exists.
+The owner decided the rule on 2026-12-24 (`"status": "decided"`), so `qualify-m2-go.yml` can plan a
+window; none has been dispatched. No candidate has a verdict, no build of the corpus, manifest, truth
+or sample exists, and nothing is on Hugging Face. M1 is untouched. A verdict fixes the rule it was
+made under: a change after the first one is a new corpus id.
 
 | | |
 |---|---|
 | corpus id | `m2-go` (a rebuild is `m2-go-r2`, never an edit) |
-| rule | [`selection/m2-go/rule.json`](../../selection/m2-go/rule.json), proposed; its `open_decisions` name the RFC decision behind each undecided item |
+| rule | [`selection/m2-go/rule.json`](../../selection/m2-go/rule.json), decided 2026-12-24; its `decisions` name the RFC decision behind each item |
 | candidates | [`selection/m2-go/candidates.json`](../../selection/m2-go/candidates.json) (header) and `candidates.jsonl.gz`: 27,207 in three star bands, ordered; a prefix of each band pinned |
 | qualification | `.github/workflows/qualify-m2-go.yml`, `build/m2_qualify_go.py` (reuses `build/m2_qualify.py` unchanged: the rule and snapshot checks, the band walk of `plan` and `decide`, the licence gates), `freshbench pilot count-go` |
 | build image | `BUILD_IMAGE_GO` in `ci/pins.env` (Go 1.27.4, pinned by sha256 in `build/Dockerfile.lang`), built by `image-lang.yml` run 51348768308 on 2026-12-23; its own pin, so `m2-cpp`'s `BUILD_IMAGE_LANG` does not move; toolchain record in [`toolchains.txt`](toolchains.txt) |
@@ -31,13 +30,15 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
   read, so a non-OSI licence on vendored code or a dependency is not detected
   (`docs/rfc-m2-corpus.md`, M2-D25).
 * **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets and output caps for large
-  repositories (`large_repository_budgets`, M2-D23) are proposed from measured builds.
+  repositories (`large_repository_budgets`, M2-D23) are set from measured builds.
 * **Popularity strata (M2-D22, decided).** Bands of 50-499, 500-4,999 and 5,000 or more stars,
   recorded at enumeration and pinned in the snapshot. Each band gets an equal share of the 30
   projects (10 each), filled in hash order within the band. A short band is reported and never
   filled from another band.
-* **Size strata** (`strata`, `docs/rfc-stratification.md` section 8, PR #281): proposed; S1-S7 are
-  not decided, and the size bands are placeholders: no Go project code bytes are measured.
+* **Size strata** (`strata`, `docs/rfc-stratification.md`, decided 2026-12-24): bands of project
+  code bytes at 64, 128 and 256 KiB, the quartiles of the five `pilot-go` projects (section 5). That
+  sample is small and leans small, so the corpus may sit mostly in the top band. No corpus-level
+  reserve: size plays no part in which candidate qualifies.
 
 **No claim of freshness.** This population includes code that predates the training data of
 LLM-based decompilers and code tool developers may have tuned against. Contamination is a
@@ -45,6 +46,17 @@ hypothesis, never a measured claim: no report may call these rows fresh, unseen 
 and a difference between popularity bands is not evidence of contamination, because popular projects
 also differ in size, style and age. #111's revisit condition (rows newer than every registered
 release) is not met by this corpus.
+
+## Before preparation
+
+The rule names two things that no code does yet. Preparation must not run on this corpus before
+both are implemented:
+
+* the stratified row cap (`row_cap_by_function_band`). It changes the Go scorer id, which needs its
+  own approval;
+* the sample rule `m2-go-sample-v2`.
+
+Corresponding source for every project (M2-D24) is packed before the first upload.
 
 ## Candidates
 

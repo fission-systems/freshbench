@@ -2,7 +2,8 @@
 
 Status:
 
-* **Proposed, nothing decided.** Section 10 lists the decisions requested.
+* **Proposed; decided for `m2-go` only** (2026-12-24, section 10). Section 10 lists the decisions
+  requested.
 * The owner chose the direction on 2026-12-21: stratify the M2 corpora and their sample sets by
   optimization level and binary size. Binary size is measured at two levels: the binary's code
   size picks the cell, and the existing source-CFG function bands are spread inside each cell.
@@ -406,6 +407,16 @@ The numbers above are placeholders until decisions S3–S6. Rules affected:
 | S5 | Stratified row cap (equal share per function band, rest in `row_key` order) | Yes, in every rule not yet fixed |
 | S6 | Sample rule v2 (one binary per size band × arch × compiler, matched across configurations); `min_cell_rows` | Yes; 30 |
 | S7 | Headline: unweighted mean over the stratified rows (stated), or reweighted to equal cells | Unweighted and stated. Reweighting gives a thin cell the weight of a full one. |
+
+**Decided for `m2-go` (owner, 2026-12-24).**
+
+* S1, S2, S6, S7: as recommended.
+* S3: as recommended, from `pilot-go` (section 5): 64, 128 and 256 KiB.
+* S4: **no corpus-level reserve**. Step 3 of section 11 does not apply to `m2-go`, so size plays no
+  part in which candidate qualifies, and qualification can start before the other steps.
+* S5: yes. Steps 4 and 5 land before `m2-go` is prepared; step 4 still needs its scorer-id approval.
+
+Nothing is decided here for any other corpus.
 
 ## 11. Implementation order
 
