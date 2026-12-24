@@ -49,14 +49,16 @@ release) is not met by this corpus.
 
 ## Before preparation
 
-The rule names two things that no code does yet. Preparation must not run on this corpus before
-both are implemented:
+The rule names two things that had no code when it was decided:
 
-* the stratified row cap (`row_cap_by_function_band`). It changes the Go scorer id, which needs its
-  own approval;
-* the sample rule `m2-go-sample-v2`.
+* the stratified row cap (`row_cap_by_function_band`): implemented in `prepare-go --rule`, which
+  records each (project, build)'s rows per function band. It changed the Go scorer id (approved by
+  the owner, 2026-12-24); no `m2-go` row existed before it;
+* the sample rule `m2-go-sample-v2`: not implemented yet.
 
-Corresponding source for every project (M2-D24) is packed before the first upload.
+`prepare-go` also writes the project code bytes of every binary (`provenance/code-bytes.json`, the
+input of the size bands) and each project's built source tree (`corresponding-source/`, M2-D24).
+The build scripts that go with that tree come from the corpus assembly, which does not exist yet.
 
 ## Candidates
 
@@ -249,8 +251,6 @@ reserve (not applied by the shared driver either), and the owner decisions of th
   `license_files` and `dependency_license_record` of the screen into
   `projects/<project>/dependencies.json`, with `lang` and `commit`: `prepare-go` refuses a project
   without them, and a compiled module whose replacement differs between the two records (M2-D30).
-* `prepare-go` keeps every eligible source function: the 150-row cap of the rule
-  (`max_rows_per_project_build`) is not implemented there yet.
 * The AArch64 builds have no prepared or scored row yet: `prepare-go` now accepts an arm64 build
   record, but the Go truth and CFG path have only been exercised on x86-64.
 * Storage (M2-D19, revisit before the Go upload): the Go pilot averaged about 98 MB per (project,

@@ -99,6 +99,9 @@ jobs:
           set -o pipefail
           goroot=$(GOTOOLCHAIN=go1.25.5 go env GOROOT)
           export GOTOOLCHAIN=local FRESHBENCH_GO="$goroot/bin/go"
+          # the prepare-go test strips its fixture with the runner's llvm-strip
+          strip=$(command -v llvm-strip-18 || command -v llvm-strip)
+          export FRESHBENCH_LLVM_STRIP="$strip"
           "$FRESHBENCH_GO" version | grep -q 'go1.25.5 '
           cargo test --locked -p freshbench --test go_dwarf -- --nocapture 2>&1 | tee go-dwarf.log
           if grep -q SKIPPED go-dwarf.log; then echo "a Go DWARF fixture test was skipped" >&2; exit 1; fi

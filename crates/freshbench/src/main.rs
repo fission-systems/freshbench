@@ -1141,6 +1141,11 @@ enum PilotCmd {
         builds: Vec<String>,
         #[arg(long, default_value = "zstd")]
         zstd: String,
+        /// `selection/<corpus>/rule.json`: its row cap per (project, build),
+        /// by function band when its strata say so; without it every
+        /// eligible function is a row
+        #[arg(long)]
+        rule: Option<PathBuf>,
     },
     /// Count the eligible source functions of one raw Go build directory
     /// (`build.json`, `bin/`, as a qualification job snapshots it) with the
@@ -2913,10 +2918,19 @@ fn run() -> Result<ExitCode> {
                 out,
                 builds,
                 zstd,
+                rule,
             } => {
+                let cap = rule
+                    .map(|p| {
+                        freshbench::lang::go_prepare::RowCap::from_rule(
+                            &std::fs::read(&p).with_context(|| format!("read {}", p.display()))?,
+                        )
+                        .with_context(|| p.display().to_string())
+                    })
+                    .transpose()?;
                 let opened = freshbench::pilot::open(&pilot, &pin)?;
                 print_json(&freshbench::lang::go_prepare::prepare(
-                    &opened, &out, &builds, &zstd,
+                    &opened, &out, &builds, &zstd, cap,
                 )?)?;
             }
             PilotCmd::CountGo { build, tree } => {
