@@ -28,10 +28,18 @@ pub fn parse(source: &str) -> Result<Tree> {
         .ok_or_else(|| Unsupported("parse cancelled".into()))
 }
 
+/// Named children without comments. tree-sitter-go 0.25 wraps the statements of
+/// a block or case clause in a `statement_list`; the graph rules see through it.
 fn children(n: Node<'_>) -> Vec<Node<'_>> {
-    n.named_children(&mut n.walk())
-        .filter(|c| c.kind() != "comment")
-        .collect()
+    let mut out = Vec::new();
+    for c in n.named_children(&mut n.walk()) {
+        match c.kind() {
+            "comment" => {}
+            "statement_list" => out.extend(children(c)),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 fn field<'a>(n: Node<'a>, name: &str) -> Result<Node<'a>> {
@@ -39,7 +47,7 @@ fn field<'a>(n: Node<'a>, name: &str) -> Result<Node<'a>> {
         .ok_or_else(|| Unsupported(format!("missing {}.{name}", n.kind())))
 }
 
-fn op(n: Node<'_>) -> Option<&'static str> {
+fn op(n: Node<'_>) -> Option<&str> {
     n.child_by_field_name("operator").map(|c| c.kind())
 }
 
