@@ -55,6 +55,10 @@ say so and fix the cause.
   binaries, and only there), and `decide` gives every candidate of the rule a verdict. Manual,
   read-only on the dataset, publishes and commits nothing; the image is built from the pinned inputs
   on each host and never pushed. Its results never enter a static table.
+- `prepare-m2-go.yml` assembles `m2-go` from the artifacts of the windows that qualified its projects
+  (`build/m2_assemble_go.py`, the committed `selection/m2-go/qualification.jsonl`), runs `pilot prepare-go`,
+  `manifest verify`, `truth build`/`verify` and the duplicate audits, and uploads the corpus for review.
+  Manual, `contents: read`, the `qualify-m2` lock; it publishes and commits nothing.
 - `image-swift.yml` builds `build/Dockerfile.swift` natively on an x86_64 and an AArch64 runner and smokes
   each image with `build/m2_swift.py smoke` before pushing it; `qualify-m2-swift.yml` qualifies the
   proposed `m2-swift` candidates (`docs/rfc-m2-swift.md`), each build job on a runner of its own
