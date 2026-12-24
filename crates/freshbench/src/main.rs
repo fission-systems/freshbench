@@ -1152,6 +1152,19 @@ enum PilotCmd {
         #[arg(long)]
         tree: PathBuf,
     },
+    /// Project code bytes of every binary of one raw Go build
+    /// (`docs/rfc-stratification.md` 6.1), read to set size-band boundaries.
+    /// Prints JSON; writes nothing.
+    CodeBytesGo {
+        /// the build record (`build.json`)
+        record: PathBuf,
+        /// the directory holding the build's binaries
+        #[arg(long)]
+        bin: PathBuf,
+        /// the module path, for a record without compiler inputs
+        #[arg(long)]
+        module: Option<String>,
+    },
     /// Prepare an unpublished Rust diagnostic corpus from a rebuilt, pinned raw pilot.
     RustPrepare {
         pilot: PathBuf,
@@ -2909,6 +2922,15 @@ fn run() -> Result<ExitCode> {
             PilotCmd::CountGo { build, tree } => {
                 print_json(&freshbench::lang::go_prepare::count(&build, &tree)?)?
             }
+            PilotCmd::CodeBytesGo {
+                record,
+                bin,
+                module,
+            } => print_json(&freshbench::code_bytes::go_build(
+                &record,
+                &bin,
+                module.as_deref(),
+            )?)?,
             PilotCmd::RustPrepare {
                 pilot,
                 pin,

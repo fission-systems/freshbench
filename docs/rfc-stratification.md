@@ -170,6 +170,37 @@ What follows from this:
    whose binaries carry a static runtime of hundreds of KiB to several MiB. There, whole `.text`
    measures the runtime more than the project.
 
+**Measured for Go (2026-12-24).** Project code bytes (6.1) of the six `gc-Nl` x86-64 binaries
+of the five `pilot-go` projects (revision `b295c8dae8b8ccf5c680dba0e06808257f1efa62`, files checked
+against `corpus/pilot-go/manifest.jsonl.gz`), read by `freshbench pilot code-bytes-go`:
+
+```bash
+freshbench pilot code-bytes-go builds/gc-Nl/<project>/build.json \
+    --bin binaries/gc-Nl/<project> --module <module path>
+```
+
+| project | module path | project code bytes | whole `.text` |
+|---|---|---:|---:|
+| `johnmanjiro13__gh-bump` | `github.com/johnmanjiro13/gh-bump` | 28,397 | 3,678,257 |
+| `xiegeo__modbusone` | `github.com/xiegeo/modbusone` | 77,742 | 1,152,017 |
+| `jacobbednarz__go-csp-collector` | `github.com/jacobbednarz/go-csp-collector` | 126,065 | 7,578,097 |
+| `polyaxon__mloperator` (two binaries) | `github.com/polyaxon/mloperator` | 317,208 and 74,699 | 47,004,785 and 29,078,321 |
+| `imrenagicom__adsctl` | `adsctl` | 750,491 | 6,962,129 |
+
+The per-project medians have the quartiles 77,742, 126,065 and 195,954 (rounded), which give the
+boundaries **64 KiB, 128 KiB and 256 KiB**. "Nearest power of two" is read on a logarithmic scale,
+as the boundaries are geometric (6.3): by difference in bytes, 195,954 would round to 128 KiB
+(1,310 bytes nearer than 256 KiB) and leave three bands. Every binary resolves all but at most
+4.4 % of its function bytes, so none is unbanded.
+
+* Whole `.text` is 9 to 390 times the project's code, so section 5's caveat holds for Go: `.text`
+  measures the runtime and the dependencies.
+* These build records predate the recording of compiler inputs, so the project's files are the
+  module's outside `vendor/` (`--module`).
+* **The sample is small and leans small.** It is five projects, chosen under a 50 MB repository
+  cap and at most 600 functions, while the open rules admit repositories up to 2 GiB. The corpus's
+  projects may sit mostly in the top band.
+
 ## 6. Design
 
 ### 6.1 Terms
