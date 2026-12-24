@@ -1265,6 +1265,11 @@ rows than a small one.
 of its budgets is at least 1.5 times them. The same workflow gave no usable build budget for C or C++:
 almost no large project built (runs 51084901757 and 51060180970), and `build_project` stopped any single
 command after 1,500 s whatever the budget was (M2-D29). Those numbers stay paper estimates.
+*The Rust image pull is measured (2026-12-24):* `selection/m2-rust/rule.json` `budget_s.pull` is
+600 s (was 480 s) in both budget sets. A screen pull took 302 s in one measurement and 269 s in the
+next (run 51478759122), and 1.5 times either rounds up to 600 s; in the second run one build job's
+image step was also cut at 480 s three times. The build job's image step uses the same limit, so
+`build_job_overhead` is 1,980 s. The other Rust budgets are unchanged.
 
 **M2-D24. Corresponding source for every project.** *Proposed; required by the "OSI 승인
 전체" decision.* The gate reads no licence text (M2-D25), so it does not know which trees hold

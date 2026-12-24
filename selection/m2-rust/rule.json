@@ -184,11 +184,11 @@
  "vendor_attempts": 3,
  "budget_s": {
   "screen": 2700,
-  "pull": 480,
+  "pull": 600,
   "build": 4500,
   "count": 900,
   "strip": 600,
-  "build_job_overhead": 1800,
+  "build_job_overhead": 1980,
   "pack": 600
  },
  "container": {
@@ -199,14 +199,14 @@
  "max_build_output_files": 100000,
  "large_repository_budgets": {
   "status": "proposed, paper estimate (M2-D23: decided in direction, numbers proposed); replaced by one measured build of a candidate in the top size band before the rule is fixed",
-  "assumption": "repositories up to 2 GiB (10 times the old cap); 3 builds in one job per (candidate, architecture): 3 x (build + 120) + count + 3 x strip + pack + build_job_overhead = 21360 s stays inside the 6-hour limit of a GitHub-hosted job (build was 6000 s, which with the count, strips, pack and margins came to 23460 s, past it; build/m2_qualify_rust.py build_job_seconds); the screen job: screen + 3 x (pull + 10) + 600 = 7470 s; disk on a hosted runner is not measured for these sizes",
+  "assumption": "repositories up to 2 GiB (10 times the old cap); 3 builds in one job per (candidate, architecture): 3 x (build + 120) + count + 3 x strip + pack + build_job_overhead = 21540 s stays inside the 6-hour limit of a GitHub-hosted job (build was 6000 s, which with the count, strips, pack and margins came to 23460 s, past it; build/m2_qualify_rust.py build_job_seconds); the screen job: screen + 3 x (pull + 10) + 600 = 7830 s; disk on a hosted runner is not measured for these sizes",
   "budget_s": {
    "screen": 5400,
-   "pull": 480,
+   "pull": 600,
    "build": 5300,
    "count": 900,
    "strip": 600,
-   "build_job_overhead": 1800,
+   "build_job_overhead": 1980,
    "pack": 600
   },
   "max_build_output_bytes": 8589934592,

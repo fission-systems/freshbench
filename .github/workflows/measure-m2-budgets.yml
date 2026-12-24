@@ -220,7 +220,7 @@ jobs:
       # as the qualify-m2-* build jobs: the cleanup beside a bounded pull, three cut attempts fail the
       # job; the step's wall time is recorded (finish --image-step-s)
       - name: image
-        timeout-minutes: 30
+        timeout-minutes: 35
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
@@ -232,8 +232,8 @@ jobs:
           echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
           pulled=0
           for attempt in 1 2 3; do
-            if timeout 480 docker pull -q "$FB_IMAGE"; then pulled=1; break; fi
-            echo "::warning::docker pull attempt $attempt failed or ran past 480 s"; sleep 10
+            if timeout 600 docker pull -q "$FB_IMAGE"; then pulled=1; break; fi
+            echo "::warning::docker pull attempt $attempt failed or ran past 600 s"; sleep 10
           done
           docker logout ghcr.io
           wait "$freeing"

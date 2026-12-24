@@ -473,7 +473,7 @@ class SummaryTest(unittest.TestCase):
 
     def test_the_worst_job_formulas_are_the_qualify_workflows(self):
         # the sums each rule's `large_repository_budgets.assumption` states (and the language tests check)
-        want = {"c": 19320, "cpp-r2": 19320, "rust": 21360, "swift": 21540}
+        want = {"c": 19320, "cpp-r2": 19320, "rust": 21540, "swift": 21540}
         for lang in LANGS:
             rule = mm.rule_and_candidates(lang)[0]
             b = rule["budget_s"]
@@ -490,7 +490,7 @@ class SummaryTest(unittest.TestCase):
         n = len(rule["modes"])
         self.assertEqual(mm.worst_build_job("zig", rule, b), n * (b["build"] + 120) + n * b["measure"] + n * b["strip"]
                          + b["pack"] + b["build_job_overhead"])
-        self.assertEqual(mm.worst_screen_job("rust", mm.rule_and_candidates("rust")[0]["budget_s"]), 7470)
+        self.assertEqual(mm.worst_screen_job("rust", mm.rule_and_candidates("rust")[0]["budget_s"]), 7830)
         self.assertEqual(mm.worst_screen_job("c", {"screen": 5400}), 6000)
 
     def test_gather_builds_each_screened_candidate_on_every_arch_with_its_runner_and_image(self):
@@ -766,7 +766,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(b["runs-on"], "${{ matrix.b.runner }}")
         img = next(s for s in b["steps"] if s.get("name") == "image")
         self.assertEqual(img["env"]["FB_IMAGE"], "${{ matrix.b.image }}")
-        self.assertIn("timeout 480 docker pull", img["run"])
+        self.assertIn("timeout 600 docker pull", img["run"])
+        self.assertGreaterEqual(img["timeout-minutes"] * 60, 3 * 610)  # the step holds all three attempts
 
     def test_test_yml_runs_these_tests(self):
         self.assertIn("ci.test_m2_measure", (ROOT / ".github" / "workflows" / "test.yml").read_text())

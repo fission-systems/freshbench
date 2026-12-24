@@ -361,6 +361,11 @@ class RuleTest(unittest.TestCase):
             screen = b["screen"] + 3 * (b["pull"] + 10) + 600
             self.assertEqual(mr.screen_job_seconds(rule), screen)
             self.assertLessEqual(screen, wf["jobs"]["screen"]["timeout-minutes"] * 60)
+            # the build job's image step: three attempts of budget_s.pull, held by the job's overhead
+            self.assertEqual(b["pull"], 600)
+            self.assertLessEqual(3 * (b["pull"] + 10), b["build_job_overhead"])
+            image = next(s for s in wf["jobs"]["build"]["steps"] if s.get("name") == "image")
+            self.assertIn(f"timeout {b['pull']} docker pull", image["run"])
         for job in wf["jobs"].values():
             self.assertLessEqual(job.get("timeout-minutes", 360), 360)
         self.assertEqual(mq.effective_rule(RULE)["budget_s"], RULE["large_repository_budgets"]["budget_s"])
