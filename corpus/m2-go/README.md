@@ -54,11 +54,12 @@ The rule names two things that had no code when it was decided:
 * the stratified row cap (`row_cap_by_function_band`): implemented in `prepare-go --rule`, which
   records each (project, build)'s rows per function band. It changed the Go scorer id (approved by
   the owner, 2026-12-24); no `m2-go` row existed before it;
-* the sample rule `m2-go-sample-v2`: not implemented yet.
+* the sample rule `m2-go-sample-v2`: implemented in `sample generate --rule` (`docs/sample-set.md`); no
+  sample exists until the corpus is published.
 
 `prepare-go` also writes the project code bytes of every binary (`provenance/code-bytes.json`, the
 input of the size bands) and each project's built source tree (`corresponding-source/`, M2-D24).
-The build scripts that go with that tree come from the corpus assembly, which does not exist yet.
+The build scripts that go with that tree come from the corpus assembly (below).
 
 ## Candidates
 
@@ -243,16 +244,22 @@ reserve (not applied by the shared driver either), and the owner decisions of th
 3. Dispatch `qualify-m2-go.yml` one window at a time and commit each window's `qualification.jsonl`
    to `selection/m2-go/` before the next. Not while a sweep runs (both sides refuse).
 
-## Before truth and publication
+## Assembly, preparation and publication
 
-* Assembly of the qualifying builds (`tree-<index>-<arch>`: the runner's snapshots) and the vendored
-  source tree into the raw layout `prepare-go` reads, then preparation, truth, `m2-go-sample-v1`,
-  duplicate audits and the corpus files of CPP-9's list. Assembly copies `license`, `license_gate`,
-  `license_files` and `dependency_license_record` of the screen into
-  `projects/<project>/dependencies.json`, with `lang` and `commit`: `prepare-go` refuses a project
-  without them, and a compiled module whose replacement differs between the two records (M2-D30).
-* The AArch64 builds have no prepared or scored row yet: `prepare-go` now accepts an arm64 build
-  record, but the Go truth and CFG path have only been exercised on x86-64.
+`prepare-m2-go.yml`, dispatched once the qualification is finished and within 7 days of the oldest
+qualifying window (the retention of the screened trees): `build/m2_assemble_go.py qualifiers` reads
+the committed `qualification.jsonl` and takes each band's first share of qualifiers (refused while a
+window is still needed); their artifacts are assembled into the raw layout `prepare-go` reads, with
+the built source tree, the licence files, the build scripts and, in
+`projects/<project>/dependencies.json`, the screen's `license`, `license_gate`, `license_files`,
+`dependency_license_record`, `lang` and `commit`; then `pilot prepare-go --rule`, `manifest verify`,
+`truth build`/`verify` and `duplicates` per architecture. The corpus is uploaded as a workflow
+artifact for review and publishes nothing. Still to do by hand: publication to the corpus's own
+dataset repository, the corpus files of CPP-9's list and the sample.
+
+* AArch64 builds go through assembly, preparation and truth in `tests/go_dwarf.rs` on a small
+  program only; no AArch64 row of a qualified project has been prepared or scored yet.
+* The clone audit parses C, so it sets aside no Go duplicate.
 * Storage (M2-D19, revisit before the Go upload): the Go pilot averaged about 98 MB per (project,
   build); 30 projects in four builds is about 12 GB unstripped (paper estimate).
 * The artifacts expire 90 days after the run that made them (`src-<index>` after 7 days).
