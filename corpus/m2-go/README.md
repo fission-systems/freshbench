@@ -54,7 +54,8 @@ The rule names two things that had no code when it was decided:
 * the stratified row cap (`row_cap_by_function_band`): implemented in `prepare-go --rule`, which
   records each (project, build)'s rows per function band. It changed the Go scorer id (approved by
   the owner, 2026-12-24); no `m2-go` row existed before it;
-* the sample rule `m2-go-sample-v2`: not implemented yet.
+* the sample rule `m2-go-sample-v2`: implemented in `sample generate --rule` (`docs/sample-set.md`); no
+  sample exists until the corpus is published.
 
 `prepare-go` also writes the project code bytes of every binary (`provenance/code-bytes.json`, the
 input of the size bands) and each project's built source tree (`corresponding-source/`, M2-D24).
