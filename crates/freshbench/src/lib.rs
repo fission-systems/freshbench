@@ -14,6 +14,7 @@ pub mod boundaries;
 pub mod callsites;
 pub mod cfg;
 pub mod clones;
+pub mod code_bytes;
 pub mod comparison_evidence;
 pub mod corpus;
 pub mod csyntax;

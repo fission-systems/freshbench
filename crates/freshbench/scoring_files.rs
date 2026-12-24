@@ -111,6 +111,8 @@ pub const NON_SCORING: &[&str] = &[
     "bands.rs",
     "callsites.rs",
     "clones.rs",
+    // project code bytes of a binary, read to set size bands; selects nothing
+    "code_bytes.rs",
     // D1 source data-flow experiment, own definition id
     "data_flow.rs",
     // the typed analysis export (tracks) a tool prints beside its function list
