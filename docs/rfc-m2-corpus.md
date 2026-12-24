@@ -1306,6 +1306,7 @@ platform. A Windows-only or macOS-only crate without a licence file therefore fa
 binaries never contain it. Now:
 * **Used** is what `cargo metadata --filter-platform` resolves for the rule's targets, build and
   dev-dependencies included. Each of those crates still needs a licence file (M2-D25).
+  *Changed 2026-12-24 by M2-D33: dev-dependencies are no longer used crates.*
 * **Every other crate is left out of the tree.** Its files are removed, so nothing of it ships. cargo
   resolves the lock file over every locked package, so a stub written by FreshBench takes its place:
   the name, version, features and dependency tables, a `compile_error!` for source, and FreshBench's
@@ -1315,6 +1316,36 @@ binaries never contain it. Now:
 *What it does not do.* Measured 2026-12-22 on the five of the ten largest candidates that had failed
 this gate (`difftastic`, `microsandbox`, `fframes`, `ardia`, `noir`): 14 to 204 crates were left out of
 each, and all five still fail, on crates the Linux builds do use (`tree-sitter-*`, `accesskit`, `phf`).
+
+**M2-D33. Rust: compiled crates only, and a licence file may come from the upstream repository.**
+*Decided 2026-12-24 (owner, "A+B 둘 다 적용해서 PR 올려", on the measurement below).* In the budget
+measurement of 2026-12-23 (run 51389940127) 10 of 200 screened candidates passed the screen and 84
+failed `dependency_license_missing`. Two changes to `build/m2_qualify_rust.py`; neither accepts a
+declared licence:
+* **Compiled crates.** A crate is held to the gate when the builds compile it: what the workspace
+  members reach over normal and build dependencies in the resolve graph, for the rule's targets.
+  `cargo build --release --bins --workspace` compiles no dev-dependency, so a crate only those reach is
+  left out of the tree with a stub, as M2-D26 does for other platforms' crates.
+* **The upstream repository's licence file.** Many crates are published from a repository that has a
+  licence file their package lacks. For a registry crate without one, the files are taken at the commit
+  cargo recorded at publish (`.cargo_vcs_info.json`, pinned by the crate's checksum), from the crate's
+  directory in the GitHub repository its `Cargo.toml` names or the nearest directory above it. They are
+  added under `vendor/<crate>/freshbench-upstream-license/`, ship with the corpus and are recorded with
+  their origin (`upstream`: repository, commit, directory, files). A repository or commit that is not
+  there leaves the crate without a file; one that cannot be fetched is `upstream_fetch_failed`
+  (infrastructure). Preparation is unchanged: the files are inside the crate's directory, where
+  `licence_evidence` looks, so no scorer id moves.
+
+*What it does not do.* The crate's link to that repository and commit is the publisher's own statement,
+and the files there are not compared with the crate. The file is not read (M2-D24), so a parent
+directory's file may state another crate's licence. Git dependencies and repositories outside GitHub get
+nothing from upstream.
+
+*Measured 2026-12-24.* The screen of this change on the 84 candidates that had failed the gate, with
+local `cargo` in place of the pinned image (vendoring and metadata only): 25 pass and 59 still have a
+compiled crate without a file (most often `fxhash`, `hexf-parse`, `zune-inflate`). 18 of the 25 use upstream
+files, 82 crates in all. With the 10 that passed before, 35 of 200 screened candidates pass the screen;
+the builds and the function floor still follow.
 
 **M2-D27. Zig: several pinned releases, one per candidate.** *Decided 2026-12-22 (owner, on the
 recommendation to support more than one); the choice rule and the oldest series are proposed in
@@ -1537,6 +1568,8 @@ Each point of the review of `fdd6da0` was verified before the text changed.
 
 **Revision 5 (2026-12-22).**
 
+* **Rust holds only compiled crates to the licence-file gate, and may take a crate's licence file
+  from its upstream repository** (M2-D33, new; changes M2-D26; 2026-12-24).
 * **Go admits a replaced module when a version or the repository fixes it** (M2-D30, new;
   2026-12-23).
 * **A build is cut by its budget only, and a tree without a build system is refused in the screen**

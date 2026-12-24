@@ -147,6 +147,7 @@ DRIVER_STEPS = {
         ("driver", "vendor", "vendor", None, None), ("driver", "resolved", "cargo_metadata", None, None),
         ("driver", "leave_out_unused", "leave_out_unused", None, None),
         ("driver", "dependency_gate", "dependency_gate", None, None),
+        ("driver", "upstream_licences", "upstream_licences", None, None),
         ("driver", "build", "build_all", None, None), ("driver", "run_build", "build", "name", BUILD_OUT),
         ("driver", "copy_dir_under", "snapshot_mir", "dest", None), ("driver", "eligible", "count", "snap", None)],
     "m2_zig_qualify": [

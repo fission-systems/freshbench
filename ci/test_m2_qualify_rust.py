@@ -111,6 +111,24 @@ def elf64(machine, sections=(".text", ".rela.text")):
 
 FAKE_DOCKER = r'''#!/usr/bin/env python3
 import json, os, shutil, sys
+def write_metadata(src, pkgs):
+    """`cargo metadata`'s packages and resolve graph. FAKE_EDGES is {package: [[dependency, kind]]}
+    (kind null, "build" or "dev"); without it every package is a normal dependency of the members."""
+    ids = {p["name"]: p["name"] + "@" + p["version"] for p in pkgs}
+    members = [p["name"] for p in pkgs if not p["manifest_path"].startswith("/src/vendor/")]
+    edges = json.loads(os.environ.get("FAKE_EDGES") or "null")
+    if edges is None:
+        edges = {m: [[n, None] for n in ids if n != m] for m in members}
+    meta = {"packages": [dict(p, id=ids[p["name"]]) for p in pkgs],
+            "workspace_members": [ids[m] for m in members],
+            "resolve": {"nodes": [{"id": ids[n], "deps": [{"pkg": ids[d], "dep_kinds": [{"kind": k, "target": None}]}
+                                                        for d, k in edges.get(n, []) if d in ids]}
+                                   for n in ids]}}
+    if os.environ.get("FAKE_NO_RESOLVE"):
+        del meta["resolve"]
+    json.dump(meta, open(os.path.join(src, ".fb-metadata.json"), "w"))
+
+
 a = sys.argv[1:]
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps(a) + "\n")
@@ -150,15 +168,14 @@ if "vendor" in a and a[0] == "env" and "sh" in a:  # the vendoring container
         open(p, "w").write(text)
     os.makedirs(os.path.join(src, ".cargo"), exist_ok=True)
     open(os.path.join(src, ".cargo", "config.toml"), "w").write('[source.vendored-sources]\ndirectory = "vendor"\n')
-    pkgs = json.loads(os.environ.get("FAKE_PACKAGES", "[]"))
-    json.dump({"packages": pkgs}, open(os.path.join(src, ".fb-metadata.json"), "w"))
+    write_metadata(src, json.loads(os.environ.get("FAKE_PACKAGES", "[]")))
     sys.exit(0)
 if "resolve" in a and a[0] == "env" and "sh" in a:  # the same resolution, over the stubs
     if os.environ.get("FAKE_RESOLVE_FAIL"):
         sys.stderr.write("error: failed to parse manifest")
         sys.exit(101)
     pkgs = json.loads(os.environ.get("FAKE_PACKAGES_AFTER") or os.environ.get("FAKE_PACKAGES", "[]"))
-    json.dump({"packages": pkgs}, open(os.path.join(mounts["/src"], ".fb-metadata.json"), "w"))
+    write_metadata(mounts["/src"], pkgs)
     sys.exit(0)
 if a[:1] == ["timeout"] and "build_rust" in a:
     target = [x for x in a if x.startswith("FB_RUST_TARGET=")][0].split("=", 1)[1]
@@ -308,7 +325,8 @@ class RuleTest(unittest.TestCase):
         for word in ("fn licence_evidence(", "dependency_license_record", "license_files", "candidates"):
             self.assertIn(word, src)
         note = RULE["open_decisions"]["dependency_licenses"]
-        for word in ("licence_evidence", "M2-D24", "dependency_license_missing", "declared"):
+        for word in ("licence_evidence", "M2-D24", "M2-D33", "dependency_license_missing", "declared",
+                     "dev-dependencies", "freshbench-upstream-license", "upstream_fetch_failed"):
             self.assertIn(word, note)
         self.assertNotIn("rust_prepare::permissive", note)
 
@@ -633,6 +651,41 @@ default-features = false
         self.assertIn("--network bridge", runs[0])
         self.assertIn("--network none", runs[1])
 
+    def vendored(self, edges, licensed=(), bare=()):
+        """A project `p` whose vendored crates are `licensed` and `bare` (no licence file), with `edges`."""
+        os.environ["FAKE_PACKAGES"] = json.dumps(
+            [GOOD[0]] + [pkg(n, f"/src/vendor/{n}/Cargo.toml", "MIT") for n in (*licensed, *bare)])
+        os.environ["FAKE_EDGES"] = json.dumps(edges)
+        files = {}
+        for n in licensed:
+            files.update(crate(n, LICENSE=MIT))
+        for n in bare:
+            files.update(crate(n))
+        self.vendor_files(files)
+
+    def test_a_crate_only_dev_dependencies_reach_is_left_out_like_an_unused_one(self):
+        # owner, 2026-12-24: `cargo build --bins` compiles no dev-dependency, so neither such a crate nor
+        # what only it needs is in a binary
+        self.vendored({"p": [["dep", None], ["devonly", "dev"]], "devonly": [["behind", None]]},
+                      licensed=["dep"], bare=["devonly", "behind"])
+        v = self.screen("dev", project())
+        self.assertEqual(v["result"], "screened", v)
+        self.assertEqual((v["excluded_crates"], v["resolved_crates"]), (["behind", "devonly"], 3))
+        self.assertEqual(sorted(v["dependency_license_record"]["dependencies"]), ["behind", "dep", "devonly"])
+        self.assertIn("compile_error!", (self.work / "dev" / "src" / "vendor" / "devonly" / "src" / "lib.rs").read_text())
+
+    def test_build_dependencies_and_crates_also_used_by_the_build_are_held(self):
+        self.vendored({"p": [["dep", None], ["b", "build"], ["both", "dev"]], "dep": [["both", None]]},
+                      licensed=["dep"], bare=["b", "both"])
+        v = self.screen("held", project())
+        self.assertEqual((v["result"], v["why"], v["excluded_crates"]),
+                         ("dependency_license_missing", ["b", "both"], []), v)
+
+    def test_metadata_without_a_resolve_graph_is_infrastructure(self):
+        os.environ.update(FAKE_PACKAGES=json.dumps(GOOD), FAKE_NO_RESOLVE="1")
+        v = self.screen("nograph", project())
+        self.assertEqual((v["result"], mq.kind(v["result"])), ("infrastructure_error", "infrastructure"), v)
+
     def test_stubs_cargo_resolves_differently_are_infrastructure_never_the_candidates(self):
         os.environ["FAKE_PACKAGES"] = json.dumps(GOOD)
         self.vendor_files({"dep/Cargo.toml": "[package]\n", "dep/LICENSE-MIT": MIT, **crate("win")})
@@ -658,6 +711,119 @@ default-features = false
         os.environ["FAKE_PACKAGES"] = json.dumps(GOOD + [pkg("m", "/src/crates/m/Cargo.toml", "AGPL-3.0-only")])
         v = self.screen("member", project())
         self.assertEqual((v["result"], v["resolved_crates"]), ("screened", 1))
+
+
+# ---- the upstream repository's licence file (M2-D33) --------------------------------------------
+
+UPSTREAM = "freshbench-upstream-license"
+
+
+def published(name, sha, sub="", repository="https://github.com/owner/up", checksum="c" * 64, info=None, **files):
+    """A crate as `cargo vendor` writes one from a registry, without a licence file: its repository and
+    the commit cargo recorded when it was published."""
+    manifest = f'repository = "{repository}"\n' if repository else ""
+    if info is None:
+        info = {"git": {"sha1": sha}, **({"path_in_vcs": sub} if sub else {})}
+    out = crate(name, manifest=manifest, **files)
+    out[f"{name}/.cargo-checksum.json"] = json.dumps({"files": {"src/lib.rs": "ab"}, "package": checksum})
+    if info:
+        out[f"{name}/.cargo_vcs_info.json"] = json.dumps(info)
+    return out
+
+
+class UpstreamTest(Case):
+    def upstream(self, files, name="up"):
+        files = {"README.md": "up\n", **files}
+        return make_repo(self.base, name, files)
+
+    def screen(self, name, vendor):
+        os.environ["FAKE_PACKAGES"] = json.dumps([GOOD[0], pkg("n", "/src/vendor/n/Cargo.toml", "MIT")])
+        self.vendor_files(vendor)
+        head = make_repo(self.base, name, project())
+        return mr.screen(decided(), cand(0, name, head), str(self.out / name), str(self.work / name),
+                         str(self.out / f"{name}-tree"))
+
+    def test_the_licence_file_of_the_publish_commit_is_added_to_the_crate(self):
+        sha = self.upstream({"LICENSE": MIT})
+        up = self.base / "owner" / "up"
+        (up / "LICENSE").write_text("changed later\n")
+        git(up, "commit", "-q", "-am", "later")
+        v = self.screen("ok", published("n", sha))
+        self.assertEqual(v["result"], "screened", v)
+        rec = v["dependency_license_record"]["dependencies"]["n"]
+        rel = f"vendor/n/{UPSTREAM}/LICENSE"
+        self.assertEqual(rec["files"], [rel])
+        self.assertEqual(rec["upstream"], {"repository": "https://github.com/owner/up", "commit": sha,
+                                           "path": "", "files": ["LICENSE"]})
+        self.assertEqual((self.out / "ok" / rel).read_text(), MIT)  # ships with the corpus
+        dest = self.work / "unpacked"
+        self.assertTrue(mq.unpack_tree(str(self.out / "ok-tree" / "src.tar.gz"), v["tree_sha256"], str(dest)))
+        self.assertEqual((dest / rel).read_text(), MIT)
+
+    def test_the_nearest_directory_with_a_licence_file_wins(self):
+        sha = self.upstream({"LICENSE": MIT, "crates/n/COPYING": ODD, "crates/n/NOTICE": "n\n",
+                             "crates/n/src/lib.rs": ""})
+        v = self.screen("near", published("n", sha, "crates/n"))
+        rec = v["dependency_license_record"]["dependencies"]["n"]
+        self.assertEqual((v["result"], rec["upstream"]["path"], rec["upstream"]["files"]),
+                         ("screened", "crates/n", ["COPYING", "NOTICE"]), v)
+
+    def test_attribution_alone_is_passed_over_for_the_parent(self):
+        sha = self.upstream({"LICENSE-APACHE": ODD, "crates/n/NOTICE": "n\n"})
+        v = self.screen("parent", published("n", sha, "crates/n"))
+        rec = v["dependency_license_record"]["dependencies"]["n"]
+        self.assertEqual((v["result"], rec["upstream"]["path"], rec["files"]),
+                         ("screened", "", [f"vendor/n/{UPSTREAM}/LICENSE-APACHE"]), v)
+
+    def test_a_dirty_publish_is_recorded(self):
+        sha = self.upstream({"LICENSE": MIT})
+        v = self.screen("dirty", published("n", sha, info={"git": {"sha1": sha, "dirty": True}}))
+        self.assertTrue(v["dependency_license_record"]["dependencies"]["n"]["upstream"]["dirty"], v)
+
+    def test_a_crate_without_an_upstream_licence_file_is_still_missing(self):
+        bare = self.upstream({"src/lib.rs": "", "NOTICE": "n\n"})
+        good = self.upstream({"LICENSE": MIT, "crates/n/src/lib.rs": ""}, "good")
+        repo = "https://github.com/owner/good"
+        links = self.base / "owner" / "links"
+        self.upstream({"real.txt": MIT}, "links")
+        os.symlink("real.txt", links / "LICENSE")
+        git(links, "add", "-A")
+        git(links, "commit", "-q", "-m", "link")
+        linked = git(links, "rev-parse", "HEAD")
+        huge = self.upstream({"LICENSE": "x" * ((1 << 20) + 1)}, "huge")
+        cases = {
+            "no-licence": published("n", bare),
+            "no-commit": published("n", "f" * 40, repository=repo),
+            "no-repository": published("n", good, repository="https://github.com/owner/gone"),
+            "no-vcs-info": published("n", good, repository=repo, info={}),
+            "short-sha": published("n", good[:12], repository=repo),
+            "not-github": published("n", good, repository="https://gitlab.com/owner/good"),
+            "no-url": published("n", good, repository=""),
+            "git-dependency": published("n", good, repository=repo, checksum=None),
+            "traversal": published("n", good, "../..", repository=repo),
+            "pathspec": published("n", good, ":(glob)**", repository=repo),
+            "symlink": published("n", linked, repository="https://github.com/owner/links"),
+            "too-large": published("n", huge, repository="https://github.com/owner/huge"),
+        }
+        for name, vendor in cases.items():
+            with self.subTest(name):
+                v = self.screen(name, vendor)
+                self.assertEqual((v["result"], v.get("why"), mq.kind(v["result"])),
+                                 ("dependency_license_missing", ["n"], "candidate"), v)
+                self.assertNotIn("upstream", v["dependency_license_record"]["dependencies"]["n"])
+
+    def test_an_upstream_that_cannot_be_reached_is_infrastructure(self):
+        src = self.work / "net"
+        for rel, text in published("n", "a" * 40).items():
+            p = src / "vendor" / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+        with mock_env(FB_GIT_BASE="https://127.0.0.1:1", FB_GIT_PROTOCOL="https"):
+            res, why, found = mr.upstream_licences(decided(), str(src), ["n"], mq.Deadline(600))
+        self.assertEqual((res, mq.kind(res), found), ("upstream_fetch_failed", "infrastructure", {}), why)
+        self.assertFalse((src / "vendor" / "n" / UPSTREAM).exists())
+        res, why, _ = mr.upstream_licences(decided(), str(src), ["n"], mq.Deadline(0))
+        self.assertEqual(res, "upstream_fetch_failed", why)
 
 
 # ---- build ------------------------------------------------------------------------------------

@@ -117,15 +117,19 @@ A candidate qualifies when, in this order (the first failure is its verdict):
    output's tail in `why`;
 7. the dependency gates: a package `cargo metadata` resolves for either target whose manifest is
    outside the tree (a path dependency pointing out of it) is `dependency_outside_tree`; a crate
-   neither target resolves (cargo vendors every platform's) is left out of the tree and named in
-   `excluded_crates` (M2-D26): a stub of FreshBench's own replaces it, with the name, version, features
+   the builds compile nothing of (cargo vendors every platform's; what only dev-dependencies reach is
+   not compiled by `cargo build --bins`) is left out of the tree and named in `excluded_crates`
+   (M2-D26, M2-D33): a stub of FreshBench's own replaces it, with the name, version, features
    and dependencies cargo resolves the lock file with, a `compile_error!` for source and FreshBench's
    licence, and a second, offline `cargo metadata` must resolve the same packages (`crate_stub_failed`,
    infrastructure, otherwise); then every crate directory under `vendor/` needs a licence file
    (`build/m2_qualify.py` `dependency_licenses`, `within="vendor"`; `dependency_license_missing`: a
    crate's Cargo.toml `license` field is not one; decided by the owner on 2026-12-22: a candidate with
-   such a crate fails, with no path that accepts the declared expression instead). The file is not
-   read. Each crate's files are recorded in `dependency_license_record`. The vendored crates' licence
+   such a crate fails, with no path that accepts the declared expression instead). Since 2026-12-24
+   (M2-D33) a registry crate without one is first given the licence files its GitHub repository holds at
+   the commit recorded at publish, under `freshbench-upstream-license/`, with their origin in the record
+   (`upstream`); a repository that cannot be fetched is `upstream_fetch_failed` (infrastructure). The
+   file is not read. Each crate's files are recorded in `dependency_license_record`. The vendored crates' licence
    files ship in `license-<index>` too. Preparation follows this decision and keeps no list of its
    own (owner, 2026-12-22): `rust_prepare` `licence_evidence` checks that the raw layout's
    `projects/<project>/dependencies.json` carries these records of the very tree it prepares, and it
@@ -189,10 +193,9 @@ and walk the popularity bands. Still open before the first window:
   (FreshBench's own `Cargo.lock`: all 257 crates.io packages, each run alone through
   `dependency_licenses` as `cargo vendor` lays it out, under the text gate that was then in place): 24
   were `dependency_license_missing` (no licence file, only Cargo.toml's `license`: `objc2-*`, `r-efi`,
-  `valuable`, the `winapi-*-gnu` shims ...). They still fail. The 33 (6 after #290) that failed on
-  their texts no longer do, since no text is read. Since M2-D26 only the crates of the Linux builds count. Crates this common sit in many Rust dependency
-  trees, so a share of candidates is likely to fail on a dependency (an inference from one lock file,
-  not measured on the candidates).
+  `valuable`, the `winapi-*-gnu` shims ...). The 33 (6 after #290) that failed on their texts no
+  longer do, since no text is read. Since M2-D26 and M2-D33 only compiled crates count, and a registry
+  crate may take its file from its repository; what the candidates lose to this gate is in M2-D33.
 
 ### Then
 

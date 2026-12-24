@@ -112,8 +112,9 @@ decides; `build/m2_qualify_rust.py plan` refuses a window under any other status
 under an undecided rule), the snapshot from `enumerate_created.py` (the open rule of 2026-12-21: no
 cutoff, OSI licences and `license:other`, popularity strata; M2-D21 is superseded), and the windowed `qualify-m2-rust.yml`, which reuses
 `build/m2_qualify.py`'s rule check, snapshot audit, per-band plan and decide, infrastructure cap and
-licence gate (the crates its Linux targets use through `dependency_licenses`, a stub in place of the
-others: M2-D26), under the `qualify-m2` lock.
+licence gate (the crates its Linux builds compile through `dependency_licenses`, a stub in place of the
+others, and a missing file taken from the crate's repository at its publish commit: M2-D26, M2-D33),
+under the `qualify-m2` lock.
 
 ### The licence gate of an M2 rule
 
@@ -126,7 +127,7 @@ Under `github-osi` the licence GitHub detected, pinned in the snapshot row, must
 `candidates.licenses` and of `m2_qualify.GITHUB_OSI_LICENSES`; `NOASSERTION` (`other`, which the
 snapshots include) and any other id is `license_not_osi` before the clone. The project and every
 fetched dependency need a licence file (`no_license_text`, `dependency_license_missing`); a manifest's
-licence field is not one. The files are recorded (`license_files`, `dependency_license_record`) and
+licence field is not one (for where else a Rust crate's file may come from, see M2-D33). The files are recorded (`license_files`, `dependency_license_record`) and
 shipped, never read: a non-OSI licence on vendored code or on a dependency is not detected. Do not add
 a licence text classifier back without an owner decision.
 
