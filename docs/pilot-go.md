@@ -136,12 +136,13 @@ configurations. That fails closed, and closures are not rows.
 
 ## Selection rule and qualification
 
-`selection/m2-go/rule.json` is the proposed rule of `m2-go` (status `proposed`; each undecided item
-is listed under `open_decisions` with its RFC decision, docs/rfc-m2-corpus.md 6.2 and 12). It
+`selection/m2-go/rule.json` is the rule of `m2-go` (status `decided`, 2026-12-24; its `decisions` name
+the RFC decision behind each item, docs/rfc-m2-corpus.md 6.2 and 12). It
 replaces the earlier proposal (first 20 qualifiers of the first 200 candidates, 40-600 eligible Nl
 functions, x86-64 only, `decide.py`): the candidates are `selection/m2-go/candidates.json`,
 qualified in hash order within each popularity band by `.github/workflows/qualify-m2-go.yml` and `build/m2_qualify_go.py`,
-which refuses to plan a window until the rule is decided. See `corpus/m2-go/README.md`. Its Nl gate
+which refuses to plan a window until the rule is decided. The corpus is published; see
+`corpus/m2-go/README.md`. Its Nl gate
 counts with `freshbench pilot count-go`, the selection `prepare-go` runs on one build (the same
 code, `go_prepare::select_binary`), so the minimum is a minimum on what preparation selects from.
 `build_go` builds for arm64 with `FB_GO_ARCH=arm64` (`GOARM64=v8.0`); its default, amd64 with

@@ -1,12 +1,32 @@
 # FreshBench corpus `m2-go`
 
-**Qualified, not yet built.** The owner decided the rule on 2026-12-24 (`"status": "decided"`). Two
-windows have run (`qualify-m2-go.yml` runs 51611812206 and 51625235289, 152 candidates): 151 have a
-verdict in [`selection/m2-go/qualification.jsonl`](../../selection/m2-go/qualification.jsonl), and each
-of the three star bands has its 10 qualifiers, 30 projects in all. One of the 151 is
-`infrastructure_failed_twice`. No build of the corpus, manifest, truth or sample exists, and nothing
-is on Hugging Face. M1 is untouched. A verdict fixes the rule it was made under: a change after the
-first one is a new corpus id.
+**Published 2026-12-25; no tool is qualified for it yet, so it has no ranking.** The owner decided
+the rule on 2026-12-24 (`"status": "decided"`). Two qualification windows (`qualify-m2-go.yml` runs
+51611812206 and 51625235289, 152 candidates) gave 151 verdicts
+([`selection/m2-go/qualification.jsonl`](../../selection/m2-go/qualification.jsonl)); each of the
+three star bands has its 10 qualifiers. One of the 151 is `infrastructure_failed_twice`.
+`prepare-m2-go.yml` run 51637082632 built the corpus. M1 is untouched. A verdict fixes the rule it
+was made under: a change after the first one is a new corpus id.
+
+## The published corpus
+
+| | |
+|---|---|
+| dataset | [`sjkim1127/freshbench-m2-go`](https://huggingface.co/datasets/sjkim1127/freshbench-m2-go), subtree `m2-go`, revision `956c136f1b27880e5e7372cc23c43a19476391ba` |
+| manifest | [`manifest.jsonl.gz`](manifest.jsonl.gz), sha256 of the uncompressed manifest `2cfe7ab8a57a946cb940b0558743354bb3e92ac5791f523334363896d38eb5b4` |
+| population | 30 projects; `gc` `Nl` and `default` on x86-64 and AArch64; 120 truth files; 14,708 targets |
+| files | 10,046 manifest entries, 44.9 GB (binaries 16.1 GB, stripped 11.9 GB twice: with and without `.gopclntab`, provenance 4.7 GB) |
+| licences | the project licences GitHub detected: MIT 16, Apache-2.0 10, AGPL-3.0 3, BSD-3-Clause 1; every project's built source tree is in `corresponding-source/`, its licence files and build scripts in `projects/` (M2-D24) |
+| sample | [`sample.jsonl`](sample.jsonl), rule `m2-go-sample-v2`: 208 rows, 129 distinct functions, 12 binaries of 6 projects. No project is in the `small` size band, so its two cells are listed as short and not filled |
+| clone audit | [`duplicates-x86_64.json`](duplicates-x86_64.json), [`duplicates-aarch64.json`](duplicates-aarch64.json): the audit parses C, so every Go function is `unreadable` and no duplicate is set aside |
+| sweep split | `openimsdk__open-im-server` and `anchore__grype` get one job per build (the two largest) |
+
+Checked before publication (2026-12-25): `manifest verify` and `truth verify` on the preparation
+run's files, 0 problems; after the upload, every manifest entry at the pinned revision has the
+manifest's size and hash. The source archives, licence files and build scripts were committed before
+any binary.
+
+## The rule
 
 | | |
 |---|---|
@@ -15,7 +35,7 @@ first one is a new corpus id.
 | candidates | [`selection/m2-go/candidates.json`](../../selection/m2-go/candidates.json) (header) and `candidates.jsonl.gz`: 27,207 in three star bands, ordered; a prefix of each band pinned |
 | qualification | `.github/workflows/qualify-m2-go.yml`, `build/m2_qualify_go.py` (reuses `build/m2_qualify.py` unchanged: the rule and snapshot checks, the band walk of `plan` and `decide`, the licence gates), `freshbench pilot count-go` |
 | build image | `BUILD_IMAGE_GO` in `ci/pins.env` (Go 1.27.4, pinned by sha256 in `build/Dockerfile.lang`), built by `image-lang.yml` run 51348768308 on 2026-12-23; its own pin, so `m2-cpp`'s `BUILD_IMAGE_LANG` does not move; toolchain record in [`toolchains.txt`](toolchains.txt) |
-| dataset | one dataset repository for this corpus (M2-D19), at a revision this README will pin |
+| dataset | one dataset repository for this corpus (M2-D19), [above](#the-published-corpus) |
 
 ## Candidate scope (owner, 2026-12-21)
 
@@ -255,13 +275,16 @@ window is still needed); their artifacts are assembled into the raw layout `prep
 the built source tree, the licence files, the build scripts and, in
 `projects/<project>/dependencies.json`, the screen's `license`, `license_gate`, `license_files`,
 `dependency_license_record`, `lang` and `commit`; then `pilot prepare-go --rule`, `manifest verify`,
-`truth build`/`verify` and `duplicates` per architecture. The corpus is uploaded as a workflow
-artifact for review and publishes nothing. Still to do by hand: publication to the corpus's own
-dataset repository, the corpus files of CPP-9's list and the sample.
+`truth build`/`verify` and `duplicates` per architecture. The workflow uploads the corpus as an
+artifact and publishes nothing; publication to the dataset repository and the files in this
+directory were added afterwards.
 
-* AArch64 builds go through assembly, preparation and truth in `tests/go_dwarf.rs` on a small
-  program only; no AArch64 row of a qualified project has been prepared or scored yet.
-* The clone audit parses C, so it sets aside no Go duplicate.
-* Storage (M2-D19, revisit before the Go upload): the Go pilot averaged about 98 MB per (project,
-  build); 30 projects in four builds is about 12 GB unstripped (paper estimate).
-* The artifacts expire 90 days after the run that made them (`src-<index>` after 7 days).
+## Known limits
+
+* Preparation refused 1,668 function instances as `unsupported_cfg:unresolved panic binding`, a limit
+  of the Go CFG and not of any tool; they cannot become targets (run 51637082632 had 130,241 eligible
+  instances and 14,708 rows).
+* No row of this corpus has been scored yet.
+* The clone audit reads no Go definition.
+* No tool has a Go line-mapping qualification yet (`docs/language-qualification.md`), so
+  `ci/tools.json` lets no tool sweep this corpus.

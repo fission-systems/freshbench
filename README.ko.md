@@ -273,7 +273,7 @@ perfect를 받을 수 있고, 빠진 코드를 되살리면 오히려 점수가 
 | 마일스톤 | 언어 | 아키텍처 | 컴파일러 | 최적화 | 상태 |
 |---|---|---|---|---|---|
 | **M1** | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | 공개됨([`corpus/m1`](corpus/m1/README.md)). 동결, 더 이상 스윕하지 않음, 리더보드 없음(2026-12-09). 운영 종료, 샘플 섹션도 없음(2026-12-21) |
-| M2 | C++, C, Rust, Go, Zig: 언어마다 코퍼스 하나(`m2-cpp`부터) | x86-64, AArch64(C는 네 가지 모두) | 언어별 | 언어별 | [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)에서 제안. C++는 2026-12-04 결정, 나머지 언어는 미결정 |
+| M2 | C++, C, Rust, Go, Zig: 언어마다 코퍼스 하나(`m2-cpp`부터) | x86-64, AArch64(C는 네 가지 모두) | 언어별 | 언어별 | [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)에서 제안. C++는 2026-12-04 결정. Go는 2026-12-24 결정 후 게시([`corpus/m2-go`](corpus/m2-go/README.md)), 아직 자격을 갖춘 도구 없음. 나머지는 미결정 |
 | 이후 | C, C++ | + PE/PDB | + MSVC, MinGW-w64 | | 언어 코퍼스 다음의 별도 축으로 계획 |
 
 C++, Rust, Go 코퍼스를 추가하는 방법은
