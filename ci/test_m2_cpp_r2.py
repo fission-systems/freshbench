@@ -4,9 +4,12 @@ The rule is the m2-cpp audit's proposal (selection/m2-cpp/audit-2026-12-21.md) u
 candidate scope of 2026-12-21 (docs/rfc-m2-corpus.md 8.0, M2-D22). m2-cpp's own rule, snapshot and
 verdicts are fixed and tested in ci/test_m2_qualify.py.
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -105,9 +108,8 @@ if __name__ == "__main__":
 
 
 class LargeBudgetTest(unittest.TestCase):
-    """M2-D23: the large-repository budgets must fit the job they will run in. r2 is not wired to a
-    workflow yet, so the shared timeout test (ci/test_m2_qualify_open.py) cannot see it; this holds
-    it to qualify-m2-cpp.yml's build timeout and a hosted job's 6 hours."""
+    """M2-D23: the large-repository budgets must fit the job they run in (qualify-m2-cpp-r2.yml's
+    build and screen timeouts) and a hosted job's 6 hours."""
 
     def test_the_large_budgets_fit_a_hosted_job(self):
         import sys
@@ -115,6 +117,67 @@ class LargeBudgetTest(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "build"))
         import m2_qualify as mq
         r = mq.effective_rule(RULE)
-        wf = yaml.safe_load((ROOT / ".github" / "workflows" / "qualify-m2-cpp.yml").read_text())
+        wf = yaml.safe_load((ROOT / ".github" / "workflows" / "qualify-m2-cpp-r2.yml").read_text())
         self.assertLessEqual(mq.build_job_seconds(r), wf["jobs"]["build"]["timeout-minutes"] * 60)
-        self.assertLessEqual(mq.screen_job_seconds(r), 6 * 3600)
+        self.assertLessEqual(mq.screen_job_seconds(r), wf["jobs"]["screen"]["timeout-minutes"] * 60)
+
+
+class WorkflowTest(unittest.TestCase):
+    """qualify-m2-cpp-r2.yml: the shared driver on r2's rule, snapshot, image pin and run history.
+    A workflow of its own, not an input of qualify-m2-cpp.yml: `plan` refuses while a finished run
+    of its workflow left results that are not committed, so r1's runs would block every r2 window."""
+
+    def setUp(self):
+        import yaml
+        flows = ROOT / ".github" / "workflows"
+        self.text = (flows / "qualify-m2-cpp-r2.yml").read_text()
+        self.wf = yaml.safe_load(self.text)
+        self.jobs = self.wf["jobs"]
+        self.r1 = yaml.safe_load((flows / "qualify-m2-cpp.yml").read_text())
+
+    def test_manual_one_window_and_r2s_files(self):
+        self.assertEqual(self.wf["name"], "qualify-m2-cpp-r2")
+        self.assertEqual(list(self.wf[True]), ["workflow_dispatch"])
+        self.assertEqual(self.wf["env"], {"RULE": "selection/m2-cpp-r2/rule.json",
+                                          "SNAPSHOT": "selection/m2-cpp-r2",
+                                          "PRIOR": "selection/m2-cpp-r2/qualification.jsonl"})
+        self.assertNotIn("m2-cpp/", self.text)  # none of r1's files
+        self.assertEqual(self.wf["permissions"], {"contents": "read"})
+        self.assertEqual(self.wf["concurrency"], {"group": "qualify-m2", "cancel-in-progress": False})
+
+    def test_plan_reads_r2s_pin_and_its_own_runs(self):
+        run = self.jobs["plan"]["steps"][-1]["run"]
+        self.assertIn('"${BUILD_IMAGE_CPP_R2:-}" =~ ^ghcr\\.io/fission-systems/freshbench-build-lang@sha256:[0-9a-f]{64}$', run)
+        self.assertIn('echo "image=$BUILD_IMAGE_CPP_R2"', run)
+        self.assertNotIn("BUILD_IMAGE_LANG", self.text)  # r1's image has no c_relocations switch
+        self.assertIn("actions/workflows/qualify-m2-cpp-r2.yml/runs", run)
+        self.assertNotIn("actions/workflows/qualify-m2-cpp.yml/runs", run)
+        self.assertIn("for wf in sweep.yml evaluate.yml; do", run)
+        self.assertIn("for f in .github/workflows/qualify-m2-*.yml; do", run)
+        self.assertIn("-gt 128", run)  # two arches: at most 256 build jobs in one matrix
+        self.assertEqual(128 * len(RULE["arches"]), 256)
+
+    def test_every_job_is_r1s_step_for_step(self):
+        for cmd in ("plan", "stale", "screen", "passed", "build", "decide"):
+            self.assertIn(f"build/m2_qualify.py {cmd} ", self.text)
+        for job in ("screen", "freshbench", "gather", "build"):
+            self.assertEqual(self.jobs[job]["steps"], self.r1["jobs"][job]["steps"], job)
+        self.assertEqual(self.jobs["build"]["strategy"], self.r1["jobs"]["build"]["strategy"])
+        summary = self.jobs["decide"]["steps"][-2]["run"]
+        self.assertIn("## m2-cpp-r2 qualification", summary)
+        self.assertIn("selection/m2-cpp-r2/qualification.jsonl", summary)
+
+    def test_no_window_opens_while_the_rule_is_proposed(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "build"))
+        import m2_qualify as mq
+        with self.assertRaises(SystemExit) as e:
+            mq.main(["plan", str(SEL / "rule.json"), str(SEL), "3"])
+        self.assertIn("proposed", str(e.exception))
+        # the status is all that stops it: the same rule, decided, opens one candidate per band
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "r.json").write_text(json.dumps({**RULE, "status": "decided"}))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                mq.main(["plan", str(Path(d) / "r.json"), str(SEL), "3"])
+        self.assertEqual([x["band"] for x in json.loads(out.getvalue())],
+                         [b["name"] for b in RULE["popularity_strata"]["bands"]])

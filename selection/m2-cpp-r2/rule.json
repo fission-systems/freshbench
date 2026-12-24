@@ -182,7 +182,7 @@
  "code": {
   "build/m2_license.py": "the commit at which this rule is decided; includes the audit's three gate fixes",
   "build/m2_qualify.py": "the same commit; includes the screen's git configuration without automatic maintenance",
-  ".github/workflows/qualify-m2-cpp.yml": "the same commit, run with this rule's path; the licence artifact keeps files under dot-directories"
+  ".github/workflows/qualify-m2-cpp-r2.yml": "the same commit; the licence artifact keeps files under dot-directories"
  },
  "max_infrastructure_attempts": 2,
  "infrastructure_retry_after_s": 86400,
