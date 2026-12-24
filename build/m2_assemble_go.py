@@ -8,6 +8,8 @@ usage: m2_assemble_go.py qualifiers <rule> <snapshot> <qualification.jsonl>
          <artifacts-dir>/<index>/{screen/screen.json, license/, src/src.tar.gz,
          tree-<arch>/snap.tar.zst} are that run's artifacts of the candidate. Writes the raw layout
          and its manifest to <out-dir> and prints the sha256 of the uncompressed manifest (the pin).
+       m2_assemble_go.py summary <preparation-summary.json>
+         what `pilot prepare-go` printed, with the number of refusals in place of their list.
 
 Nothing is selected here and no project file is run. `projects/<project>/` holds the licence files,
 the screen's dependency record and the build scripts; with `sources/<project>.tar.zst`, the tree
@@ -170,6 +172,21 @@ def assemble(rule, chosen, artifacts, out):
     return manifest(out, provenance)
 
 
+def summary(path):
+    """What `prepare-go` printed, without its refusal list: gigabytes on large projects, so it is
+    read line by line and never parsed. `refused` is the summary's last key."""
+    head = []
+    with open(path) as f:
+        for line in f:
+            if line.startswith('  "refused": ['):
+                break
+            head.append(line)
+        else:
+            raise SystemExit(f"{path}: not a preparation summary: no refusal list")
+        refused = sum(1 for entry in f if entry.startswith("    {"))
+    return {**json.loads("".join(head).rstrip().rstrip(",") + "}"), "refused": refused}
+
+
 def main(argv):
     if argv[:1] == ["qualifiers"] and len(argv) == 4:
         rule, cands = mq.rule_and_candidates(argv[1], argv[2])
@@ -178,6 +195,8 @@ def main(argv):
         with open(argv[2]) as f:
             chosen = json.load(f)
         print(assemble(mq.load(argv[1]), chosen, argv[3], argv[4]))
+    elif argv[:1] == ["summary"] and len(argv) == 2:
+        print(json.dumps(summary(argv[1])))
     else:
         raise SystemExit(__doc__)
 

@@ -25,10 +25,27 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
-      - name: free disk
+      # The corpus does not fit the runner as it is (measured on its largest project, x86-64: 8 GB
+      # raw, 9 GB prepared, a 1 GB refusal list and 2.6 GB of memory for prepare-go): work goes to a
+      # compressed filesystem on a sparse file, and swap covers the list held by prepare-go.
+      - name: room for the corpus
         run: |
+          set -euo pipefail
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
+          sudo fallocate -l 24G /m2go.swap
+          sudo chmod 600 /m2go.swap
+          sudo mkswap -q /m2go.swap
+          sudo swapon /m2go.swap
+          command -v mkfs.btrfs > /dev/null || { sudo apt-get update -q && sudo apt-get install -qy btrfs-progs; }
+          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          sudo truncate -s "$((free - 8))G" /m2go.btrfs
+          sudo mkfs.btrfs -q /m2go.btrfs
+          sudo mkdir /m2go
+          sudo mount -o loop,compress-force=zstd:1 /m2go.btrfs /m2go
+          sudo chown "$(id -u):$(id -g)" /m2go
+          mkdir /m2go/tmp
+          echo "TMPDIR=/m2go/tmp" >> "$GITHUB_ENV"
+          df -h / /m2go; free -g
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -57,52 +74,54 @@ jobs:
           jq -r '.[] | "\(.index) \(.run_id)"' "$RUNNER_TEMP/qualifiers.json" > "$RUNNER_TEMP/list"
           while read -r index run; do
             [[ "$index" =~ ^[0-9]+$ && "$run" =~ ^[0-9]+$ ]]
-            d="$RUNNER_TEMP/artifacts/$index"
+            d="/m2go/artifacts/$index"
             fetch "$run" "screen-$index" "$d/screen"
             fetch "$run" "license-$index" "$d/license"
             fetch "$run" "src-$index" "$d/src"
             for arch in $arches; do fetch "$run" "tree-$index-$arch" "$d/tree-$arch"; done
           done < "$RUNNER_TEMP/list"
-          du -sh "$RUNNER_TEMP/artifacts"
+          du -sh /m2go/artifacts
       - name: assemble
         run: |
           set -euo pipefail
           pin=$(python3 build/m2_assemble_go.py assemble "$RULE" "$RUNNER_TEMP/qualifiers.json" \
-            "$RUNNER_TEMP/artifacts" "$RUNNER_TEMP/raw")
+            /m2go/artifacts /m2go/raw)
           echo "RAW_PIN=$pin" >> "$GITHUB_ENV"
-          rm -rf "$RUNNER_TEMP/artifacts"
-          du -sh "$RUNNER_TEMP/raw"; df -h /
+          rm -rf /m2go/artifacts
+          du -sh /m2go/raw; df -h / /m2go
       - name: prepare
         run: |
           set -euo pipefail
-          target/release/freshbench pilot prepare-go "$RUNNER_TEMP/raw" --pin "$RAW_PIN" \
-            --rule "$RULE" --out "$RUNNER_TEMP/out/m2-go" > "$RUNNER_TEMP/summary.json"
-          rm -rf "$RUNNER_TEMP/raw"
-          df -h /
+          target/release/freshbench pilot prepare-go /m2go/raw --pin "$RAW_PIN" \
+            --rule "$RULE" --out /m2go/out/m2-go > /m2go/summary.json
+          rm -rf /m2go/raw
+          df -h / /m2go; free -g
       - name: verify, truth and duplicates
         run: |
           set -euo pipefail
           fb=target/release/freshbench
-          root="$RUNNER_TEMP/out/m2-go/corpus"
-          manifest="$RUNNER_TEMP/out/m2-go/manifest.jsonl.gz"
+          root="/m2go/out/m2-go/corpus"
+          manifest="/m2go/out/m2-go/manifest.jsonl.gz"
           "$fb" manifest verify "$root" "$manifest"
-          "$fb" truth build "$root" "$RUNNER_TEMP/out/truth" --manifest "$manifest" | tee "$RUNNER_TEMP/out/truth-header.json"
-          "$fb" truth verify "$RUNNER_TEMP/out/truth" --manifest "$manifest" --corpus "$root"
+          "$fb" truth build "$root" "/m2go/out/truth" --manifest "$manifest" | tee "/m2go/out/truth-header.json"
+          "$fb" truth verify "/m2go/out/truth" --manifest "$manifest" --corpus "$root"
           for arch in $(jq -r '.arches[]' "$RULE"); do
-            "$fb" duplicates "$root" --arch "$arch" > "$RUNNER_TEMP/out/duplicates-$arch.json"
+            "$fb" duplicates "$root" --arch "$arch" > "/m2go/out/duplicates-$arch.json"
           done
-          cp "$RUNNER_TEMP/summary.json" "$RUNNER_TEMP/qualifiers.json" "$RUNNER_TEMP/out/"
-          gzip -cd "$manifest" | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/out/digest.txt"
+          # the refusals themselves are in the corpus's provenance/preparation.json
+          python3 build/m2_assemble_go.py summary /m2go/summary.json > /m2go/out/summary.json
+          cp "$RUNNER_TEMP/qualifiers.json" /m2go/out/
+          gzip -cd "$manifest" | sha256sum | cut -d' ' -f1 > "/m2go/out/digest.txt"
           {
             echo "## m2-go preparation"
-            echo "manifest sha256 \`$(cat "$RUNNER_TEMP/out/digest.txt")\`, $(gzip -cd "$manifest" | wc -l) files"
+            echo "manifest sha256 \`$(cat "/m2go/out/digest.txt")\`, $(gzip -cd "$manifest" | wc -l) files"
             echo '```json'
-            jq '{stats, refused: (.refused | length), units: [.units[] | {build, project, eligible_rows, rows}]}' "$RUNNER_TEMP/summary.json"
+            jq '{stats, refused, units: [.units[] | {build, project, eligible_rows, rows}]}' /m2go/out/summary.json
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: m2-go-corpus
-          path: ${{ runner.temp }}/out
+          path: /m2go/out
           retention-days: 14
           compression-level: 1
