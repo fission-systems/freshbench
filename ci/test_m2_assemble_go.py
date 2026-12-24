@@ -176,5 +176,23 @@ class Assemble(unittest.TestCase):
             self.assemble()
 
 
+class SummaryTest(unittest.TestCase):
+    def summary(self, refused):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "summary.json"
+            with path.open("w") as f:  # the layout `pilot prepare-go` prints: `refused` last
+                json.dump({"raw_manifest_sha256": "a" * 64, "stats": {"rows": 2},
+                           "units": [{"build": "gc-Nl", "project": "p", "eligible_rows": 3, "rows": 2, "bands": {}}],
+                           "refused": refused}, f, indent=2)
+            return asm.summary(path)
+
+    def test_the_summary_counts_the_refusals_without_listing_them(self):
+        refusal = {"binary": "b", "die": 1, "entry": 2, "name": None, "reason": "generic_or_init"}
+        got = self.summary([refusal] * 3)
+        self.assertEqual(got["refused"], 3)
+        self.assertEqual(got["stats"], {"rows": 2})
+        self.assertEqual(got["units"][0]["rows"], 2)
+        self.assertEqual(self.summary([])["refused"], 0)
+
 if __name__ == "__main__":
     unittest.main()
