@@ -155,9 +155,9 @@ Builds are named as `rows::build_name` names them: `rustc-O0`, `rustc-O2`, `rust
 `aarch64-rustc-O0` ... Every limit is in `rule.json` (`budget_s`, `container`,
 `max_build_output_bytes`). Every step runs under the effective budgets (`build/m2_qualify.py`
 `effective_rule`: `large_repository_budgets`, M2-D23, in place of `budget_s`): the build job's worst
-case (three builds of 88 min plus 2 min each, one count, three strips, pack and setup: 356 min) fits
-its 360-minute timeout, and the screen job's (90 min, three image pulls, checkout and uploads: 125 min)
-its 130 minutes. The large build budget was 6,000 s, whose job came to 391 min, past a hosted job's 6
+case (three builds of 88 min plus 2 min each, one count, three strips, pack and setup: 359 min) fits
+its 360-minute timeout, and the screen job's (90 min, three image pulls, checkout and uploads: 131 min)
+its 135 minutes. The large build budget was 6,000 s, whose job came to 391 min, past a hosted job's 6
 hours; it is 5,300 s now. Both are paper estimates (RFC 11.1 assumes 3-10 min per Rust build); nothing
 has measured them on these candidates.
 

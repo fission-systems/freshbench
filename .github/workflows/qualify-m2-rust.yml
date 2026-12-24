@@ -97,9 +97,9 @@ jobs:
     needs: plan
     runs-on: ubuntu-24.04
     # the effective screen budget (large_repository_budgets: 90 min) plus three image pulls of at most
-    # budget_s.pull (8 min) each, checkout and upload: 7470 s (build/m2_qualify_rust.py
+    # budget_s.pull (10 min) each, checkout and upload: 7830 s (build/m2_qualify_rust.py
     # screen_job_seconds; ci/test_m2_qualify_rust.py checks the sum fits)
-    timeout-minutes: 130
+    timeout-minutes: 135
     permissions: { contents: read, packages: read }
     strategy:
       fail-fast: false
@@ -183,7 +183,7 @@ jobs:
     if: ${{ !cancelled() && needs.gather.result == 'success' && needs.freshbench.result == 'success' && needs.gather.outputs.passed != '[]' }}
     runs-on: ubuntu-24.04
     # the effective budgets (large_repository_budgets): 3 builds x 90 min + 1 count x 15 min + 3 strips
-    # x 10 min + pack 10 min + 30 min (setup, image pull) = 356 min (build/m2_qualify_rust.py
+    # x 10 min + pack 10 min + 33 min (setup, image pull) = 359 min (build/m2_qualify_rust.py
     # build_job_seconds; ci/test_m2_qualify_rust.py checks the sum fits, and the 6-hour limit)
     timeout-minutes: 360
     permissions: { contents: read, packages: read }
@@ -207,7 +207,7 @@ jobs:
       # the cleanup and the image is 7.3 GB compressed, so neither needs the other (windows 7-8: pull
       # median 161 s, cleanup median 94 s, one after the other in every build job). A pull attempt
       # is bounded (median 161 s, p90 233 s; a stalled pull took 1,003 s and 2,415 s and held the
-      # whole window): one cut at 480 s is run again, keeping the layers already pulled. The build
+      # whole window): one cut at 600 s is run again, keeping the layers already pulled. The build
       # starts only after both have finished; three cut attempts fail the job as a failed pull did.
       - name: image
         env:
@@ -220,8 +220,8 @@ jobs:
           echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
           pulled=0
           for attempt in 1 2 3; do
-            if timeout 480 docker pull -q "$FB_IMAGE"; then pulled=1; break; fi
-            echo "::warning::docker pull attempt $attempt failed or ran past 480 s"; sleep 10
+            if timeout 600 docker pull -q "$FB_IMAGE"; then pulled=1; break; fi
+            echo "::warning::docker pull attempt $attempt failed or ran past 600 s"; sleep 10
           done
           docker logout ghcr.io
           wait "$freeing"
