@@ -445,7 +445,8 @@ The numbers above are placeholders until decisions S3–S6. Rules affected:
 * S3: as recommended, from `pilot-go` (section 5): 64, 128 and 256 KiB.
 * S4: **no corpus-level reserve**. Step 3 of section 11 does not apply to `m2-go`, so size plays no
   part in which candidate qualifies, and qualification can start before the other steps.
-* S5: yes. Steps 4 and 5 land before `m2-go` is prepared; step 4 still needs its scorer-id approval.
+* S5: yes. Steps 4 and 5 land before `m2-go` is prepared. Step 4 is in `prepare-go` for Go, its
+  scorer-id change approved on 2026-12-24.
 
 Nothing is decided here for any other corpus.
 

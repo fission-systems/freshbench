@@ -327,3 +327,241 @@ fn qualification_count_reads_build_go_records_of_both_architectures() {
     }
     assert_eq!(counts, vec![2, 2], "main.add and main.main on both");
 }
+
+/// Run `program` with `args` and fail with its stderr.
+fn run(program: &std::ffi::OsStr, args: &[&std::ffi::OsStr]) {
+    let out = Command::new(program).args(args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{program:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn llvm_strip() -> std::ffi::OsString {
+    std::env::var_os("FRESHBENCH_LLVM_STRIP").unwrap_or_else(|| "llvm-strip".into())
+}
+
+/// Functions of three function bands, all linked in: ten without control flow,
+/// ten with one `if` and ten with twelve.
+fn banded_program() -> String {
+    let mut src = String::from("package main\n\n");
+    let mut calls = String::new();
+    for i in 0..10 {
+        src.push_str(&format!("func flat{i}(a int) int {{ return a + {i} }}\n"));
+        src.push_str(&format!(
+            "func one{i}(a int) int {{\n\tif a > {i} {{\n\t\ta -= {i}\n\t}}\n\treturn a\n}}\n"
+        ));
+        src.push_str(&format!("func many{i}(a int) int {{\n"));
+        for j in 0..12 {
+            src.push_str(&format!("\tif a > {j} {{\n\t\ta += {i}\n\t}}\n"));
+        }
+        src.push_str("\treturn a\n}\n");
+        calls.push_str(&format!("\tprintln(flat{i}(1), one{i}(2), many{i}(3))\n"));
+    }
+    src.push_str(&format!("func main() {{\n{calls}}}\n"));
+    src
+}
+
+/// `prepare-go` under m2-go's rule, on a raw corpus built by the image's
+/// builder: the row cap is filled by function band, the project code bytes of
+/// every binary are recorded, and the built source tree travels with the
+/// corpus (M2-D24).
+#[test]
+fn prepare_go_caps_rows_by_function_band_and_keeps_the_built_source() {
+    let Some(go) = std::env::var_os("FRESHBENCH_GO") else {
+        eprintln!("SKIPPED: set FRESHBENCH_GO to Go 1.25.5");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("go.mod"), "module example.org/banded\n\ngo 1.22\n").unwrap();
+    std::fs::write(src.join("main.go"), banded_program()).unwrap();
+    std::fs::write(src.join("LICENSE"), "MIT\n").unwrap();
+    let out = root.join("out");
+    let bin_dir = std::path::Path::new(&go).parent().unwrap().to_owned();
+    let path = std::env::join_paths(
+        std::iter::once(bin_dir).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let built = Command::new("python3")
+        .arg(repo.join("build/build_go.py"))
+        .arg(&src)
+        .arg("Nl")
+        .arg(&out)
+        .env("PATH", &path)
+        .env("FB_GO_ARCH", "amd64")
+        .env("FB_GO_WORK_ROOT", root.join("work"))
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(out.join("build.json")).unwrap()).unwrap();
+
+    // the raw layout prepare-go reads
+    let (project, build, commit) = ("o__banded", "gc-Nl", "a".repeat(40));
+    let raw = root.join("raw");
+    let at = |kind: &str| {
+        let d = raw.join(kind).join(build).join(project);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    };
+    std::fs::copy(out.join("build.json"), at("builds").join("build.json")).unwrap();
+    for b in record["binaries"].as_array().unwrap() {
+        let name = b["file"].as_str().unwrap();
+        let original = out.join("bin").join(name);
+        std::fs::copy(&original, at("binaries").join(name)).unwrap();
+        let stripped = at("stripped").join(name);
+        run(
+            &llvm_strip(),
+            &[
+                "--strip-all".as_ref(),
+                "-o".as_ref(),
+                stripped.as_os_str(),
+                original.as_os_str(),
+            ],
+        );
+        let variant = at("stripped-no-pclntab").join(name);
+        let script = "import pathlib, sys; sys.path.insert(0, sys.argv[1]); import fb_postbuild; \
+                      pathlib.Path(sys.argv[3]).write_bytes(fb_postbuild.no_pclntab(pathlib.Path(sys.argv[2]).read_bytes()))";
+        run(
+            "python3".as_ref(),
+            &[
+                "-c".as_ref(),
+                script.as_ref(),
+                repo.join("build").as_os_str(),
+                stripped.as_os_str(),
+                variant.as_os_str(),
+            ],
+        );
+    }
+    std::fs::create_dir_all(raw.join("sources")).unwrap();
+    let tar = root.join("src.tar");
+    run(
+        "tar".as_ref(),
+        &[
+            "-cf".as_ref(),
+            tar.as_os_str(),
+            "-C".as_ref(),
+            src.as_os_str(),
+            ".".as_ref(),
+        ],
+    );
+    let archive = raw.join("sources").join(format!("{project}.tar.zst"));
+    run(
+        "zstd".as_ref(),
+        &[
+            "-q".as_ref(),
+            tar.as_os_str(),
+            "-o".as_ref(),
+            archive.as_os_str(),
+        ],
+    );
+    let projects = raw.join("projects").join(project);
+    std::fs::create_dir_all(&projects).unwrap();
+    std::fs::write(projects.join("LICENSE"), "MIT\n").unwrap();
+    std::fs::write(
+        projects.join("dependencies.json"),
+        serde_json::json!({
+            "lang": "go", "commit": commit, "license_gate": "github-osi", "license": "MIT",
+            "license_files": ["LICENSE"], "dependency_license_record": {"dependencies": {}},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let text = |v: &str| serde_json::Value::from(v);
+    let source: std::collections::BTreeMap<String, serde_json::Value> = [
+        ("source_commit", commit.as_str()),
+        ("source_repo", "https://github.com/o/banded"),
+        ("license", "MIT"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), text(v)))
+    .collect();
+    let mut prov = freshbench::manifest::Provenance::default();
+    prov.projects.insert(project.into(), source.clone());
+    prov.builds.insert(
+        (project.into(), build.into()),
+        [
+            ("compiler_version".to_owned(), record["go_version"].clone()),
+            ("flags".to_owned(), record["flags"].clone()),
+        ]
+        .into(),
+    );
+    let mut entries = freshbench::manifest::build(&raw, &prov).unwrap();
+    for e in &mut entries {
+        if e.path.starts_with("sources/") {
+            e.extra.extend(source.clone());
+        }
+    }
+    freshbench::manifest::write(&entries, &raw.join("manifest.jsonl.gz")).unwrap();
+    let pin = freshbench::truth::manifest_sha256(&raw.join("manifest.jsonl.gz")).unwrap();
+
+    let opened = freshbench::pilot::open(&raw, &pin).unwrap();
+    let cap = freshbench::lang::go_prepare::RowCap {
+        rows: 12,
+        by_function_band: true,
+    };
+    let corpus = root.join("corpus");
+    let summary =
+        freshbench::lang::go_prepare::prepare(&opened, &corpus, &[], "zstd", Some(cap)).unwrap();
+
+    // 31 eligible (30 functions and main), 12 kept: 2 of each band's share of 2,
+    // then 6 free places by key
+    assert_eq!(summary.stats["eligible_rows"], 31);
+    assert_eq!(summary.stats["rows"], 12);
+    assert_eq!(summary.stats["x_over_cap"], 19);
+    let unit = &summary.units[0];
+    assert_eq!(
+        (unit.build.as_str(), unit.project.as_str()),
+        (build, project)
+    );
+    assert_eq!((unit.eligible_rows, unit.rows), (31, 12));
+    for band in ["straight-line", "3-5", "21-50"] {
+        assert!(unit.bands[band].kept >= 2, "{band}: {:?}", unit.bands);
+    }
+    assert_eq!(unit.bands.values().map(|b| b.eligible).sum::<u64>(), 31);
+    assert_eq!(unit.bands.values().map(|b| b.kept).sum::<u64>(), 12);
+
+    let targets: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(corpus.join(format!("corpus/truth/{build}/{project}/targets.json")))
+            .unwrap(),
+    )
+    .unwrap();
+    let rows: usize = targets["binaries"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|b| b["functions"].as_array().unwrap().len())
+        .sum();
+    assert_eq!(rows, 12);
+
+    let code: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(corpus.join("corpus/provenance/code-bytes.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(code.as_array().unwrap().len(), 1);
+    assert_eq!(code[0]["build"], build);
+    assert_eq!(code[0]["project"], project);
+    assert_eq!(code[0]["banded"], true);
+    assert_eq!(code[0]["project_functions"], 31);
+
+    assert_eq!(
+        std::fs::read(corpus.join(format!("corpus/corresponding-source/{project}.tar.zst")))
+            .unwrap(),
+        std::fs::read(&archive).unwrap()
+    );
+    let listed = freshbench::manifest::read(&corpus.join("manifest.jsonl.gz")).unwrap();
+    assert!(
+        freshbench::manifest::verify(&corpus.join("corpus"), &listed)
+            .unwrap()
+            .is_empty()
+    );
+}

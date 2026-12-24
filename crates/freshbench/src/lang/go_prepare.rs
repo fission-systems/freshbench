@@ -62,7 +62,93 @@ struct Refusal {
 pub struct Summary {
     pub raw_manifest_sha256: String,
     pub stats: BTreeMap<String, u64>,
+    pub units: Vec<Unit>,
     refused: Vec<Refusal>,
+}
+
+/// The rows of one (project, build), before and after the row cap.
+#[derive(Debug, Serialize)]
+pub struct Unit {
+    pub build: String,
+    pub project: String,
+    pub eligible_rows: u64,
+    pub rows: u64,
+    /// by function band of the source CFG (`bands.rs`)
+    pub bands: BTreeMap<String, Band>,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Band {
+    pub eligible: u64,
+    pub kept: u64,
+}
+
+/// The row cap of a corpus rule, for one (project, build).
+#[derive(Debug, Clone, Copy)]
+pub struct RowCap {
+    pub rows: usize,
+    /// `strata.row_cap_by_function_band` (`docs/rfc-stratification.md` 6.5)
+    pub by_function_band: bool,
+}
+
+impl RowCap {
+    pub fn from_rule(rule: &[u8]) -> Result<Self> {
+        let rows = crate::pilot::rule_row_cap(rule)?;
+        let value: serde_json::Value = serde_json::from_slice(rule).context("parse the rule")?;
+        let by_function_band = match value.pointer("/strata/row_cap_by_function_band") {
+            None => false,
+            Some(v) => v
+                .as_bool()
+                .context("strata.row_cap_by_function_band is not a boolean")?,
+        };
+        Ok(Self {
+            rows,
+            by_function_band,
+        })
+    }
+}
+
+/// The indices, ascending, of the rows `cap` keeps; a row is its source CFG
+/// size and its row key. By function band, each band first takes an equal
+/// share of the cap in key order; the places left (a short band, the
+/// remainder of the division) go to all other rows in key order. The key and
+/// the source CFG depend on the source alone, so every build of a project
+/// keeps the same functions as far as it has them.
+fn capped(rows: &[(Option<u32>, &str)], cap: RowCap) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by_key(|&i| (rows[i].1, i));
+    let share = if cap.by_function_band {
+        cap.rows / crate::bands::BANDS.len()
+    } else {
+        0
+    };
+    let mut keep = vec![false; rows.len()];
+    let mut left = cap.rows;
+    let mut taken: BTreeMap<&str, usize> = BTreeMap::new();
+    for &i in &order {
+        let Some(nodes) = rows[i].0 else { continue };
+        let count = taken.entry(crate::bands::band(Some(nodes))).or_default();
+        if *count < share {
+            *count += 1;
+            keep[i] = true;
+            left -= 1;
+        }
+    }
+    for &i in &order {
+        if left > 0 && !keep[i] {
+            keep[i] = true;
+            left -= 1;
+        }
+    }
+    (0..rows.len()).filter(|&i| keep[i]).collect()
+}
+
+#[derive(Serialize)]
+struct CodeSize {
+    build: String,
+    project: String,
+    #[serde(flatten)]
+    binary: crate::code_bytes::Measured,
 }
 
 fn safe_rel(p: &str) -> bool {
@@ -348,9 +434,9 @@ fn add(stats: &mut BTreeMap<String, u64>, key: &str) {
 }
 
 /// One eligible instance: its one-instance key (source, line, name), its
-/// rank among the instances of that key, the selected function and the text
-/// of its compiler-selected source file.
-type Instance = ((String, u32, String), String, SelectedFunction, String);
+/// rank among the instances of that key, the selected function, the text of
+/// its compiler-selected source file and the nodes of its source CFG.
+type Instance = ((String, u32, String), String, SelectedFunction, String, u32);
 
 /// The selection `prepare` runs on one binary `bin` (its unstripped bytes
 /// `data`) of one build: every DIE with code is an eligible instance or a
@@ -383,7 +469,7 @@ fn select_binary(
     let mut out = Vec::new();
     for sub in subs {
         add(stats, "dies_with_code");
-        let result = (|| -> Result<(SelectedFunction, String), String> {
+        let result = (|| -> Result<(SelectedFunction, String, u32), String> {
             let (path, line) = sites.get(&sub.die_offset).ok_or("no_direct_declaration")?;
             let src = sources
                 .get(path)
@@ -398,7 +484,7 @@ fn select_binary(
             if sub.ranges.len() != 1 || sub.ranges[0].0 != sub.entry {
                 return Err("split_or_non_entry_range".into());
             }
-            crate::lang::go::function(&src.text, path, *line, name)?;
+            let (graph, ..) = crate::lang::go::function(&src.text, path, *line, name)?;
             let source_path = format!(
                 "sources/{arch}/{project}/{}.{}.go",
                 src.hash,
@@ -424,10 +510,10 @@ fn select_binary(
                 qualified_name: Some(name.clone()),
                 linkage_name: sub.linkage_name.clone(),
             };
-            Ok((f, src.text.clone()))
+            Ok((f, src.text.clone(), graph.nodes() as u32))
         })();
         match result {
-            Ok((f, text)) => {
+            Ok((f, text, nodes)) => {
                 add(stats, "eligible_instances");
                 let key = (
                     f.source.clone(),
@@ -437,7 +523,7 @@ fn select_binary(
                 let hash = sha256_bytes(
                     format!("{}\0{}\0{}", bin.file, f.address, sub.die_offset).as_bytes(),
                 );
-                out.push((key, hash, f, text));
+                out.push((key, hash, f, text, nodes));
             }
             Err(reason) => {
                 add(stats, &reason);
@@ -453,6 +539,10 @@ fn select_binary(
     }
     Ok(out)
 }
+
+/// The instance of a source function that becomes its row: its rank, the
+/// function, its binary and the nodes of its source CFG.
+type Chosen = (String, SelectedFunction, String, u32);
 
 /// The directory of the repository a `replace` path names, relative to its
 /// root: read by its text alone, it must never leave the repository.
@@ -605,7 +695,7 @@ pub fn count(build_dir: &Path, tree: &Path) -> Result<Count> {
         );
         let path = build_dir.join("bin").join(&bin.file);
         let data = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
-        for (key, hash, _, _) in select_binary(
+        for (key, hash, ..) in select_binary(
             project,
             &build,
             &meta.arch,
@@ -639,12 +729,17 @@ pub fn count(build_dir: &Path, tree: &Path) -> Result<Count> {
 }
 
 /// Prepare all selected units into a new assembled corpus, retaining explicit
-/// refusal reasons and the exact raw build records. No milestone publication.
+/// refusal reasons and the exact raw build records. `cap`: the corpus rule's
+/// row cap per (project, build); None keeps every eligible function, as in the
+/// pilot. The project code bytes of every binary (size bands) and the built
+/// source tree of every project (corresponding source, M2-D24) go into the
+/// corpus. No milestone publication.
 pub fn prepare(
     pilot: &crate::pilot::Opened,
     out: &Path,
     only: &[String],
     zstd: &str,
+    cap: Option<RowCap>,
 ) -> Result<Summary> {
     ensure!(!out.exists(), "output already exists");
     let parent = out
@@ -668,6 +763,7 @@ pub fn prepare(
     );
     let mut provenance = manifest::Provenance::default();
     let mut units = 0;
+    let mut sizes = Vec::new();
     for (build, project) in pilot.units()? {
         if !only.is_empty() && !only.contains(&build) {
             continue;
@@ -752,8 +848,7 @@ pub fn prepare(
             binaries: BTreeMap::new(),
         };
         // one instance per exact source definition, independent of binary order.
-        let mut chosen: BTreeMap<(String, u32, String), (String, SelectedFunction, String)> =
-            BTreeMap::new();
+        let mut chosen: BTreeMap<(String, u32, String), Chosen> = BTreeMap::new();
         let mut seen = BTreeSet::new();
         for bin in &meta.binaries {
             ensure!(
@@ -791,7 +886,7 @@ pub fn prepare(
                 "as-built stripping changed pclntab"
             );
             verify_no_pclntab(&stripped, &boundary)?;
-            for (key, hash, f, text) in select_binary(
+            for (key, hash, f, text, nodes) in select_binary(
                 &project,
                 &build,
                 &prepared.arch,
@@ -802,9 +897,9 @@ pub fn prepare(
                 &mut summary.refused,
             )? {
                 write(&root.join(&f.source_path), text.as_bytes())?;
-                let replace = chosen.get(&key).is_none_or(|(old, _, _)| hash < *old);
+                let replace = chosen.get(&key).is_none_or(|(old, ..)| hash < *old);
                 if replace {
-                    chosen.insert(key, (hash, f, bin.file.clone()));
+                    chosen.insert(key, (hash, f, bin.file.clone(), nodes));
                 }
             }
             // Both variants are retained separately, never supplied to the truth builder as source.
@@ -825,7 +920,33 @@ pub fn prepare(
                 },
             );
         }
-        for (_, f, bin) in chosen.into_values() {
+        let chosen: Vec<_> = chosen.into_values().collect();
+        let keys: Vec<(Option<u32>, &str)> = chosen
+            .iter()
+            .map(|(_, f, _, nodes)| (Some(*nodes), f.selection_key.as_str()))
+            .collect();
+        let keep: BTreeSet<usize> = match cap {
+            Some(cap) => capped(&keys, cap).into_iter().collect(),
+            None => (0..chosen.len()).collect(),
+        };
+        let mut unit = Unit {
+            build: build.clone(),
+            project: project.clone(),
+            eligible_rows: chosen.len() as u64,
+            rows: keep.len() as u64,
+            bands: BTreeMap::new(),
+        };
+        for (i, (_, f, bin, nodes)) in chosen.into_iter().enumerate() {
+            let band = unit
+                .bands
+                .entry(crate::bands::band(Some(nodes)).to_owned())
+                .or_default();
+            band.eligible += 1;
+            add(&mut summary.stats, "eligible_rows");
+            if !keep.contains(&i) {
+                continue;
+            }
+            band.kept += 1;
             prepared
                 .binaries
                 .get_mut(&bin)
@@ -833,6 +954,23 @@ pub fn prepare(
                 .functions
                 .push(f);
             add(&mut summary.stats, "rows");
+        }
+        summary.units.push(unit);
+        for binary in crate::code_bytes::go_build(
+            &pilot.root.join(&buildpath),
+            &pilot.root.join(format!("binaries/{build}/{project}")),
+            None,
+        )? {
+            sizes.push(CodeSize {
+                build: build.clone(),
+                project: project.clone(),
+                binary,
+            });
+        }
+        let source = root.join(format!("corresponding-source/{project}.tar.zst"));
+        if !source.exists() {
+            std::fs::create_dir_all(source.parent().context("missing parent")?)?;
+            std::fs::copy(pilot.root.join(&archive), &source)?;
         }
         for b in prepared.binaries.values_mut() {
             b.functions.sort_by_key(|f| f.address);
@@ -859,8 +997,16 @@ pub fn prepare(
     ensure!(units > 0, "no Go units match requested builds");
     summary.stats.insert(
         "duplicate_instances".into(),
-        summary.stats["eligible_instances"] - summary.stats["rows"],
+        summary.stats["eligible_instances"] - summary.stats["eligible_rows"],
     );
+    summary.stats.insert(
+        "x_over_cap".into(),
+        summary.stats["eligible_rows"] - summary.stats["rows"],
+    );
+    write(
+        &root.join("provenance/code-bytes.json"),
+        &serde_json::to_vec_pretty(&sizes)?,
+    )?;
     write(
         &root.join("provenance/preparation.json"),
         &serde_json::to_vec_pretty(&summary)?,
@@ -1131,5 +1277,77 @@ mod tests {
         assert_eq!(entry.kind, "stripped_no_pclntab");
         assert_eq!(entry.project.as_deref(), Some("p"));
         assert!(verify_no_pclntab(b"non-elf", b"non-elf").is_err());
+    }
+
+    /// Rows as (source CFG nodes, row key); the kept indices, in order.
+    fn kept(rows: &[(Option<u32>, String)], rows_cap: usize, by_band: bool) -> Vec<usize> {
+        let refs: Vec<(Option<u32>, &str)> = rows.iter().map(|(n, k)| (*n, k.as_str())).collect();
+        capped(
+            &refs,
+            RowCap {
+                rows: rows_cap,
+                by_function_band: by_band,
+            },
+        )
+    }
+
+    /// Five rows in each of the six function bands; the key orders them by
+    /// band first, so a plain cap would take the first band only.
+    fn six_bands() -> Vec<(Option<u32>, String)> {
+        [2u32, 4, 10, 30, 60, 200]
+            .iter()
+            .enumerate()
+            .flat_map(|(band, n)| (0..5).map(move |i| (Some(*n), format!("{band}{i}"))))
+            .collect()
+    }
+
+    #[test]
+    fn a_stratified_cap_gives_every_function_band_an_equal_share_in_key_order() {
+        let rows = six_bands();
+        assert_eq!(
+            kept(&rows, 12, true),
+            [0, 1, 5, 6, 10, 11, 15, 16, 20, 21, 25, 26]
+        );
+        // unstratified: the smallest keys
+        assert_eq!(kept(&rows, 7, false), [0, 1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn places_a_band_cannot_fill_and_the_remainder_go_to_the_rest_in_key_order() {
+        let mut rows = six_bands();
+        // the last band has one row: one of its two places is free
+        rows.truncate(26);
+        // 14 = 2 per band (11 rows kept) + the 3 smallest remaining keys
+        assert_eq!(
+            kept(&rows, 14, true),
+            [0, 1, 2, 3, 4, 5, 6, 10, 11, 15, 16, 20, 21, 25]
+        );
+    }
+
+    #[test]
+    fn a_row_without_a_source_cfg_is_taken_only_from_the_shared_places() {
+        let mut rows: Vec<(Option<u32>, String)> =
+            "abcdefg".chars().map(|k| (None, k.to_string())).collect();
+        rows.push((Some(2), "x".into()));
+        rows.push((Some(4), "y".into()));
+        // one place per band for x and y, the other four by key
+        assert_eq!(kept(&rows, 6, true), [0, 1, 2, 3, 7, 8]);
+    }
+
+    #[test]
+    fn the_rule_says_the_cap_and_whether_it_is_by_function_band() {
+        let cap = |r: &str| RowCap::from_rule(r.as_bytes());
+        let by_band = cap(
+            r#"{"max_rows_per_project_build": 150, "strata": {"row_cap_by_function_band": true}}"#,
+        )
+        .unwrap();
+        assert_eq!((by_band.rows, by_band.by_function_band), (150, true));
+        let plain = cap(r#"{"max_rows_per_project_build": 150}"#).unwrap();
+        assert_eq!((plain.rows, plain.by_function_band), (150, false));
+        assert!(cap(r#"{"strata": {"row_cap_by_function_band": true}}"#).is_err());
+        assert!(cap(
+            r#"{"max_rows_per_project_build": 150, "strata": {"row_cap_by_function_band": "yes"}}"#
+        )
+        .is_err());
     }
 }
