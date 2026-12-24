@@ -521,7 +521,7 @@ impl<'s> B<'s> {
     }
 }
 
-fn op<'a>(n: Node<'a>) -> Option<&'static str> {
+fn op<'a>(n: Node<'a>) -> Option<&'a str> {
     n.child_by_field_name("operator").map(|o| o.kind())
 }
 

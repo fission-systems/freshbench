@@ -680,7 +680,7 @@ fn declarator_value<'t>(decl: Node<'t>) -> Option<Node<'t>> {
         .and_then(|d| d.child_by_field_name("value"))
 }
 
-fn op<'a>(n: Node<'a>) -> Option<&'static str> {
+fn op<'a>(n: Node<'a>) -> Option<&'a str> {
     n.child_by_field_name("operator").map(|o| o.kind())
 }
 
