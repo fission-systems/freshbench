@@ -10,6 +10,8 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import sys
+import time
 
 try:
     from ci import corpora
@@ -88,6 +90,24 @@ def entries_digest(entries):
     return hashlib.sha256(payload).hexdigest()
 
 
+# The Hub limits a runner's IP (429, five-minute windows), and a failed download
+# loses the job's rows. Waits that together outlast two windows.
+WAITS = (30, 60, 120, 240, 300)
+
+
+def download(snapshot_download, sleep=time.sleep, **kwargs):
+    """`snapshot_download(**kwargs)`, again after a network error (every Hub
+    client error is an OSError). Files already fetched are not fetched again,
+    and `verify` checks every byte either way."""
+    for wait in WAITS:
+        try:
+            return snapshot_download(**kwargs)
+        except OSError as e:
+            print(f"download failed, again in {wait} s: {e}", file=sys.stderr)
+            sleep(wait)
+    return snapshot_download(**kwargs)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--corpus", required=True)
@@ -101,8 +121,8 @@ def main():
                           args.project, args.arch, args.build)
     require(not args.out.exists(), "input destination must be new")
     from huggingface_hub import snapshot_download
-    snapshot = Path(snapshot_download(repo_id=c["dataset"], repo_type="dataset", revision=c["revision"],
-                      allow_patterns=[f"{c['subtree']}/{path}" for path in sorted(entries)]))
+    snapshot = Path(download(snapshot_download, repo_id=c["dataset"], repo_type="dataset", revision=c["revision"],
+                             allow_patterns=[f"{c['subtree']}/{path}" for path in sorted(entries)]))
     for path in sorted(entries):
         target = args.out / path
         target.parent.mkdir(parents=True, exist_ok=True)
