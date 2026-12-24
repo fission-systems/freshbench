@@ -1,13 +1,12 @@
 # FreshBench corpus `m2-go`
 
-**Qualification in progress.** The owner decided the rule on 2026-12-24 (`"status": "decided"`). One
-window has run (`qualify-m2-go.yml` run 51611812206, 128 candidates): 127 have a final verdict and one
-is to be retried (`clone_failed`, infrastructure); the verdicts are
-[`selection/m2-go/qualification.jsonl`](../../selection/m2-go/qualification.jsonl). The bands
-500-4999 and >=5000 have their 10 qualifiers. The band 50-499 counts 4 (the walk stops at the pending
-candidate; 5 more have qualified beyond it), so another window is needed. No build of the corpus,
-manifest, truth or sample exists, and nothing is on Hugging Face. M1 is untouched. A verdict fixes the
-rule it was made under: a change after the first one is a new corpus id.
+**Qualified, not yet built.** The owner decided the rule on 2026-12-24 (`"status": "decided"`). Two
+windows have run (`qualify-m2-go.yml` runs 51611812206 and 51625235289, 152 candidates): 151 have a
+verdict in [`selection/m2-go/qualification.jsonl`](../../selection/m2-go/qualification.jsonl), and each
+of the three star bands has its 10 qualifiers, 30 projects in all. One of the 151 is
+`infrastructure_failed_twice`. No build of the corpus, manifest, truth or sample exists, and nothing
+is on Hugging Face. M1 is untouched. A verdict fixes the rule it was made under: a change after the
+first one is a new corpus id.
 
 | | |
 |---|---|
