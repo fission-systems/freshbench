@@ -7,11 +7,15 @@ itself (root commits, clone, the licence gates, the open snapshot, the band walk
 rule of 2026-12-21 (no cutoff, github-osi for the project, a licence file for every vendored module, the budgets of
 `effective_rule`, the snapshot read through `load_candidates`).
 """
+import contextlib
 import importlib.util
+import io
 import json
+import math
 import os
 import re
 import stat
+import statistics
 import struct
 import subprocess
 import sys
@@ -273,17 +277,46 @@ class Case(unittest.TestCase):
 # ---- the rule and the snapshot ----------------------------------------------------------------
 
 class RuleTest(unittest.TestCase):
-    def test_the_rule_is_proposed_and_a_window_is_refused_until_decided(self):
-        self.assertEqual(RULE["status"], "proposed")
+    def test_the_rule_is_decided_and_only_a_decided_rule_opens_a_window(self):
+        self.assertEqual(RULE["status"], "decided")
         self.assertEqual(RULE["corpus"], "m2-go")
-        with mock_env(FB_IMAGE=IMAGE):
-            with self.assertRaises(SystemExit) as e:
-                mg.plan_allowed(RULE)
-            self.assertIn("not \"decided\"", str(e.exception))
-            mg.plan_allowed(decided())
+        self.assertNotIn("open_decisions", RULE)
+        self.assertNotIn("proposed", RULE)
+        for part in (RULE["strata"], RULE["large_repository_budgets"]):
+            self.assertTrue(part["status"].startswith("decided 2026-12-24"), part["status"])
+        # popularity_strata is in the snapshot header, so its own status is not rewritten
+        self.assertTrue(RULE["decisions"]["popularity_strata.pin_prefix"].startswith("decided 2026-12-24"))
         for key in ("projects", "arches", "o0_min_eligible_functions", "dependency_license_gate", "budget_s",
-                    "license_gate", "popularity_strata.pin_prefix", "strata", "large_repository_budgets"):
-            self.assertIn(key, RULE["open_decisions"])
+                    "license_gate", "popularity_strata.pin_prefix", "strata", "large_repository_budgets",
+                    "corresponding_source"):
+            self.assertIn(key, RULE["decisions"])
+        with mock_env(FB_IMAGE=IMAGE):
+            mg.plan_allowed(RULE)
+            with self.assertRaises(SystemExit) as e:
+                mg.plan_allowed({**RULE, "status": "proposed"})
+            self.assertIn("not \"decided\"", str(e.exception))
+        # the committed rule and snapshot open one candidate per popularity band
+        sel = ROOT / "selection" / "m2-go"
+        with mock_env(FB_IMAGE=IMAGE), contextlib.redirect_stdout(io.StringIO()) as out:
+            mg.main(["plan", str(sel / "rule.json"), str(sel), "3"])
+        self.assertEqual([x["band"] for x in json.loads(out.getvalue())],
+                         [b["name"] for b in RULE["popularity_strata"]["bands"]])
+
+    def test_the_size_bands_are_the_pilots_quartiles_and_nothing_reserves_a_place(self):
+        # rfc-stratification.md 6.3: quartiles of the per-project medians, to the nearest power of
+        # two on a log scale (the boundaries are geometric)
+        s = RULE["strata"]
+        medians = s["size_bands_measured"]["per_project_median_project_code_bytes"]
+        self.assertEqual(len(medians), 5)
+        bounds = [2 ** round(math.log2(q)) for q in statistics.quantiles(medians, n=4, method="inclusive")]
+        self.assertEqual(bounds, [65536, 131072, 262144])
+        self.assertEqual(s["size_bands"], [["small", 0, bounds[0] - 1], ["medium", bounds[0], bounds[1] - 1],
+                                           ["large", bounds[1], bounds[2] - 1], ["huge", bounds[2], None]])
+        self.assertEqual(s["reserve"], 0)  # owner, 2026-12-24
+        self.assertNotIn("min_projects_per_band", s)
+        self.assertEqual((s["row_cap_by_function_band"], s["sample_rule"], RULE["sample_rule"]),
+                         (True, "m2-go-sample-v2", "m2-go-sample-v2"))
+        self.assertEqual(set(s["required_before_preparation"]), {"row_cap_by_function_band", "sample_rule"})
 
     def test_the_rule_is_the_shared_drivers_open_rule(self):
         # #289: the shared driver checks the rule and gives its effective budgets (M2-D23)
@@ -363,7 +396,6 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(s["pin_prefix"]["per_band"], {k: s["pin_prefix"]["multiple"] * v
                                                        for k, v in s["share"]["per_band"].items()})
         self.assertEqual(RULE["strata"]["reference_build"], {'config': 'Nl', 'arch': 'x86_64', 'compiler': 'gc'})
-        self.assertIn("not decided", RULE["strata"]["status"])
 
     def test_the_committed_snapshot_is_go_in_hash_order_and_its_counts_add_up(self):
         # the open rule: no cutoff, OSI licences and other, star bands, a pinned prefix per band
