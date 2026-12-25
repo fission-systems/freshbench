@@ -29,7 +29,7 @@ DecBench 中的函数按指纹排除，这降低了工具见过某个函数的�
 > 经过测试。M1 语料库已发布（[`corpus/m1`](corpus/m1/README.md)）并已退役：它于 2026-12-09 冻结
 > （不再 sweep，不发布 M1 排行榜），自 2026-12-21 起其样本集和排名也已从网站撤下
 > （[`corpus/retired.json`](corpus/retired.json)）。其数据保留在固定的 Hugging Face 修订版本，用于溯源。
-> 在某个 M2 语料库冻结并通过资格验证之前，网站没有公开排名。工作转向 M2 语料库，从 `m2-cpp` 开始
+> 在某个 M2 语料库冻结、通过资格验证并完成 sweep 之前，网站没有公开排名。工作转向 M2 语料库，从 `m2-cpp` 开始
 > （[`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)）。
 
 ## 目录
@@ -245,7 +245,7 @@ GED 只看图的形状。一个打印了错误常量、错误参数或凭空捏�
 | 里程碑 | 语言 | 架构 | 编译器 | 优化级别 | 状态 |
 |---|---|---|---|---|---|
 | **M1** | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | 已发布（[`corpus/m1`](corpus/m1/README.md)）；已冻结，不再 sweep，无排行榜（2026-12-09）；已退役，也无样本版块（2026-12-21） |
-| M2 | C++、C、Rust、Go、Zig：每种语言一个语料库（从 `m2-cpp` 开始） | x86-64、AArch64（C：全部四种） | 按语言 | 按语言 | 在 [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md) 中提出；C++ 已于 2026-12-04 决定；Go 已于 2026-12-24 决定并发布（[`corpus/m2-go`](corpus/m2-go/README.md)），尚无通过资格认定的工具；其余语言尚未决定 |
+| M2 | C++、C、Rust、Go、Zig：每种语言一个语料库（从 `m2-cpp` 开始） | x86-64、AArch64（C：全部四种） | 按语言 | 按语言 | 在 [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md) 中提出；C++ 已于 2026-12-04 决定；Go 已于 2026-12-24 决定并发布（[`corpus/m2-go`](corpus/m2-go/README.md)），已有 9 个工具通过资格认定，尚未运行 sweep；其余语言尚未决定 |
 | 之后 | C、C++ | + PE/PDB | + MSVC, MinGW-w64 | | 计划作为语言语料库之后的独立维度 |
 
 如何加入 C++、Rust 和 Go 语料库已在

@@ -34,7 +34,7 @@ prove it. FreshBench has its own ground truth and metrics, written in Rust in
 > 2026-12-09 (no longer swept, no M1 leaderboard), and since 2026-12-21 its sample
 > set and its ranking are off the site too ([`corpus/retired.json`](corpus/retired.json)).
 > Its data stays at its pinned Hugging Face revision for provenance. The site has no
-> public ranking until an M2 corpus is frozen and qualified. Work continues on the M2
+> public ranking until an M2 corpus is frozen, qualified and swept. Work continues on the M2
 > corpora, `m2-cpp` first ([`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)).
 
 ## Contents
@@ -278,7 +278,7 @@ compiler and linker metadata and no composite score, are described in
 | milestone | languages | architectures | compilers | optimization | status |
 |---|---|---|---|---|---|
 | **M1** | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | published ([`corpus/m1`](corpus/m1/README.md)); frozen, no longer swept, no leaderboard (2026-12-09); retired, no sample section either (2026-12-21) |
-| M2 | C++, C, Rust, Go, Zig: one corpus per language (`m2-cpp` first) | x86-64, AArch64 (C: all four) | per language | per language | proposed in [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md); C++ decided 2026-12-04; Go decided 2026-12-24 and published ([`corpus/m2-go`](corpus/m2-go/README.md)), no tool qualified yet; the others not decided |
+| M2 | C++, C, Rust, Go, Zig: one corpus per language (`m2-cpp` first) | x86-64, AArch64 (C: all four) | per language | per language | proposed in [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md); C++ decided 2026-12-04; Go decided 2026-12-24 and published ([`corpus/m2-go`](corpus/m2-go/README.md)), nine tools qualified, not swept yet; the others not decided |
 | later | C, C++ | + PE/PDB | + MSVC, MinGW-w64 | | planned as a separate axis after the language corpora |
 
 How C++, Rust and Go corpora are added was decided in
