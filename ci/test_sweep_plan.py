@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from ci import corpora, language_qualification
 from ci.sweep_plan import (TOTAL_PARALLEL, arch_of, plan, population, predicted_finish,
                            scheduled_share, tools_for, weighted_share)
 from ci.sweep_weights import weights as job_weights
@@ -87,9 +88,10 @@ class SweepPlanTest(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         reg = json.loads((root / "ci/tools.json").read_text())
         slices = plan(population(root / "corpus/m1/manifest.jsonl.gz"), reg, ["ComposersDesktop__CDP8"])
-        # 4 archs x 2 tracks x (ordinary projects, CDP8); rev.ng is out of
-        # sweeps (`"sweep": false`), so no sharded runs beside them
-        self.assertEqual(len(slices), 16)
+        # 4 archs x 2 tracks x (ordinary projects, CDP8) = 16, and ghidra, angr
+        # and r2dec in sharded runs of their own on x86_64 and aarch64 (3 x 2 x
+        # 2 x 2 = 24); rev.ng is out of sweeps (`"sweep": false`)
+        self.assertEqual(len(slices), 40)
         self.assertEqual(sum(s["max_parallel"] for s in slices), TOTAL_PARALLEL)
         for s in slices:
             self.assertLessEqual(len(s["tools"]) * len(s["projects"]) * len(s["builds"]) * len(s["shards"]), 256)
@@ -173,6 +175,28 @@ class ShardedToolTest(unittest.TestCase):
         self.assertEqual(w, {"armv7 decompile CDP8 revng": 30.0, "armv7 decompile P revng": 130.0,
                              "armv7 decompile Q kuna": 1.0})
 
+    def test_checked_in_registry_shards_the_tools_that_outrun_the_job_deadline(self):
+        # m2-go qualification (run 51728786801): for openimsdk__open-im-server one
+        # build took ghidra 509, angr 372 and r2dec 256 job-minutes, against the
+        # 290-minute job deadline; on 4 shards the longest job was 181 minutes. A
+        # function the deadline cuts off is FreshBench's failure, not the tool's.
+        root = Path(__file__).resolve().parent.parent
+        reg = json.loads((root / "ci/tools.json").read_text())
+        corpus = root / "corpus/m2-go"
+        meta = corpora.load("m2-go")
+        slices = plan(population(corpus / "manifest.jsonl.gz"), language_qualification.eligible(meta, reg),
+                      meta["split"], arches=tuple(meta["arches"]), tracks=("decompile",))
+        four = ["0of4", "1of4", "2of4", "3of4"]
+        for arch in ("x86_64", "aarch64"):
+            for tool in ("ghidra", "angr", "r2dec"):
+                mine = [s for s in slices if s["arch"] == arch and tool in s["tools"]]
+                self.assertTrue(mine)
+                for s in mine:
+                    self.assertEqual(s["shards"], four, (arch, tool))
+        for s in slices:
+            if s["shards"] == four:
+                self.assertIn(s["tools"], (["ghidra"], ["angr"], ["r2dec"]))
+
     def test_checked_in_registry_keeps_revng_out_of_sweeps(self):
         # owner decision 2026-12-08: rev.ng is left out of sweeps. It took 82% of
         # the job-hours of sweep a66f087e1 (972 of 1,182 finished hours) and kept
@@ -187,8 +211,9 @@ class ShardedToolTest(unittest.TestCase):
         slices = plan(population(root / "corpus/m1/manifest.jsonl.gz"), reg, ["ComposersDesktop__CDP8"])
         for s in slices:
             self.assertNotIn("revng", s["tools"])
-            # no other tool is sharded, so every run is unsharded
-            self.assertEqual(s["shards"], [""])
+            # the only sharded runs are the deadline ones below
+            if s["shards"] != [""]:
+                self.assertIn(s["tools"], (["ghidra"], ["angr"], ["r2dec"]))
             self.assertLessEqual(len(s["tools"]) * len(s["projects"]) * len(s["builds"]) * len(s["shards"]), 256)
         self.assertEqual(sum(s["max_parallel"] for s in slices), TOTAL_PARALLEL)
 
