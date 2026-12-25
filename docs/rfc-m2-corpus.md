@@ -68,7 +68,11 @@ Status:
   AArch64; the M2-D23 budgets from the measured builds; the M2-D24 archive for every project from the
   first upload; and the size strata of [`rfc-stratification.md`](rfc-stratification.md), section 10.
   These are decisions for `m2-go` only.
-* **Everything else is proposed, not decided.** That covers the per-language rules of C, Rust,
+* **`m2-c`'s rule: decided on 2026-12-26.** M2-D4 (a) without the superseded cutoff, M2-D5 (b),
+  M2-D9 (a), M1's four architectures, the M2-D23 budgets, the M2-D24 archive for every project and
+  the size strata of [`rfc-stratification.md`](rfc-stratification.md), section 10. These are
+  decisions for `m2-c` only.
+* **Everything else is proposed, not decided.** That covers the per-language rules of Rust,
   Zig and Swift and the remaining shared items in
   [section 12](#12-decisions-shared-and-for-the-other-languages).
 * **Implemented since revision 2, each in its own PR:** the `m2-cpp` enumeration, rule and

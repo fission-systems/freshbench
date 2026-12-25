@@ -207,6 +207,37 @@ pub fn go_build(record: &Path, bin_dir: &Path, module: Option<&str>) -> Result<V
     Ok(out)
 }
 
+/// Every binary below `bin_dir`, in path order. The project's files are the ones
+/// declared below `root`, the directory the sources were built in (M1's C
+/// builds: `/tmp/fbwork`), so system and toolchain headers are outside. A file
+/// that is not a binary is an error, never a silent skip.
+pub fn tree_build(bin_dir: &Path, root: &str) -> Result<Vec<Measured>> {
+    let mut files = Vec::new();
+    let mut folders = vec![bin_dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in
+            std::fs::read_dir(&folder).with_context(|| format!("read {}", folder.display()))?
+        {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                folders.push(entry.path());
+            } else {
+                files.push(entry.path());
+            }
+        }
+    }
+    files.sort();
+    let mut out = Vec::new();
+    for path in files {
+        let data = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+        let code = measure(&data, |f| Path::new(f).starts_with(root))
+            .with_context(|| format!("code bytes of {}", path.display()))?;
+        let file = path.strip_prefix(bin_dir)?.to_string_lossy().into_owned();
+        out.push(Measured { file, code });
+    }
+    Ok(out)
+}
+
 /// Whether a trimpath file name belongs to `module` itself: under its path and
 /// not in its `vendor/`.
 fn in_module(path: &str, module: &str) -> bool {
@@ -398,6 +429,40 @@ mod tests {
             ),
             (130, 200)
         );
+    }
+
+    #[test]
+    fn a_tree_of_binaries_counts_what_is_declared_under_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        for project in ["b", "a"] {
+            std::fs::create_dir(dir.path().join(project)).unwrap();
+            std::fs::write(dir.path().join(project).join("app"), program(5)).unwrap();
+        }
+        let got = tree_build(dir.path(), "proj").unwrap();
+        let files: Vec<&str> = got.iter().map(|m| m.file.as_str()).collect();
+        assert_eq!(files, ["a/app", "b/app"]);
+        assert_eq!(
+            (
+                got[0].code.project_code_bytes,
+                got[0].code.outside_code_bytes
+            ),
+            (130, 200)
+        );
+        // a directory prefix, not a string prefix
+        assert_eq!(
+            tree_build(dir.path(), "pro").unwrap()[0]
+                .code
+                .project_functions,
+            0
+        );
+    }
+
+    #[test]
+    fn a_tree_with_a_file_that_is_no_binary_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "text").unwrap();
+        let e = format!("{:#}", tree_build(dir.path(), "proj").unwrap_err());
+        assert!(e.contains("notes.txt"), "{e}");
     }
 
     #[test]

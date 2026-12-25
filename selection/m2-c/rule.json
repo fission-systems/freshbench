@@ -1,8 +1,8 @@
 {
  "corpus": "m2-c",
- "status": "proposed",
+ "status": "decided",
  "candidate_scope": "2026-12-21, owner, second set (docs/rfc-m2-corpus.md revision 4: status, section 8.0, M2-D10 and M2-D21 superseded, M2-D22 decided, M2-D23 decided in direction, section 13 row \"Candidate scope\")",
- "proposed": "2026-12-21, docs/rfc-m2-corpus.md 6.1 and 12; not decided: M2-D4 (supply: projects, cutoff, minimum), M2-D5 (builds), M2-D9 (relocations), M2-D10 (cutoff), the licence gate and the main gate. corpus/m2-c/README.md lists each item, its options and the recommendation. build/m2_qualify.py plan refuses a rule whose status is proposed.",
+ "decided": "2026-12-26, owner: the recommendations of corpus/m2-c/README.md, with no corpus-level size reserve (decisions below). A verdict fixes this rule: a change after the first one is a new corpus id",
  "language": "C",
  "candidates": {
   "github_language": "C",
@@ -121,7 +121,7 @@
   "made_by": "selection/enumerate_created.py selection/m2-c/rule.json selection/m2-c (verify: enumerate_created.py verify selection/m2-c selection/m2-c/rule.json)"
  },
  "strata": {
-  "status": "proposed: docs/rfc-stratification.md section 8 (PR #281); S1-S7 of its section 10 are not decided",
+  "status": "decided 2026-12-26, owner: docs/rfc-stratification.md section 10, with no corpus-level reserve (S4)",
   "size_measure": "project_code_bytes",
   "reference_build": {
    "config": "O0",
@@ -132,30 +132,65 @@
    [
     "small",
     0,
-    32767
+    65535
    ],
    [
     "medium",
-    32768,
+    65536,
     131071
    ],
    [
     "large",
     131072,
-    262143
+    524287
    ],
    [
     "huge",
-    262144,
+    524288,
     null
    ]
   ],
-  "size_bands_from": "paper estimate: the quartiles of M1's per-project median gcc-O2 .text, rounded to powers of two (docs/rfc-stratification.md 5 and 6.3); to be replaced by the reference build's project code bytes (S3)",
-  "reserve": 6,
-  "min_projects_per_band": 3,
+  "size_bands_from": "M1, docs/rfc-stratification.md section 6.3: the quartiles of the per-project median project code bytes of its 20 projects (180 gcc-O0 x86_64 binaries), each to the nearest power of two on a log scale",
+  "reserve": 0,
   "row_cap_by_function_band": true,
   "sample_rule": "m2-c-sample-v2",
-  "min_cell_rows": 30
+  "min_cell_rows": 30,
+  "size_bands_measured": {
+   "corpus": "M1",
+   "revision": "15b6f2c52c379cf9361f22edaa75886602e5e1ff",
+   "config": "gcc-O0",
+   "arch": "x86_64",
+   "tool": "freshbench pilot code-bytes-tree <binaries/gcc-O0> --root /tmp/fbwork",
+   "binaries": 180,
+   "unbanded": 0,
+   "per_project_median_project_code_bytes": [
+    8299,
+    43595,
+    55499,
+    64779,
+    67417.5,
+    69529,
+    76122,
+    123886,
+    152008,
+    162685,
+    179961.5,
+    207456,
+    269939,
+    295378,
+    389621,
+    408515,
+    426097,
+    441447,
+    524458,
+    1082359
+   ]
+  },
+  "required_before_preparation": {
+   "row_cap_by_function_band": "the stratified row cap (RFC step 4) is not implemented for C; if it changes a C scorer id it needs its own approval",
+   "sample_rule": "sample rule m2-c-sample-v2 is not implemented",
+   "m1_fingerprints": "the renamed-fingerprint list of M1 (RFC 8.3), applied before the rows are fixed; it does not exist yet"
+  }
  },
  "projects": 30,
  "arches": [
@@ -189,7 +224,7 @@
   "aarch64": ".rela.text",
   "armv7": ".rel.text"
  },
- "sample_rule": "m2-c-sample-v1",
+ "sample_rule": "m2-c-sample-v2",
  "max_infrastructure_attempts": 2,
  "budget_s": {
   "screen": 2700,
@@ -206,8 +241,8 @@
  "max_build_output_bytes": 2147483648,
  "max_build_output_files": 100000,
  "large_repository_budgets": {
-  "status": "proposed, paper estimate (M2-D23: decided in direction, numbers proposed); replaced by one measured build of a candidate in the top size band before the rule is fixed",
-  "assumption": "repositories up to 2 GiB (10 times the old cap); 6 builds in one job per (candidate, architecture). The build job's worst case (build/m2_qualify.py build_job_seconds) is 6 x (build + 120) + 2 x count + 6 x strip + pack + build_job_overhead = 6 x 1920 + 1800 + 3600 + 600 + 1800 = 19320 s, inside the workflow's 330-minute build timeout (19800 s) and a GitHub-hosted job's 6 hours; the screen job is screen + 600 = 6000 s (100 minutes). Corrected 2026-12-22: the first proposal (build 3000) counted only overhead and builds and came to 26520 s. Disk on a hosted runner is not measured for these sizes",
+  "status": "decided 2026-12-26, owner (M2-D23): the paper values, each at least 1.5 x the measured maximum",
+  "assumption": "repositories up to 2 GiB (10 times the old cap); 6 builds in one job per (candidate, architecture). The build job's worst case (build/m2_qualify.py build_job_seconds) is 6 x (build + 120) + 2 x count + 6 x strip + pack + build_job_overhead = 6 x 1920 + 1800 + 3600 + 600 + 1800 = 19320 s, inside the workflow's 330-minute build timeout (19800 s) and a GitHub-hosted job's 6 hours; the screen job is screen + 600 = 6000 s (100 minutes). Corrected 2026-12-22: the first proposal (build 3000) counted only overhead and builds and came to 26520 s.",
   "budget_s": {
    "screen": 5400,
    "build": 1800,
@@ -218,15 +253,22 @@
   },
   "max_build_output_bytes": 8589934592,
   "max_build_output_files": 400000,
-  "applies": "replaces budget_s and the output caps above when the rule is fixed; budgets bound runner time only and never enter a score; a project over a budget gets a verdict, never a silent drop; the row cap per (project, build) is unchanged"
- },
- "open_decisions": {
-  "license_gate": "github-osi (owner, 2026-12-22: the licence text gate osi-v1 of #286 is dropped, before any verdict was made under it; build/m2_qualify.py license_refused): the licence GitHub detected for the repository, pinned in the snapshot row, must be one of candidates.licenses (m2_qualify.GITHUB_OSI_LICENSES, copyleft included); NOASSERTION is license_not_osi before anything is fetched. The candidates block, `other` and its osi-v1 remark included, is the text the snapshot was taken with and stays as it was. No licence text is read: a non-OSI licence on code vendored in the repository or on a dependency is not detected. The licence files are collected and ship with the corpus",
-  "popularity_strata.pin_prefix": "proposed 100 x the band's share. (a) 100 x, recommended: m2-cpp's observed yield was about 1 % (9 of 915), so a prefix of 100 x share holds about one share of qualifiers at that yield, and a shortfall is met by a recorded extension; (b) 30 x; (c) pin every candidate (one GraphQL request per 50 candidates)",
-  "strata": "S1-S7 of docs/rfc-stratification.md (PR #281), proposed; size_bands are a paper estimate from M1",
-  "strata.reserve with popularity_strata": "proposed: the size reserve applies within each popularity band, floor(20 % of the band's share) places, so it never moves a place between popularity bands; docs/rfc-stratification.md 6.4 predates the bands",
-  "large_repository_budgets": "M2-D23 numbers: paper estimate, to be replaced by one measured build",
-  "corresponding_source": "M2-D24, proposed: for every project, whatever its licence (github-osi reads no licence text, so copyleft in vendored code or in a dependency is not known), the corpus also holds the built source tree (with its vendored or fetched dependencies), the build scripts and every licence file; no binary is uploaded before its project's archive"
+  "applies": "replaces budget_s and the output caps above when the rule is fixed; budgets bound runner time only and never enter a score; a project over a budget gets a verdict, never a silent drop; the row cap per (project, build) is unchanged",
+  "measured": {
+   "run": 51357864778,
+   "what": "measure-m2-budgets.yml on GitHub-hosted runners, 2026-12-23: the first 200 candidates in selection order screened, the first 64 that passed built on all four architectures (256 jobs, 7 candidates qualified on all four). A partial measurement: a candidate outside it may need more",
+   "max_s": {
+    "screen": 94,
+    "build": 356,
+    "count": 12,
+    "strip": 3,
+    "build_job_overhead": 486,
+    "pack": 21
+   },
+   "max_build_job_s": 1233,
+   "max_out_bytes": 768281949,
+   "max_out_files": 915
+  }
  },
  "superseded": {
   "by": "2026-12-21, owner, second set (docs/rfc-m2-corpus.md revision 4: status, section 8.0, M2-D10 and M2-D21 superseded, M2-D22 decided, M2-D23 decided in direction, section 13 row \"Candidate scope\")",
@@ -269,5 +311,20 @@
    "root_commit_on_or_after": "2025-10-03T00:00:00Z",
    "license_gate": "osi"
   }
+ },
+ "decisions": {
+  "projects": "M2-D4 (a): 30, 10 per popularity band, and 300 eligible functions in every O0 build; a short band is reported, never filled by hand",
+  "arches": "M1's four: x86_64, i686, aarch64, armv7",
+  "builds": "M2-D5 (b): GCC and Clang at O0, O2 and Os on four architectures (24); no table measures O1, O3 or O2-noinline",
+  "relocations": "M2-D9 (a): -ffunction-sections -Wl,--emit-relocs, so the binaries are not M1's builds of the same source",
+  "license_gate": "github-osi (owner, 2026-12-22: the licence text gate osi-v1 of #286 is dropped, before any verdict was made under it; build/m2_qualify.py license_refused): the licence GitHub detected for the repository, pinned in the snapshot row, must be one of candidates.licenses (m2_qualify.GITHUB_OSI_LICENSES, copyleft included); NOASSERTION is license_not_osi before anything is fetched. The candidates block, `other` and its osi-v1 remark included, is the text the snapshot was taken with and stays as it was. No licence text is read: a non-OSI licence on code vendored in the repository or on a dependency is not detected. The licence files are collected and ship with the corpus",
+  "main_gate": "none, as M1: libraries are binaries",
+  "max_rows_per_project_build": "300",
+  "m1_overlap": "M1's repositories are excluded by name, DecBench's token fingerprints from the count; an M1 fingerprint list is required before preparation",
+  "max_infrastructure_attempts": "2, as m2-cpp-r2",
+  "popularity_strata.pin_prefix": "100 x the band's share; a shortfall is met by a recorded extension. The block still reads \"proposed\" because the snapshot header holds a copy of it",
+  "strata": "S1 project code bytes from DWARF, S2 one band per binary from the reference build, S3 quartiles of M1, S4 no corpus-level reserve, S5 stratified row cap, S6 sample rule v2 and min_cell_rows 30, S7 the headline unweighted and stated",
+  "large_repository_budgets": "M2-D23: the paper values, checked against run 51357864778",
+  "corresponding_source": "M2-D24: for every project, whatever its licence (github-osi reads no licence text, so copyleft in vendored code or in a dependency is not known), the corpus also holds the built source tree (with its vendored or fetched dependencies), the build scripts and every licence file; no binary is uploaded before its project's archive"
  }
 }
