@@ -448,6 +448,16 @@ The numbers above are placeholders until decisions S3–S6. Rules affected:
 * S5: yes. Steps 4 and 5 land before `m2-go` is prepared. Step 4 is in `prepare-go` for Go, its
   scorer-id change approved on 2026-12-24.
 
+**Decided for `m2-c` (owner, 2026-12-26).**
+
+* S1, S2, S5, S6, S7: as recommended. Steps 4 and 5 of section 11 are not implemented for C and
+  land before `m2-c` is prepared.
+* S3: as recommended, from M1: the per-project medians of its 180 `gcc-O0` x86-64 binaries give
+  quartiles that round to 64, 128 and 512 KiB (`freshbench pilot code-bytes-tree`; all 180 took a
+  band). Under them M1's 20 projects fall 4, 4, 10 and 2. The estimate of section 6.3 (32, 128 and
+  256 KiB, from `gcc-O2` `.text`) is replaced.
+* S4: **no corpus-level reserve**, as for `m2-go`.
+
 Nothing is decided here for any other corpus.
 
 ## 11. Implementation order

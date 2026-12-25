@@ -1173,6 +1173,17 @@ enum PilotCmd {
         #[arg(long)]
         module: Option<String>,
     },
+    /// Project code bytes of every binary below a directory of C or C++ builds
+    /// (`docs/rfc-stratification.md` 6.1), read to set size-band boundaries.
+    /// Prints JSON; writes nothing.
+    CodeBytesTree {
+        /// the directory of binaries, searched recursively
+        bin: PathBuf,
+        /// the directory the sources were built in; what is declared below it
+        /// is the project's
+        #[arg(long)]
+        root: String,
+    },
     /// Prepare an unpublished Rust diagnostic corpus from a rebuilt, pinned raw pilot.
     RustPrepare {
         pilot: PathBuf,
@@ -2948,6 +2959,9 @@ fn run() -> Result<ExitCode> {
                 &bin,
                 module.as_deref(),
             )?)?,
+            PilotCmd::CodeBytesTree { bin, root } => {
+                print_json(&freshbench::code_bytes::tree_build(&bin, &root)?)?
+            }
             PilotCmd::RustPrepare {
                 pilot,
                 pin,

@@ -1,15 +1,13 @@
 # FreshBench corpus `m2-c`
 
-**Not yet qualified. The rule is proposed, not decided.** `selection/m2-c/rule.json` is
-`"status": "proposed"`: it carries a recommendation for every open item below, and
-`build/m2_qualify.py plan` refuses to open a qualification window while it is proposed. Its build
-image is built and pinned (2026-12-23); no candidate has a verdict, no manifest or truth exists, and nothing is
-on Hugging Face. M1 is untouched.
+**Not yet qualified. The rule was decided on 2026-12-26** (`selection/m2-c/rule.json`,
+`"status": "decided"`). Its build image is built and pinned (2026-12-23); no candidate has a
+verdict, no manifest or truth exists, and nothing is on Hugging Face. M1 is untouched.
 
 | | |
 |---|---|
 | corpus id | `m2-c` (a rebuild is `m2-c-r2`, never an edit) |
-| rule | [`selection/m2-c/rule.json`](../../selection/m2-c/rule.json) (proposed) |
+| rule | [`selection/m2-c/rule.json`](../../selection/m2-c/rule.json) (decided) |
 | candidates | [`selection/m2-c/candidates.json`](../../selection/m2-c/candidates.json) (header) and `candidates.jsonl.gz`: 20,563 in three star bands, ordered; a prefix of each band pinned |
 | qualification | `.github/workflows/qualify-m2-c.yml`, `build/m2_qualify.py` |
 | build image | `build/Dockerfile.c`, built by `.github/workflows/image-c.yml` (run 51348774460, 2026-12-23) and pinned as `BUILD_IMAGE_M2C` in `ci/pins.env`; toolchain record in [`toolchains.txt`](toolchains.txt) |
@@ -32,7 +30,6 @@ so its behaviour is unchanged:
 | `relocation_sections` | `.rela.text` on x86_64 and AArch64, `.rel.text` on i686 and ARMv7 (ELF32 relocates with REL) | M2-D9 (a) |
 | `exclude_prebuilt` | an ELF file of the candidate's own source tree is not build output | M2-D28 |
 | `require_build_system` | a tree with nothing in its root that `build_project` builds from is `no_build_system` in the screen | M2-D29 |
-| `status: proposed` | `plan` refuses to open a window | this rule |
 
 The build image is the pinned M1 cross image (`BUILD_IMAGE_CROSS`: the same GCC 16.2.0, Clang
 23.1.6 and sysroots that built M1) with three of this repository's scripts: `build_project.py`, M1's
@@ -60,16 +57,15 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
   clone (`license_not_osi`), and a repository with no licence is not a candidate. No licence text is
   read, so a non-OSI licence on vendored code or a dependency is not detected
   (`docs/rfc-m2-corpus.md`, M2-D25).
-* **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). Budgets and output caps for large
-  repositories are a paper estimate (`large_repository_budgets`, M2-D23), replaced by one measured
-  build before the rule is fixed.
+* **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). The budgets and output caps of
+  `large_repository_budgets` (M2-D23) apply.
 * **Popularity strata (M2-D22, decided).** Bands of 50-499, 500-4,999 and 5,000 or more stars,
   recorded at enumeration and pinned in the snapshot. Each band gets an equal share of the 30
   projects (10 each), filled in hash order within the band. A short band is reported and never
   filled from another band.
-* **Size strata** (`strata`, `docs/rfc-stratification.md` section 8, PR #281): proposed; S1-S7 are
-  not decided, and the size bands are a paper estimate from M1 (`docs/rfc-stratification.md` 5 and
-  6.3), to be replaced by the reference build's project code bytes.
+* **Size strata** (`strata`, `docs/rfc-stratification.md`): boundaries of 64, 128 and 512 KiB of
+  project code bytes, measured on M1. **No place is reserved for a size band**, so size plays no
+  part in which candidate qualifies; the bands only split the results.
 
 **No claim of freshness.** This population includes code that predates the training data of
 LLM-based decompilers and code tool developers may have tuned against. Contamination is a
@@ -112,65 +108,36 @@ in the snapshot; nobody chooses which. The files' sha256 are in the rule (`snaps
 header (`candidates.json`); `enumerate_created.py verify selection/m2-c selection/m2-c/rule.json`
 checks the files and every row against the rule.
 
-**Expected qualifiers (paper estimates).** Two rates, neither measured on m2-c: M1's,
-20 in 742 tried in order (2.7 %, Wilson 95 %: 1.8-4.1 %), and `m2-cpp`'s observed 9 in 907 (1.0 %,
-0.5-1.9 %), whose failures are dominated by gates m2-c does not have. At those rates a pinned prefix
-of 1,000 candidates holds about 27 or about 10 qualifiers, against a share of 10 per band. No yield
-is measured for any band, and larger repositories may build less often; a band that runs short of
-its prefix is extended by a recorded `extend`, never by choice.
+**Measured yield** (run 51357864778, `measure-m2-budgets.yml`, 2026-12-23): of the first 200
+candidates in selection order, 89 passed the screen; of the first 64 of those, built on all four
+architectures, 7 qualified on all four. Extrapolated, 30 projects need about 600 screened
+candidates, well inside the pinned prefixes. This is a paper estimate from one partial measurement,
+and no yield is measured per band.
 
-## Decisions for the owner
+## Decisions (owner, 2026-12-26)
 
-Each item is proposed, with the recommendation the rule carries. Nothing is dispatched before they
-are decided; deciding them sets `"status"` and, for an item that changes the window, a new snapshot.
+The values are in the rule's `decisions`. A verdict fixes the rule: a change after the first one is
+a new corpus id.
 
-1. **M2-D4, supply.** The cutoff part is superseded (no cutoff, 2026-12-21). What remains: (a) 30
-   projects, 10 per popularity band, and a minimum of 300 eligible functions per O0 build; each band is
-   its first 10 qualifiers in hash order, or every qualifier and the shortfall if the band runs out.
-   (b) The minimum lowered to 150 (the yield at 150 is unmeasured). (c) Measure first: screen about 300
-   candidates, recording the counts, and fix N and the minimum before any full build. **Recommend
-   (a)**: it keeps M1's minimum, and every count is recorded in the verdicts, so (c)'s evidence exists
-   either way. A shortfall is reported, never filled by hand.
-2. **M2-D10, cutoff.** Superseded on 2026-12-21: no cutoff.
-3. **M2-D5, builds.** (a) M1's 48. (b) 24: GCC and Clang at O0, O2 and Os on four architectures.
-   (c) 32 with O3. **Recommend (b).** No published table then measures O1, O3 or O2-noinline.
-4. **Architectures.** All four of M1's (x86_64, i686, aarch64, armv7), as RFC 6's table gives C, or
-   x86_64 and AArch64 as for the other languages. **Recommend all four**: the C corpus is the one
-   where i686 and ARMv7 are measured, and M1's gates covered them.
-5. **M2-D9, relocations.** (a) `-ffunction-sections -Wl,--emit-relocs` for C, through the image's
-   `FB_C_RELOC_TRUTH`. (b) Without `-ffunction-sections`. (c) A truth-only rebuild later.
-   **Recommend (a)**, as for C++. It changes code bytes against M1's flags, so m2-c's binaries are not
-   M1's builds of the same source.
-6. **Licence gate.** Decided: every OSI-approved licence, copyleft included (2026-12-21), as GitHub
-   detected it (`github-osi`, 2026-12-22, `docs/rfc-m2-corpus.md` M2-D25). It replaced two text gates,
-   `scan_osi` and `osi-v1` (#286), before any verdict was made under either. `BSD-3-Clause-Clear` is
-   not OSI-approved in the SPDX list the rule names, so its GitHub key `bsd-3-clause-clear` is not in
-   `candidates.licenses`. Code vendored in a repository under a non-OSI licence is not detected.
-7. **`main` gate.** (a) None, as M1. (b) A C source defining `main` (`require_main`,
-   `main_extensions`). **Recommend (a)**: M1 had none, and its projects include libraries (`faragon/libsrt`, `amazon-ion/ion-c`).
-8. **Row cap.** 300 rows per (project, build), M1's selection. **Recommend 300.**
-9. **Functions M1 already holds.** RFC 6.1 also excludes functions whose renamed fingerprint matches
-   M1 or DecBench (8.3). DecBench's token fingerprints are excluded from the count, as in M1; no M1
-   fingerprint list exists in the repository, and the token fingerprint is not the renamed one.
-   **Recommend** excluding M1's 20 repositories by name now (done) and building an M1 fingerprint list
-   at `prepare`, before the corpus's rows are fixed; a project the exclusion drops below 300 then
-   fails at `prepare`, as M1's `fails_prepare` did.
-10. **Infrastructure failures.** `max_infrastructure_attempts` 2, as `m2-cpp`. **Recommend** taking
-    whatever the `m2-cpp` audit's r2 proposal decides, before the first window.
-11. **Pinned prefix** (`popularity_strata.pin_prefix`). (a) 100 x the band's share (1,000 per band),
-    recommended: at `m2-cpp`'s observed yield that holds about one share of qualifiers, and a shortfall
-    is met by a recorded `extend`. (b) 30 x. (c) Pin every candidate (one GraphQL request per 50).
-12. **Size strata** (`strata`): S1-S7 of `docs/rfc-stratification.md` (PR #281), and how the size
-    reserve meets the popularity bands (recommended: within each band, 20 % of its share).
-13. **Large-repository budgets** (M2-D23): the paper estimate in `large_repository_budgets` (screen
-    5,400 s, build 1,800 s, 8 GiB and 400,000 files of output), replaced by one measured build of a
-    candidate in the top size band before the rule is fixed. Build was 3,000 s in the first proposal;
-    with every step of the build job counted that came to 26,520 s, past a hosted job's 6 hours, so
-    it was lowered on 2026-12-22 to fit the workflow's 330-minute build timeout (19,320 s). The
-    screen job's timeout is 100 minutes for the 5,400 s screen budget.
-14. **Corresponding source** (M2-D24, proposed): for every project, whatever its licence, the built
-    source tree with its dependencies, the build scripts and every licence file are archived on
-    Hugging Face with the corpus; no binary is uploaded before its project's archive.
+| item | decided |
+|---|---|
+| supply (M2-D4) | 30 projects, 10 per popularity band; at least 300 eligible functions in every O0 build |
+| architectures | M1's four: x86_64, i686, aarch64, armv7 |
+| builds (M2-D5) | GCC and Clang at O0, O2 and Os (24); no table measures O1, O3 or O2-noinline |
+| relocations (M2-D9) | `-ffunction-sections -Wl,--emit-relocs`, so these binaries are not M1's builds of the same source |
+| licence gate (M2-D25) | `github-osi` |
+| `main` gate | none, as M1 |
+| row cap | 300 rows per (project, build) |
+| M1 overlap | M1's repositories excluded by name, DecBench's token fingerprints from the count |
+| infrastructure failures | at most 2 attempts |
+| pinned prefix | 100 x the band's share; a shortfall is met by a recorded `extend` |
+| size strata | 64 / 128 / 512 KiB, no reserved places, stratified row cap and sample rule v2 |
+| budgets (M2-D23) | screen 5,400 s, build 1,800 s, 8 GiB and 400,000 files of output; each at least 1.5 x the measured maximum |
+| corresponding source (M2-D24) | every project's source tree, build scripts and licence files, before its binaries |
+
+**Required before preparation** (`strata.required_before_preparation`), none implemented: the
+stratified row cap for C, sample rule `m2-c-sample-v2`, and a renamed-fingerprint list of M1
+(RFC 8.3).
 
 ## Qualification
 
@@ -187,31 +154,12 @@ are named as in M1: `gcc-O0` ... `clang-Os` (x86-64), `<arch>-gcc-O0` ... `<arch
 Not a gate, as in `m2-cpp`: M1's check at `prepare` that the same sha256-ordered functions are selected
 on every architecture.
 
-## Before qualification: the open rule
-
-The qualification code predates the scope decision and does not read the open rule yet. Before the
-first window:
-
-* the screen (`build/m2_qualify.py`, shared) must read a rule without `created_on_or_after` and
-  `root_commit_on_or_after` as having no cutoff, still recording `root_commit_at`, and check the
-  repository's licence against the rule's OSI list and `other`;
-* `plan` and `decide` must read the compressed snapshot (`enumerate_created.load_open`) and walk the
-  popularity bands: each band in hash order up to its share, only within its pinned prefix, with a
-  short band reported and never filled from another band;
-* the size-strata reserve and the large-repository budgets apply once decided.
-
-Until then nothing is dispatched: the rule is proposed, and the workflow refuses it.
-
 ## Remaining steps
 
-1. The owner decides the items above and the qualification code reads the open rule (above); the
-   rule's `status` changes in a reviewed commit.
-2. **Image.** Done on 2026-12-23: `image-c.yml` run 51348774460 (its smoke built `build/m2_smoke_c/`
-   at O0 with both compilers on all four architectures and checked the relocation section and the
-   strip before the push); digest in `ci/pins.env`, toolchain record in `toolchains.txt`.
-3. **Qualification**, one `qualify-m2-c.yml` window at a time (at most 64 candidates: four
+1. **Qualification**, one `qualify-m2-c.yml` window at a time (at most 64 candidates: four
    architectures, 256 build jobs), band by band within each band's pinned prefix; commit each
-   window's `qualification.jsonl` to `selection/m2-c/` before the next. It refuses to run beside a sweep, an evaluation or an `m2-cpp` qualification.
-4. Assembly, `prepare` (with the M1 fingerprint list), truth, the sample set `m2-c-sample-v1`, this
-   directory's files and the upload, as `m2-cpp`'s steps 2-6. C keeps its recompile column (M2-D20
-   applies to non-C corpora).
+   window's `qualification.jsonl` to `selection/m2-c/` before the next. It refuses to run beside a
+   sweep, an evaluation or another M2 qualification.
+2. The three preparation requirements above.
+3. Assembly, `prepare`, truth, the sample set, this directory's files and the upload, as
+   `m2-cpp`'s steps 2-6. C keeps its recompile column (M2-D20 applies to non-C corpora).

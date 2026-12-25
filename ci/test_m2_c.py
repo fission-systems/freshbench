@@ -11,7 +11,9 @@ import contextlib
 import importlib.util
 import io
 import json
+import math
 import os
+import statistics
 import re
 import shutil
 import stat
@@ -79,18 +81,18 @@ def elf32(sections):
 # ---- the rule -----------------------------------------------------------------------------------
 
 class RuleTest(unittest.TestCase):
-    def test_the_rule_is_proposed_and_plan_refuses_it(self):
-        self.assertEqual(RULE["status"], "proposed")
+    def test_the_rule_is_decided_and_a_proposed_one_is_refused(self):
+        self.assertEqual(RULE["status"], "decided")
         self.assertEqual(RULE["corpus"], "m2-c")
-        with self.assertRaises(SystemExit) as e:
-            mq.main(["plan", str(SEL / "rule.json"), str(SEL), "3"])
-        self.assertIn("proposed", str(e.exception))
-        # the same rule, decided, opens a window on the committed open snapshot (#289: an open rule
-        # reads only an audited open snapshot), one candidate per popularity band in hash order
         with tempfile.TemporaryDirectory() as d:
-            (Path(d) / "r.json").write_text(json.dumps({**RULE, "status": "decided"}))
-            with contextlib.redirect_stdout(io.StringIO()) as out:
+            (Path(d) / "r.json").write_text(json.dumps({**RULE, "status": "proposed"}))
+            with self.assertRaises(SystemExit) as e:
                 mq.main(["plan", str(Path(d) / "r.json"), str(SEL), "3"])
+        self.assertIn("proposed", str(e.exception))
+        # the committed rule opens a window on the committed open snapshot (#289: an open rule reads
+        # only an audited open snapshot), one candidate per popularity band in hash order
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            mq.main(["plan", str(SEL / "rule.json"), str(SEL), "3"])
         w = json.loads(out.getvalue())
         bands = [b["name"] for b in RULE["popularity_strata"]["bands"]]
         self.assertEqual([x["band"] for x in w], bands)
@@ -167,7 +169,30 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(s["pin_prefix"]["per_band"], {k: s["pin_prefix"]["multiple"] * v
                                                        for k, v in s["share"]["per_band"].items()})
         self.assertEqual(RULE["strata"]["reference_build"], {'config': 'O0', 'arch': 'x86_64', 'compiler': 'gcc'})
-        self.assertIn("not decided", RULE["strata"]["status"])
+        self.assertNotIn("open_decisions", RULE)
+
+    def test_the_size_strata_are_decided_from_m1(self):
+        s = RULE["strata"]
+        self.assertTrue(s["status"].startswith("decided"), s["status"])
+        self.assertEqual((s["reserve"], "min_projects_per_band" in s), (0, False))
+        self.assertEqual((s["sample_rule"], RULE["sample_rule"], s["row_cap_by_function_band"]),
+                         ("m2-c-sample-v2", "m2-c-sample-v2", True))
+        self.assertEqual(set(s["required_before_preparation"]),
+                         {"row_cap_by_function_band", "sample_rule", "m1_fingerprints"})
+        # RFC 6.3: the quartiles of the per-project medians, each to the nearest power of two
+        medians = s["size_bands_measured"]["per_project_median_project_code_bytes"]
+        self.assertEqual(len(medians), 20)
+        a, b, c = (2 ** round(math.log2(q)) for q in statistics.quantiles(medians, n=4, method="inclusive"))
+        self.assertEqual(s["size_bands"], [["small", 0, a - 1], ["medium", a, b - 1], ["large", b, c - 1],
+                                           ["huge", c, None]])
+
+    def test_the_large_repository_budgets_are_decided_from_a_measurement(self):
+        big = RULE["large_repository_budgets"]
+        self.assertTrue(big["status"].startswith("decided"), big["status"])
+        self.assertEqual(big["measured"]["run"], 51357864778)
+        for stage, seconds in big["measured"]["max_s"].items():
+            if stage in big["budget_s"]:
+                self.assertGreaterEqual(big["budget_s"][stage], 1.5 * seconds, stage)
 
     def test_the_snapshot_is_the_rules_window(self):
         # the open rule: no cutoff, OSI licences and other, star bands, a pinned prefix per band
