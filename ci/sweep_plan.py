@@ -28,6 +28,10 @@ needs more than the job's 290 minutes for one project (on armv7 alone, and on
 every arch once a binary that timed out beside others is run again alone), and
 a function the job's deadline cuts off is FreshBench's failure, not the
 tool's: sharding makes the work fit the job instead of making the job fail.
+ghidra, angr and r2dec are sharded on x86-64 and AArch64 for the same reason:
+in the m2-go qualification (run 51728786801) one build of
+openimsdk__open-im-server took them 509, 372 and 256 job-minutes, and on 4
+shards the longest job was 181.
 
 The population comes from the corpus's pinned manifest (its truth files are
 `truth/<build>/<project>/targets.json`), never from a hand-kept list, and the
