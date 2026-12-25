@@ -1,6 +1,7 @@
 # FreshBench corpus `m2-go`
 
-**Published 2026-12-25; no tool is qualified for it yet, so it has no ranking.** The owner decided
+**Published 2026-12-25; nine tools are qualified to sweep it, and no sweep has run, so it has no
+ranking yet.** The owner decided
 the rule on 2026-12-24 (`"status": "decided"`). Two qualification windows (`qualify-m2-go.yml` runs
 51611812206 and 51625235289, 152 candidates) gave 151 verdicts
 ([`selection/m2-go/qualification.jsonl`](../../selection/m2-go/qualification.jsonl)); each of the
@@ -25,6 +26,37 @@ Checked before publication (2026-12-25): `manifest verify` and `truth verify` on
 run's files, 0 problems; after the upload, every manifest entry at the pinned revision has the
 manifest's size and hash. The source archives, licence files and build scripts were committed before
 any binary.
+
+## Tool qualification
+
+`qualify-language.yml` run 51728786801 ([`docs/language-qualification.md`](../../docs/language-qualification.md):
+100 targets of each architecture and build, 400 in all; a tool qualifies when at least half have a
+valid line mapping), from the internal `evaluate.yml` runs 51662521128 to 51662563769 of commit
+`a18083626071eb5aabe489a6191e4713bde24fec`. A certificate is in [`qualification/`](qualification/)
+for every tool that was measured, and `ci/tools.json` pins each by its sha256.
+
+| tool | rows with a valid line mapping (of 400) | verdict |
+|---|---:|---|
+| `ghidra-rs` | 400 | qualified |
+| `kuna` | 400 | qualified |
+| `unlace` | 400 | qualified |
+| `zword` | 400 | qualified |
+| `fission` | 399 | qualified |
+| `angr` | 396 | qualified |
+| `ghidra` | 384 | qualified |
+| `r2dec` | 381 | qualified |
+| `borer` | 374 | qualified |
+| `r2sleigh` | 0 | below the threshold |
+
+`revng` is not in the sweep set (`ci/tools.json`) and was not measured. This is coverage of line
+mappings, not an accuracy score, and no number above is a ranking.
+
+`r2sleigh` recorded a tool error on all 400 rows. Reproduced on one binary with the build CI made,
+its function survey listed 1,549 functions, none of them at the 150 requested addresses.
+
+A certificate names the tool version it measured, and a sweep is refused while a qualified tool's
+pinned version differs: moving a pin (`ci/pins.env`, `ci/tools.json`) needs a new qualification of
+that tool.
 
 ## The rule
 
@@ -284,7 +316,6 @@ directory were added afterwards.
 * Preparation refused 1,668 function instances as `unsupported_cfg:unresolved panic binding`, a limit
   of the Go CFG and not of any tool; they cannot become targets (run 51637082632 had 130,241 eligible
   instances and 14,708 rows).
-* No row of this corpus has been scored yet.
+* No published score of this corpus exists yet.
 * The clone audit reads no Go definition.
-* No tool has a Go line-mapping qualification yet (`docs/language-qualification.md`), so
-  `ci/tools.json` lets no tool sweep this corpus.
+* A qualification measures line-mapping coverage only; it says nothing about accuracy.

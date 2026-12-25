@@ -13,9 +13,8 @@ Only immutable corpora with a reviewed `corpus/<id>/corpus.json`, manifest,
 revision, truth, and dedup audits are inputs. Raw pilots, fixture measurements,
 and research tracks are not public results. C++ needs #155's real qualified
 corpus; Go and Rust need #158 and #162 plus production truth qualification.
-None of the three had a registered frozen corpus when this implementation was
-submitted. Go and Rust production scoring remain disabled. Do not enable
-either from this PR.
+`m2-go` is the first of these corpora to be published and to have qualified
+tools ([`corpus/m2-go`](../corpus/m2-go/README.md)); C++ and Rust have none.
 
 ## Fixed sample and diagnostics
 
@@ -69,7 +68,8 @@ on another immutable corpus revision cannot admit a tool here. Non-passing
 certificates may be pinned for the qualification status matrix without adding
 the language. The registry must not be edited before actual evidence exists.
 The existing registry guard test in `policy.rs` should be updated in the
-declaration PR, citing the qualification run. No entries were added here.
+declaration PR, citing the qualification run. `ci/test_committed_qualification.py`
+checks that the registry, the pins and the committed certificates agree.
 
 ## Publication
 

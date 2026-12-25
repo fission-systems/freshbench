@@ -300,19 +300,38 @@ mod tests {
         assert_eq!(keep, ["a", "b"].map(String::from).into());
     }
 
-    /// RFC D8: a tool joins a language only after a qualification run. The
-    /// registry of this build declares no tool for C++; the PR that declares
-    /// one edits this test with the qualification run it cites.
+    /// RFC D8: a tool joins a language only after a qualification run.
+    /// Go: `qualify-language.yml` run 51728786801 on `m2-go` (evaluate runs of
+    /// commit a180836), certificates in `corpus/m2-go/qualification/`. No tool
+    /// has one for C++ or Rust.
     #[test]
-    fn no_registered_tool_is_declared_for_a_language_before_it_is_qualified() {
+    fn a_tool_is_declared_for_a_language_only_with_its_qualification_run() {
         use crate::language::Language;
-        for (name, info) in embedded_registry() {
-            for l in Language::ALL.into_iter().filter(|l| !l.is_c()) {
-                assert!(
-                    !info.takes_part_in(l),
-                    "{name} is declared for {l}: add the qualification run (freshbench qualify-language) to the PR and update this test"
-                );
-            }
+        let registry = embedded_registry();
+        for l in Language::ALL.into_iter().filter(|l| !l.is_c()) {
+            let declared: Vec<&str> = registry
+                .iter()
+                .filter(|(_, info)| info.takes_part_in(l))
+                .map(|(name, _)| name.as_str())
+                .collect();
+            let qualified: &[&str] = match l {
+                Language::Go => &[
+                    "angr",
+                    "borer",
+                    "fission",
+                    "ghidra",
+                    "ghidra-rs",
+                    "kuna",
+                    "r2dec",
+                    "unlace",
+                    "zword",
+                ],
+                _ => &[],
+            };
+            assert_eq!(
+                declared, qualified,
+                "{l}: a declaration comes with its qualification run, cited here"
+            );
         }
     }
 }
