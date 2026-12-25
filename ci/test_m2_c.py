@@ -207,7 +207,12 @@ class SnapshotTest(unittest.TestCase):
         # a slice whose pages held fewer results than its total_count is recorded, never hidden
         leaves = [q for q in rows["queries.jsonl.gz"] if q.get("leaf")]
         self.assertEqual(head["counts"]["search_shortfall"], sum(q["shortfall"] for q in leaves))
-        self.assertFalse(os.path.exists(os.path.join(sel, "qualification.jsonl")))  # no verdict yet
+        # the committed verdicts are ones the next window can read: each of a candidate of this
+        # snapshot, once, with the run that reached it
+        rule, cands = mq.rule_and_candidates(str(SEL / "rule.json"), sel)
+        prior = mq.prior_verdicts(os.path.join(sel, "qualification.jsonl"), cands)
+        self.assertTrue(prior)
+        self.assertTrue(all(r["attempts"] and all(a.get("run_id") for a in r["attempts"]) for r in prior.values()))
 
 
 # ---- the licence gate -----------------------------------------------------------------------------
