@@ -711,7 +711,8 @@ def validate_timing_coverage(dirs, facts):
                     build = f"{t['compiler']}-{t['config']}"
                     if t["arch"] != "x86_64":
                         build = f"{t['arch']}-{build}"
-                    require(job.get("build", build) == build, f"{where}: timing of another build")
+                    # a job over all of a project's builds records `all` (provenance write)
+                    require(job.get("build", "all") in ("all", "", build), f"{where}: timing of another build")
                     key = (build, t["project"], t["binary"])
                     require(key in facts, f"{where}: timing of an unexpected binary {key}")
                     require(type(t["functions"]) is int and t["functions"] == facts[key]["functions"],

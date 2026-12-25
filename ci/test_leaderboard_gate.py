@@ -11,7 +11,7 @@ from ci.leaderboard_gate import (BINARY_FIELDS, IDENTITY_MAP_FORMAT, KEY_FIELDS,
                                  load_identity_map, refuse_internal, refuse_sample, require_one_sweep, verify_sweep_runs, reuse_key, truth_digest,
                                  truth_facts, validate_boundaries,
                                  validate_provenance_present, validate_recompile, validate_reuse,
-                                 validate_rows)
+                                 validate_rows, validate_timing_coverage)
 
 
 class LeaderboardGateTest(unittest.TestCase):
@@ -1276,6 +1276,35 @@ def unscored_tags(src):
         for item in re.findall(r'"([^"]+)"\.into\(\)|\b([A-Z_]+)\.into\(\)', body):
             tags.add(item[0] or consts[item[1]])
     return tags
+
+
+class TimingCoverageTest(unittest.TestCase):
+    """`evaluate.yml` runs an ordinary project as one job over all its builds,
+    and `provenance write` records such a job's build as `all`."""
+
+    FACTS = {("gc-Nl", "p", "b"): {"functions": 2}, ("aarch64-gc-default", "p", "b"): {"functions": 2}}
+
+    def job(self, build):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        (d / "rows").mkdir()
+        (d / "rows" / "kuna.jsonl").write_text("{}\n")
+        (d / "provenance.json").write_text(json.dumps(
+            {"tool": "kuna", "track": "decompile", "project": "p", "build": build}))
+        lines = [{"tool": "kuna", "track": "decompile", "project": "p", "binary": "b", "arch": arch,
+                  "compiler": "gc", "config": config, "functions": 2, "jobs": 1, "calls": 1,
+                  "failed_calls": 0, "wall_s": 1.0, "cpu_s": 1.0, "max_rss_mb": 1.0}
+                 for arch, config in (("x86_64", "Nl"), ("aarch64", "default"))]
+        (d / "timing.jsonl").write_text("".join(json.dumps(t) + "\n" for t in lines))
+        return d
+
+    def test_a_job_over_all_builds_may_time_any_build(self):
+        validate_timing_coverage([self.job("all")], self.FACTS)
+
+    def test_a_job_of_one_build_times_only_that_build(self):
+        with self.assertRaisesRegex(ValueError, "timing of another build"):
+            validate_timing_coverage([self.job("gc-Nl")], self.FACTS)
 
 
 class OurFailuresTest(unittest.TestCase):
