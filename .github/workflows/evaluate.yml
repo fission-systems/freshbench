@@ -225,6 +225,7 @@ jobs:
       - name: verified non-C project inputs
         if: needs.build.outputs.language != 'c'
         env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           CORPUS: ${{ inputs.corpus }}
           PROJECT: ${{ matrix.project }}
           ARCH: ${{ inputs.arch }}
@@ -308,6 +309,7 @@ jobs:
       - name: verified non-C inputs
         if: needs.build.outputs.language != 'c'
         env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           CORPUS: ${{ inputs.corpus }}
           PROJECT: ${{ matrix.project }}
           BUILD: ${{ matrix.build }}
