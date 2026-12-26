@@ -20,7 +20,8 @@ never edited.
 
 The rule is chosen by the language of the corpus truth (`sample::Rule::for_language`), never by a
 flag. C has two corpora with a rule: the corpus rule given with `--rule` says which, and without one it
-is M1's. A C corpus that has project code bytes is refused without its corpus rule. A language without a rule has no sample set, and `sample generate` refuses a corpus whose
+is M1's. A C corpus that has project code bytes is refused without its corpus rule. A language without a
+rule has no sample set, and `sample generate` refuses a corpus whose
 builds are of more than one language.
 
 | rule | corpus | language | size bands from |
