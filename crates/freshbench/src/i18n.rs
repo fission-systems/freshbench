@@ -876,6 +876,27 @@ pub mod dash {
             "Darker is a higher perfect rate, within each table.",
             "표 안에서 색이 진할수록 완전 일치율이 높습니다.",
             "在同一张表内，颜色越深完全一致率越高。";
+        MAPPINGS_COVERAGE: "Line mappings coverage", "줄 매핑 커버리지", "行映射覆盖率";
+        MEAN_GED_CF: "Mean distance, with control flow", "평균 거리, 제어 흐름 있음", "平均距离，含控制流";
+        COST_P90_CPU: "p90 CPU s / binary", "CPU p90 s / 바이너리", "CPU p90 s / 二进制文件";
+        COST_MAX_CPU: "max CPU s / binary", "CPU 최대 s / 바이너리", "CPU 最大 s / 二进制文件";
+        BOUNDARY_PRECISION: "Boundary start precision, no unwind", "경계 시작 정밀도, 언와인드 테이블 제거", "边界起始精确率，去除展开表";
+        BOUNDARY_RECALL: "Boundary start recall, no unwind", "경계 시작 재현율, 언와인드 테이블 제거", "边界起始召回率，去除展开表";
+        BOUNDARY_ENDS: "Boundary ends, no unwind", "경계 끝, 언와인드 테이블 제거", "边界结束，去除展开表";
+        BOUNDARY_START_AS_BUILT: "Boundary start F1, as built", "경계 시작 F1, 빌드 그대로", "边界起始 F1，原样构建";
+        BOUNDARY_ENDS_AS_BUILT: "Boundary ends, as built", "경계 끝, 빌드 그대로", "边界结束，原样构建";
+        REC_CONSTANTS_PRECISION: "Constants precision", "상수 정밀도", "常量精确率";
+        REC_STRINGS_PRECISION: "Strings precision", "문자열 정밀도", "字符串精确率";
+        UNCERTAINTY_P:
+            "Estimates with 95% clustered bootstrap intervals. Micro averages weight rows; macro averages weight each function or project equally.",
+            "95% 군집화 부트스트랩 구간과 함께 표시한 추정값입니다. 마이크로 평균은 행에 가중치를 주고, 매크로 평균은 각 함수나 프로젝트에 같은 가중치를 줍니다.",
+            "估计值及 95% 聚类自助法区间。微平均按行加权；宏平均对每个函数或项目等权加权。";
+        UNC_MEAN_MICRO: "Mean distance, micro (95% CI)", "평균 거리, 마이크로 (95% CI)", "平均距离，微平均（95% CI）";
+        UNC_MEAN_FUNCTION: "Mean distance, per-function macro (95% CI)", "평균 거리, 함수별 매크로 (95% CI)", "平均距离，按函数宏平均（95% CI）";
+        UNC_MEAN_PROJECT: "Mean distance, per-project macro (95% CI)", "평균 거리, 프로젝트별 매크로 (95% CI)", "平均距离，按项目宏平均（95% CI）";
+        UNC_PERFECT_MICRO: "Perfect rate, micro (95% CI)", "완전 일치율, 마이크로 (95% CI)", "完全一致率，微平均（95% CI）";
+        UNC_PERFECT_FUNCTION: "Perfect rate, per-function macro (95% CI)", "완전 일치율, 함수별 매크로 (95% CI)", "完全一致率，按函数宏平均（95% CI）";
+        UNC_PERFECT_PROJECT: "Perfect rate, per-project macro (95% CI)", "완전 일치율, 프로젝트별 매크로 (95% CI)", "完全一致率，按项目宏平均（95% CI）";
     }
 }
 
