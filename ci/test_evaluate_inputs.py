@@ -54,6 +54,23 @@ class NonCInputsTest(unittest.TestCase):
         self.assertTrue(any("-m pip install" in c and "huggingface_hub==" in c for c in calls), calls)
 
 
+class HubTokenTest(unittest.TestCase):
+    """The download steps authenticate to the Hub; nothing else in the workflow,
+    least of all a step that runs a measured tool, is given the token."""
+
+    TOKEN = "HF_TOKEN: ${{ secrets.HF_TOKEN }}"
+
+    def test_every_download_step_and_only_a_download_step_has_the_token(self):
+        steps = WORKFLOW.split("\n      - ")
+        downloads = [s for s in steps if "ci/language_inputs.py" in s]
+        self.assertEqual(len(downloads), 2)  # truth_prepare and run
+        for step in downloads:
+            self.assertIn(self.TOKEN, step.split("run: |\n", 1)[0], step.splitlines()[0])
+        self.assertEqual(WORKFLOW.count("secrets.HF_TOKEN"), len(downloads))
+        for step in downloads:
+            self.assertNotIn("setup_tool.sh", step)
+
+
 class RateLimitedDownloadTest(unittest.TestCase):
     """The Hub limits a runner's IP (429, five-minute windows): two m2-go runs
     lost every tool job to it (51662532548, 51662543733)."""
