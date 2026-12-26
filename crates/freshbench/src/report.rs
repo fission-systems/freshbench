@@ -2059,10 +2059,11 @@ fn rank_tab(s: &Summary, x: &Extras, l: Lang) -> String {
                 lo: d.lo,
                 hi: d.hi,
                 verdict: match order {
-                    Some(crate::intervals::Order::Separated) => "separated",
-                    Some(crate::intervals::Order::Reversed) => "reversed on common rows",
-                    _ => "not separated",
+                    Some(crate::intervals::Order::Separated) => dash::DIFF_SEPARATED,
+                    Some(crate::intervals::Order::Reversed) => dash::DIFF_REVERSED,
+                    _ => dash::DIFF_NOT_SEPARATED,
                 }
+                .get(l)
                 .into(),
                 apart: order == Some(crate::intervals::Order::Separated),
             })
@@ -4791,6 +4792,81 @@ mod tests {
         assert!(first.find(">a<").unwrap() < first.find(">m<").unwrap());
         assert!(tab(&html, "quality").contains(crate::i18n::glance::P_REPORT.get(Lang::En)));
         assert!(first.contains("<a href=\"#auxiliary\">"));
+    }
+
+    #[test]
+    fn rank_tab_localizes_neighbour_verdicts_outside_tables() {
+        use crate::intervals::{Clustered, Interval, PairInterval, View};
+        let mut s = Summary::default();
+        for (t, mean) in [("a", 10.0), ("b", 20.0), ("c", 30.0), ("d", 40.0)] {
+            s.tools.push(t.into());
+            s.distance.insert(
+                t.into(),
+                Distance {
+                    rows: 10,
+                    scored: 10,
+                    coverage: 1.0,
+                    mean,
+                    mean_lower_bound: mean,
+                    ..Default::default()
+                },
+            );
+        }
+        let pair = |a: &str, b: &str, est: f64, lo: f64, hi: f64| PairInterval {
+            a: a.into(),
+            b: b.into(),
+            common_scored: 10,
+            mean_diff: Some(Interval { est, lo, hi }),
+            perfect_diff: None,
+        };
+        let view = View {
+            clusters: 10,
+            pairs: vec![
+                pair("a", "b", -5.0, -7.0, -3.0),
+                pair("b", "c", 2.0, 1.0, 3.0),
+                pair("c", "d", -1.0, -3.0, 1.0),
+            ],
+            ..Default::default()
+        };
+        s.clustered = Clustered {
+            resamples: 10,
+            function: view.clone(),
+            project: view,
+            ..Default::default()
+        };
+
+        let ko = rank_tab(&s, &Extras::default(), Lang::Ko);
+        let ko_diffs = ko.split("details class=data").next().unwrap();
+        assert!(
+            ko_diffs.contains("<span class=diff-verdict>분리됨</span>"),
+            "{ko_diffs}"
+        );
+        assert!(
+            ko_diffs.contains("<span class=diff-verdict>공통 행에서 역전</span>"),
+            "{ko_diffs}"
+        );
+        assert!(
+            ko_diffs.contains("<span class=diff-verdict>분리되지 않음</span>"),
+            "{ko_diffs}"
+        );
+        assert!(!ko_diffs.contains(">separated<"), "{ko_diffs}");
+        // data table cells stay in English notation across languages
+        assert!(ko.contains("reversed on common rows"));
+
+        let zh = rank_tab(&s, &Extras::default(), Lang::Zh);
+        let zh_diffs = zh.split("details class=data").next().unwrap();
+        assert!(
+            zh_diffs.contains("<span class=diff-verdict>已分离</span>"),
+            "{zh_diffs}"
+        );
+        assert!(
+            zh_diffs.contains("<span class=diff-verdict>在共同行上逆转</span>"),
+            "{zh_diffs}"
+        );
+        assert!(
+            zh_diffs.contains("<span class=diff-verdict>未分离</span>"),
+            "{zh_diffs}"
+        );
     }
 
     /// The auxiliary table's other columns as charts, from the table's own

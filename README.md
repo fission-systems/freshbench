@@ -6,36 +6,42 @@
 
 <p align="center"><b>English</b> | <a href="README.ko.md">한국어</a> | <a href="README.zh-CN.md">简体中文</a></p>
 
-<p align="center"><b>A static decompiler benchmark on recent C programs, chosen to lie outside the corpora decompilers are usually tuned on.</b><br>
-285,875 evaluation rows · 20 open-source C projects · x86-64, i686, AArch64, ARMv7 · GCC and Clang</p>
+<p align="center"><b>A static, multi-language decompiler benchmark with one frozen corpus per language (M2).</b><br>
+First published M2 corpus: <code>m2-go</code> (14,708 targets · 30 Go projects · x86-64, AArch64 · gc)</p>
 
 <p align="center">
   <a href="https://github.com/fission-systems/freshbench/actions/workflows/test.yml"><img src="https://github.com/fission-systems/freshbench/actions/workflows/test.yml/badge.svg" alt="test"></a>
   <a href="https://bench.fission-systems.dev"><img src="https://img.shields.io/badge/leaderboard-bench.fission--systems.dev-1f9d55" alt="Leaderboard: bench.fission-systems.dev"></a>
-  <a href="https://huggingface.co/datasets/sjkim1127/freshbench-v2"><img src="https://img.shields.io/badge/dataset-Hugging_Face-0f766e" alt="Dataset on Hugging Face"></a>
+  <a href="https://huggingface.co/datasets/sjkim1127/freshbench-m2-go"><img src="https://img.shields.io/badge/dataset-Hugging_Face-0f766e" alt="Dataset on Hugging Face"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
 </p>
 
-<p align="center"><b><a href="https://bench.fission-systems.dev">Leaderboard</a></b> · <b><a href="#how-it-works">How it works</a></b> · <b><a href="corpus/m1/README.md">Corpus M1</a></b> · <b><a href="https://huggingface.co/datasets/sjkim1127/freshbench-v2">Dataset</a></b> · <b><a href="https://github.com/fission-systems/freshbench/issues">Issues</a></b></p>
+<p align="center"><b><a href="https://bench.fission-systems.dev">Leaderboard</a></b> · <b><a href="#how-it-works">How it works</a></b> · <b><a href="corpus/m2-go/README.md">Corpus M2 Go</a></b> · <b><a href="https://huggingface.co/datasets/sjkim1127/freshbench-m2-go">Dataset</a></b> · <b><a href="https://github.com/fission-systems/freshbench/issues">Issues</a></b></p>
 
 FreshBench is a static decompiler benchmark. It measures how close a decompiler's
-output is to the original C function, and it shows each decompiler where it can
+output is to the original function, and it shows each decompiler where it can
 improve. It does not measure whether the output is correct.
 
-It uses recent, license-clean C programs chosen to lie outside the corpora
-decompilers are usually tuned on. DecBench's functions are excluded by
-fingerprint, which lowers the chance that a tool has seen a function; it does not
-prove it. FreshBench has its own ground truth and metrics, written in Rust in
-[`crates/freshbench`](crates/freshbench/).
+Each M2 milestone builds one frozen, OSI-licensed corpus per language
+([`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)), starting with Go (`m2-go`),
+with no freshness cutoff (so M2 makes no claim that its code is unseen or
+uncontaminated). FreshBench has its own ground truth and metrics, written in
+Rust in [`crates/freshbench`](crates/freshbench/).
 
-> **Status (2026-12-21):** The scorer, CFG builders, GED, type and recompile
-> metrics, `gaps` and manifests are implemented and tested. The M1 corpus is
-> published ([`corpus/m1`](corpus/m1/README.md)) and retired: it was frozen on
-> 2026-12-09 (no longer swept, no M1 leaderboard), and since 2026-12-21 its sample
-> set and its ranking are off the site too ([`corpus/retired.json`](corpus/retired.json)).
-> Its data stays at its pinned Hugging Face revision for provenance. The site has no
-> public ranking until an M2 corpus is frozen, qualified and swept. Work continues on the M2
-> corpora, `m2-cpp` first ([`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)).
+> **Status (2026-12-26):** The scorer, CFG builders, GED, type and recompile
+> metrics, `gaps` and manifests are implemented and tested. M2 is the active
+> line: `m2-go` is published ([`corpus/m2-go`](corpus/m2-go/README.md)), nine
+> tools are qualified, and its leaderboard is live from 24 `evaluate` runs
+> ([`ci/leaderboard_runs.json`](ci/leaderboard_runs.json)). `m2-c`
+> ([`corpus/m2-c`](corpus/m2-c/README.md)) and `m2-cpp`
+> ([`corpus/m2-cpp`](corpus/m2-cpp/README.md)) have decided rules and pinned
+> build images (not yet qualified); `m2-rust`
+> ([`corpus/m2-rust`](corpus/m2-rust/README.md)), `m2-swift`
+> ([`corpus/m2-swift`](corpus/m2-swift/README.md)) and `m2-zig`
+> ([`corpus/m2-zig`](corpus/m2-zig/README.md)) are proposed. The earlier C
+> corpus M1 ([`corpus/m1`](corpus/m1/README.md)) was retired on 2026-12-21
+> ([`corpus/retired.json`](corpus/retired.json)); its data stays at its pinned
+> Hugging Face revision (`sjkim1127/freshbench-v2`) for provenance.
 
 ## Contents
 
@@ -45,7 +51,7 @@ prove it. FreshBench has its own ground truth and metrics, written in Rust in
 - [What is measured, and what is not](#what-is-measured-and-what-is-not)
 - [Policies](#policies)
 - [How GED is computed](#how-ged-is-computed)
-- [Corpus M1](#corpus-m1)
+- [Corpora (M2 and retired M1)](#corpora-m2-and-retired-m1)
 - [Publication](#publication)
 - [Sample set](#sample-set)
 - [Truth artifact](#truth-artifact)
@@ -92,7 +98,7 @@ recompilation byte match, and a Union of perfect scores. The rest is its own:
 | | FreshBench |
 |---|---|
 | code | an independent implementation in Rust; no DecBench code. Its Joern-style CFG comes from vendored [rust-joern](https://github.com/Noelo-Lab/rust-joern), scored with FreshBench's GED, so its scores are not DecBench scores |
-| corpus | recent, license-clean C projects; DecBench's functions mostly excluded by token fingerprint (per architecture, 7-8 exact copies under another name and 282-312 renamed copies remain, all under 50 tokens: [how many functions M1 really is](corpus/m1/README.md#how-many-functions-this-really-is)); 4 architectures, 2 compilers, 6 optimization levels ([Corpus M1](#corpus-m1)) |
+| corpus | M2 per-language, OSI-licensed corpora with no freshness cutoff, starting with Go (`m2-go`: 30 projects, 14,708 targets, x86-64 and AArch64); the retired M1 C corpus excluded most DecBench functions by token fingerprint ([how many functions M1 really is](corpus/m1/README.md#how-many-functions-this-really-is)) ([Corpora](#corpora-m2-and-retired-m1)) |
 | ranking | GED distance, coverage and function boundaries are ranked; perfect rates and the other metrics are shown but not ranked |
 | evidence | every function needs the tool's own line mappings; types are matched through that evidence, never by reading the C text |
 | known defects | DecBench's scoring defects are tracked against this implementation, each with its status and a regression test, in [`docs/decbench-compatibility-audit.md`](docs/decbench-compatibility-audit.md) |
@@ -106,7 +112,7 @@ cargo build --release --locked -p freshbench
 target/release/freshbench --help
 
 # Check the corpus you downloaded against the pinned manifest
-target/release/freshbench manifest verify data/m1 corpus/m1/manifest.jsonl.gz
+target/release/freshbench manifest verify data/m2-go corpus/m2-go/manifest.jsonl.gz
 ```
 
 To try one decompiler in minutes, start with the [Sample set](#sample-set). A full
@@ -114,9 +120,9 @@ evaluation of one tool on a downloaded corpus decompiles, scores and reports; ea
 adapter's environment is described in [`adapters/README.md`](adapters/README.md):
 
 ```bash
-target/release/freshbench decompile data/m1 --tool ghidra --adapter "$PWD/adapters/ghidra/run"
-target/release/freshbench rescore data/m1 --tool ghidra --out rows/ghidra.jsonl
-target/release/freshbench report rows --out site --corpus data/m1
+target/release/freshbench decompile data/m2-go --tool ghidra --adapter "$PWD/adapters/ghidra/run"
+target/release/freshbench rescore data/m2-go --tool ghidra --out rows/ghidra.jsonl
+target/release/freshbench report rows --out site --corpus data/m2-go
 ```
 
 Tests and lints (run from the repository root; see [`AGENTS.md`](AGENTS.md)):
@@ -273,33 +279,33 @@ compiler and linker metadata and no composite score, are described in
   cache never returns a score from an older definition. `rescore --cache FILE`
   keeps the cache between runs.
 
-## Corpus M1
+## Corpora (M2 and retired M1)
 
 | milestone | languages | architectures | compilers | optimization | status |
 |---|---|---|---|---|---|
-| **M1** | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | published ([`corpus/m1`](corpus/m1/README.md)); frozen, no longer swept, no leaderboard (2026-12-09); retired, no sample section either (2026-12-21) |
-| M2 | C++, C, Rust, Go, Zig: one corpus per language (`m2-cpp` first) | x86-64, AArch64 (C: all four) | per language | per language | proposed in [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md); C++ decided 2026-12-04; Go decided 2026-12-24 and published ([`corpus/m2-go`](corpus/m2-go/README.md)), nine tools qualified, not swept yet; the others not decided |
+| **M2** | Go, C, C++, Rust, Zig, Swift: one corpus per language | x86-64, AArch64 (C: all four) | per language | per language | `m2-go`: published ([`corpus/m2-go`](corpus/m2-go/README.md)), 9 tools qualified, leaderboard live ([`ci/leaderboard_runs.json`](ci/leaderboard_runs.json)). `m2-c` (decided 2026-12-26) and `m2-cpp` (decided 2026-12-04): build images pinned, not yet qualified. `m2-rust`, `m2-swift`, `m2-zig`: proposed, not yet qualified ([`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)) |
+| M1 (retired) | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | published ([`corpus/m1`](corpus/m1/README.md)); frozen 2026-12-09 (no longer swept, no leaderboard); retired 2026-12-21, no sample section either |
 | later | C, C++ | + PE/PDB | + MSVC, MinGW-w64 | | planned as a separate axis after the language corpora |
 
 How C++, Rust and Go corpora are added was decided in
 [`docs/rfc-multilang-corpus.md`](docs/rfc-multilang-corpus.md) (accepted 2026-12-03, except its D4).
-The M2 corpora are proposed in [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md): one frozen corpus per
-language, C++ first. M1 stays frozen: its data is unchanged, but it is no longer swept and no M1
-leaderboard is published (owner decision, 2026-12-09). Since 2026-12-21 M1 is retired: its
-sample set is no longer published either, and its data stays at its pinned revision for
-provenance (owner decision). The raw pilot builds for it
+The M2 corpora are defined in [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md): one frozen corpus per
+language. `m2-go` is the first published M2 corpus: 30 Go projects, 14,708 targets (`gc` `Nl` and
+`default` on x86-64 and AArch64), 120 truth files, and a sample set
+([`corpus/m2-go/sample.jsonl`](corpus/m2-go/sample.jsonl), rule `m2-go-sample-v2`: 208 rows, 129
+distinct functions, 12 binaries). M1 stays retired: its data is preserved at its pinned Hugging Face
+revision (`sjkim1127/freshbench-v2`, 20 projects, 285,875 rows, 7,885 distinct source functions; see
+[how many functions M1 really is](corpus/m1/README.md#how-many-functions-this-really-is)) for
+provenance, and neither its leaderboard nor its sample set is published. The raw pilot builds
 ([`corpus/pilot-cpp`](corpus/pilot-cpp/README.md), [`corpus/pilot-rust`](corpus/pilot-rust/README.md),
 [`corpus/pilot-go`](corpus/pilot-go/README.md)) are unpublished and are not milestones.
 
-M1 has 20 projects, 285,875 rows (functions per build), and 7,885 distinct source
-functions. Rows overstate distinct functions because projects copy code between
-files; see [how many functions M1 really is](corpus/m1/README.md#how-many-functions-this-really-is).
-
 Rules:
 
-* **Fresh, licensed sources.** Only GitHub projects with an OSI license. Each
+* **OSI-licensed sources.** Only GitHub projects with an OSI license. Each
   project's license file, SPDX id and commit ship with the dataset. GPL binaries
-  ship with their preprocessed sources and upstream commit. No malware.
+  ship with their preprocessed sources and upstream commit. No malware. M2 uses
+  no freshness cutoff and makes no claim that its code is unseen or uncontaminated.
 * **One exact toolchain per binary.** The build image is pinned by digest. Each
   manifest entry records the compiler version line, target and flags.
 * **Stripped input only.** Decompilers see stripped copies. Names, addresses and
@@ -310,20 +316,21 @@ Rules:
 * **Same functions across the matrix.** Selection order is
   sha256(`project/source/name`), independent of architecture and compiler.
 
-Corpus files and results are on Hugging Face at a pinned revision
-(`sjkim1127/freshbench-v2`, from M1 on). This repository holds only the manifests,
-hashes and documentation. Git LFS is not used.
+Corpus files and results are on Hugging Face at pinned revisions (one dataset per
+M2 corpus, e.g. `sjkim1127/freshbench-m2-go`; retired M1 stays at
+`sjkim1127/freshbench-v2`). This repository holds only the manifests, hashes and
+documentation. Git LFS is not used.
 
 ## Publication
 
 The GitHub Pages workflow ([pages](../../actions/workflows/pages.yml)) builds one
 public leaderboard per frozen corpus from the completed `evaluate` runs listed for
 that corpus in [`ci/leaderboard_runs.json`](ci/leaderboard_runs.json), which holds
-one list per corpus id (`{"m1": [...], "m2-cpp": [...]}`). M1 (`m1`) has the
+one list per corpus id (`{"m1": [], "m2-go": [...]}`). M1 (`m1`) has the
 site's root and another corpus is at `/<id>/`, with a switcher between them. A corpus
 listed in [`corpus/retired.json`](corpus/retired.json) publishes nothing: its list must
 stay empty, a deploy drops its ranking, and its sample section is not published. M1 is
-retired since 2026-12-21, so the site has no ranking until an M2 corpus publishes.
+retired since 2026-12-21; `m2-go` is published at `/m2-go/`.
 Corpora are never pooled: each has its own table, gate, deduplicated view and row
 count. A push to `main` that changes that file rebuilds and deploys the
 leaderboards. A manual dispatch can supply other run IDs for one corpus. For each
@@ -545,7 +552,7 @@ comparison rescore only the rows whose output changed.
 | [`corpus/`](corpus/) | pinned corpus manifests and digests |
 | [`selection/`](selection/) | candidate enumeration and project lists |
 | [`ci/`](ci/) | tool pins, tool registry, qualification and gate scripts |
-| [`docs/`](docs/) | DecBench compatibility audit; [proposed RE tool-completeness tracks](docs/rfc-re-tool-tracks.md) (RFC, not implemented); [AI decompiler track](docs/rfc-ai-track.md) (RFC, deferred); [M2 corpora](docs/rfc-m2-corpus.md) (RFC; C++ decided, the rest not); [global RE tool catalog](docs/re-tool-catalog.md) (discovery inventory, nothing measured) |
+| [`docs/`](docs/) | DecBench compatibility audit; [proposed RE tool-completeness tracks](docs/rfc-re-tool-tracks.md) (RFC, not implemented); [AI decompiler track](docs/rfc-ai-track.md) (RFC, deferred); [M2 corpora](docs/rfc-m2-corpus.md) (`m2-go` published, `m2-c` and `m2-cpp` decided, the rest proposed); [global RE tool catalog](docs/re-tool-catalog.md) (discovery inventory, nothing measured) |
 | [`.github/workflows/`](.github/workflows/) | tests, qualification, evaluation, Pages |
 | [`assets/`](assets/) | the logo (`logo.svg`) |
 

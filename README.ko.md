@@ -6,35 +6,40 @@
 
 <p align="center"><a href="README.md">English</a> | <b>한국어</b> | <a href="README.zh-CN.md">简体中文</a></p>
 
-<p align="center"><b>디컴파일러가 흔히 튜닝되는 코퍼스 바깥에서 고른 최근 C 프로그램으로 만든 정적 디컴파일러 벤치마크.</b><br>
-평가 행 285,875개 · 오픈소스 C 프로젝트 20개 · x86-64, i686, AArch64, ARMv7 · GCC와 Clang</p>
+<p align="center"><b>언어마다 고정된 코퍼스 하나를 두는 정적 다중 언어 디컴파일러 벤치마크(M2).</b><br>
+첫 게시 M2 코퍼스: <code>m2-go</code>(대상 14,708개 · Go 프로젝트 30개 · x86-64, AArch64 · gc)</p>
 
 <p align="center">
   <a href="https://github.com/fission-systems/freshbench/actions/workflows/test.yml"><img src="https://github.com/fission-systems/freshbench/actions/workflows/test.yml/badge.svg" alt="test"></a>
   <a href="https://bench.fission-systems.dev"><img src="https://img.shields.io/badge/leaderboard-bench.fission--systems.dev-1f9d55" alt="Leaderboard: bench.fission-systems.dev"></a>
-  <a href="https://huggingface.co/datasets/sjkim1127/freshbench-v2"><img src="https://img.shields.io/badge/dataset-Hugging_Face-0f766e" alt="Dataset on Hugging Face"></a>
+  <a href="https://huggingface.co/datasets/sjkim1127/freshbench-m2-go"><img src="https://img.shields.io/badge/dataset-Hugging_Face-0f766e" alt="Dataset on Hugging Face"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
 </p>
 
-<p align="center"><b><a href="https://bench.fission-systems.dev">리더보드</a></b> · <b><a href="#동작-방식">동작 방식</a></b> · <b><a href="corpus/m1/README.md">M1 코퍼스</a></b> · <b><a href="https://huggingface.co/datasets/sjkim1127/freshbench-v2">데이터셋</a></b> · <b><a href="https://github.com/fission-systems/freshbench/issues">이슈</a></b></p>
+<p align="center"><b><a href="https://bench.fission-systems.dev">리더보드</a></b> · <b><a href="#동작-방식">동작 방식</a></b> · <b><a href="corpus/m2-go/README.md">M2 Go 코퍼스</a></b> · <b><a href="https://huggingface.co/datasets/sjkim1127/freshbench-m2-go">데이터셋</a></b> · <b><a href="https://github.com/fission-systems/freshbench/issues">이슈</a></b></p>
 
-FreshBench는 정적 디컴파일러 벤치마크입니다. 디컴파일러의 출력이 원래 C 함수와
+FreshBench는 정적 디컴파일러 벤치마크입니다. 디컴파일러의 출력이 원래 함수와
 얼마나 가까운지 측정하고, 각 디컴파일러가 어디를 개선할 수 있는지 보여 줍니다.
 출력이 올바른지는 측정하지 않습니다.
 
-디컴파일러가 흔히 튜닝되는 코퍼스 바깥에 있도록 고른, 최근의 라이선스상 문제없는
-C 프로그램을 사용합니다. DecBench의 함수는 핑거프린트로 제외하는데, 이는 도구가
-그 함수를 이미 봤을 가능성을 낮출 뿐 증명하지는 않습니다. FreshBench는 정답(ground
+각 M2 마일스톤은 Go(`m2-go`)부터 시작해 언어마다 고정된 OSI 라이선스 코퍼스를
+하나씩 구축합니다([`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)). 신선도 컷오프는
+두지 않으므로 M2 코드가 미공개·비오염이라고 주장하지 않습니다. FreshBench는 정답(ground
 truth)과 지표를 자체적으로 갖추고 있으며, Rust로 작성되어
 [`crates/freshbench`](crates/freshbench/)에 있습니다.
 
-> **현황 (2026-12-21):** 채점기, CFG 빌더, GED·타입·재컴파일 지표, `gaps`, 매니페스트는
-> 구현과 테스트를 마쳤습니다. M1 코퍼스는 공개되었고([`corpus/m1`](corpus/m1/README.md))
-> 운영이 종료되었습니다. 2026-12-09에 동결되어 더 이상 스윕하지 않고 M1 리더보드도 게시하지
-> 않았으며, 2026-12-21부터는 샘플 세트와 순위도 사이트에서 내려갔습니다
-> ([`corpus/retired.json`](corpus/retired.json)). 데이터는 출처 확인을 위해 고정된 Hugging Face
-> 리비전에 그대로 남습니다. M2 코퍼스가 고정되고 자격 검증을 거쳐 sweep될 때까지 사이트에는 공개 순위가
-> 없습니다. 작업은 M2 코퍼스에서 `m2-cpp`부터 이어집니다([`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)).
+> **현황 (2026-12-26):** 채점기, CFG 빌더, GED·타입·재컴파일 지표, `gaps`, 매니페스트는
+> 구현과 테스트를 마쳤습니다. 현재 활성 라인은 M2입니다. `m2-go`는 게시되었고
+> ([`corpus/m2-go`](corpus/m2-go/README.md)), 도구 9개가 자격을 갖췄으며 `evaluate` 실행 24개로
+> 리더보드가 운영 중입니다([`ci/leaderboard_runs.json`](ci/leaderboard_runs.json)). `m2-c`
+> ([`corpus/m2-c`](corpus/m2-c/README.md))와 `m2-cpp`
+> ([`corpus/m2-cpp`](corpus/m2-cpp/README.md))는 규칙이 결정되고 빌드 이미지가 고정되었으며
+> 아직 자격 검증 전입니다. `m2-rust`([`corpus/m2-rust`](corpus/m2-rust/README.md)),
+> `m2-swift`([`corpus/m2-swift`](corpus/m2-swift/README.md)),
+> `m2-zig`([`corpus/m2-zig`](corpus/m2-zig/README.md))는 제안 단계입니다. 이전 C 코퍼스
+> M1([`corpus/m1`](corpus/m1/README.md))은 2026-12-21에 운영이 종료되었고
+> ([`corpus/retired.json`](corpus/retired.json)), 데이터는 출처 확인을 위해 고정된 Hugging Face
+> 리비전(`sjkim1127/freshbench-v2`)에 그대로 남습니다.
 
 ## 목차
 
@@ -44,7 +49,7 @@ truth)과 지표를 자체적으로 갖추고 있으며, Rust로 작성되어
 - [측정하는 것과 측정하지 않는 것](#측정하는-것과-측정하지-않는-것)
 - [정책](#정책)
 - [GED 계산 방식](#ged-계산-방식)
-- [M1 코퍼스](#m1-코퍼스)
+- [코퍼스 (M2 및 운영 종료된 M1)](#코퍼스-m2-및-운영-종료된-m1)
 - [공개](#공개)
 - [샘플 세트](#샘플-세트)
 - [정답 아티팩트](#정답-아티팩트)
@@ -91,7 +96,7 @@ FreshBench의 지표 계열은 [DecBench](https://github.com/Noelo-Lab/decbench)
 | | FreshBench |
 |---|---|
 | 코드 | Rust로 독립 구현했으며 DecBench 코드를 쓰지 않습니다. Joern 방식의 CFG는 벤더링한 [rust-joern](https://github.com/Noelo-Lab/rust-joern)에서 가져오지만 FreshBench의 GED로 채점하므로, 그 점수는 DecBench 점수가 아닙니다 |
-| 코퍼스 | 최근의, 라이선스상 문제없는 C 프로젝트. DecBench의 함수는 대부분 토큰 핑거프린트로 제외(아키텍처마다 이름만 다른 완전 사본 7-8개와 이름을 바꾼 사본 282-312개가 남아 있으며 모두 50토큰 미만: [M1이 실제로 몇 개의 함수인지](corpus/m1/README.md#how-many-functions-this-really-is)). 아키텍처 4종, 컴파일러 2종, 최적화 수준 6종([M1 코퍼스](#m1-코퍼스)) |
+| 코퍼스 | 신선도 컷오프 없는 언어별 M2 OSI 라이선스 코퍼스, Go부터 시작(`m2-go`: 프로젝트 30개, 대상 14,708개, x86-64·AArch64). 운영 종료된 M1 C 코퍼스는 DecBench 함수 대부분을 토큰 핑거프린트로 제외([M1이 실제로 몇 개의 함수인지](corpus/m1/README.md#how-many-functions-this-really-is))([코퍼스](#코퍼스-m2-및-운영-종료된-m1)) |
 | 순위 | GED 거리, 커버리지, 함수 경계로 순위를 매깁니다. perfect 비율과 나머지 지표는 보여 주기만 하고 순위에는 쓰지 않습니다 |
 | 근거 | 모든 함수에 도구 자신의 라인 매핑이 있어야 합니다. 타입은 이 근거를 통해서만 맞추며, C 텍스트를 읽어서 맞추지 않습니다 |
 | 알려진 결함 | DecBench가 찾아낸 채점 결함을 이 구현에 대해 하나씩 추적하며, 각각의 상태와 회귀 테스트를 [`docs/decbench-compatibility-audit.md`](docs/decbench-compatibility-audit.md)에 기록합니다 |
@@ -105,7 +110,7 @@ cargo build --release --locked -p freshbench
 target/release/freshbench --help
 
 # Check the corpus you downloaded against the pinned manifest
-target/release/freshbench manifest verify data/m1 corpus/m1/manifest.jsonl.gz
+target/release/freshbench manifest verify data/m2-go corpus/m2-go/manifest.jsonl.gz
 ```
 
 디컴파일러 하나를 몇 분 안에 시험해 보려면 [샘플 세트](#샘플-세트)부터 시작하세요.
@@ -114,9 +119,9 @@ target/release/freshbench manifest verify data/m1 corpus/m1/manifest.jsonl.gz
 설명되어 있습니다.
 
 ```bash
-target/release/freshbench decompile data/m1 --tool ghidra --adapter "$PWD/adapters/ghidra/run"
-target/release/freshbench rescore data/m1 --tool ghidra --out rows/ghidra.jsonl
-target/release/freshbench report rows --out site --corpus data/m1
+target/release/freshbench decompile data/m2-go --tool ghidra --adapter "$PWD/adapters/ghidra/run"
+target/release/freshbench rescore data/m2-go --tool ghidra --out rows/ghidra.jsonl
+target/release/freshbench report rows --out site --corpus data/m2-go
 ```
 
 테스트와 린트(저장소 루트에서 실행하며, [`AGENTS.md`](AGENTS.md) 참고):
@@ -268,34 +273,32 @@ perfect를 받을 수 있고, 빠진 코드를 되살리면 오히려 점수가 
   바뀌므로, 캐시가 예전 정의로 계산한 점수를 돌려주는 일은 없습니다. `rescore --cache FILE`로
   실행 사이에 캐시를 유지할 수 있습니다.
 
-## M1 코퍼스
+## 코퍼스 (M2 및 운영 종료된 M1)
 
 | 마일스톤 | 언어 | 아키텍처 | 컴파일러 | 최적화 | 상태 |
 |---|---|---|---|---|---|
-| **M1** | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | 공개됨([`corpus/m1`](corpus/m1/README.md)). 동결, 더 이상 스윕하지 않음, 리더보드 없음(2026-12-09). 운영 종료, 샘플 섹션도 없음(2026-12-21) |
-| M2 | C++, C, Rust, Go, Zig: 언어마다 코퍼스 하나(`m2-cpp`부터) | x86-64, AArch64(C는 네 가지 모두) | 언어별 | 언어별 | [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)에서 제안. C++는 2026-12-04 결정. Go는 2026-12-24 결정 후 게시([`corpus/m2-go`](corpus/m2-go/README.md)), 도구 9개가 자격을 갖췄고 아직 sweep 전. 나머지는 미결정 |
+| **M2** | Go, C, C++, Rust, Zig, Swift: 언어마다 코퍼스 하나 | x86-64, AArch64(C는 네 가지 모두) | 언어별 | 언어별 | `m2-go`: 게시됨([`corpus/m2-go`](corpus/m2-go/README.md)), 도구 9개 자격 통과, 리더보드 운영 중([`ci/leaderboard_runs.json`](ci/leaderboard_runs.json)). `m2-c`(2026-12-26 결정)와 `m2-cpp`(2026-12-04 결정): 빌드 이미지 고정, 자격 검증 전. `m2-rust`, `m2-swift`, `m2-zig`: 제안 단계, 자격 검증 전([`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)) |
+| M1(운영 종료) | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | 공개됨([`corpus/m1`](corpus/m1/README.md)). 2026-12-09 동결(더 이상 스윕하지 않음, 리더보드 없음). 2026-12-21 운영 종료, 샘플 섹션도 없음 |
 | 이후 | C, C++ | + PE/PDB | + MSVC, MinGW-w64 | | 언어 코퍼스 다음의 별도 축으로 계획 |
 
 C++, Rust, Go 코퍼스를 추가하는 방법은
 [`docs/rfc-multilang-corpus.md`](docs/rfc-multilang-corpus.md)에서 결정되었습니다(2026-12-03 승인, 그 D4 제외).
-M2 코퍼스는 [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)에서 제안하고 있습니다. 언어마다 동결된
-코퍼스 하나이며 C++가 먼저입니다. M1은 동결된 상태로 유지됩니다. 데이터는 그대로이지만 더 이상
-스윕하지 않으며 M1 리더보드는 게시하지 않습니다(소유자 결정, 2026-12-09). 2026-12-21부터 M1은
-운영이 종료되었습니다. 샘플 세트도 더 이상 게시하지 않으며, 데이터는 출처 확인을 위해 고정된
-리비전에 그대로 남습니다(소유자 결정). 이를 위한 원시 파일럿 빌드
+M2 코퍼스는 [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)에서 정의하며 언어마다 동결된 코퍼스 하나씩
+둡니다. `m2-go`는 첫 번째로 게시된 M2 코퍼스로, Go 프로젝트 30개, 대상 14,708개(x86-64와 AArch64의
+`gc` `Nl`·`default`), 정답 파일 120개, 샘플 세트([`corpus/m2-go/sample.jsonl`](corpus/m2-go/sample.jsonl),
+규칙 `m2-go-sample-v2`: 행 208개, 서로 다른 함수 129개, 바이너리 12개)를 포함합니다. M1은 운영이 종료된
+상태로 유지됩니다. 데이터는 출처 확인을 위해 고정된 Hugging Face 리비전(`sjkim1127/freshbench-v2`, 프로젝트
+20개, 행 285,875개, 서로 다른 소스 함수 7,885개. [M1이 실제로 몇 개의 함수인지](corpus/m1/README.md#how-many-functions-this-really-is)
+참고)에 남아 있으며, 리더보드와 샘플 세트는 게시하지 않습니다. 이를 위한 원시 파일럿 빌드
 ([`corpus/pilot-cpp`](corpus/pilot-cpp/README.md), [`corpus/pilot-rust`](corpus/pilot-rust/README.md),
 [`corpus/pilot-go`](corpus/pilot-go/README.md))는 공개되지 않았으며 마일스톤이 아닙니다.
 
-M1은 프로젝트 20개, 행(빌드별 함수) 285,875개, 서로 다른 소스 함수 7,885개로
-이루어집니다. 프로젝트들이 파일 사이에서 코드를 복사하므로 행 수는 서로 다른 함수의 수보다
-많아 보입니다. [M1이 실제로 몇 개의 함수인지](corpus/m1/README.md#how-many-functions-this-really-is)를
-참고하세요.
-
 규칙:
 
-* **새롭고 라이선스가 명확한 소스.** OSI 라이선스를 가진 GitHub 프로젝트만 씁니다. 각
+* **OSI 라이선스 소스.** OSI 라이선스를 가진 GitHub 프로젝트만 씁니다. 각
   프로젝트의 라이선스 파일, SPDX id, 커밋이 데이터셋과 함께 배포됩니다. GPL 바이너리는
-  전처리된 소스와 업스트림 커밋을 함께 배포합니다. 악성 코드는 없습니다.
+  전처리된 소스와 업스트림 커밋을 함께 배포합니다. 악성 코드는 없습니다. M2는 신선도
+  컷오프를 두지 않으며 코드가 미공개·비오염이라고 주장하지 않습니다.
 * **바이너리마다 정확히 하나의 툴체인.** 빌드 이미지는 다이제스트로 고정합니다. 매니페스트
   항목마다 컴파일러 버전 줄, 타깃, 플래그를 기록합니다.
 * **입력은 스트립된 바이너리뿐.** 디컴파일러는 스트립된 사본만 봅니다. 이름, 주소, 타입은
@@ -306,20 +309,20 @@ M1은 프로젝트 20개, 행(빌드별 함수) 285,875개, 서로 다른 소스
 * **매트릭스 전체에서 같은 함수.** 선택 순서는 sha256(`project/source/name`)이며,
   아키텍처와 컴파일러에 영향을 받지 않습니다.
 
-코퍼스 파일과 결과는 Hugging Face에 고정된 리비전으로 올라가 있습니다
-(`sjkim1127/freshbench-v2`, M1부터). 이 저장소에는 매니페스트, 해시, 문서만 있습니다.
-Git LFS는 쓰지 않습니다.
+코퍼스 파일과 결과는 Hugging Face에 고정된 리비전으로 올라가 있습니다(M2 코퍼스마다
+데이터셋 하나, 예: `sjkim1127/freshbench-m2-go`. 운영 종료된 M1은 `sjkim1127/freshbench-v2`).
+이 저장소에는 매니페스트, 해시, 문서만 있습니다. Git LFS는 쓰지 않습니다.
 
 ## 공개
 
 GitHub Pages 워크플로([pages](../../actions/workflows/pages.yml))는 고정된 코퍼스마다 하나씩
 공개 리더보드를 만듭니다. 각 리더보드는 [`ci/leaderboard_runs.json`](ci/leaderboard_runs.json)에
 그 코퍼스 몫으로 나열된, 완료된 `evaluate` 실행으로 만들어지며, 이 파일은 코퍼스 id마다 목록을
-하나씩 가집니다(`{"m1": [...], "m2-cpp": [...]}`). M1(`m1`)은 사이트 루트를 차지하고, 다른
+하나씩 가집니다(`{"m1": [], "m2-go": [...]}`). M1(`m1`)은 사이트 루트를 차지하고, 다른
 코퍼스는 `/<id>/`에 있으며, 둘 사이를 오가는 전환 링크가 붙습니다.
 [`corpus/retired.json`](corpus/retired.json)에 오른 코퍼스는 아무것도 게시하지 않습니다. 그 목록은
 비어 있어야 하고, 배포는 그 순위를 내리며, 그 샘플 섹션은 게시되지 않습니다. M1은 2026-12-21부터
-운영이 종료되었으므로 M2 코퍼스가 게시될 때까지 사이트에는 순위가 없습니다. 코퍼스는 절대 합치지 않습니다.
+운영이 종료되었고, `m2-go`가 `/m2-go/`에 게시되어 있습니다. 코퍼스는 절대 합치지 않습니다.
 각 코퍼스는 자기 표, 게이트, 중복 제거 뷰, 행 수를 따로 가집니다. `main`에 이 파일을 바꾸는 푸시가
 들어오면 리더보드를 다시 빌드해 배포합니다. 수동 디스패치로 한 코퍼스의 다른 실행 ID를 넘길 수도
 있습니다. 워크플로는 코퍼스마다 그 코퍼스의 고정된 대상 매니페스트만 내려받아 SHA-256 다이제스트를
@@ -531,7 +534,7 @@ target/release/freshbench speed results/ boundaries/
 | [`corpus/`](corpus/) | 고정된 코퍼스 매니페스트와 다이제스트 |
 | [`selection/`](selection/) | 후보 열거와 프로젝트 목록 |
 | [`ci/`](ci/) | 도구 고정 버전, 도구 레지스트리, 자격 검증 및 게이트 스크립트 |
-| [`docs/`](docs/) | DecBench 호환성 감사, [제안된 RE 도구 완전성 트랙](docs/rfc-re-tool-tracks.md)(RFC, 미구현), [AI 디컴파일러 트랙](docs/rfc-ai-track.md)(RFC, 보류), [M2 코퍼스](docs/rfc-m2-corpus.md)(RFC, C++는 결정, 나머지는 미결정), [전역 RE 도구 카탈로그](docs/re-tool-catalog.md)(탐색 목록, 측정 없음) |
+| [`docs/`](docs/) | DecBench 호환성 감사, [제안된 RE 도구 완전성 트랙](docs/rfc-re-tool-tracks.md)(RFC, 미구현), [AI 디컴파일러 트랙](docs/rfc-ai-track.md)(RFC, 보류), [M2 코퍼스](docs/rfc-m2-corpus.md)(`m2-go` 게시, `m2-c`·`m2-cpp` 결정, 나머지 제안), [전역 RE 도구 카탈로그](docs/re-tool-catalog.md)(탐색 목록, 측정 없음) |
 | [`.github/workflows/`](.github/workflows/) | 테스트, 자격 검증, 평가, Pages |
 | [`assets/`](assets/) | 로고(`logo.svg`) |
 

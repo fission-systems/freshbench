@@ -52,6 +52,31 @@ fn meter(class: &str, label: &str, v: Option<f64>) -> String {
     }
 }
 
+/// Rows where every scored tool above has a strictly smaller upper bound than
+/// the lower bound of every scored tool at or below this row.
+fn bound_gap_before(rows: &[RankRow]) -> Vec<bool> {
+    let n = rows.len();
+    let mut min_lo_from = vec![None::<f64>; n + 1];
+    for i in (0..n).rev() {
+        min_lo_from[i] = match (rows[i].scored > 0, min_lo_from[i + 1]) {
+            (true, Some(next)) => Some(rows[i].lo.min(next)),
+            (true, None) => Some(rows[i].lo),
+            (false, next) => next,
+        };
+    }
+    let mut max_hi = None::<f64>;
+    let mut gaps = vec![false; n];
+    for (i, r) in rows.iter().enumerate() {
+        if r.scored > 0 {
+            if let (Some(hi), Some(lo)) = (max_hi, min_lo_from[i]) {
+                gaps[i] = hi < lo;
+            }
+            max_hi = Some(max_hi.map_or(r.hi, |m| m.max(r.hi)));
+        }
+    }
+    gaps
+}
+
 /// The ranking: one row per tool, its distance as a range on an axis from 0 to
 /// `max` with the ranked (upper) end marked, beside its coverage and perfect
 /// rate. `basis` names the view the common-rows toggle switches.
@@ -59,6 +84,7 @@ pub fn ranking(rows: &[RankRow], max: f64, basis: &str, hidden: bool, l: &RankLa
     if rows.is_empty() {
         return String::new();
     }
+    let gaps = bound_gap_before(rows);
     let mut h = format!(
         "<div class=rank role=table aria-label=\"{}\" data-basis={}{}><div class=rank-head role=row><span role=columnheader>#</span><span role=columnheader>{}</span><span role=columnheader>{}</span><span role=columnheader>{}</span><span role=columnheader>{}</span></div>",
         esc(l.chart),
@@ -69,10 +95,15 @@ pub fn ranking(rows: &[RankRow], max: f64, basis: &str, hidden: bool, l: &RankLa
         esc(l.coverage),
         esc(l.perfect),
     );
-    for r in rows {
+    for (i, r) in rows.iter().enumerate() {
+        let class = if gaps[i] {
+            "class=\"rank-row rank-gap\""
+        } else {
+            "class=rank-row"
+        };
         let _ = write!(
             h,
-            "<div class=rank-row role=row><span class=rank-no role=cell>{}</span><span class=rank-tool role=cell><a href=\"gaps-{}.html\">{}<span translate=no>{}</span></a></span>",
+            "<div {class} role=row><span class=rank-no role=cell>{}</span><span class=rank-tool role=cell><a href=\"gaps-{}.html\">{}<span translate=no>{}</span></a></span>",
             esc(&r.rank),
             esc(&file_safe(&r.tool)),
             tool_badge(&r.tool),
@@ -418,5 +449,42 @@ mod tests {
             "<details class=data><summary>Table</summary><table></table></details>"
         );
         assert_eq!(details("Table", ""), "");
+    }
+
+    #[test]
+    fn ranking_marks_a_gap_only_when_bounds_above_and_below_do_not_overlap() {
+        let rows = vec![
+            rank("unlace", 24.4, 33.7, 8),
+            rank("kuna", 26.5, 36.1, 8),
+            rank("ghidra", 41.2, 49.0, 6),
+            rank("fission", 42.6, 49.8, 10),
+        ];
+        assert_eq!(bound_gap_before(&rows), vec![false, false, true, false]);
+        let h = ranking(&rows, 60.0, "scored", false, &LABELS);
+        assert_eq!(h.matches("class=\"rank-row rank-gap\"").count(), 1, "{h}");
+        assert!(
+            h.contains("class=\"rank-row rank-gap\" role=row><span class=rank-no role=cell>1 \u{2248}</span><span class=rank-tool role=cell><a href=\"gaps-ghidra.html\">"),
+            "{h}"
+        );
+
+        // touching bounds overlap, so no gap line
+        assert_eq!(
+            bound_gap_before(&[rank("a", 10.0, 20.0, 1), rank("b", 20.0, 30.0, 1)]),
+            vec![false, false]
+        );
+        // a wide bound spanning across the cut prevents a gap line
+        assert_eq!(
+            bound_gap_before(&[
+                rank("a", 10.0, 20.0, 1),
+                rank("b", 5.0, 25.0, 1),
+                rank("c", 21.0, 30.0, 1),
+            ]),
+            vec![false, false, false]
+        );
+        // unscored trailing rows never get a gap line
+        assert_eq!(
+            bound_gap_before(&[rank("a", 10.0, 20.0, 1), rank("u", 0.0, 0.0, 0)]),
+            vec![false, false]
+        );
     }
 }

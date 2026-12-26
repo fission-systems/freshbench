@@ -862,10 +862,13 @@ pub mod dash {
         COVERAGE: "Scored rows", "채점 비율", "评分覆盖率";
         PERFECT: "Perfect, all rows", "완전 일치 (전체 행)", "完全一致（全部行）";
         CAVEAT:
-            "Each distance is over the rows that tool scored, so read it with the coverage beside it. \u{2248}: the bounds overlap a neighbour's. Closeness to the source is not correctness.",
-            "거리는 각 도구가 채점한 행만으로 계산하므로 옆의 채점 비율과 함께 읽으십시오. \u{2248}: 이웃 도구와 범위가 겹칩니다. 원본과 가깝다는 것은 출력이 올바르다는 뜻이 아닙니다.",
-            "每个距离只基于该工具已评分的行，请结合旁边的覆盖率阅读。\u{2248}：区间与相邻工具重叠。与源码接近并不代表输出正确。";
+            "Each distance is over the rows that tool scored, so read it with the coverage beside it. \u{2248}: the bounds overlap a neighbour's; a dashed line marks a gap with no overlap between the tools above and below it. Closeness to the source is not correctness.",
+            "거리는 각 도구가 채점한 행만으로 계산하므로 옆의 채점 비율과 함께 읽으십시오. \u{2248}: 이웃 도구와 범위가 겹칩니다. 점선은 위아래 도구 그룹의 범위가 겹치지 않는 경계입니다. 원본과 가깝다는 것은 출력이 올바르다는 뜻이 아닙니다.",
+            "每个距离只基于该工具已评分的行，请结合旁边的覆盖率阅读。\u{2248}：区间与相邻工具重叠；虚线标示上下两组工具的区间互不重叠的分界。与源码接近并不代表输出正确。";
         DIFF_H: "Neighbours in the ranking", "순위에서 이웃한 도구의 차이", "排名相邻工具的差异";
+        DIFF_SEPARATED: "separated", "분리됨", "已分离";
+        DIFF_REVERSED: "reversed on common rows", "공통 행에서 역전", "在共同行上逆转";
+        DIFF_NOT_SEPARATED: "not separated", "분리되지 않음", "未分离";
         DIFF_P:
             "Distance of the first tool minus the second on the rows both scored, with its 95% interval. Left of the middle: the first is closer to the source.",
             "두 도구가 모두 채점한 행에서 앞 도구의 거리에서 뒤 도구의 거리를 뺀 값과 95% 구간입니다. 가운데보다 왼쪽이면 앞 도구가 원본에 더 가깝습니다.",
