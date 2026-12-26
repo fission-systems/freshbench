@@ -148,7 +148,8 @@ the day it was decided and is not edited):
   applied before the cap; `prepare --rule` refuses this rule without a list. The list is **not
   generated yet** (`overlap/README.md` has the command). A project qualified with 300 eligible functions may
   keep fewer rows: the qualification's count leaves out DecBench's functions only.
-* **Sample rule `m2-c-sample-v2`:** not implemented.
+* **Sample rule `m2-c-sample-v2`:** `sample generate --rule` (`docs/sample-set.md`). No sample exists until
+  the corpus is prepared.
 
 ## Qualification
 

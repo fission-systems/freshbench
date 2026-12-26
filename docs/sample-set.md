@@ -19,7 +19,8 @@ never edited.
 ## Rules per corpus
 
 The rule is chosen by the language of the corpus truth (`sample::Rule::for_language`), never by a
-flag. A language without a rule has no sample set, and `sample generate` refuses a corpus whose
+flag. C has two corpora with a rule: the corpus rule given with `--rule` says which, and without one it
+is M1's. A C corpus that has project code bytes is refused without its corpus rule. A language without a rule has no sample set, and `sample generate` refuses a corpus whose
 builds are of more than one language.
 
 | rule | corpus | language | size bands from |
@@ -27,6 +28,7 @@ builds are of more than one language.
 | `m1-sample-v1` | `M1` | C | the C source CFG (`csyntax`, `cfg`) |
 | `m2-cpp-sample-v1` | `m2-cpp` | C++ | the C++ source CFG (`lang::cpp`): the function at its declaration line, checked by its qualified name, the graph the C++ scorer builds |
 | `m2-go-sample-v2` | `m2-go` | Go | the Go source CFG (`lang::go`): the function at its declaration line, checked by its name, the graph the Go scorer builds |
+| `m2-c-sample-v2` | `m2-c` | C | the C source CFG (`csyntax`, `cfg`), as M1's |
 
 `m2-cpp-sample-v1` is `m1-sample-v1` with its name as the prefix of both hashes (RFC M2, CPP-8): one
 binary per build, at most three binaries per project, at least 60 selected functions in a binary, and
@@ -64,6 +66,25 @@ pairs of 20 rows each. Rotating samples and holdouts are not defined for it.
 **Limit.** The clone audit (`duplicates`) reads C. It reads no Go definition, so no renamed clone is
 set aside from a Go sample. The `m2-go` sample is `corpus/m2-go/sample.jsonl`; `sample.yml` runs M1's
 sample only.
+
+### `m2-c-sample-v2`
+
+`m2-go-sample-v2` with its own name in both hashes, for `m2-c`
+(`sample generate --rule selection/m2-c/rule.json`). The reference build is `gcc-O0` on x86-64, and the
+project code bytes come from the `code-bytes.json` that `prepare --rule` writes per project, joined in the
+corpus as `provenance/code-bytes.json`.
+
+* The clone audit reads C, so renamed clones are set aside as in M1's sample. The rule is refused without
+  the audit of every architecture of the corpus rule.
+* With 4 size bands, 4 architectures, 2 compilers and 3 configurations it has 32 slots and gives at most
+  96 (binary, build) pairs of 20 rows each: at most 1,920 rows, about twice M1's 910. A run costs
+  accordingly more; it is not measured.
+* A size band has eight slots, and a project takes at most three slots of the whole sample. A band with
+  few projects therefore repeats a project or is listed short.
+
+No `m2-c` sample exists: it is generated from the corpus truth once the corpus is prepared.
+`sample baseline` and `sample check` name a rule by language alone, so for `m2-c` rows they would write
+`m1-sample-v1`; do not use them for `m2-c` before that is changed.
 
 ## Sample tiers
 

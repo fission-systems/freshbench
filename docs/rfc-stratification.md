@@ -451,7 +451,7 @@ The numbers above are placeholders until decisions S3–S6. Rules affected:
 **Decided for `m2-c` (owner, 2026-12-26).**
 
 * S1, S2, S5, S6, S7: as recommended. Steps 4 and 5 of section 11 land before `m2-c` is prepared.
-  Step 4 is in `prepare --rule` for C (`c_rows.rs`). Unlike Go's it is in no scorer id: C's id is
+  Step 5 is `m2-c-sample-v2` in `sample.rs`. Step 4 is in `prepare --rule` for C (`c_rows.rs`). Unlike Go's it is in no scorer id: C's id is
   part of every language's, so a change of `prepare.rs` would move `m2-go`'s too.
 * S3: as recommended, from M1: the per-project medians of its 180 `gcc-O0` x86-64 binaries give
   quartiles that round to 64, 128 and 512 KiB (`freshbench pilot code-bytes-tree`; all 180 took a
@@ -482,6 +482,6 @@ in a scoring file, it changes the id too, so it goes in a `NON_SCORING` module.
 3. **Qualification.** Implement the corpus-level reserve in `m2_qualify.py`.
 4. **Row cap.** Implement the stratified `cap_rows`, with per-band counts in the summary.
 5. **Sample rule v2.** Implement it in `sample.rs`, with its `docs/sample-set.md` section. Done for
-   Go (`m2-go-sample-v2`).
+   Go (`m2-go-sample-v2`) and C (`m2-c-sample-v2`).
 6. **Report.** Add cross tables, `insufficient` and the unbanded column, in `report.rs` and the
    site, in all three READMEs where the report is described.
