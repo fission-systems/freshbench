@@ -166,6 +166,11 @@ enum Cmd {
         dir: PathBuf,
         #[arg(long)]
         out: PathBuf,
+        /// renamed fingerprints instead (`duplicates`' level `renamed`: a
+        /// consistently renamed copy has the same one), for `prepare
+        /// --exclude-renamed`
+        #[arg(long)]
+        renamed: bool,
     },
     /// Source-level clone audit of the selected functions (exact copies,
     /// consistently renamed copies, and copies with other literals); JSON.
@@ -1696,7 +1701,7 @@ fn run() -> Result<ExitCode> {
             top,
             against.as_deref(),
         )?)?,
-        Cmd::Fingerprints { dir, out } => {
+        Cmd::Fingerprints { dir, out, renamed } => {
             use rayon::prelude::*;
             let mut files = Vec::new();
             rows::walk_sorted(&dir, &mut |p| {
@@ -1716,7 +1721,17 @@ fn run() -> Result<ExitCode> {
                     csyntax::definitions(&tree, &t)
                         .into_values()
                         .flatten()
-                        .map(|n| freshbench::prepare::fingerprint(n, &t))
+                        .map(|n| {
+                            if renamed {
+                                freshbench::clones::fingerprint(
+                                    n,
+                                    &t,
+                                    freshbench::clones::Level::Renamed,
+                                )
+                            } else {
+                                freshbench::prepare::fingerprint(n, &t)
+                            }
+                        })
                         .collect()
                 })
                 .collect();
