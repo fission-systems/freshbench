@@ -75,7 +75,11 @@
     "all_rows": "All {0} rows",
     "corpus_switcher": "Corpus",
     "deduplicated": "Renamed-clone-deduplicated",
-    "speed": "Speed"
+    "speed": "Speed",
+    "published_line": "Official rankings, one per frozen corpus",
+    "lb_summary": "{0} functions · {1} tools · {2} projects",
+    "lb_open": "Full ranking and every metric",
+    "lb_caveat": "Distance to source over the rows each tool scored, lower is better: read it with the coverage beside it. ≈: the bounds overlap a neighbour’s. Closeness to the source is not correctness."
   },
   "ko": {
     "meta_description": "FreshBench는 독립적인 디컴파일러 벤치마크이자 회귀 분석 프레임워크입니다.",
@@ -152,7 +156,11 @@
     "all_rows": "{0} 전체 행",
     "corpus_switcher": "코퍼스",
     "deduplicated": "이름만 바꾼 클론 중복 제거",
-    "speed": "속도"
+    "speed": "속도",
+    "published_line": "고정된 코퍼스마다 하나씩 게시하는 공식 순위",
+    "lb_summary": "함수 {0}개 · 도구 {1}개 · 프로젝트 {2}개",
+    "lb_open": "전체 순위와 모든 지표",
+    "lb_caveat": "원본과의 거리는 각 도구가 채점한 행으로 계산하며 낮을수록 좋습니다. 옆의 채점 비율과 함께 읽으십시오. ≈: 이웃 도구와 범위가 겹칩니다. 원본과 가깝다는 것은 출력이 올바르다는 뜻이 아닙니다."
   },
   "zh": {
     "meta_description": "FreshBench 是一个独立的反编译器基准与回归分析框架。",
@@ -229,6 +237,10 @@
     "all_rows": "{0} 全部行",
     "corpus_switcher": "语料库",
     "deduplicated": "改名克隆去重",
-    "speed": "速度"
+    "speed": "速度",
+    "published_line": "每个冻结语料库发布一个官方排名",
+    "lb_summary": "{0} 个函数 · {1} 个工具 · {2} 个项目",
+    "lb_open": "完整排名与全部指标",
+    "lb_caveat": "与源码的距离按每个工具已评分的行计算，越低越好；请结合旁边的覆盖率阅读。≈：区间与相邻工具重叠。与源码接近并不代表输出正确。"
   }
 }

@@ -18,6 +18,7 @@ pub mod code_bytes;
 pub mod comparison_evidence;
 pub mod corpus;
 pub mod csyntax;
+pub mod dashboard;
 pub mod data_flow;
 pub mod dataset;
 pub mod dwarf;

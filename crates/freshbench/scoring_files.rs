@@ -103,6 +103,8 @@ pub const RECOMPILE: &[&str] = &["recompile.rs"];
 /// Files that cannot change a score: aggregation and publication policy, the
 /// CLI, telemetry, run bookkeeping.
 pub const NON_SCORING: &[&str] = &[
+    // the charts and tabs of the leaderboard page
+    "dashboard.rs",
     // runs tools and reads what they print; the failure category of a no-output
     // row (`failure_kind`) moved to taxonomy.rs, which is SCORING
     "adapters.rs",

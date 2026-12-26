@@ -118,8 +118,14 @@ pub fn panel(p: &Panel) -> String {
             )
         })
         .unwrap_or_default();
+    // a chart without a value is set aside by the stylesheet, not dropped
+    let class = if !p.bars.is_empty() && p.bars.iter().all(|b| b.value.is_none()) {
+        "\"glance-panel is-empty\""
+    } else {
+        "glance-panel"
+    };
     let mut h = format!(
-        "<figure class=glance-panel{view} id=glance-{}><figcaption><b>{}</b> <span class=mute>{} \u{00b7} {arrow} {}</span></figcaption>",
+        "<figure class={class}{view} id=glance-{}><figcaption><b>{}</b> <span class=mute>{} \u{00b7} {arrow} {}</span></figcaption>",
         esc(&p.id),
         esc(&p.title),
         esc(&p.unit),
@@ -221,6 +227,15 @@ mod tests {
     fn svg(html: &str) -> &str {
         let at = html.find("<svg").unwrap();
         &html[at..html.find("</svg>").unwrap()]
+    }
+
+    /// A chart with no value at all is marked, so the page can set it aside.
+    #[test]
+    fn a_panel_without_any_value_is_marked_empty() {
+        let p = of(vec![bar("a", None, None), bar("b", None, None)], 0.0);
+        assert!(panel(&p).starts_with("<figure class=\"glance-panel is-empty\" id=glance-perfect>"));
+        let p = of(vec![bar("a", None, None), bar("b", Some(0.0), None)], 1.0);
+        assert!(panel(&p).starts_with("<figure class=glance-panel id=glance-perfect>"));
     }
 
     /// A panel of one of a page's views says which, and one shown only when

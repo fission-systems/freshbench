@@ -1,3 +1,4 @@
+import json
 import re
 import tempfile
 import unittest
@@ -131,6 +132,46 @@ class AssembleLanding(unittest.TestCase):
                 html = (Path(t) / "site" / page).read_text()
                 self.assertNotIn("retired-", html, page)
                 self.assertNotIn(RETIRED_ANCHOR, html, page)
+
+    def test_a_published_ranking_is_drawn_on_the_landing_page(self):
+        # the ranking is the report's own marked block, so numbers, order and marks cannot differ
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t)
+            meta = corpora.load("m2-go", check_manifest=False)
+            for lang in ("", "ko", "zh"):
+                page = out / lang / meta["site_path"] / "index.html"
+                page.parent.mkdir(parents=True, exist_ok=True)
+                page.write_text(f'<p>x</p><!-- ranking --><div class=rank><a href="gaps-a.html">{lang}a 12.5</a></div>'
+                                '<!-- /ranking --><p>rest</p>')
+            (out / meta["site_path"] / "summary.json").write_text(
+                json.dumps({"summary": {"rows": 1234, "tools": ["a", "b"]}}))
+            assemble(ROOT, out)
+            table = i18n.load()
+            for lang, page in (("", "index.html"), ("ko", "ko/index.html"), ("zh", "zh/index.html")):
+                html = (out / page).read_text()
+                code = lang or "en"
+                self.assertIn(f'<div class=rank><a href="m2-go/gaps-a.html">{lang}a 12.5</a></div>', html, code)
+                self.assertNotIn("<p>rest</p>", html, code)
+                self.assertIn('href="m2-go/index.html"', html, code)
+                self.assertIn("1,234", html, code)
+                self.assertIn(".tool-badge[data-tool=", html, code)
+                # nothing on the page still says that no ranking is published
+                for key in ("card_official_text", "status_line"):
+                    self.assertNotIn(table[code][key], html, f"{code}.{key}")
+                self.assertNotIn('<td class="mute" data-i18n>', html, code)  # the "not published" rows
+                self.assertNotIn("285,875", html, code)
+                self.assertLess(html.index('id="leaderboard"'), html.index("class=rank>"), code)
+
+    def test_without_a_published_ranking_the_page_says_so(self):
+        with tempfile.TemporaryDirectory() as t:
+            assemble(ROOT, t)
+            table = i18n.load()
+            html = (Path(t) / "index.html").read_text()
+            self.assertIn(table["en"]["status_line"], html)
+            self.assertNotIn("class=rank", html)
+            for marker in ("<!-- published -->", "<!-- unpublished -->", "<!-- leaderboards -->"):
+                self.assertNotIn(marker, html)
+            self.assertNotIn(table["en"]["published_line"], html)
 
     def test_a_template_without_the_card_anchor_is_refused(self):
         from ci.assemble_landing import render
