@@ -1098,14 +1098,11 @@ fn rank_text(r: Option<&(usize, bool)>) -> String {
     }
 }
 
-/// Function boundaries for every tool that took part, boundary-only tools
-/// included, ranked by start F1 without unwind tables (with them, the
-/// tables hand every boundary out on x86-64 and AArch64).
-/// The function-boundaries section, ranked by start F1 without unwind
-/// tables: the leaderboard's and the sample page's.
-pub fn boundaries_section(x: &Extras, l: Lang) -> String {
+/// Every tool of the function-boundaries track, boundary-only tools
+/// included, sorted by name.
+fn boundary_tools(x: &Extras) -> Vec<String> {
     let Some(bs) = &x.boundaries else {
-        return String::new();
+        return Vec::new();
     };
     let mut tools: Vec<String> = bs
         .overall
@@ -1114,6 +1111,23 @@ pub fn boundaries_section(x: &Extras, l: Lang) -> String {
         .collect();
     tools.sort();
     tools.dedup();
+    tools
+}
+
+fn boundaries_heading(l: Lang) -> String {
+    format!(
+        "<h2 id=boundaries>{}</h2><!--about--><p class=mute>{}</p><!--/about-->",
+        tr::BOUNDARIES_H.get(l),
+        tr::BOUNDARIES_P.get(l)
+    )
+}
+
+/// The function-boundaries table, ranked by start F1 without unwind tables.
+fn boundaries_table(x: &Extras, l: Lang) -> String {
+    let Some(bs) = &x.boundaries else {
+        return String::new();
+    };
+    let tools = boundary_tools(x);
     let get = |t: &str, v: &str| bs.overall.get(&format!("{t} {v}"));
     // a tool ranks on the F1 it shows: three decimals
     let f1s: Vec<(String, f64)> = tools
@@ -1128,11 +1142,7 @@ pub fn boundaries_section(x: &Extras, l: Lang) -> String {
         let k = |t: &String| ranks.get(t).map_or(usize::MAX, |r| r.0);
         k(a).cmp(&k(b)).then(a.cmp(b))
     });
-    let mut b = format!(
-        "<h2 id=boundaries>{}</h2><!--about--><p class=mute>{}</p><!--/about--><table><tr>",
-        tr::BOUNDARIES_H.get(l),
-        tr::BOUNDARIES_P.get(l)
-    );
+    let mut b = String::from("<table><tr>");
     for h in [
         tr::RANK,
         tr::TOOL,
@@ -1175,6 +1185,103 @@ pub fn boundaries_section(x: &Extras, l: Lang) -> String {
     }
     b += "</table>";
     b
+}
+
+/// The boundary track's rates as charts, one panel per column of
+/// [`boundaries_table`] that is not already in the overview.
+fn boundaries_panels(x: &Extras, l: Lang) -> String {
+    use crate::glance::{self, Bar, Better, Panel};
+    use crate::i18n::glance as gx;
+    let Some(bs) = &x.boundaries else {
+        return String::new();
+    };
+    let tools = boundary_tools(x);
+    if tools.is_empty() {
+        return String::new();
+    }
+    type Value = fn(&crate::boundaries::Rates) -> f64;
+    let specs: [(&str, crate::i18n::Text, &str, Value); 5] = [
+        ("boundary-precision", dash::BOUNDARY_PRECISION, "%", |r| {
+            r.start_precision
+        }),
+        ("boundary-recall", dash::BOUNDARY_RECALL, "%", |r| {
+            r.start_recall
+        }),
+        ("boundary-ends", dash::BOUNDARY_ENDS, "%", |r| r.exact_rate),
+        (
+            "boundary-start-as-built",
+            dash::BOUNDARY_START_AS_BUILT,
+            "F1",
+            |r| r.start_f1,
+        ),
+        (
+            "boundary-ends-as-built",
+            dash::BOUNDARY_ENDS_AS_BUILT,
+            "%",
+            |r| r.exact_rate,
+        ),
+    ];
+    let panels: Vec<String> = specs
+        .into_iter()
+        .map(|(id, title, unit, value)| {
+            let variant = if id.ends_with("as-built") {
+                "as-built"
+            } else {
+                "no-unwind"
+            };
+            let mut bars: Vec<Bar> = tools
+                .iter()
+                .map(|t| {
+                    let v = bs.overall.get(&format!("{t} {variant}")).map(value);
+                    Bar {
+                        tool: t.clone(),
+                        value: v,
+                        interval: None,
+                        label: v
+                            .map(|v| {
+                                if unit == "%" {
+                                    pct(v)
+                                } else {
+                                    format!("{v:.3}")
+                                }
+                            })
+                            .unwrap_or_default(),
+                    }
+                })
+                .collect();
+            glance::best_first(&mut bars, Better::Higher);
+            glance::panel(&Panel {
+                id: id.into(),
+                title: title.get(l).into(),
+                unit: if unit == "%" {
+                    gx::UNIT_PCT.get(l).into()
+                } else {
+                    unit.into()
+                },
+                better: Better::Higher,
+                better_text: gx::HIGHER.get(l).into(),
+                na_text: gx::NA.get(l).into(),
+                link: None,
+                max: 1.0,
+                bars,
+                view: None,
+            })
+        })
+        .collect();
+    glance::grid(&panels)
+}
+
+/// Function boundaries for every tool that took part, boundary-only tools
+/// included, ranked by start F1 without unwind tables (with them, the
+/// tables hand every boundary out on x86-64 and AArch64).
+/// The function-boundaries section, ranked by start F1 without unwind
+/// tables: the leaderboard's and the sample page's.
+pub fn boundaries_section(x: &Extras, l: Lang) -> String {
+    let table = boundaries_table(x, l);
+    if table.is_empty() {
+        return String::new();
+    }
+    boundaries_heading(l) + &table
 }
 
 /// The main metrics: GED distance, function boundaries, and cost.
@@ -1392,15 +1499,18 @@ fn rate_of(v: Option<f64>, of: u64) -> String {
     }
 }
 
-/// What the source prints that the output kept, and the signature split
-/// into its parts.
-/// `data` is the page's data file, which has the counts.
-pub fn render_recovery(s: &Summary, l: Lang, data: &str) -> String {
-    let mut b = format!(
-        "<h2 id=recovery>{}</h2><!--about--><p class=mute>{}</p><!--/about--><table><tr>",
+/// The recovery heading and the explanation that is moved to the about page.
+fn recovery_heading(data: &str, l: Lang) -> String {
+    format!(
+        "<h2 id=recovery>{}</h2><!--about--><p class=mute>{}</p><!--/about-->",
         tr::RECOVERY_H.get(l),
         tr::RECOVERY_P.fill(l, &[data])
-    );
+    )
+}
+
+/// The recovery table, one row per tool, with the counts in their cells.
+fn recovery_table(s: &Summary, l: Lang) -> String {
+    let mut b = String::from("<table><tr>");
     for h in [
         tr::TOOL,
         tr::CONSTANTS_RECALL,
@@ -1449,6 +1559,89 @@ pub fn render_recovery(s: &Summary, l: Lang, data: &str) -> String {
     }
     b += "</table>";
     b
+}
+
+/// The recovery table's rates as charts, best first on each metric.
+fn recovery_panels(s: &Summary, l: Lang) -> String {
+    use crate::glance::{self, Bar, Better, Panel};
+    use crate::i18n::glance as gx;
+    let order: Vec<&String> = s.tools.iter().collect();
+    if order.is_empty() {
+        return String::new();
+    }
+    type Value = fn(&ToolSummary) -> Option<f64>;
+    let specs: [(&str, crate::i18n::Text, Value); 10] = [
+        ("rec-constants-recall", tr::CONSTANTS_RECALL, |o| {
+            o.recovery.get("constants").and_then(|r| r.recall)
+        }),
+        (
+            "rec-constants-precision",
+            dash::REC_CONSTANTS_PRECISION,
+            |o| o.recovery.get("constants").and_then(|r| r.precision),
+        ),
+        ("rec-strings-recall", tr::STRINGS_RECALL, |o| {
+            o.recovery.get("strings").and_then(|r| r.recall)
+        }),
+        ("rec-strings-precision", dash::REC_STRINGS_PRECISION, |o| {
+            o.recovery.get("strings").and_then(|r| r.precision)
+        }),
+        ("rec-imported-calls", tr::IMPORTED_CALLS, |o| {
+            o.recovery.get("calls").and_then(|r| r.recall)
+        }),
+        ("rec-call-args", tr::CALL_ARGS, |o| {
+            o.recovery.get("call_args").and_then(|r| r.recall)
+        }),
+        ("rec-member-accesses", tr::MEMBER_ACCESSES, |o| {
+            o.recovery.get("members").and_then(|r| r.recall)
+        }),
+        ("rec-arity", tr::ARITY, |o| {
+            (o.types_rows > 0).then(|| o.arity_right as f64 / o.types_rows as f64)
+        }),
+        ("rec-param-types", tr::PARAM_TYPES, |o| {
+            (o.types_rows > 0).then(|| o.params_right_all as f64 / o.types_rows as f64)
+        }),
+        ("rec-return-type", tr::RETURN_TYPE, |o| {
+            (o.return_rows > 0).then(|| o.return_right as f64 / o.return_rows as f64)
+        }),
+    ];
+    let panels: Vec<String> = specs
+        .into_iter()
+        .map(|(id, title, value)| {
+            let mut bars: Vec<Bar> = order
+                .iter()
+                .map(|t| {
+                    let v = s.overall.get(*t).filter(|o| o.rows > 0).and_then(value);
+                    Bar {
+                        tool: t.to_string(),
+                        value: v,
+                        interval: None,
+                        label: v.map(pct).unwrap_or_default(),
+                    }
+                })
+                .collect();
+            glance::best_first(&mut bars, Better::Higher);
+            glance::panel(&Panel {
+                id: id.into(),
+                title: title.get(l).into(),
+                unit: gx::UNIT_PCT.get(l).into(),
+                better: Better::Higher,
+                better_text: gx::HIGHER.get(l).into(),
+                na_text: gx::NA.get(l).into(),
+                link: None,
+                max: 1.0,
+                bars,
+                view: None,
+            })
+        })
+        .collect();
+    glance::grid(&panels)
+}
+
+/// What the source prints that the output kept, and the signature split
+/// into its parts.
+/// `data` is the page's data file, which has the counts.
+pub fn render_recovery(s: &Summary, l: Lang, data: &str) -> String {
+    recovery_heading(data, l) + &recovery_table(s, l)
 }
 
 /// Quality against cost: each tool's mean GED distance on the rows every
@@ -1662,6 +1855,131 @@ fn report_title(meta: &Meta, l: Lang) -> &str {
     }
 }
 
+/// The clustered-bootstrap estimates with their 95% intervals as charts:
+/// micro and macro, resampling functions and projects.
+fn uncertainty_panels(s: &Summary, order: &[&String], l: Lang) -> String {
+    use crate::glance::{self, Bar, Better, Panel};
+    use crate::i18n::glance as gx;
+    if s.clustered.resamples == 0 || order.is_empty() {
+        return String::new();
+    }
+    let any = s.clustered.function.tools.values().any(|i| {
+        i.micro_mean.is_some()
+            || i.macro_mean.is_some()
+            || i.micro_perfect.is_some()
+            || i.macro_perfect.is_some()
+    }) || s
+        .clustered
+        .project
+        .tools
+        .values()
+        .any(|i| i.macro_mean.is_some() || i.macro_perfect.is_some());
+    if !any {
+        return String::new();
+    }
+    type Value = fn(&crate::intervals::ToolIntervals) -> Option<crate::intervals::Interval>;
+    let specs: [(&str, crate::i18n::Text, bool, bool, Value); 6] = [
+        ("unc-mean-micro", dash::UNC_MEAN_MICRO, false, false, |i| {
+            i.micro_mean
+        }),
+        (
+            "unc-mean-function",
+            dash::UNC_MEAN_FUNCTION,
+            false,
+            false,
+            |i| i.macro_mean,
+        ),
+        (
+            "unc-mean-project",
+            dash::UNC_MEAN_PROJECT,
+            true,
+            false,
+            |i| i.macro_mean,
+        ),
+        (
+            "unc-perfect-micro",
+            dash::UNC_PERFECT_MICRO,
+            false,
+            true,
+            |i| i.micro_perfect,
+        ),
+        (
+            "unc-perfect-function",
+            dash::UNC_PERFECT_FUNCTION,
+            false,
+            true,
+            |i| i.macro_perfect,
+        ),
+        (
+            "unc-perfect-project",
+            dash::UNC_PERFECT_PROJECT,
+            true,
+            true,
+            |i| i.macro_perfect,
+        ),
+    ];
+    let panels: Vec<String> = specs
+        .into_iter()
+        .map(|(id, title, project, perfect, value)| {
+            let view = if project {
+                &s.clustered.project
+            } else {
+                &s.clustered.function
+            };
+            let mut bars: Vec<Bar> = order
+                .iter()
+                .map(|t| {
+                    let iv = view.tools.get(*t).and_then(value);
+                    let est = iv.map(|i| i.est);
+                    Bar {
+                        tool: t.to_string(),
+                        value: est,
+                        interval: iv.map(|i| (i.lo, i.hi)),
+                        label: est
+                            .map(|v| if perfect { pct(v) } else { format!("{v:.2}") })
+                            .unwrap_or_default(),
+                    }
+                })
+                .collect();
+            let max = if perfect {
+                1.0
+            } else {
+                bars.iter()
+                    .filter_map(|b| b.interval.map(|i| i.1).or(b.value))
+                    .fold(0.0, f64::max)
+            };
+            let better = if perfect {
+                Better::Higher
+            } else {
+                Better::Lower
+            };
+            glance::best_first(&mut bars, better);
+            glance::panel(&Panel {
+                id: id.into(),
+                title: title.get(l).into(),
+                unit: if perfect {
+                    gx::UNIT_PCT.get(l).into()
+                } else {
+                    gx::UNIT_EDITS.get(l).into()
+                },
+                better,
+                better_text: match better {
+                    Better::Higher => gx::HIGHER,
+                    Better::Lower => gx::LOWER,
+                }
+                .get(l)
+                .into(),
+                na_text: gx::NA.get(l).into(),
+                link: None,
+                max,
+                bars,
+                view: None,
+            })
+        })
+        .collect();
+    glance::grid(&panels)
+}
+
 /// The ranking as a chart on both bases, the neighbours' differences, and the
 /// main table behind a click.
 fn rank_tab(s: &Summary, x: &Extras, l: Lang) -> String {
@@ -1759,16 +2077,108 @@ fn rank_tab(s: &Summary, x: &Extras, l: Lang) -> String {
             differences(&diffs, dash::DIFF_H.get(l))
         );
     }
+    let unc = uncertainty_panels(s, &order, l);
+    if !unc.is_empty() {
+        let _ = write!(
+            b,
+            "<h2 id=uncertainty-charts>{}</h2><p class=mute>{}</p>{unc}",
+            tr::UNCERTAINTY_H.get(l),
+            dash::UNCERTAINTY_P.get(l),
+        );
+    }
     b += &details(dash::SHOW_TABLE.get(l), &render_main(s, x, l));
     let _ = write!(b, "<p class=mute>{}</p>", tr::PER_TOOL_P.get(l));
     b
+}
+
+/// The share of output lines with a valid instruction mapping, over the
+/// tool's rows, as a chart. The same fraction the main table prints.
+fn line_mappings_panel(s: &Summary, order: &[&String], l: Lang) -> Option<String> {
+    use crate::glance::{self, Bar, Better, Panel};
+    use crate::i18n::glance as gx;
+    if order.is_empty() {
+        return None;
+    }
+    let mut bars: Vec<Bar> = order
+        .iter()
+        .map(|t| {
+            let o = s.overall.get(*t).filter(|o| o.rows > 0);
+            let v = o.map(|o| o.mapped_lines as f64 / o.code_lines.max(1) as f64);
+            Bar {
+                tool: t.to_string(),
+                value: v,
+                interval: None,
+                label: v.map(pct).unwrap_or_default(),
+            }
+        })
+        .collect();
+    glance::best_first(&mut bars, Better::Higher);
+    Some(glance::panel(&Panel {
+        id: "line-mappings".into(),
+        title: dash::MAPPINGS_COVERAGE.get(l).into(),
+        unit: gx::UNIT_PCT.get(l).into(),
+        better: Better::Higher,
+        better_text: gx::HIGHER.get(l).into(),
+        na_text: gx::NA.get(l).into(),
+        link: Some(("#main-metrics".into(), gx::SEE_TABLE.get(l).into())),
+        max: 1.0,
+        bars,
+        view: None,
+    }))
+}
+
+/// Mean GED over the rows whose source has control flow, as a chart.
+fn control_flow_distance_panel(s: &Summary, order: &[&String], l: Lang) -> Option<String> {
+    use crate::glance::{self, Bar, Better, Panel};
+    use crate::i18n::glance as gx;
+    let mut bars: Vec<Bar> = order
+        .iter()
+        .map(|t| {
+            let d = s.distance.get(*t).filter(|d| d.branching_scored > 0);
+            let v = d.map(|d| d.branching_mean);
+            Bar {
+                tool: t.to_string(),
+                value: v,
+                interval: None,
+                label: d
+                    .map(|d| {
+                        if d.branching_mean_lower_bound < d.branching_mean {
+                            format!(
+                                "{:.1}\u{2013}{:.1}",
+                                d.branching_mean_lower_bound, d.branching_mean
+                            )
+                        } else {
+                            format!("{:.1}", d.branching_mean)
+                        }
+                    })
+                    .unwrap_or_default(),
+            }
+        })
+        .collect();
+    if !bars.iter().any(|b| b.value.is_some()) {
+        return None;
+    }
+    let max = bars.iter().filter_map(|b| b.value).fold(0.0, f64::max);
+    glance::best_first(&mut bars, Better::Lower);
+    Some(glance::panel(&Panel {
+        id: "ged-cf".into(),
+        title: dash::MEAN_GED_CF.get(l).into(),
+        unit: gx::UNIT_EDITS.get(l).into(),
+        better: Better::Lower,
+        better_text: gx::LOWER.get(l).into(),
+        na_text: gx::NA.get(l).into(),
+        link: Some(("#main-metrics".into(), gx::SEE_TABLE.get(l).into())),
+        max,
+        bars,
+        view: None,
+    }))
 }
 
 /// The other quality metrics as charts, their tables behind a click.
 fn quality_tab(s: &Summary, meta: &Meta, x: &Extras, l: Lang) -> String {
     use crate::dashboard::details;
     let order = distance_order(s);
-    let mut b: String = glance_list(
+    let mut panels: Vec<String> = glance_list(
         s,
         x.boundaries.as_ref(),
         None,
@@ -1780,12 +2190,21 @@ fn quality_tab(s: &Summary, meta: &Meta, x: &Extras, l: Lang) -> String {
     .filter(|(id, _)| matches!(*id, "perfect" | "types" | "recompile" | "boundaries"))
     .map(|(_, p)| p)
     .collect();
-    if !b.is_empty() {
-        b = format!(
-            "<p class=mute>{}</p><div class=glance>{b}</div>",
-            crate::i18n::glance::P_REPORT.get(l)
-        );
+    if let Some(p) = line_mappings_panel(s, &order, l) {
+        panels.push(p);
     }
+    if let Some(p) = control_flow_distance_panel(s, &order, l) {
+        panels.push(p);
+    }
+    let mut b = if panels.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<p class=mute>{}</p><div class=glance>{}</div>",
+            crate::i18n::glance::P_REPORT.get(l),
+            panels.concat()
+        )
+    };
     b += &aux_panels(s, x, meta.language, &s.tools.iter().collect::<Vec<_>>(), l);
     b += &render_partial(s, l);
     let mut aux = format!(
@@ -1800,11 +2219,15 @@ fn quality_tab(s: &Summary, meta: &Meta, x: &Extras, l: Lang) -> String {
     );
     aux += &aux_table(s, x, meta.language, l, AuxOptions { gap_links: true });
     b += &details(dash::SHOW_TABLE.get(l), &aux);
-    b += &details(tr::NAV_BOUNDARIES.get(l), &boundaries_section(x, l));
-    b += &details(
-        tr::RECOVERY_H.get(l),
-        &render_recovery(s, l, "summary.json"),
-    );
+    let btable = boundaries_table(x, l);
+    if !btable.is_empty() {
+        b += &boundaries_heading(l);
+        b += &boundaries_panels(x, l);
+        b += &details(dash::SHOW_TABLE.get(l), &btable);
+    }
+    b += &recovery_heading("summary.json", l);
+    b += &recovery_panels(s, l);
+    b += &details(dash::SHOW_TABLE.get(l), &recovery_table(s, l));
     b
 }
 
@@ -1855,11 +2278,39 @@ fn cost_tab(s: &Summary, meta: &Meta, x: &Extras, l: Lang) -> String {
         })
     };
     type Value = fn(&crate::speed::Speed) -> f64;
-    let extra: [(&str, crate::i18n::Text, &str, Value); 2] = [
-        ("memory", tr::PEAK_MEMORY, "MB", |v| v.max_rss_mb),
-        ("failed", tr::FAILED_CALLS, "", |v| v.failed_calls as f64),
+    let extra: [(&str, crate::i18n::Text, &str, Value, usize); 6] = [
+        (
+            "median-cpu",
+            tr::MEDIAN_CPU,
+            "s",
+            |v| v.median_cpu_s_per_binary,
+            1,
+        ),
+        (
+            "p90-cpu",
+            dash::COST_P90_CPU,
+            "s",
+            |v| v.p90_cpu_s_per_binary,
+            1,
+        ),
+        (
+            "max-cpu",
+            dash::COST_MAX_CPU,
+            "s",
+            |v| v.max_cpu_s_per_binary,
+            1,
+        ),
+        (
+            "median-memory",
+            tr::MEDIAN_MEMORY,
+            "MB",
+            |v| v.median_rss_mb,
+            0,
+        ),
+        ("memory", tr::PEAK_MEMORY, "MB", |v| v.max_rss_mb, 0),
+        ("failed", tr::FAILED_CALLS, "", |v| v.failed_calls as f64, 0),
     ];
-    for (id, title, unit, value) in extra {
+    for (id, title, unit, value, decimals) in extra {
         let bars = order
             .iter()
             .map(|t| {
@@ -1868,7 +2319,15 @@ fn cost_tab(s: &Summary, meta: &Meta, x: &Extras, l: Lang) -> String {
                     tool: t.to_string(),
                     value: v,
                     interval: None,
-                    label: v.map(|v| format!("{v:.0}")).unwrap_or_default(),
+                    label: v
+                        .map(|v| {
+                            if decimals == 0 {
+                                format!("{v:.0}")
+                            } else {
+                                format!("{v:.1}")
+                            }
+                        })
+                        .unwrap_or_default(),
                 }
             })
             .collect();
@@ -4424,6 +4883,285 @@ mod tests {
         let folded = quality.find("<details class=data>").unwrap();
         let heading = quality.find("<h2 id=auxiliary>").unwrap();
         assert!(grid < folded && folded < heading, "{quality}");
+    }
+
+    /// The boundary track's other columns are charts above its folded table:
+    /// start precision, recall, ends, and the as-built variants.
+    #[test]
+    fn boundary_charts_draw_every_rate_column() {
+        let rates = |f1, precision, recall, ends| crate::boundaries::Rates {
+            binaries: 10,
+            failed_binaries: 1,
+            start_f1: f1,
+            start_precision: precision,
+            start_recall: recall,
+            exact_rate: ends,
+            ..Default::default()
+        };
+        let mut bs = crate::boundaries::Summary::default();
+        for (k, r) in [
+            ("a no-unwind", rates(0.5, 0.6, 0.7, 0.4)),
+            ("a as-built", rates(0.9, 0.8, 0.9, 0.85)),
+            ("b no-unwind", rates(0.8, 0.9, 0.8, 0.6)),
+            ("b as-built", rates(0.95, 0.95, 0.9, 0.9)),
+        ] {
+            bs.overall.insert(k.into(), r);
+        }
+        let x = Extras {
+            boundaries: Some(bs),
+            ..Default::default()
+        };
+        let s = glance_table(vec![
+            row("p", "x86_64", "f", "a", Some(0.0), 3),
+            row("p", "x86_64", "f", "b", Some(1.0), 3),
+        ]);
+        let html = render_index_at(&s, &Meta::default(), &x, &Place::new(Lang::En, "test"));
+        let quality = tab(&html, "quality");
+        for id in [
+            "boundary-precision",
+            "boundary-recall",
+            "boundary-ends",
+            "boundary-start-as-built",
+            "boundary-ends-as-built",
+        ] {
+            assert!(quality.contains(&format!("id=glance-{id}>")), "{id}");
+        }
+        let precision = figure(quality, "boundary-precision");
+        assert!(
+            precision.find(">b<").unwrap() < precision.find(">a<").unwrap()
+                && precision.contains(">90.0%<")
+                && precision.contains(">60.0%<"),
+            "{precision}"
+        );
+        let built = figure(quality, "boundary-start-as-built");
+        assert!(
+            built.contains(">0.950<") && built.contains(">0.900<"),
+            "{built}"
+        );
+        let heading = quality.find("<h2 id=boundaries>").unwrap();
+        let chart = quality.find("id=glance-boundary-precision>").unwrap();
+        let table = quality[heading..].find("<details class=data>").unwrap();
+        assert!(heading < chart && chart < heading + table, "{quality}");
+    }
+
+    /// Recovery recall, precision and signature match get charts each, with
+    /// a denominator that does not apply drawn as n/a.
+    #[test]
+    fn recovery_charts_draw_text_and_signature_recovery() {
+        let mut s = glance_table(vec![
+            row("p", "x86_64", "f", "a", Some(0.0), 3),
+            row("p", "x86_64", "f", "b", Some(1.0), 3),
+        ]);
+        let a = s.overall.get_mut("a").unwrap();
+        for (k, recall, precision) in [
+            ("constants", 0.5, 1.0),
+            ("strings", 0.4, 0.8),
+            ("calls", 0.3, 0.0),
+            ("call_args", 0.2, 0.0),
+            ("members", 0.1, 0.0),
+        ] {
+            a.recovery.insert(
+                k.into(),
+                RecoveryRate {
+                    truth: 10,
+                    output: 5,
+                    matched: 5,
+                    recall: Some(recall),
+                    precision: (k == "constants" || k == "strings").then_some(precision),
+                },
+            );
+        }
+        a.types_rows = 4;
+        a.arity_right = 3;
+        a.params_right_all = 2;
+        a.return_rows = 2;
+        a.return_right = 1;
+        let b = s.overall.get_mut("b").unwrap();
+        b.types_rows = 2;
+        b.arity_right = 2;
+        b.params_right_all = 2;
+        let html = render_index_at(
+            &s,
+            &Meta::default(),
+            &Extras::default(),
+            &Place::new(Lang::En, "test"),
+        );
+        let quality = tab(&html, "quality");
+        for id in [
+            "rec-constants-recall",
+            "rec-constants-precision",
+            "rec-strings-recall",
+            "rec-strings-precision",
+            "rec-imported-calls",
+            "rec-call-args",
+            "rec-member-accesses",
+            "rec-arity",
+            "rec-param-types",
+            "rec-return-type",
+        ] {
+            assert!(quality.contains(&format!("id=glance-{id}>")), "{id}");
+        }
+        assert!(figure(quality, "rec-constants-recall").contains(">50.0%<"));
+        let arity = figure(quality, "rec-arity");
+        assert!(arity.find(">b<").unwrap() < arity.find(">a<").unwrap());
+        assert!(
+            arity.contains(">100.0%<") && arity.contains(">75.0%<"),
+            "{arity}"
+        );
+        // b has no return-type denominator: n/a, never 0%
+        let ret = figure(quality, "rec-return-type");
+        assert!(
+            ret.contains(">50.0%<") && ret.contains("class=glance-na "),
+            "{ret}"
+        );
+        assert!(
+            quality.find("<h2 id=recovery>").unwrap()
+                < quality.find("id=glance-rec-arity>").unwrap()
+        );
+    }
+
+    /// Every cost table column beyond CPU per function is a chart: the
+    /// per-binary distribution and median memory.
+    #[test]
+    fn cost_charts_draw_distribution_and_memory() {
+        let s = glance_table(vec![row("p", "x86_64", "f", "a", Some(0.0), 3)]);
+        let mut sp = crate::speed::Summary::default();
+        let mut v = crate::speed::Speed::default();
+        v.cpu_ms_per_function = 2.0;
+        v.median_cpu_s_per_binary = 0.5;
+        v.p90_cpu_s_per_binary = 1.5;
+        v.max_cpu_s_per_binary = 3.0;
+        v.median_rss_mb = 100.0;
+        v.max_rss_mb = 250.0;
+        v.failed_calls = 2;
+        sp.overall
+            .entry("decompile".into())
+            .or_default()
+            .insert("a".into(), v);
+        let x = Extras {
+            speed: Some(sp),
+            ..Default::default()
+        };
+        let html = render_index_at(&s, &Meta::default(), &x, &Place::new(Lang::En, "test"));
+        let cost = tab(&html, "cost");
+        for id in [
+            "median-cpu",
+            "p90-cpu",
+            "max-cpu",
+            "median-memory",
+            "memory",
+            "failed",
+            "cpu",
+        ] {
+            assert!(cost.contains(&format!("id=glance-{id}>")), "{id}");
+        }
+        for (id, value) in [
+            ("median-cpu", ">0.5<"),
+            ("p90-cpu", ">1.5<"),
+            ("max-cpu", ">3.0<"),
+            ("median-memory", ">100<"),
+            ("memory", ">250<"),
+        ] {
+            assert!(figure(cost, id).contains(value), "{id}");
+        }
+    }
+
+    /// `n` functions with `builds` builds each; tool "a" alternates 0 and 8,
+    /// tool "b" is always 4, so both average 4 with different variance.
+    fn duplicated(n: usize, builds: usize) -> Table {
+        let mut t = Table::new();
+        for i in 0..n {
+            for b in 0..builds {
+                let a = if i % 2 == 0 { 0.0 } else { 8.0 };
+                for (tool, g) in [("a", a), ("b", 4.0)] {
+                    let mut r = row(
+                        &format!("p{}", i % 5),
+                        "x86_64",
+                        &format!("f{i}"),
+                        tool,
+                        Some(g),
+                        3,
+                    );
+                    r.key.config = format!("O{b}");
+                    t.entry(r.key.clone())
+                        .or_default()
+                        .insert(r.tool.clone(), r);
+                }
+            }
+        }
+        t
+    }
+
+    /// The uncertainty table's macro and micro estimates, with their
+    /// clustered intervals, are charts in the ranking tab; without a
+    /// bootstrap there is no interval panel.
+    #[test]
+    fn uncertainty_charts_draw_clustered_intervals() {
+        let s = summarize(&duplicated(30, 3), 100);
+        let html = render_index_at(
+            &s,
+            &Meta::default(),
+            &Extras::default(),
+            &Place::new(Lang::En, "test"),
+        );
+        let rank = tab(&html, "rank");
+        for id in [
+            "unc-mean-micro",
+            "unc-mean-function",
+            "unc-mean-project",
+            "unc-perfect-micro",
+            "unc-perfect-function",
+            "unc-perfect-project",
+        ] {
+            assert!(rank.contains(&format!("id=glance-{id}>")), "{id}");
+            assert!(figure(rank, id).contains("class=glance-ci"), "{id}");
+        }
+        let mut no_boot = s.clone();
+        no_boot.clustered.resamples = 0;
+        let html = render_index_at(
+            &no_boot,
+            &Meta::default(),
+            &Extras::default(),
+            &Place::new(Lang::En, "test"),
+        );
+        assert!(!tab(&html, "rank").contains("uncertainty-charts"));
+    }
+
+    /// The overview also charts line-mapping coverage and distance over the
+    /// rows with control flow, using the main table's denominators.
+    #[test]
+    fn quality_charts_draw_line_mappings_and_control_flow_distance() {
+        let mut s = glance_table(vec![
+            row("p", "x86_64", "f", "a", Some(0.0), 3),
+            row("p", "x86_64", "f", "b", Some(1.0), 3),
+        ]);
+        let a = s.overall.get_mut("a").unwrap();
+        a.mapped_lines = 90;
+        a.code_lines = 100;
+        let b = s.overall.get_mut("b").unwrap();
+        b.mapped_lines = 50;
+        b.code_lines = 100;
+        for (t, lo, mean) in [("a", 3.0, 4.0), ("b", 5.0, 6.0)] {
+            let d = s.distance.get_mut(t).unwrap();
+            d.branching_scored = 2;
+            d.branching_mean = mean;
+            d.branching_mean_lower_bound = lo;
+        }
+        let html = render_index_at(
+            &s,
+            &Meta::default(),
+            &Extras::default(),
+            &Place::new(Lang::En, "test"),
+        );
+        let quality = tab(&html, "quality");
+        let map = figure(quality, "line-mappings");
+        assert!(map.find(">a<").unwrap() < map.find(">b<").unwrap(), "{map}");
+        assert!(map.contains(">90.0%<") && map.contains(">50.0%<"), "{map}");
+        let cf = figure(quality, "ged-cf");
+        assert!(
+            cf.contains("3.0\u{2013}4.0") && cf.contains("5.0\u{2013}6.0"),
+            "{cf}"
+        );
     }
 
     /// Marked prose leaves the page for the about page, grouped under the
