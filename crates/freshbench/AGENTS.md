@@ -14,6 +14,7 @@ Root `AGENTS.md` applies. This crate is the v2 scorer and CLI; its output is the
 | `recompile.rs` | Compile output as printed; relocation-aware instruction comparison |
 | `score.rs`, `dataset.rs`, `rows.rs` | Row contract, score cache, scorer identity, table loading |
 | `prepare.rs`, `corpus.rs`, `manifest.rs`, `provenance.rs` | Ground truth, corpus layout, hashes, run provenance |
+| `c_rows.rs` | Which eligible functions of a C corpus are rows under its rule (`prepare --rule`): M1's renamed fingerprints left out, then the cap by function band. NON_SCORING, because a change of `prepare.rs` moves every language's id |
 | `truth.rs` | The pinned ground-truth artifact (`truth build/verify`, `rescore --truth`, `report --truth`); built by the scorer's own `dataset::tu_truth`, never a second implementation |
 | `adapters.rs`, `boundaries.rs`, `callsites.rs`, `speed.rs`, `sweep.rs` | Tool execution and secondary tracks |
 | `export.rs` | The typed analysis export a tool prints beside its function list (RE tracks: call graph, jump tables, xrefs, disasm), its reader and `standing`; not a scorer, not a harness file |

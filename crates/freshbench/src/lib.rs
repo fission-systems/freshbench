@@ -11,6 +11,7 @@ pub mod about;
 pub mod adapters;
 pub mod bands;
 pub mod boundaries;
+pub mod c_rows;
 pub mod callsites;
 pub mod cfg;
 pub mod clones;

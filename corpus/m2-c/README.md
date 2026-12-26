@@ -135,9 +135,21 @@ a new corpus id.
 | budgets (M2-D23) | screen 5,400 s, build 1,800 s, 8 GiB and 400,000 files of output; each at least 1.5 x the measured maximum |
 | corresponding source (M2-D24) | every project's source tree, build scripts and licence files, before its binaries |
 
-**Required before preparation** (`strata.required_before_preparation`), none implemented: the
-stratified row cap for C, sample rule `m2-c-sample-v2`, and a renamed-fingerprint list of M1
-(RFC 8.3).
+**Required before preparation** (`strata.required_before_preparation`; the rule's own text is from
+the day it was decided and is not edited):
+
+* **The stratified row cap for C:** `freshbench prepare --rule selection/m2-c/rule.json`
+  (`c_rows.rs`). In each (project, build), each of the six function bands first takes 50 rows (300 / 6)
+  in selection-key order, and the places left go to all other rows in that order. The summary
+  records the rows per band, and `code-bytes.json` the project code bytes of every binary kept (the
+  input of the size bands). It moves no scorer id: the code is outside `prepare.rs`, whose hash is part
+  of every language's id, `m2-go`'s included.
+* **M1's renamed fingerprints (RFC 8.3):** `--exclude-renamed overlap/m1_renamed_fingerprints.json`,
+  applied before the cap; `prepare --rule` refuses this rule without a list. The list is **not
+  generated yet** (`overlap/README.md` has the command). A project qualified with 300 eligible functions may
+  keep fewer rows: the qualification's count leaves out DecBench's functions only.
+* **Sample rule `m2-c-sample-v2`:** `sample generate --rule` (`docs/sample-set.md`). No sample exists until
+  the corpus is prepared.
 
 ## Qualification
 

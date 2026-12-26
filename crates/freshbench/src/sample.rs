@@ -49,9 +49,16 @@
 //! 4. A slot without a candidate, or a configuration in which the binary has
 //!    no row, is listed in the header and never filled from another.
 //!
+//! Rule `m2-c-sample-v2` is the same rule with its own name in both hashes, for
+//! the C corpus `m2-c`: the size bands of its functions come from the C source
+//! CFG, as in M1, and renamed clones are set aside, so it needs the clone audit
+//! of every architecture of the corpus rule.
+//!
 //! The rule is chosen by the language of the corpus truth
 //! ([`Rule::for_language`]), never by a flag: a language without a rule here
-//! has no sample set, and a corpus that mixes languages is refused.
+//! has no sample set, and a corpus that mixes languages is refused. C has two
+//! corpora with a rule: the corpus rule passed to [`generate`] says which, and
+//! without one it is M1's, which has none ([`Rule::for_corpus`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -93,7 +100,13 @@ pub const M2_GO: Rule = Rule {
     corpus: "m2-go",
     language: Language::Go,
 };
-pub const RULES: [Rule; 3] = [M1, M2_CPP, M2_GO];
+pub const M2_C: Rule = Rule {
+    name: "m2-c-sample-v2",
+    corpus: "m2-c",
+    language: Language::C,
+};
+/// The first rule of a language is the one its rows have without a corpus rule.
+pub const RULES: [Rule; 4] = [M1, M2_CPP, M2_GO, M2_C];
 /// The M1 rule's name.
 pub const RULE: &str = M1.name;
 
@@ -110,13 +123,43 @@ impl Rule {
             .with_context(|| format!("unknown sample rule {name}"))
     }
 
-    /// The rule of a corpus of language `l`. C is M1's: M1 is the only C
-    /// corpus with a sample set.
+    /// The rule of a corpus of language `l`, by its language alone. C is M1's.
     pub fn for_language(l: Language) -> Result<Rule> {
         RULES
             .into_iter()
             .find(|r| r.language == l)
             .with_context(|| format!("no sample rule is defined for language {l}"))
+    }
+
+    /// The rule of the corpus at `root` whose language rule is `self`: another
+    /// rule of the same language if the corpus rule at `rule` names its corpus.
+    /// A C corpus with project code bytes is not M1, so it needs that file.
+    fn for_corpus(self, root: &Path, rule: Option<&Path>) -> Result<Rule> {
+        #[derive(Deserialize)]
+        struct Named {
+            corpus: String,
+        }
+        let Some(path) = rule else {
+            anyhow::ensure!(
+                self != M1 || !root.join(CODE_BYTES).exists(),
+                "a C corpus with {CODE_BYTES} is not M1: its sample needs the corpus rule"
+            );
+            return Ok(self);
+        };
+        let named: Named = serde_json::from_slice(
+            &std::fs::read(path).with_context(|| format!("read {}", path.display()))?,
+        )
+        .with_context(|| format!("parse {}", path.display()))?;
+        let found = RULES
+            .into_iter()
+            .find(|r| r.language == self.language && r.corpus == named.corpus);
+        // a `*-v2` rule refuses another corpus's file itself; M1 has no such file
+        anyhow::ensure!(
+            found.is_some() || self != M1,
+            "no C sample rule is defined for corpus {}",
+            named.corpus
+        );
+        Ok(found.unwrap_or(self))
     }
 
     /// The one language of `langs`; none or several is an error.
@@ -627,7 +670,8 @@ pub fn generate_with(inp: &Inputs, sel: &Selection) -> Result<(Sample, Vec<Strin
     let copies = clone_copies(inp.clone_audits)?;
     let us = units(inp.root)?;
     anyhow::ensure!(!us.is_empty(), "no truth under {}", inp.root.display());
-    let rule = Rule::of_languages(us.iter().map(|u| u.targets.language), "the corpus builds")?;
+    let rule = Rule::of_languages(us.iter().map(|u| u.targets.language), "the corpus builds")?
+        .for_corpus(inp.root, inp.rule)?;
     if rule.stratified() {
         anyhow::ensure!(
             !sel.derived(),
@@ -835,6 +879,16 @@ fn generate_stratified(
         rule.corpus,
         corpus.corpus
     );
+    if rule.language == Language::C {
+        // a missing audit would let renamed clones into the sample unseen
+        for arch in &corpus.arches {
+            anyhow::ensure!(
+                copies.contains_key(arch),
+                "sample rule {} needs the clone audit of {arch}",
+                rule.name
+            );
+        }
+    }
     let sizes = inp.root.join(CODE_BYTES);
     let bytes = std::fs::read(&sizes).with_context(|| format!("read {}", sizes.display()))?;
     if let Some(m) = inp.manifest {
@@ -5849,5 +5903,151 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(missing.contains("code-bytes.json"), "{missing}");
+    }
+
+    const C_ARCHES: [&str; 2] = ["x86_64", "aarch64"];
+    const C_BUILDS: [(&str, &str); 12] = [
+        ("x86_64", "gcc-O0"),
+        ("x86_64", "gcc-O2"),
+        ("x86_64", "gcc-Os"),
+        ("x86_64", "clang-O0"),
+        ("x86_64", "clang-O2"),
+        ("x86_64", "clang-Os"),
+        ("aarch64", "gcc-O0"),
+        ("aarch64", "gcc-O2"),
+        ("aarch64", "gcc-Os"),
+        ("aarch64", "clang-O0"),
+        ("aarch64", "clang-O2"),
+        ("aarch64", "clang-Os"),
+    ];
+
+    /// A C corpus of `projects` (project code bytes in the reference build), its
+    /// code bytes and the parts of `selection/m2-c/rule.json` the rule reads,
+    /// with two of the four architectures.
+    fn c_corpus(dir: &Path, projects: &[(&str, u64)]) -> PathBuf {
+        let names: Vec<&str> = projects.iter().map(|p| p.0).collect();
+        corpus_in(dir, &C_BUILDS, &names, &[("app", 70)], Language::C);
+        let mut sizes = Vec::new();
+        for (arch, b) in C_BUILDS {
+            let (compiler, config) = b.split_once('-').unwrap();
+            let build = crate::rows::build_name(arch, compiler, config);
+            for (project, bytes) in projects {
+                // only the reference build's number may decide a band
+                let bytes = if build == "gcc-O0" { *bytes } else { 1 };
+                sizes.push(serde_json::json!({
+                    "build": build, "project": project, "file": "app",
+                    "project_code_bytes": bytes, "banded": true,
+                }));
+            }
+        }
+        std::fs::create_dir_all(dir.join("provenance")).unwrap();
+        std::fs::write(dir.join(CODE_BYTES), serde_json::to_vec(&sizes).unwrap()).unwrap();
+        let committed: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../selection/m2-c/rule.json")).unwrap();
+        let path = dir.join("rule.json");
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "corpus": committed["corpus"], "arches": C_ARCHES,
+                "compilers": committed["compilers"], "configs": committed["configs"],
+                "strata": committed["strata"],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        path
+    }
+
+    /// A clone audit of `arch` that found no renamed clone.
+    fn no_clones(arch: &str) -> Report {
+        serde_json::from_value(serde_json::json!({
+            "arch": arch, "rows": 0, "functions": 0, "unreadable": 0,
+            "levels": [{"level": "renamed", "groups": 0, "cross_project_groups": 0,
+                        "redundant_functions": 0, "redundant_rows": 0,
+                        "redundant_functions_50_tokens": 0, "top": []}],
+        }))
+        .unwrap()
+    }
+
+    fn c_generate(dir: &Path, rule: Option<&Path>, audits: &[Report]) -> Result<Sample> {
+        generate(&Inputs {
+            root: dir,
+            manifest: None,
+            revision: "rev",
+            clone_audits: audits,
+            rule,
+        })
+    }
+
+    #[test]
+    fn m2_c_v2_fills_a_slot_per_size_band_arch_and_compiler_and_matches_its_configs() {
+        let d = tempfile::tempdir().unwrap();
+        // two projects in each of the rule's bands (64, 128 and 512 KiB)
+        let rule = c_corpus(
+            d.path(),
+            &[
+                ("a__a", 1_000),
+                ("b__b", 65_535),
+                ("c__c", 65_536),
+                ("d__d", 131_071),
+                ("e__e", 131_072),
+                ("f__f", 524_287),
+                ("g__g", 524_288),
+                ("h__h", 9_000_000),
+            ],
+        );
+        let audits = C_ARCHES.map(no_clones);
+        let s = c_generate(d.path(), Some(&rule), &audits).unwrap();
+        assert_eq!(s.header.rule, "m2-c-sample-v2");
+        assert_eq!(s.header.corpus, "m2-c");
+        let strata = s.header.stratified.as_ref().unwrap();
+        // 4 bands x 2 architectures x 2 compilers, each binary at 3 configurations
+        assert_eq!(strata.binaries.len(), 16);
+        assert!(strata.short_cells.is_empty(), "{:?}", strata.short_cells);
+        assert_eq!(s.header.binaries, 16 * 3);
+        assert_eq!(s.rows.len(), 16 * 3 * 12);
+        for band in ["small", "medium", "large", "huge"] {
+            let projects: BTreeSet<&str> = strata
+                .binaries
+                .iter()
+                .filter(|b| b.size_band == band)
+                .map(|b| b.project.as_str())
+                .collect();
+            assert_eq!(projects.len(), 2, "{band}: both projects are used");
+        }
+        let at = |config: &str| -> BTreeSet<(String, String, String, String)> {
+            s.rows
+                .iter()
+                .filter(|r| r.config == config)
+                .map(|r| {
+                    (
+                        r.arch.clone(),
+                        r.compiler.clone(),
+                        r.project.clone(),
+                        r.function.clone(),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(at("O0"), at("O2"));
+        assert_eq!(at("O0"), at("Os"));
+        assert_eq!(Sample::parse(&s.render().unwrap()).unwrap(), s);
+    }
+
+    #[test]
+    fn a_c_corpus_is_m1s_only_without_code_bytes_and_needs_every_clone_audit() {
+        let d = tempfile::tempdir().unwrap();
+        let rule = c_corpus(d.path(), &[("a__a", 1_000), ("b__b", 70_000)]);
+        let e = c_generate(d.path(), None, &[]).unwrap_err().to_string();
+        assert!(e.contains("needs the corpus rule"), "{e}");
+        let e = c_generate(d.path(), Some(&rule), &[no_clones("x86_64")])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("clone audit of aarch64"), "{e}");
+        std::fs::write(&rule, r#"{"corpus": "m2-cpp"}"#).unwrap();
+        let e = c_generate(d.path(), Some(&rule), &[])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("no C sample rule"), "{e}");
     }
 }
