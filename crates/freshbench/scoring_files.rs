@@ -111,6 +111,9 @@ pub const NON_SCORING: &[&str] = &[
     // the site's about pages and the ranking summary to copy
     "about.rs",
     "bands.rs",
+    // which eligible functions of a C corpus are rows under its rule, applied to
+    // the tree prepare.rs wrote; the corpus manifest pins the result
+    "c_rows.rs",
     "callsites.rs",
     "clones.rs",
     // project code bytes of a binary, read to set size bands; selects nothing

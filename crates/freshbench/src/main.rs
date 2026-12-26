@@ -159,6 +159,15 @@ enum Cmd {
         /// count eligible functions only (qualification pre-check), write nothing but the summary
         #[arg(long)]
         count_only: bool,
+        /// `selection/<corpus>/rule.json`: the rows are the ones it allows
+        /// (its cap per build, by function band when its strata say so) instead
+        /// of the first `--select`; also writes `code-bytes.json`
+        #[arg(long, conflicts_with_all = ["select", "count_only"])]
+        rule: Option<PathBuf>,
+        /// JSON list of renamed fingerprints (`fingerprints --renamed`) that are
+        /// never rows
+        #[arg(long, requires = "rule")]
+        exclude_renamed: Option<PathBuf>,
     },
     /// Token fingerprints of every function defined in the C files under a directory
     /// (to exclude another corpus's functions from selection). Sorted JSON list.
@@ -1657,19 +1666,36 @@ fn run() -> Result<ExitCode> {
             strip_tool,
             only,
             count_only,
+            rule,
+            exclude_renamed,
         } => {
+            let policy = rule
+                .map(|p| {
+                    let bytes =
+                        std::fs::read(&p).with_context(|| format!("read {}", p.display()))?;
+                    let list = exclude_renamed
+                        .map(|l| std::fs::read(&l).with_context(|| format!("read {}", l.display())))
+                        .transpose()?;
+                    freshbench::c_rows::Policy::new(&bytes, list.as_deref())
+                        .with_context(|| p.display().to_string())
+                })
+                .transpose()?;
             std::fs::create_dir_all(&out)?;
-            let s = freshbench::prepare::prepare(
+            let mut s = freshbench::prepare::prepare(
                 &project,
                 &builds,
                 &out,
                 &submodules,
                 exclude.as_deref(),
-                select,
+                // a rule chooses among every eligible function
+                policy.as_ref().map_or(select, |_| usize::MAX),
                 &strip_tool,
                 &only,
                 count_only,
             )?;
+            if let Some(policy) = &policy {
+                freshbench::c_rows::apply_to_project(&builds, &out, &mut s, policy)?;
+            }
             std::fs::write(
                 out.join("prepare_summary.json"),
                 serde_json::to_vec_pretty(&s)?,
