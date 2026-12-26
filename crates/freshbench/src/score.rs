@@ -67,7 +67,8 @@ pub fn score(source_tu: &str, output: &str, name: &str) -> Result<FunctionScore,
         .copied()
         .flatten()
         .ok_or(Unscored::SourceMissing)?;
-    let ot = csyntax::parse(output).map_err(|_| Unscored::OutputHasNoFunction)?;
+    let ot =
+        csyntax::parse_for_function(output, name).map_err(|_| Unscored::OutputHasNoFunction)?;
     let odef = csyntax::output_function(&ot, output, name).ok_or(Unscored::OutputHasNoFunction)?;
     let (sg, og) = (cfg::build(sdef, source_tu), cfg::build(odef, output));
     let d = ged::distance(&sg, &og);

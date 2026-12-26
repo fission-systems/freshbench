@@ -13,12 +13,111 @@ use serde::Serialize;
 use tree_sitter::{Node, Parser, Tree};
 
 pub fn parse(text: &str) -> Result<Tree> {
+    parse_with(text, blank_line_markers(text))
+}
+
+/// Parse decompiler output for target `name`. For plain C identifiers this is
+/// identical to [`parse`]. When the requested symbol itself is not a valid C
+/// identifier (for example a Go qualified name containing `.`, `/`, `-`, or
+/// `(*...)`), top-level declarator occurrences of that exact symbol name are
+/// masked with equal-length underscores in the parsed copy so `tree-sitter-c`
+/// can parse the function header without changing byte offsets, body text, or
+/// any tool-specific syntax.
+pub fn parse_for_function(text: &str, name: &str) -> Result<Tree> {
+    if is_c_identifier(name) {
+        return parse(text);
+    }
+    let blanked = blank_line_markers(text);
+    let masked = mask_non_c_target_name(blanked.as_deref().unwrap_or(text), name).or(blanked);
+    parse_with(text, masked)
+}
+
+fn parse_with(text: &str, prepared: Option<String>) -> Result<Tree> {
     let mut p = Parser::new();
     p.set_language(&tree_sitter_c::LANGUAGE.into())
         .map_err(|e| anyhow!("tree-sitter-c: {e}"))?;
-    let blanked = blank_line_markers(text);
-    p.parse(blanked.as_deref().unwrap_or(text), None)
+    p.parse(prepared.as_deref().unwrap_or(text), None)
         .ok_or_else(|| anyhow!("tree-sitter returned no tree"))
+}
+
+fn is_c_identifier(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// Replace top-level declarator occurrences of non-C target symbol `name`
+/// (preceded by start-of-input, whitespace or `*`, followed by optional
+/// whitespace and `(`) with `'_'` of the exact same byte length, skipping
+/// comments, literals and function bodies.
+fn mask_non_c_target_name(src: &str, name: &str) -> Option<String> {
+    if name.is_empty() || is_c_identifier(name) {
+        return None;
+    }
+    let bytes = src.as_bytes();
+    let needle = name.as_bytes();
+    let mut out: Option<Vec<u8>> = None;
+    let mut i = 0;
+    let mut depth = 0usize;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"//") {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i..].starts_with(b"/*") {
+            i += 2;
+            while i + 1 < bytes.len() && !bytes[i..].starts_with(b"*/") {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if matches!(bytes[i], b'"' | b'\'') {
+            let q = bytes[i];
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                    continue;
+                }
+                let end = bytes[i] == q;
+                i += 1;
+                if end {
+                    break;
+                }
+            }
+            continue;
+        }
+        if bytes[i] == b'{' {
+            depth += 1;
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'}' {
+            depth = depth.saturating_sub(1);
+            i += 1;
+            continue;
+        }
+        if depth == 0 && bytes[i..].starts_with(needle) {
+            let before_ok = i == 0 || bytes[i - 1].is_ascii_whitespace() || bytes[i - 1] == b'*';
+            let mut after = i + needle.len();
+            while after < bytes.len() && bytes[after].is_ascii_whitespace() {
+                after += 1;
+            }
+            let after_ok = after < bytes.len() && bytes[after] == b'(';
+            if before_ok && after_ok {
+                let buf = out.get_or_insert_with(|| bytes.to_vec());
+                buf[i..i + needle.len()].fill(b'_');
+                i += needle.len();
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out.and_then(|buf| String::from_utf8(buf).ok())
 }
 
 /// A preprocessor line marker: `# 51 "file.c" 3` or `#line 51 "file.c"`.
@@ -580,5 +679,49 @@ extern int plain (int);\nint f(void) { extern int inner(void) __asm__(\"x\"); re
         let f = features(def, code);
         assert_eq!((f.ifs, f.returns), (1, 2));
         assert_eq!(f.calls.get("func_0x00401200"), Some(&1));
+    }
+
+    #[test]
+    fn non_c_target_symbol_name_parses_without_error() {
+        let go_name = "github.com/yuin/gopher-lua.(*LFunction).Type";
+        let kuna = format!("unsigned long {go_name}(void)\n{{\n  return 4;\n}}\n");
+        let borer = format!("uint32_t {go_name}()\n{{\n  return 4;\n}}\n");
+        for code in [&kuna, &borer] {
+            // Raw tree-sitter-c loses the definition on `-`, `/`, `(*...)`.
+            let raw = parse(code).unwrap();
+            assert!(output_function(&raw, code, go_name).is_none(), "{code}");
+            // Masking only the exact requested declarator name restores clean parsing
+            // while keeping byte offsets pointing at the original symbol name.
+            let t = parse_for_function(code, go_name).unwrap();
+            let def = output_function(&t, code, go_name).expect("definition found");
+            assert!(!def.has_error(), "unexpected parse error in {code}");
+            assert_eq!(function_name(def, code), Some(go_name));
+            assert_eq!(features(def, code).returns, 1);
+        }
+
+        // Plain dotted Go name (`main.main`) no longer triggers `parse_recovered`.
+        let main_code = "void main.main(void)\n{\n  return;\n}\n";
+        let t = parse_for_function(main_code, "main.main").unwrap();
+        let def = output_function(&t, main_code, "main.main").expect("main.main found");
+        assert!(!def.has_error(), "main.main should parse cleanly");
+        assert_eq!(function_name(def, main_code), Some("main.main"));
+    }
+
+    #[test]
+    fn mask_non_c_target_name_leaves_comments_literals_bodies_and_other_names_alone() {
+        let name = "pkg/sub-a.(*T).F";
+        // C identifiers short-circuit without allocation.
+        assert_eq!(mask_non_c_target_name("int foo(void){}", "foo"), None);
+        // Comment, string literal, and body call occurrences are left untouched.
+        let code = format!(
+            "// {name}(void)\n/* {name}(void) */\nvoid {name}(void);\nvoid {name}(void) {{\n  const char *s = \"{name}(x)\";\n  {name}();\n}}\n"
+        );
+        let masked = mask_non_c_target_name(&code, name).expect("header masked");
+        assert_eq!(masked.len(), code.len());
+        assert_eq!(masked.matches(&format!("{name}(")).count(), 4);
+        assert_eq!(masked.matches(&"_".repeat(name.len())).count(), 2);
+        // Unrequested non-C symbols and non-C return syntax are not touched.
+        let other = "xunknown1  [16] func_0x1(void) { return; }\n";
+        assert_eq!(mask_non_c_target_name(other, name), None);
     }
 }

@@ -1344,7 +1344,7 @@ fn score_output_cached(
         text: None,
     };
     let parse_span = profile::span(Stage::OutputParse);
-    let Ok(ot) = csyntax::parse(text) else {
+    let Ok(ot) = csyntax::parse_for_function(text, function) else {
         return unscored("output_unparsable");
     };
     let Some(odef) = csyntax::output_function(&ot, text, function) else {
