@@ -128,15 +128,15 @@ def plan(run_list, dispatch_runs=None, dispatch_corpus=None, published=None, dec
 # Keep the same data and links in all three site languages.
 QUAL_LABELS = {
     "en": ("Tool qualification (not a ranking)", "Fixed sample", "Minimum mapped rows",
-           "Tool", "Status", "Mapped / sample", "Evidence run", "Full-run failures",
+           "Tool", "Status", "Mapped / sample", "Evidence run",
            "C-only text recovery and recompilation: N/A. Joern CFG is N/A for Go and Rust. "
            "Boundary metrics are not measured until independently qualified. Unranked tools have no score."),
     "ko": ("도구 자격 검증 (순위 아님)", "고정 샘플", "유효 매핑 최소 비율",
-           "도구", "상태", "매핑 / 샘플", "증거 실행", "전체 실행 실패 내역",
+           "도구", "상태", "매핑 / 샘플", "증거 실행",
            "C 전용 텍스트 복원과 재컴파일: 해당 없음. Go와 Rust의 Joern CFG는 해당 없음. "
            "함수 경계 지표는 별도 검증 전까지 미측정. 순위에 없는 도구에는 점수를 부여하지 않습니다."),
     "zh": ("工具资格验证（非排名）", "固定样本", "有效映射最低比例",
-           "工具", "状态", "映射 / 样本", "证据运行", "完整运行失败明细",
+           "工具", "状态", "映射 / 样本", "证据运行",
            "仅适用于 C 的文本恢复与重编译：不适用。Go 和 Rust 的 Joern CFG 不适用。"
            "函数边界指标在独立验证前不测量。未排名工具没有分数。"),
 }
@@ -149,11 +149,11 @@ def add_language_audit(site, out, audit, summary):
     """
     ranking = set(summary["tools"])
     for code, mirror, _, _ in i18n.LANGS:
-        title, sample, threshold, tool_h, status_h, mapped_h, run_h, failures_h, note = QUAL_LABELS[code]
+        title, sample, threshold, tool_h, status_h, mapped_h, run_h, note = QUAL_LABELS[code]
         page = site / mirror / out.relative_to(site) / "index.html"
         html = page.read_text()
-        marker = "<!-- publication-nav -->"
-        require(html.count(marker) == 1, f"{page}: missing report navigation marker")
+        marker = "<!-- tool-status -->"
+        require(html.count(marker) == 1, f"{page}: missing the report's tool status marker")
         link = os.path.relpath(site / audit["site_path"] / "qualification.json", page.parent)
         rows = []
         for tool, entry in sorted(audit["tools"].items()):
@@ -163,25 +163,20 @@ def add_language_audit(site, out, audit, summary):
                 status = "ranked"
             elif status == "meets_threshold":
                 status = "qualified_not_ranked"
-            mapped = (f"{entry['with_valid_line_mappings']}/{entry['rows']}"
-                      if "rows" in entry else "—")
+            mapped = "—"
+            if entry.get("rows"):
+                have, of = entry["with_valid_line_mappings"], entry["rows"]
+                mapped = (f'<span class="share"><span class=meter><i style="width:{100 * have / of:.2f}%"></i>'
+                          f'</span> {have}/{of}</span>')
             run = entry.get("qualification_run")
             evidence = f'<a href="https://github.com/fission-systems/freshbench/actions/runs/{run}">{run}</a>' if run else "—"
             rows.append(f"<tr><td>{escape(tool)}</td><td>{escape(status)}</td><td>{mapped}</td><td>{evidence}</td></tr>")
-        failures = []
-        for tool in sorted(ranking):
-            data = summary.get("overall", {}).get(tool, {})
-            detail = dict(data.get("failures", {}))
-            for k in ("no_output", "unscored", "abstain", "missing"):
-                detail[k] = data.get(k, 0)
-            failures.append(f"<tr><td>{escape(tool)}</td><td>{escape(json.dumps(detail, sort_keys=True))}</td></tr>")
         section = (
             f'<h2 id="tool-qualification">{title}</h2>'
             f'<p class="mute">{sample}: {audit["sample_rows"]} · {threshold}: {audit["minimum_percent"]}% · '
-            f'<a href="{escape(link, quote=True)}">JSON</a></p><p>{note}</p>'
+            f'<a href="{escape(link, quote=True)}">JSON</a></p><p class="mute caveat">{note}</p>'
             f'<div class="table-scroll"><table><tr><th>{tool_h}</th><th>{status_h}</th>'
             f'<th>{mapped_h}</th><th>{run_h}</th></tr>{"".join(rows)}</table></div>'
-            f'<h3>{failures_h}</h3><div class="table-scroll"><table>{"".join(failures)}</table></div>'
         )
         page.write_text(html.replace(marker, marker + section))
 

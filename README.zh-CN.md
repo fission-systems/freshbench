@@ -325,8 +325,9 @@ qualify-arch 运行、架构、编译器与优化级别、总体规模、页面�
 而 Fission 总是重新运行。复用键及其检查位于 [`reuse.rs`](crates/freshbench/src/reuse.rs) 和发布
 检查中。
 
-把 `deploy` 设为 false 手动触发时，只会生成供检查的 `leaderboard-preview` 工件。落地页在 `main`
-上的 `site-bootstrap/` 目录发生变化时从该目录部署；它包含语料库统计和每个已退役语料库的一条说明，不含排名。
+把 `deploy` 设为 false 手动触发时，只会生成供检查的 `leaderboard-preview` 工件。部署排名时，落地页
+会把每个已发布的排名绘制成图表。仅当尚未发布任何排名、且 `main` 上的 `site-bootstrap/` 目录发生变化
+时，才单独从该目录部署落地页；此时它包含语料库统计和每个已退役语料库的一条说明，不含排名。
 
 ## 样本集
 

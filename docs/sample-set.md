@@ -283,7 +283,8 @@ only in being started through its built-in path instead of an adapter.
   with the tools' value range and the better direction marked, and no combined score. It is plain
   HTML/CSS, no script. Above the every-metric table, its other columns are charts
   too (`report::aux_panels`): the same values and denominators, each best first, n/a where a column
-  does not apply to a tool. The official report has both.
+  does not apply to a tool. The official report shows the three values in its ranking chart and the
+  other columns as the same charts, in its quality tab (`crate::dashboard`).
 * **About and summary pages.** Text that defines a table or explains its method is on the
   section's `about.html`, under the heading of the table it explains, and the dashboard links to
   it there (`about::split_about`). Every caveat that changes how a number is read stays on the

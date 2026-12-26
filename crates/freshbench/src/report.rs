@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bands;
 use crate::headroom::{self, Headroom};
-use crate::i18n::{common, report as tr, sample as sm, Lang, Place};
+use crate::i18n::{common, dash, report as tr, sample as sm, Lang, Place};
 use crate::rows::{Outcome, Table};
 
 /// Provenance shown on every page (from `--meta`): corpus revision, pins, notes.
@@ -698,11 +698,28 @@ const THEME_JS: &str = include_str!("report-theme.js");
 const BASIS_JS: &str = include_str!("report-basis.js");
 /// The copy button of a summary page ([`crate::about::summary_body`]).
 const COPY_JS: &str = include_str!("report-copy.js");
+/// The index page's tabs ([`crate::dashboard::tabs`]).
+const TABS_JS: &str = include_str!("report-tabs.js");
 /// The mark in the report pages' top bar: the same file the landing page serves as logo.svg.
 const LOGO: &str = include_str!("../../../assets/logo.svg");
 
 fn page(title: &str, meta: &Meta, body: &str, at: &Place, file: &str) -> String {
     let l = at.lang;
+    // a page with tabs folds the provenance under them, so no tab ends in it
+    let (provenance_open, provenance_close) = if body.contains("data-dash") {
+        (
+            format!(
+                "<details class=\"data foot\" id=provenance><summary>{}</summary>",
+                common::PROVENANCE.get(l)
+            ),
+            "</details>",
+        )
+    } else {
+        (
+            format!("<h2 id=provenance>{}</h2>", common::PROVENANCE.get(l)),
+            "",
+        )
+    };
     let mut pins = String::new();
     for (k, v) in &meta.pins {
         let _ = write!(
@@ -726,8 +743,8 @@ fn page(title: &str, meta: &Meta, body: &str, at: &Place, file: &str) -> String 
 <main class=shell><p class=eyebrow>{eyebrow}</p><h1>{t}</h1><p class=sub id=corpus>{corpus}</p>{lang_note}\n\
 <!-- publication-nav -->\n\
 <details class=note id=methodology><summary>{method_summary}</summary><p>{method_body}</p></details>\n\
-{body}\n<h2 id=provenance>{provenance}</h2><div class=table-scroll tabindex=0 role=region aria-label=\"{provenance_table}\"><table>{pins}</table></div><ul>{notes}</ul>\n\
-<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}{COPY_JS}</script></body></html>\n",
+{body}\n{provenance_open}<div class=table-scroll tabindex=0 role=region aria-label=\"{provenance_table}\"><table>{pins}</table></div><ul>{notes}</ul>{provenance_close}\n\
+<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}{COPY_JS}{TABS_JS}</script></body></html>\n",
         body = scroll_tables(body, l),
         t = esc(title),
         corpus = esc(&meta.corpus),
@@ -739,6 +756,8 @@ fn page(title: &str, meta: &Meta, body: &str, at: &Place, file: &str) -> String 
         primary = common::PRIMARY.get(l),
         leaderboard = common::LEADERBOARD.get(l),
         provenance = common::PROVENANCE.get(l),
+        provenance_open = provenance_open,
+        provenance_close = provenance_close,
         methodology = tr::METHODOLOGY.get(l),
         eyebrow = tr::EYEBROW.get(l),
         method_summary = tr::METHOD_SUMMARY.get(l),
@@ -835,7 +854,7 @@ pub fn section_page_file(
 <a href=\"../index.html#methodology\">{methodology}</a><a href=\"index.html\"{current}>{section}</a></nav>\
 <div class=end>{switcher}<a href=\"https://github.com/fission-systems/freshbench\">GitHub</a>{theme}</div></div></header>\n\
 <main class=shell>{body}\n\
-<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}{COPY_JS}</script></body></html>\n",
+<footer>{footer}</footer>\n</main><script>{THEME_JS}{BASIS_JS}{COPY_JS}{TABS_JS}</script></body></html>\n",
         t = esc(title),
         body = scroll_tables(body, l),
         lang = l.tag(),
@@ -855,6 +874,12 @@ pub fn section_page_file(
 }
 
 pub fn dim_table(s: &Summary, dim: &str, order: &[&str], l: Lang) -> String {
+    dim_table_with(s, dim, order, l, false)
+}
+
+/// [`dim_table`]; `heat` shades each cell by its rate against the table's
+/// highest.
+fn dim_table_with(s: &Summary, dim: &str, order: &[&str], l: Lang, heat: bool) -> String {
     let Some(m) = s.by.get(dim) else {
         return String::new();
     };
@@ -865,6 +890,10 @@ pub fn dim_table(s: &Summary, dim: &str, order: &[&str], l: Lang) -> String {
             (*v).clone(),
         )
     });
+    let top = m
+        .values()
+        .flat_map(|cells| cells.values().map(|c| c.rate()))
+        .fold(0.0, f64::max);
     let mut h = String::from("<table><tr><th></th>");
     for t in &s.tools {
         let _ = write!(h, "<th>{}</th>", esc(t));
@@ -891,7 +920,13 @@ pub fn dim_table(s: &Summary, dim: &str, order: &[&str], l: Lang) -> String {
                             )
                         })
                         .unwrap_or_default();
-                    let _ = write!(h, "<td>{}{range}</td>", pct(c.rate()));
+                    let shade = if heat {
+                        let share = if top > 0.0 { c.rate() / top } else { 0.0 };
+                        format!(" class=heat style=\"--v:{share:.2}\"")
+                    } else {
+                        String::new()
+                    };
+                    let _ = write!(h, "<td{shade}>{}{range}</td>", pct(c.rate()));
                 }
                 None => h += "<td class=mute>-</td>",
             }
@@ -1066,10 +1101,6 @@ fn rank_text(r: Option<&(usize, bool)>) -> String {
 /// Function boundaries for every tool that took part, boundary-only tools
 /// included, ranked by start F1 without unwind tables (with them, the
 /// tables hand every boundary out on x86-64 and AArch64).
-fn render_boundaries(x: &Extras, l: Lang) -> String {
-    boundaries_section(x, l)
-}
-
 /// The function-boundaries section, ranked by start F1 without unwind
 /// tables: the leaderboard's and the sample page's.
 pub fn boundaries_section(x: &Extras, l: Lang) -> String {
@@ -1281,14 +1312,12 @@ fn render_main(s: &Summary, x: &Extras, l: Lang) -> String {
     };
     let (order, scored) = view(RankBasis::Scored);
     if s.common_rows > 0 {
-        b += &basis_toggle(s.common_rows, l);
         b += &basis_view(RankBasis::Scored, &scored);
         b += &basis_view(RankBasis::Common, &view(RankBasis::Common).1);
     } else {
         b += &scored;
     }
     b += &crate::intervals::render_in(s, &order, l);
-    b += &render_boundaries(x, l);
     if s.distance_unmeasured > 0 {
         let _ = write!(
             b,
@@ -1296,6 +1325,12 @@ fn render_main(s: &Summary, x: &Extras, l: Lang) -> String {
             tr::UNMEASURED_P.fill(l, &[&num(s.distance_unmeasured)])
         );
     }
+    b
+}
+
+/// What each tool cost, as a table.
+fn render_cost(x: &Extras, l: Lang) -> String {
+    let mut b = String::new();
     if let Some(sp) = &x.speed {
         let _ = write!(
             b,
@@ -1345,7 +1380,6 @@ fn render_main(s: &Summary, x: &Extras, l: Lang) -> String {
             }
         }
         b += "</table>";
-        b += &render_pareto(s, x, l);
     }
     b
 }
@@ -1421,6 +1455,45 @@ pub fn render_recovery(s: &Summary, l: Lang, data: &str) -> String {
 /// tool scored (lower is better) against its decompile CPU time per
 /// function, on a log scale. A tool no
 /// other tool beats on both is on the front.
+/// The box a scatter label takes, `(x0, y0, x1, y1)`, from its text anchor.
+fn label_box(x: f64, y: f64, end: bool, text: &str) -> (f64, f64, f64, f64) {
+    let wide = 6.6 * text.chars().count() as f64;
+    let x0 = if end { x - wide } else { x };
+    (x0, y - 11.0, x0 + wide, y + 3.0)
+}
+
+/// Where each point's label goes, `(x, baseline, anchored at its end)`: the
+/// first place around the point that covers no point and no earlier label and
+/// stays inside the chart, else above and to the right.
+fn place_labels(points: &[(f64, f64, &str)], w: f64, h: f64) -> Vec<(f64, f64, bool)> {
+    let hit = |a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)| {
+        a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+    };
+    let mut taken: Vec<_> = points
+        .iter()
+        .map(|p| (p.0 - 6.0, p.1 - 6.0, p.0 + 6.0, p.1 + 6.0))
+        .collect();
+    points
+        .iter()
+        .map(|&(px, py, text)| {
+            let at = [-6.0, 14.0, -21.0, 29.0, -36.0, 44.0]
+                .into_iter()
+                .flat_map(|dy| [(px + 8.0, py + dy, false), (px - 8.0, py + dy, true)])
+                .find(|&(x, y, end)| {
+                    let b = label_box(x, y, end, text);
+                    b.0 >= 0.0
+                        && b.1 >= 0.0
+                        && b.2 <= w
+                        && b.3 <= h
+                        && !taken.iter().any(|&t| hit(t, b))
+                })
+                .unwrap_or((px + 8.0, py - 6.0, false));
+            taken.push(label_box(at.0, at.1, at.2, text));
+            at
+        })
+        .collect()
+}
+
 fn render_pareto(s: &Summary, x: &Extras, l: Lang) -> String {
     let Some(sp) = x.speed.as_ref().and_then(|sp| sp.overall.get("decompile")) else {
         return String::new();
@@ -1446,7 +1519,7 @@ fn render_pareto(s: &Summary, x: &Extras, l: Lang) -> String {
         !pts.iter()
             .any(|&(_, c2, d2)| c2 <= c && d2 <= d && (c2 < c || d2 < d))
     };
-    let (w, h, pad) = (640.0, 300.0, 48.0);
+    let (w, h, pad) = (1040.0, 360.0, 48.0);
     let lx: Vec<f64> = pts.iter().map(|p| p.1.log10()).collect();
     let x0 = lx.iter().copied().fold(f64::MAX, f64::min).floor();
     let x1 = lx
@@ -1510,22 +1583,31 @@ fn render_pareto(s: &Summary, x: &Extras, l: Lang) -> String {
             v
         );
     }
-    for p in &pts {
-        let on = front(p);
+    let labels: Vec<String> = pts
+        .iter()
+        .map(|p| {
+            let coverage = s.distance.get(p.0).map_or(0.0, |d| d.coverage);
+            format!("{} \u{b7} {}", p.0, pct(coverage))
+        })
+        .collect();
+    let marks: Vec<(f64, f64, &str)> = pts
+        .iter()
+        .zip(&labels)
+        .map(|(p, t)| (px(p.1), py(p.2), t.as_str()))
+        .collect();
+    for (p, (&(cx, cy, label), (tx, ty, end))) in
+        pts.iter().zip(marks.iter().zip(place_labels(&marks, w, h)))
+    {
         let _ = write!(
             b,
-            "<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"5\" fill=\"{}\" stroke=\"var(--acc)\" stroke-width=\"1.5\"><title>{}: {:.1} ms, {:.1}</title></circle>\
-<text x=\"{:.1}\" y=\"{:.1}\" fill=\"var(--fg)\">{} · {}</text>",
-            px(p.1),
-            py(p.2),
-            if on { "var(--acc)" } else { "var(--surface)" },
+            "<circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"5\" fill=\"{}\" stroke=\"var(--acc)\" stroke-width=\"1.5\"><title>{}: {:.1} ms, {:.1}</title></circle>\
+<text x=\"{tx:.1}\" y=\"{ty:.1}\" fill=\"var(--fg)\"{}>{}</text>",
+            if front(p) { "var(--acc)" } else { "var(--surface)" },
             esc(p.0),
             p.1,
             p.2,
-            px(p.1) + 8.0,
-            py(p.2) - 6.0,
-            esc(p.0),
-            pct(s.distance.get(p.0).map_or(0.0, |d| d.coverage))
+            if end { " text-anchor=end" } else { "" },
+            esc(label)
         );
     }
     b += "</svg></div>";
@@ -1580,11 +1662,309 @@ fn report_title(meta: &Meta, l: Lang) -> &str {
     }
 }
 
+/// The ranking as a chart on both bases, the neighbours' differences, and the
+/// main table behind a click.
+fn rank_tab(s: &Summary, x: &Extras, l: Lang) -> String {
+    use crate::dashboard::{details, differences, ranking, Diff, RankLabels, RankRow};
+    let labels = RankLabels {
+        chart: dash::RANK_ARIA.get(l),
+        tool: tr::TOOL.get(l),
+        distance: dash::DISTANCE.get(l),
+        coverage: dash::COVERAGE.get(l),
+        perfect: dash::PERFECT.get(l),
+    };
+    // one axis for both views, so switching does not rescale the bars
+    let max = s
+        .distance
+        .values()
+        .filter(|d| d.scored > 0)
+        .flat_map(|d| [Some(d.mean), (s.common_rows > 0).then_some(d.common_mean)])
+        .flatten()
+        .fold(0.0, f64::max);
+    let view = |basis: RankBasis| -> String {
+        let ranks = distance_ranks_on(s, basis);
+        let rows: Vec<RankRow> = distance_order_on(s, basis)
+            .into_iter()
+            .map(|t| {
+                let d = s.distance.get(t).cloned().unwrap_or_default();
+                let mean = basis.mean(s, &d);
+                RankRow {
+                    tool: t.clone(),
+                    rank: match ranks.get(t) {
+                        Some((k, true)) => format!("{k} \u{2248}"),
+                        Some((k, false)) => k.to_string(),
+                        None => "-".into(),
+                    },
+                    lo: mean.map_or(0.0, |m| m.1),
+                    hi: mean.map_or(0.0, |m| m.0),
+                    scored: if mean.is_some() { d.scored } else { 0 },
+                    rows: d.rows,
+                    coverage: d.coverage,
+                    perfect: s.overall.get(t).map(|o| o.perfect_rate),
+                }
+            })
+            .collect();
+        ranking(
+            &rows,
+            max,
+            basis.name(),
+            basis == RankBasis::Common,
+            &labels,
+        )
+    };
+    let mut b = basis_toggle(s.common_rows, l);
+    // marked for the landing page, which copies this block (ci/assemble_landing.py)
+    let _ = write!(
+        b,
+        "<!-- ranking -->{}<!-- /ranking -->",
+        view(RankBasis::Scored)
+    );
+    if s.common_rows > 0 {
+        b += &view(RankBasis::Common);
+    }
+    let _ = write!(b, "<p class=\"mute caveat\">{}</p>", dash::CAVEAT.get(l));
+
+    // each tool against the one ranked next, on the rows both scored
+    let order: Vec<&String> = distance_order(s)
+        .into_iter()
+        .filter(|t| s.distance.get(*t).is_some_and(|d| d.scored > 0))
+        .collect();
+    let diffs: Vec<Diff> = order
+        .windows(2)
+        .filter_map(|w| {
+            let d = s.clustered.function.pair(w[0], w[1])?.mean_diff?;
+            let order = crate::intervals::neighbour_order(s, w[0], w[1]);
+            Some(Diff {
+                a: w[0].clone(),
+                b: w[1].clone(),
+                est: d.est,
+                lo: d.lo,
+                hi: d.hi,
+                verdict: match order {
+                    Some(crate::intervals::Order::Separated) => "separated",
+                    Some(crate::intervals::Order::Reversed) => "reversed on common rows",
+                    _ => "not separated",
+                }
+                .into(),
+                apart: order == Some(crate::intervals::Order::Separated),
+            })
+        })
+        .collect();
+    if !diffs.is_empty() {
+        let _ = write!(
+            b,
+            "<h2 id=differences>{}</h2><p class=mute>{}</p>{}",
+            dash::DIFF_H.get(l),
+            dash::DIFF_P.get(l),
+            differences(&diffs, dash::DIFF_H.get(l))
+        );
+    }
+    b += &details(dash::SHOW_TABLE.get(l), &render_main(s, x, l));
+    let _ = write!(b, "<p class=mute>{}</p>", tr::PER_TOOL_P.get(l));
+    b
+}
+
+/// The other quality metrics as charts, their tables behind a click.
+fn quality_tab(s: &Summary, meta: &Meta, x: &Extras, l: Lang) -> String {
+    use crate::dashboard::details;
+    let order = distance_order(s);
+    let mut b: String = glance_list(
+        s,
+        x.boundaries.as_ref(),
+        None,
+        &order,
+        &index_glance(meta),
+        l,
+    )
+    .into_iter()
+    .filter(|(id, _)| matches!(*id, "perfect" | "types" | "recompile" | "boundaries"))
+    .map(|(_, p)| p)
+    .collect();
+    if !b.is_empty() {
+        b = format!(
+            "<p class=mute>{}</p><div class=glance>{b}</div>",
+            crate::i18n::glance::P_REPORT.get(l)
+        );
+    }
+    b += &aux_panels(s, x, meta.language, &s.tools.iter().collect::<Vec<_>>(), l);
+    b += &render_partial(s, l);
+    let mut aux = format!(
+        "<h2 id=auxiliary>{}</h2><!--about--><p class=mute>{}</p><!--/about-->",
+        tr::AUX_H.get(l),
+        if x.no_recompile {
+            tr::AUX_P_NO_RECOMPILE
+        } else {
+            tr::AUX_P
+        }
+        .fill(l, &[&num(s.rows), &num(s.common_rows)])
+    );
+    aux += &aux_table(s, x, meta.language, l, AuxOptions { gap_links: true });
+    b += &details(dash::SHOW_TABLE.get(l), &aux);
+    b += &details(tr::NAV_BOUNDARIES.get(l), &boundaries_section(x, l));
+    b += &details(
+        tr::RECOVERY_H.get(l),
+        &render_recovery(s, l, "summary.json"),
+    );
+    b
+}
+
+fn index_glance(meta: &Meta) -> GlanceOptions<'static> {
+    GlanceOptions {
+        links: GlanceLinks {
+            perfect: "#auxiliary",
+            ged: "#main-metrics",
+            types: "#auxiliary",
+            recompile: "#auxiliary",
+            boundaries: "#boundaries",
+            cost: Some("#cost"),
+        },
+        language: meta.language,
+        tables: GlanceTables::Index,
+    }
+}
+
+/// CPU, memory and failed calls as charts, quality against cost, and the cost
+/// table behind a click.
+fn cost_tab(s: &Summary, meta: &Meta, x: &Extras, l: Lang) -> String {
+    use crate::dashboard::details;
+    use crate::glance::{self, Bar, Better, Panel};
+    use crate::i18n::glance as gx;
+    let Some(dec) = x.speed.as_ref().and_then(|sp| sp.overall.get("decompile")) else {
+        return details(dash::SHOW_TABLE.get(l), &render_cost(x, l));
+    };
+    let order = distance_order(s);
+    let mut b: String = glance_list(s, None, x.speed.as_ref(), &order, &index_glance(meta), l)
+        .into_iter()
+        .filter(|(id, _)| *id == "cpu")
+        .map(|(_, p)| p)
+        .collect();
+    let lower = |id: &str, title: crate::i18n::Text, unit: &str, mut bars: Vec<Bar>| {
+        let max = bars.iter().filter_map(|b| b.value).fold(0.0, f64::max);
+        glance::best_first(&mut bars, Better::Lower);
+        glance::panel(&Panel {
+            view: None,
+            id: id.into(),
+            title: title.get(l).into(),
+            unit: unit.into(),
+            better: Better::Lower,
+            better_text: gx::LOWER.get(l).into(),
+            na_text: gx::NA.get(l).into(),
+            link: Some(("#cost".into(), gx::SEE_TABLE.get(l).into())),
+            max,
+            bars,
+        })
+    };
+    type Value = fn(&crate::speed::Speed) -> f64;
+    let extra: [(&str, crate::i18n::Text, &str, Value); 2] = [
+        ("memory", tr::PEAK_MEMORY, "MB", |v| v.max_rss_mb),
+        ("failed", tr::FAILED_CALLS, "", |v| v.failed_calls as f64),
+    ];
+    for (id, title, unit, value) in extra {
+        let bars = order
+            .iter()
+            .map(|t| {
+                let v = dec.get(*t).map(value);
+                Bar {
+                    tool: t.to_string(),
+                    value: v,
+                    interval: None,
+                    label: v.map(|v| format!("{v:.0}")).unwrap_or_default(),
+                }
+            })
+            .collect();
+        b += &lower(id, title, unit, bars);
+    }
+    let mut b = format!("<div class=glance>{b}</div>");
+    b += &render_pareto(s, x, l);
+    b += &details(dash::SHOW_TABLE.get(l), &render_cost(x, l));
+    b
+}
+
+/// The perfect rate by size, architecture, compiler and level, shaded.
+fn breakdown_tab(s: &Summary, l: Lang) -> String {
+    let band_order: Vec<&str> = bands::labels().chain([bands::UNKNOWN]).collect();
+    let parts = [
+        (
+            "size",
+            tr::SIZE_H.get(l),
+            dim_table_with(s, "band", &band_order, l, true),
+        ),
+        (
+            "architecture",
+            tr::BY_ARCHITECTURE.get(l),
+            dim_table_with(s, "arch", &["x86_64", "i686", "aarch64", "armv7"], l, true),
+        ),
+        (
+            "compiler",
+            tr::BY_COMPILER.get(l),
+            dim_table_with(s, "compiler", &["gcc", "clang", "msvc", "mingw"], l, true),
+        ),
+        (
+            "optimization",
+            tr::BY_OPTIMIZATION.get(l),
+            dim_table_with(
+                s,
+                "config",
+                &["O0", "O1", "O2", "O3", "Os", "O2-noinline"],
+                l,
+                true,
+            ),
+        ),
+    ];
+    let mut b = String::new();
+    for (id, title, table) in parts {
+        if !table.is_empty() {
+            let _ = write!(b, "<h2 id={id}>{title}</h2>{table}");
+        }
+    }
+    if !b.is_empty() {
+        let _ = write!(
+            b,
+            "<p class=mute>{} {}</p>",
+            dash::HEAT_P.get(l),
+            tr::SIZE_P.get(l)
+        );
+    }
+    b
+}
+
+/// What happened to every row of every tool. `<!-- tool-status -->` is where
+/// ci/corpus_pages.py puts the qualification of a corpus that has one.
+fn run_tab(s: &Summary, l: Lang) -> String {
+    use crate::dashboard::{outcomes, Outcomes};
+    let rows: Vec<Outcomes> = distance_order(s)
+        .into_iter()
+        .filter_map(|t| {
+            let o = s.overall.get(t)?;
+            let note: Vec<String> = o
+                .failures
+                .iter()
+                .map(|(k, v)| format!("{k} {}", num(*v)))
+                .collect();
+            Some(Outcomes {
+                tool: t.clone(),
+                parts: [o.scored, o.unscored, o.no_output, o.abstain, o.missing],
+                note: note.join(" \u{00b7} "),
+            })
+        })
+        .collect();
+    format!(
+        "<h2 id=outcomes>{}</h2>{}<!-- tool-status -->",
+        dash::OUTCOME_H.get(l),
+        outcomes(
+            &rows,
+            ["scored", "unscored", "no_output", "abstain", "missing"],
+            dash::OUTCOME_H.get(l),
+            dash::SHOW_TABLE.get(l)
+        )
+    )
+}
+
 /// The index page and its about page (the text marked with
 /// [`crate::about::about`]), in the language of `at`.
 pub fn index_pages_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> (String, String) {
     let l = at.lang;
-    let mut b = String::from("<div class=stats>");
+    let mut b = String::from("<div class=\"stats compact\">");
     for (label, v) in [
         (tr::STAT_ROWS, s.rows),
         (tr::STAT_TOOLS, s.tools.len() as u64),
@@ -1599,95 +1979,28 @@ pub fn index_pages_at(s: &Summary, meta: &Meta, x: &Extras, at: &Place) -> (Stri
         );
     }
     b += "</div>";
-    // the tables below at a glance, each chart best first
-    let grid = glance_panels(
-        s,
-        x.boundaries.as_ref(),
-        x.speed.as_ref(),
-        &distance_order(s),
-        &GlanceOptions {
-            links: GlanceLinks {
-                perfect: "#auxiliary",
-                ged: "#main-metrics",
-                types: "#auxiliary",
-                recompile: "#auxiliary",
-                boundaries: "#boundaries",
-                cost: Some("#main-metrics"),
-            },
-            language: meta.language,
-            tables: GlanceTables::Index,
-        },
-        l,
-    );
-    if !grid.is_empty() {
-        let _ = write!(
-            b,
-            "<section class=glance-block aria-labelledby=glance-h><h2 id=glance-h>{}</h2><p class=mute>{}</p>{}{grid}</section>",
-            crate::i18n::glance::H.get(l),
-            crate::i18n::glance::P_REPORT.get(l),
-            basis_toggle(s.common_rows, l)
-        );
-    }
-    b += &metric_facets_block(s, &distance_order(s), l);
     let _ = write!(
         b,
-        "<nav class=section-nav aria-label=\"{}\">",
-        tr::SECTIONS.get(l)
-    );
-    for (href, label) in [
-        ("#main-metrics", tr::MAIN_H),
-        ("#boundaries", tr::NAV_BOUNDARIES),
-        ("#auxiliary", tr::NAV_AUXILIARY),
-        ("#recovery", tr::RECOVERY_H),
-        ("#architecture", tr::NAV_ARCHITECTURE),
-        ("#compiler", tr::NAV_COMPILER),
-        ("#optimization", tr::NAV_OPTIMIZATION),
-    ] {
-        let _ = write!(b, "<a href=\"{href}\">{}</a>", label.get(l));
-    }
-    let _ = write!(
-        b,
-        "<a href=\"{}\">JSON</a><a href=\"about.html\">{}</a><a href=\"summary.html\">{}</a></nav>",
-        at.data("summary.json"),
+        "<nav class=page-links><a href=\"about.html\">{}</a><a href=\"summary.html\">{}</a><a href=\"{}\">JSON</a></nav>",
         common::PAGE_ABOUT.get(l),
-        common::PAGE_SUMMARY.get(l)
+        common::PAGE_SUMMARY.get(l),
+        at.data("summary.json")
     );
-    b += &render_main(s, x, l);
-    let _ = write!(
-        b,
-        "<h2 id=auxiliary>{}</h2><!--about--><p class=mute>{}</p><!--/about-->",
-        tr::AUX_H.get(l),
-        if x.no_recompile {
-            tr::AUX_P_NO_RECOMPILE
-        } else {
-            tr::AUX_P
-        }
-        .fill(l, &[&num(s.rows), &num(s.common_rows)])
-    );
-    b += &aux_panels(s, x, meta.language, &s.tools.iter().collect::<Vec<_>>(), l);
-    b += &aux_table(s, x, meta.language, l, AuxOptions { gap_links: true });
-    b += &render_partial(s, l);
-    b += &render_recovery(s, l, "summary.json");
-    let band_order: Vec<&str> = bands::labels().chain([bands::UNKNOWN]).collect();
-    let _ = write!(
-        b,
-        "<h2 id=size>{}</h2><p class=mute>{}</p>",
-        tr::SIZE_H.get(l),
-        tr::SIZE_P.get(l)
-    );
-    b += &dim_table(s, "band", &band_order, l);
-    let _ = write!(b, "<h2 id=architecture>{}</h2>", tr::BY_ARCHITECTURE.get(l));
-    b += &dim_table(s, "arch", &["x86_64", "i686", "aarch64", "armv7"], l);
-    let _ = write!(b, "<h2 id=compiler>{}</h2>", tr::BY_COMPILER.get(l));
-    b += &dim_table(s, "compiler", &["gcc", "clang", "msvc", "mingw"], l);
-    let _ = write!(b, "<h2 id=optimization>{}</h2>", tr::BY_OPTIMIZATION.get(l));
-    b += &dim_table(
-        s,
-        "config",
-        &["O0", "O1", "O2", "O3", "Os", "O2-noinline"],
-        l,
-    );
-    let _ = write!(b, "<p>{}</p>", tr::PER_TOOL_P.get(l));
+    b += &crate::dashboard::tabs(&[
+        ("rank", dash::TAB_RANK.get(l), &rank_tab(s, x, l)),
+        (
+            "quality",
+            dash::TAB_QUALITY.get(l),
+            &quality_tab(s, meta, x, l),
+        ),
+        ("cost", dash::TAB_COST.get(l), &cost_tab(s, meta, x, l)),
+        (
+            "breakdown",
+            dash::TAB_BREAKDOWN.get(l),
+            &breakdown_tab(s, l),
+        ),
+        ("run", dash::TAB_RUN.get(l), &run_tab(s, l)),
+    ]);
     let title = report_title(meta, l);
     let (b, parts) = crate::about::split_about(&b, l);
     (
@@ -1800,11 +2113,24 @@ pub fn glance_panels(
     opts: &GlanceOptions,
     l: Lang,
 ) -> String {
+    let panels = glance_list(s, boundaries, speed, order, opts, l);
+    crate::glance::grid(&panels.into_iter().map(|(_, p)| p).collect::<Vec<_>>())
+}
+
+/// The panels of [`glance_panels`], each with the metric it shows.
+fn glance_list(
+    s: &Summary,
+    boundaries: Option<&crate::boundaries::Summary>,
+    speed: Option<&crate::speed::Summary>,
+    order: &[&String],
+    opts: &GlanceOptions,
+    l: Lang,
+) -> Vec<(&'static str, String)> {
     let links = &opts.links;
     use crate::glance::{self, Bar, Better, Panel};
     use crate::i18n::glance as gx;
     if order.is_empty() {
-        return String::new();
+        return Vec::new();
     }
     let mk_in = |view: Option<glance::View>,
                  id: &str,
@@ -1872,14 +2198,17 @@ pub fn glance_panels(
             share(t, o.map(|o| o.perfect_rate), iv)
         })
         .collect();
-    panels.push(mk(
+    panels.push((
         "perfect",
-        gx::PERFECT,
-        gx::UNIT_PCT.get(l),
-        Better::Higher,
-        Some(links.perfect),
-        1.0,
-        bars,
+        mk(
+            "perfect",
+            gx::PERFECT,
+            gx::UNIT_PCT.get(l),
+            Better::Higher,
+            Some(links.perfect),
+            1.0,
+            bars,
+        ),
     ));
 
     // mean GED (the upper bound) over the rows a tool scored, none when it
@@ -1922,15 +2251,18 @@ pub fn glance_panels(
             hidden: basis == RankBasis::Common,
         })
     };
-    panels.push(mk_in(
-        view(RankBasis::Scored),
+    panels.push((
         "mean-ged",
-        gx::MEAN_GED,
-        gx::UNIT_EDITS.get(l),
-        Better::Lower,
-        Some(links.ged),
-        max,
-        bars,
+        mk_in(
+            view(RankBasis::Scored),
+            "mean-ged",
+            gx::MEAN_GED,
+            gx::UNIT_EDITS.get(l),
+            Better::Lower,
+            Some(links.ged),
+            max,
+            bars,
+        ),
     ));
     if common {
         let mean = |t: &String| s.distance.get(t).and_then(|d| RankBasis::Common.mean(s, d));
@@ -1960,15 +2292,18 @@ pub fn glance_panels(
             })
             .collect();
         let max = top(&bars);
-        panels.push(mk_in(
-            view(RankBasis::Common),
+        panels.push((
             "mean-ged-common",
-            gx::MEAN_GED_COMMON,
-            gx::UNIT_EDITS.get(l),
-            Better::Lower,
-            Some(links.ged),
-            max,
-            bars,
+            mk_in(
+                view(RankBasis::Common),
+                "mean-ged-common",
+                gx::MEAN_GED_COMMON,
+                gx::UNIT_EDITS.get(l),
+                Better::Lower,
+                Some(links.ged),
+                max,
+                bars,
+            ),
         ));
     }
 
@@ -1988,14 +2323,17 @@ pub fn glance_panels(
             share(t, v, None)
         })
         .collect();
-    panels.push(mk(
+    panels.push((
         "types",
-        gx::TYPES,
-        gx::UNIT_PCT.get(l),
-        Better::Higher,
-        Some(links.types),
-        1.0,
-        bars,
+        mk(
+            "types",
+            gx::TYPES,
+            gx::UNIT_PCT.get(l),
+            Better::Higher,
+            Some(links.types),
+            1.0,
+            bars,
+        ),
     ));
 
     // recompilation, when the run measured it
@@ -2011,14 +2349,17 @@ pub fn glance_panels(
                 )
             })
             .collect();
-        panels.push(mk(
+        panels.push((
             "recompile",
-            gx::RECOMPILE,
-            gx::UNIT_PCT.get(l),
-            Better::Higher,
-            Some(links.recompile),
-            1.0,
-            bars,
+            mk(
+                "recompile",
+                gx::RECOMPILE,
+                gx::UNIT_PCT.get(l),
+                Better::Higher,
+                Some(links.recompile),
+                1.0,
+                bars,
+            ),
         ));
     }
 
@@ -2050,14 +2391,17 @@ pub fn glance_panels(
                 }
             })
             .collect();
-        panels.push(mk(
+        panels.push((
             "boundaries",
-            gx::BOUNDARY_F1,
-            "F1",
-            Better::Higher,
-            Some(links.boundaries),
-            1.0,
-            bars,
+            mk(
+                "boundaries",
+                gx::BOUNDARY_F1,
+                "F1",
+                Better::Higher,
+                Some(links.boundaries),
+                1.0,
+                bars,
+            ),
         ));
     }
 
@@ -2076,17 +2420,20 @@ pub fn glance_panels(
             })
             .collect();
         let max = top(&bars);
-        panels.push(mk(
+        panels.push((
             "cpu",
-            gx::CPU_MS,
-            gx::UNIT_MS.get(l),
-            Better::Lower,
-            links.cost,
-            max,
-            bars,
+            mk(
+                "cpu",
+                gx::CPU_MS,
+                gx::UNIT_MS.get(l),
+                Better::Lower,
+                links.cost,
+                max,
+                bars,
+            ),
         ));
     }
-    glance::grid(&panels)
+    panels
 }
 
 /// Registered tools with an official mark in `assets/tools/` (the CSS in
@@ -3441,7 +3788,7 @@ mod tests {
             speed: None,
             no_recompile: false,
         };
-        let html = render_boundaries(&x, Lang::En);
+        let html = boundaries_section(&x, Lang::En);
         let row = |t: &str| {
             let i = html.find(&format!("<td>{t}</td>")).unwrap();
             html[..i]
@@ -3457,6 +3804,42 @@ mod tests {
         assert_eq!(row("ghidra"), "2=");
         assert_eq!(row("b2r2"), "2=");
         assert!(html.find("borer").unwrap() < html.find("ghidra").unwrap());
+    }
+
+    /// Points close together keep their labels readable: no label over
+    /// another or over a point, none outside the chart.
+    #[test]
+    fn close_scatter_points_keep_their_labels_apart() {
+        let pts = [
+            (400.0, 100.0, "ghidra \u{b7} 61.1%"),
+            (404.0, 101.0, "angr \u{b7} 78.7%"),
+            (398.0, 90.0, "borer \u{b7} 76.6%"),
+            (636.0, 100.0, "r2dec \u{b7} 92.9%"),
+        ];
+        let placed = place_labels(&pts, 640.0, 300.0);
+        let boxes: Vec<_> = placed
+            .iter()
+            .zip(pts)
+            .map(|(&(x, y, end), p)| label_box(x, y, end, p.2))
+            .collect();
+        let hit = |a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)| {
+            a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+        };
+        for (i, &a) in boxes.iter().enumerate() {
+            assert!(
+                a.0 >= 0.0 && a.1 >= 0.0 && a.2 <= 640.0 && a.3 <= 300.0,
+                "{a:?}"
+            );
+            for &b in &boxes[..i] {
+                assert!(!hit(a, b), "{a:?} {b:?}");
+            }
+            for p in pts {
+                assert!(
+                    !hit(a, (p.0 - 5.0, p.1 - 5.0, p.0 + 5.0, p.1 + 5.0)),
+                    "{a:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -3925,21 +4308,29 @@ mod tests {
         assert_eq!(order, ["z", "m", "a"]);
         let at = Place::new(Lang::En, "test");
         let html = render_index_at(&s, &Meta::default(), &Extras::default(), &at);
-        let block = html.find("<section class=glance-block").unwrap();
-        assert!(html.find("<div class=stats>").unwrap() < block);
-        assert!(block < html.find("<h2 id=main-metrics>").unwrap());
-        // mean GED, lower first: the rank order here
-        let ged = figure(&html, "mean-ged");
+        assert!(
+            html.find("<div class=\"stats compact\">").unwrap()
+                < html.find("<div class=dash data-dash>").unwrap()
+        );
+        // the ranking is the first tab, its rows in rank order
+        let rank = tab(&html, "rank");
+        assert!(html.find("id=tab-rank ").unwrap() < html.find("id=tab-quality ").unwrap());
         let pos: Vec<usize> = order
             .iter()
-            .map(|t| ged.find(&format!(">{t}<")).unwrap())
+            .map(|t| {
+                rank.find(&format!("<span translate=no>{t}</span>"))
+                    .unwrap()
+            })
             .collect();
         assert!(pos.windows(2).all(|w| w[0] < w[1]), "{pos:?}");
+        // the landing page copies this block (ci/assemble_landing.py)
+        assert!(rank.contains("<!-- ranking --><div class=rank "), "{rank}");
+        assert!(rank.contains("</div><!-- /ranking -->"), "{rank}");
         // perfect rate, higher first: z (100%), then the 0% ones by name
         let first = figure(&html, "perfect");
         assert!(first.find(">z<").unwrap() < first.find(">a<").unwrap());
         assert!(first.find(">a<").unwrap() < first.find(">m<").unwrap());
-        assert!(html.contains(crate::i18n::glance::P_REPORT.get(Lang::En)));
+        assert!(tab(&html, "quality").contains(crate::i18n::glance::P_REPORT.get(Lang::En)));
         assert!(first.contains("<a href=\"#auxiliary\">"));
     }
 
@@ -4028,9 +4419,11 @@ mod tests {
         let s = flipped_on_common_rows();
         let at = Place::new(Lang::En, "test");
         let html = render_index_at(&s, &Meta::default(), &Extras::default(), &at);
-        let aux = &html[html.find("<h2 id=auxiliary>").unwrap()..];
-        let grid = aux.find("id=glance-aux-union>").unwrap();
-        assert!(grid < aux.find("<table>").unwrap());
+        let quality = tab(&html, "quality");
+        let grid = quality.find("id=glance-aux-union>").unwrap();
+        let folded = quality.find("<details class=data>").unwrap();
+        let heading = quality.find("<h2 id=auxiliary>").unwrap();
+        assert!(grid < folded && folded < heading, "{quality}");
     }
 
     /// Marked prose leaves the page for the about page, grouped under the
@@ -4208,13 +4601,17 @@ mod tests {
 
     /// The index has the block right after the glance block, with no 3D script.
     #[test]
-    fn index_has_the_metric_facets_after_the_glance_block() {
+    fn index_ranking_shows_distance_coverage_and_perfect_together() {
         let s = flipped_on_common_rows();
         let at = Place::new(Lang::En, "test");
         let html = render_index_at(&s, &Meta::default(), &Extras::default(), &at);
-        let glance = html.find("<section class=glance-block").unwrap();
-        let block = html.find("<section class=metric-facets-block").unwrap();
-        assert!(glance < block && block < html.find("<h2 id=main-metrics>").unwrap());
+        let rank = tab(&html, "rank");
+        for cell in ["rank-dist", "rank-cov", "rank-perfect"] {
+            assert!(rank.contains(cell), "{cell}: {rank}");
+        }
+        // the full table is one click away
+        let folded = rank.find("<details class=data>").unwrap();
+        assert!(folded < rank.find("<h2 id=main-metrics>").unwrap());
         assert!(!html.contains("scatter3d"));
         assert!(!section_page("t", "").contains("scatter3d"));
     }
@@ -4289,10 +4686,11 @@ mod tests {
     fn main_table_has_a_common_rows_view_behind_a_toggle() {
         let s = flipped_on_common_rows();
         let html = render_main(&s, &Extras::default(), Lang::En);
-        let toggle = html.find("data-basis-toggle").unwrap();
+        // the toggle is the ranking tab's, which these views follow
+        assert!(!html.contains("data-basis-toggle"), "{html}");
         let scored = html.find("<div data-basis=scored>").unwrap();
         let common = html.find("<div data-basis=common hidden>").unwrap();
-        assert!(toggle < scored && scored < common, "{html}");
+        assert!(scored < common, "{html}");
         let scored_view = &html[scored..common];
         let common_view = &html[common..];
         let at = |v: &str, t: &str| v.find(&format!(">{t}</a>")).unwrap();
@@ -4304,11 +4702,6 @@ mod tests {
             scored_view.contains(next)
                 && !common_view[..common_view.find("</table>").unwrap()].contains(next)
         );
-        // the note on what common rows leave out comes with the common view
-        assert!(html.contains(&format!(
-            "<p class=mute data-basis=common hidden>{}</p>",
-            crate::i18n::common::BASIS_NOTE.get(Lang::En)
-        )));
     }
 
     /// Without a row every tool scored there is nothing to switch to: no
@@ -4359,11 +4752,32 @@ mod tests {
         assert!(g.find(">a</text>").unwrap() < g.find(">b</text>").unwrap());
         let at = Place::new(Lang::En, "test");
         let html = render_index_at(&s, &Meta::default(), &Extras::default(), &at);
-        let block = &html[html.find("<section class=glance-block").unwrap()..];
-        let block = &block[..block.find("</section>").unwrap()];
-        assert!(
-            block.find("data-basis-toggle").unwrap() < block.find("<div class=glance>").unwrap()
-        );
+        let rank = tab(&html, "rank");
+        let toggle = rank.find("data-basis-toggle").unwrap();
+        let scored = rank.find("data-basis=scored>").unwrap();
+        let common = rank
+            .find("data-basis=common hidden><div class=rank-head")
+            .unwrap();
+        assert!(toggle < scored && scored < common, "{rank}");
+        // the note on what common rows leave out comes with the common view
+        assert!(rank.contains(&format!(
+            "<p class=mute data-basis=common hidden>{}</p>",
+            crate::i18n::common::BASIS_NOTE.get(Lang::En)
+        )));
+        // each view in its own order
+        let at = |v: &str, t: &str| v.find(&format!("<span translate=no>{t}</span>")).unwrap();
+        assert!(at(&rank[scored..common], "a") < at(&rank[scored..common], "b"));
+        assert!(at(&rank[common..], "b") < at(&rank[common..], "a"));
+    }
+
+    /// The part of an index page behind the tab `id`.
+    fn tab<'a>(html: &'a str, id: &str) -> &'a str {
+        let start = html
+            .find(&format!("<section class=tab id=tab-{id} "))
+            .unwrap();
+        let rest = &html[start + 1..];
+        let end = rest.find("<section class=tab ").unwrap_or(rest.len());
+        &html[start..start + 1 + end]
     }
 
     /// Both report pages carry the script that switches the views.

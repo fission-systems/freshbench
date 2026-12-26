@@ -676,7 +676,8 @@ rows = sum(len(f["name"] and [1]) for t in corpus.rglob("targets.json")
 for lang in ("", "ko", "zh"):
     page = root / lang / out.relative_to(root) / "index.html"
     page.parent.mkdir(parents=True, exist_ok=True)
-    page.write_text("<h1>" + lang + str(corpus) + "</h1><!-- publication-nav -->")
+    page.write_text("<h1>" + lang + str(corpus) + "</h1><!-- publication-nav --><!-- tool-status -->"
+                    "<!-- ranking --><div class=rank></div><!-- /ranking -->")
 (out / "summary.json").write_text(json.dumps({{"summary": {{"rows": rows, "tools": ["a", "b"], "distance": [1, 2]}}}}))
 """)
         fb.chmod(0o755)
@@ -747,6 +748,11 @@ for lang in ("", "ko", "zh"):
         self.assertIn("도구 자격 검증", ko)
         self.assertNotIn("tool-qualification", root)
         self.assertIn("Tool qualification (not a ranking)", other)
+        # the qualification sits in the run tab, not above the tabs; its rate is drawn, and the
+        # failure counts are the report's own outcome chart's, not a second table of JSON
+        self.assertIn('<!-- tool-status --><h2 id="tool-qualification">', other)
+        self.assertIn('<span class=meter><i style="width:100.00%"></i></span> 4/4', other)
+        self.assertNotIn("Full-run failures", other)
         # every relative link of every page resolves
         for page in pages:
             for href in __import__("re").findall(r'href="([^"]+\.(?:html|json|md))"', page.read_text()):

@@ -380,9 +380,10 @@ then, and Fission always runs. The key and its checks are in
 [`reuse.rs`](crates/freshbench/src/reuse.rs) and the publication gate.
 
 A manual dispatch with `deploy` false only produces the `leaderboard-preview`
-artifact for inspection. The landing page is deployed from `site-bootstrap/` when
-that directory changes on `main`; it contains corpus statistics, a notice for each
-retired corpus, and no rankings.
+artifact for inspection. A ranking deploy draws each published ranking as a chart
+on the landing page. The landing page alone is deployed from `site-bootstrap/` when
+that directory changes on `main` and no ranking has been published yet; it then
+contains corpus statistics, a notice for each retired corpus, and no rankings.
 
 ## Sample set
 
