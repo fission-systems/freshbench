@@ -634,6 +634,13 @@ pub fn dedup(
     type Id = (String, String, String);
     let mut drop: BTreeMap<Option<&str>, HashSet<Id>> = BTreeMap::new();
     for report in reports {
+        anyhow::ensure!(
+            !report.unreadable_exceeds_limit(),
+            "the duplicates report has too many unreadable functions ({}/{}, limit {}%); refusing deduplicated view",
+            report.unreadable,
+            report.functions,
+            crate::clones::MAX_DEDUP_UNREADABLE_PCT,
+        );
         let l = report
             .levels
             .iter()
@@ -4021,6 +4028,29 @@ mod tests {
             crate::clones::Level::Renamed,
         );
         assert!(format!("{:#}", e.unwrap_err()).contains("armv7"));
+        // an audit that could not read more than MAX_DEDUP_UNREADABLE_PCT of functions is refused
+        let mut bad = x86;
+        bad.arch = None;
+        bad.functions = 19;
+        bad.unreadable = 1;
+        assert!(format!(
+            "{:#}",
+            dedup(
+                &t,
+                std::slice::from_ref(&bad),
+                crate::clones::Level::Renamed
+            )
+            .unwrap_err()
+        )
+        .contains("too many unreadable"));
+        bad.functions = 20;
+        bad.unreadable = 1;
+        assert!(dedup(
+            &t,
+            std::slice::from_ref(&bad),
+            crate::clones::Level::Renamed
+        )
+        .is_ok());
     }
 
     /// DecBench #6: a perfect on a source without control flow is reported
