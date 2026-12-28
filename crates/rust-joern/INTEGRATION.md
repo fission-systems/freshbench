@@ -187,3 +187,11 @@ Python suite: 217 run, OK, 15 skipped. 9 skips are the same as on `main`. The ot
 - Each cross-PR interaction above is covered by the PRs' own tests and the frozen PyJoern fixtures. Nothing was compared against Joern beyond the checked-in references.
 - **#30 is mostly redundant after #55.** With #55, any qualified non-variable `T{...}` in an expression is accepted anyway, so #30's qualified-context match only matters for the `!variables.contains(canonical)` distinction.
 - **#60 also records explicit and partial class specializations.** It records a class as a template whenever the record starts with `template`. After #44, that includes these specializations. This is harmless when the primary template is also in the source. With only a full specialization in the source (for example after header stripping), its injected name would be typed `ANY`. No test covers this case.
+
+## #70, applied on 2026-12-28
+
+[#70](https://github.com/Noelo-Lab/rust-joern/pull/70), "Give a computed goto's label edges a fixed
+order" (commit `0628bc1cb`), applied as it is, with its test `tests/computed_goto_label_order.rs`; it
+was still open upstream. A computed goto's edges came in `HashMap` order, so the same source gave a
+different CFG edge and block order on every run. FreshBench's `truth verify` caught it on two `m2-c`
+projects (run 52371224705): the rebuilt Truth Packs differed from the built ones.
