@@ -1,0 +1,153 @@
+name: prepare-m2-c
+# Assembly and preparation of the corpus m2-c from its finished qualification
+# (corpus/m2-c/README.md). Requires:
+#   1. selection/m2-c/qualification.jsonl in state `complete` or `exhausted`
+#   2. overlap/m1_renamed_fingerprints.json committed on the ref
+# Each project's artifacts are downloaded from the run that qualified it, staged via
+# build/m2_assemble_c.py, prepared per (project, arch) inside the pinned BUILD_IMAGE_M2C
+# container (`freshbench prepare --rule --exclude-renamed`, using the container's pinned
+# /opt/llvm/bin/llvm-strip, offline), assembled via `freshbench assemble`, then checked with
+# `manifest verify`, `truth build`/`verify` and `duplicates` per architecture.
+# The result is a workflow artifact for review; nothing is published or committed.
+# Dispatch within 7 days of the oldest qualifying window (src-* retention).
+# Manual only; no corpus binary is executed.
+on:
+  workflow_dispatch: {}
+permissions: { contents: read }
+concurrency: { group: qualify-m2, cancel-in-progress: false }
+env:
+  RULE: selection/m2-c/rule.json
+  SNAPSHOT: selection/m2-c
+  PRIOR: selection/m2-c/qualification.jsonl
+  EXCL_DECBENCH: overlap/decbench_token_fingerprints.json
+  EXCL_M1_RENAMED: overlap/m1_renamed_fingerprints.json
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions: { contents: read, actions: read, packages: read }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - name: preconditions
+        run: |
+          set -euo pipefail
+          test -f "$EXCL_M1_RENAMED" || { echo "missing $EXCL_M1_RENAMED (overlap/README.md)" >&2; exit 1; }
+          source ci/pins.env
+          [[ "${BUILD_IMAGE_M2C:-}" =~ ^ghcr\.io/fission-systems/freshbench-build-c@sha256:[0-9a-f]{64}$ ]]
+          echo "FB_IMAGE=$BUILD_IMAGE_M2C" >> "$GITHUB_ENV"
+          python3 build/m2_assemble_c.py qualifiers "$RULE" "$SNAPSHOT" "$PRIOR" > "$RUNNER_TEMP/qualifiers.json"
+          jq -r '.[] | "\(.index) \(.band) \(.repo) \(.commit) run \(.run_id)"' "$RUNNER_TEMP/qualifiers.json"
+      - name: room for the corpus
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          command -v mkfs.btrfs > /dev/null || { sudo apt-get update -q && sudo apt-get install -qy btrfs-progs; }
+          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          sudo truncate -s "$((free - 8))G" /m2c.btrfs
+          sudo mkfs.btrfs -q /m2c.btrfs
+          sudo mkdir /m2c
+          sudo mount -o loop,compress-force=zstd:1 /m2c.btrfs /m2c
+          sudo chown "$(id -u):$(id -g)" /m2c
+          mkdir -p /m2c/tmp /m2c/out/corpus /m2c/cb
+          echo "TMPDIR=/m2c/tmp" >> "$GITHUB_ENV"
+          df -h / /m2c
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-release-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release --locked -p freshbench
+      - name: pull pinned build image (for /opt/llvm/bin/llvm-strip)
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+          docker pull -q "$FB_IMAGE"
+          docker logout ghcr.io
+      - name: download, stage, prepare and assemble
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          fb="$PWD/target/release/freshbench"
+          arches=$(jq -r '.arches[]' "$RULE")
+          fetch() {
+            for attempt in 1 2 3; do
+              if gh run download "$1" -R "$GITHUB_REPOSITORY" -n "$2" -D "$3"; then return 0; fi
+              echo "::warning::download of $2 from run $1 failed (attempt $attempt)"; rm -rf "$3"; sleep 30
+            done
+            return 1
+          }
+          jq -c '.[]' "$RUNNER_TEMP/qualifiers.json" > "$RUNNER_TEMP/list.jsonl"
+          while read -r qline; do
+            index=$(jq -r .index <<< "$qline")
+            run=$(jq -r .run_id <<< "$qline")
+            repo=$(jq -r .repo <<< "$qline")
+            proj="${repo,,}"; proj="${proj//\//__}"
+            echo "::group::$proj ($index, run $run)"
+            d="/m2c/artifacts/$index"
+            fetch "$run" "screen-$index" "$d/screen"
+            fetch "$run" "license-$index" "$d/license"
+            fetch "$run" "src-$index" "$d/src"
+            for arch in $arches; do fetch "$run" "tree-$index-$arch" "$d/tree-$arch"; done
+            printf '%s' "$qline" > "$RUNNER_TEMP/q.json"
+            meta=$(python3 build/m2_assemble_c.py stage "$RULE" "$RUNNER_TEMP/q.json" /m2c/artifacts /m2c/work)
+            subs=$(jq -r '.submodules | join(",")' <<< "$meta")
+            rm -rf "$d"
+            for arch in $arches; do
+              pout="/m2c/prepared/$proj/$arch"
+              mkdir -p "$pout"
+              sub_args=()
+              if [ -n "$subs" ]; then sub_args=(--submodules "$subs"); fi
+              docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+                --user "$(id -u):$(id -g)" \
+                -v "$fb:/usr/local/bin/freshbench:ro" \
+                -v "$PWD/$RULE:/in/rule.json:ro" \
+                -v "$PWD/$EXCL_DECBENCH:/in/decbench.json:ro" \
+                -v "$PWD/$EXCL_M1_RENAMED:/in/m1_renamed.json:ro" \
+                -v "/m2c/work/builds/$proj/$arch:/in/builds:ro" \
+                -v "$pout:/out" \
+                "$FB_IMAGE" freshbench prepare \
+                  --project "$proj" --builds /in/builds --out /out \
+                  --exclude /in/decbench.json --rule /in/rule.json \
+                  --exclude-renamed /in/m1_renamed.json \
+                  --strip-tool /opt/llvm/bin/llvm-strip "${sub_args[@]}"
+              cp "$pout/code-bytes.json" "/m2c/cb/${proj}-${arch}-code-bytes.json"
+              "$fb" assemble "$pout" --out /m2c/out/corpus
+              rm -rf "$pout"
+            done
+            rm -rf "/m2c/work/builds/$proj"
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/list.jsonl"
+          # move staged corresponding-source and projects into final corpus root
+          mv /m2c/work/corpus/corresponding-source /m2c/out/corpus/
+          mv /m2c/work/corpus/projects /m2c/out/corpus/
+          mkdir -p /m2c/out/corpus/provenance
+          python3 build/m2_assemble_c.py merge-code-bytes /m2c/cb /m2c/out/corpus/provenance/code-bytes.json
+          python3 build/m2_assemble_c.py manifest /m2c/out/corpus "$RUNNER_TEMP/qualifiers.json" > /m2c/out/manifest-digest.json
+      - name: verify, truth and duplicates
+        run: |
+          set -euo pipefail
+          fb=target/release/freshbench
+          root="/m2c/out/corpus"
+          manifest="$root/manifest.jsonl.gz"
+          "$fb" manifest verify "$root" "$manifest"
+          "$fb" truth build "$root" /m2c/out/truth --manifest "$manifest" | tee /m2c/out/truth-header.json
+          "$fb" truth verify /m2c/out/truth --manifest "$manifest" --corpus "$root"
+          for arch in $(jq -r '.arches[]' "$RULE"); do
+            "$fb" duplicates "$root" --arch "$arch" --top 1000000 > "/m2c/out/duplicates-$arch.json"
+          done
+          cp "$RUNNER_TEMP/qualifiers.json" /m2c/out/
+          {
+            echo "## m2-c preparation"
+            cat /m2c/out/manifest-digest.json
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: m2-c-corpus
+          path: /m2c/out
+          retention-days: 14
+          compression-level: 1
