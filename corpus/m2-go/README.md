@@ -1,7 +1,10 @@
 # FreshBench corpus `m2-go`
 
-**Published 2026-12-25; nine tools are qualified to sweep it, and no sweep has run, so it has no
-ranking yet.** The owner decided
+**Published 2026-12-25; first full sweep published** (tag `sweep/826f9c992-51738669407`, commit
+`826f9c9929b84efa1b2cd28048ac1b35e563bc0d`, 24 `evaluate.yml` runs `51738762155`–`51738935689`,
+pages run `51796682489`, issue #339; 9 qualified tools × 14,708 rows, 0 missing; listed in
+[`ci/leaderboard_runs.json`](../../ci/leaderboard_runs.json) and published at
+[bench.fission-systems.dev/m2-go](https://bench.fission-systems.dev/m2-go/)). The owner decided
 the rule on 2026-12-24 (`"status": "decided"`). Two qualification windows (`qualify-m2-go.yml` runs
 51611812206 and 51625235289, 152 candidates) gave 151 verdicts
 ([`selection/m2-go/qualification.jsonl`](../../selection/m2-go/qualification.jsonl)); each of the
@@ -316,6 +319,7 @@ directory were added afterwards.
 * Preparation refused 1,668 function instances as `unsupported_cfg:unresolved panic binding`, a limit
   of the Go CFG and not of any tool; they cannot become targets (run 51637082632 had 130,241 eligible
   instances and 14,708 rows).
-* No published score of this corpus exists yet.
-* The clone audit reads no Go definition.
+* The published sweep (`sweep/826f9c992-51738669407`, issue #339) evaluates all 9 qualified tools on
+  the 14,708 targets without deduplication (below).
+* The clone audit reads no Go definition (tracked in #374).
 * A qualification measures line-mapping coverage only; it says nothing about accuracy.
