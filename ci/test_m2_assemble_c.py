@@ -40,14 +40,14 @@ class Qualifiers(unittest.TestCase):
         return out
 
     def test_each_band_gives_its_share_and_run_id(self):
-        got = asm.qualifiers(self.rule, self.cands, self.verdicts(11))
+        got = asm.qualifiers(self.rule, self.cands, self.verdicts(14))
         self.assertEqual(30, len(got))
         by_band = {}
         for q in got:
             by_band[q["band"]] = by_band.get(q["band"], 0) + 1
             self.assertEqual(str(100 + q["index"]), q["run_id"])
             self.assertRegex(q["commit"], "^[0-9a-f]{40}$")
-        self.assertEqual({10}, set(by_band.values()))
+        self.assertEqual({"50-499": 4, "500-4999": 13, ">=5000": 13}, by_band)  # share_amendment
 
     def test_unfinished_qualification_is_refused(self):
         with self.assertRaisesRegex(SystemExit, "needs_more"):

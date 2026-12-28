@@ -120,6 +120,16 @@
   "candidates": 20563,
   "made_by": "selection/enumerate_created.py selection/m2-c/rule.json selection/m2-c (verify: enumerate_created.py verify selection/m2-c selection/m2-c/rule.json)"
  },
+ "share_amendment": {
+  "decided": "2026-12-28, owner: the gates and the per-band share were too strict; well-known projects are welcome",
+  "made_after_verdicts": "1776 verdicts existed: 50-499 had 4 qualifiers from its whole pinned prefix of 1000, 500-4999 and >=5000 had 10 each",
+  "change": "the 6 places 50-499 has not filled go to 500-4999 and >=5000, 3 each, by the same walk in hash order; no gate changes and every verdict stands. The corpus keeps the id m2-c: an owner exception to \"a change after the first verdict is a new corpus id\"",
+  "per_band": {
+   "50-499": 4,
+   "500-4999": 13,
+   ">=5000": 13
+  }
+ },
  "strata": {
   "status": "decided 2026-12-26, owner: docs/rfc-stratification.md section 10, with no corpus-level reserve (S4)",
   "size_measure": "project_code_bytes",

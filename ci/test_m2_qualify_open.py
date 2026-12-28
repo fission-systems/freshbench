@@ -181,6 +181,29 @@ class StrataTest(OpenCase):
         self.assertEqual(mq.window(self.cands, v, 100, d), [])
         self.assertEqual(b["50-499"]["results"], {"no_main": 1, "qualifies": 4})
 
+    def test_an_amended_share_moves_a_short_bands_places(self):
+        # owner, 2026-12-28 (m2-c): the places a band cannot fill are given to named bands by a
+        # recorded amendment; popularity_strata, which the snapshot header copies, is not edited
+        v = self.verdicts({"50-499": ["qualifies", "no_main", "no_main", "no_main", "no_main"],
+                           "500-4999": ["qualifies", "qualifies", "no_main", "qualifies"],
+                           ">=5000": ["qualifies", "qualifies"]})
+        self.assertEqual(mq.decide(self.rule, self.cands, v)["state"], "prefix_exhausted")
+        rule = copy.deepcopy(self.rule)
+        rule["share_amendment"] = {"per_band": {"50-499": 1, "500-4999": 3, ">=5000": 2}}
+        mq.check_rule(rule)
+        d = mq.decide(rule, mq.load_candidates(str(self.d), rule), v)
+        self.assertEqual(d["state"], "complete")
+        self.assertEqual({n: (b["share"], b["qualifiers"]) for n, b in d["bands"].items()},
+                         {"50-499": (1, 1), "500-4999": (3, 3), ">=5000": (2, 2)})
+
+    def test_an_amendment_that_changes_the_target_or_the_bands_is_refused(self):
+        for per in ({"50-499": 1, "500-4999": 3, ">=5000": 3}, {"50-499": 1, "500-4999": 5},
+                    {"50-499": -1, "500-4999": 4, ">=5000": 3}, {"50-499": 1, "500-4999": 3, ">=500": 2}):
+            rule = copy.deepcopy(self.rule)
+            rule["share_amendment"] = {"per_band": per}
+            with self.assertRaisesRegex(SystemExit, "share_amendment", msg=str(per)):
+                mq.check_rule(rule)
+
     def test_a_band_whose_candidates_all_failed_is_exhausted_with_the_others_complete(self):
         v = self.verdicts({"50-499": ["qualifies", "qualifies"], "500-4999": ["qualifies", "qualifies"],
                            ">=5000": ["no_main", "no_main", "qualifies"]})
