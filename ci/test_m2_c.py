@@ -166,6 +166,9 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual([b["stars"] for b in s["bands"]], [[50, 499], [500, 4999], [5000, None]])
         en.check_strata(RULE)
         self.assertEqual(s["share"]["per_band"], {'50-499': 10, '500-4999': 10, '>=5000': 10})
+        # owner, 2026-12-28: 50-499 keeps its 4 qualifiers, its other 6 places go to the other bands
+        mq.check_rule(RULE)
+        self.assertEqual(mq.shares(RULE), {'50-499': 4, '500-4999': 13, '>=5000': 13})
         self.assertEqual(s["pin_prefix"]["per_band"], {k: s["pin_prefix"]["multiple"] * v
                                                        for k, v in s["share"]["per_band"].items()})
         self.assertEqual(RULE["strata"]["reference_build"], {'config': 'O0', 'arch': 'x86_64', 'compiler': 'gcc'})

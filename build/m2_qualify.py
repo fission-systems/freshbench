@@ -70,7 +70,8 @@ unless `audit_open` finds it to be the rule's (`load_candidates`). Then:
                        inside its pinned prefix (the rule's `pin_prefix` plus the snapshot's checked
                        `extend` records), the first `share` qualifiers of the band. A band whose
                        candidates all have a verdict and that has fewer qualifiers is short: it is
-                       reported (`short_bands`) and never filled from another band. A band that
+                       reported (`short_bands`) and never filled from another band unless the
+                       rule's recorded `share_amendment` moves its places (m2-c). A band that
                        reaches the end of its prefix stops the corpus (`prefix_exhausted`) until a
                        committed `enumerate_created.py extend` record pins more; nothing extends by
                        itself. The window takes the bands that need more in turn. Every record
@@ -241,6 +242,23 @@ def is_open(rule):
     return "popularity_strata" in rule
 
 
+def shares(rule):
+    """{band: the qualifiers it takes} under an open rule: `popularity_strata.share`, or the
+    `share_amendment` that replaces it. An amendment is a top-level key because the snapshot header
+    holds a copy of `popularity_strata`, which is never edited."""
+    return rule.get("share_amendment", rule["popularity_strata"]["share"])["per_band"]
+
+
+def check_share_amendment(rule):
+    """An amendment gives every band a count and keeps the project target."""
+    per = rule["share_amendment"]["per_band"]
+    names = [b["name"] for b in rule["popularity_strata"]["bands"]]
+    if sorted(per) != sorted(names) or not all(isinstance(n, int) and n >= 0 for n in per.values()):
+        raise SystemExit(f"{rule.get('corpus')}: share_amendment.per_band must give every band a count")
+    if sum(per.values()) != rule["projects"]:
+        raise SystemExit(f"{rule.get('corpus')}: share_amendment does not add up to the project target")
+
+
 def check_rule(rule):
     """Refuse a rule the driver cannot apply as written: an unknown licence gate; under github-osi,
     M2-D21's manifest licence (superseded: a manifest field is never a licence); an open rule whose
@@ -250,6 +268,8 @@ def check_rule(rule):
                          "2026-12-21; under github-osi the licence GitHub detected decides")
     if is_open(rule):
         enumerate_created().check_strata(rule)
+        if "share_amendment" in rule:
+            check_share_amendment(rule)
         if not 0 < rule["candidates"]["max_size_kb"] <= MAX_SIZE_KB:
             raise SystemExit(f"max_size_kb {rule['candidates']['max_size_kb']} is past M2-D23's {MAX_SIZE_KB}")
     return rule
@@ -1354,7 +1374,7 @@ def band_rows(rule, cands):
 
 def decide_bands(rule, cands, verdicts):
     """M2-D22: each band of the rule walked on its own, in hash order, inside its pinned prefix,
-    taking the band's `share`. Per band: `complete` (its share), `needs_more` (`next_start`, a band
+    taking the band's share (`shares`). Per band: `complete` (its share), `needs_more` (`next_start`, a band
     index, and `next_index`), `prefix_exhausted` (the pinned prefix ran out first: the corpus stops
     there until a committed `extend` record pins more) or `exhausted` (every candidate of the band
     has a verdict: a short band). The corpus is `needs_more` while a band is, then
@@ -1362,7 +1382,7 @@ def decide_bands(rule, cands, verdicts):
     never given to another band: a band's qualifiers past its share do not count."""
     if "prefix" not in cands:
         raise SystemExit("an open rule decides on an audited open snapshot (load_candidates with the rule)")
-    share = rule["popularity_strata"]["share"]["per_band"]
+    share = shares(rule)
     bands, got_all = {}, []
     for name, rows in band_rows(rule, cands).items():
         want, pre, got, state, info, results = share[name], cands["prefix"][name], [], None, {}, {}

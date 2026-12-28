@@ -60,9 +60,9 @@ section 8.0, M2-D22 to M2-D24) applies to this rule:
 * **Repositories up to 2 GiB** (`max_size_kb` 2,097,152). The budgets and output caps of
   `large_repository_budgets` (M2-D23) apply.
 * **Popularity strata (M2-D22, decided).** Bands of 50-499, 500-4,999 and 5,000 or more stars,
-  recorded at enumeration and pinned in the snapshot. Each band gets an equal share of the 30
-  projects (10 each), filled in hash order within the band. A short band is reported and never
-  filled from another band.
+  recorded at enumeration and pinned in the snapshot. Each band was to get an equal share of the 30
+  projects (10 each), filled in hash order within the band, and a short band was never to be filled
+  from another band; the share amendment of 2026-12-28 (below) changed this to 4, 13 and 13.
 * **Size strata** (`strata`, `docs/rfc-stratification.md`): boundaries of 64, 128 and 512 KiB of
   project code bytes, measured on M1. **No place is reserved for a size band**, so size plays no
   part in which candidate qualifies; the bands only split the results.
@@ -121,7 +121,7 @@ a new corpus id.
 
 | item | decided |
 |---|---|
-| supply (M2-D4) | 30 projects, 10 per popularity band; at least 300 eligible functions in every O0 build |
+| supply (M2-D4) | 30 projects; 4 from 50-499, 13 from 500-4999, 13 from 5,000 or more (amended 2026-12-28, below; first decided as 10 per band); at least 300 eligible functions in every O0 build |
 | architectures | M1's four: x86_64, i686, aarch64, armv7 |
 | builds (M2-D5) | GCC and Clang at O0, O2 and Os (24); no table measures O1, O3 or O2-noinline |
 | relocations (M2-D9) | `-ffunction-sections -Wl,--emit-relocs`, so these binaries are not M1's builds of the same source |
@@ -134,6 +134,15 @@ a new corpus id.
 | size strata | 64 / 128 / 512 KiB, no reserved places, stratified row cap and sample rule v2 |
 | budgets (M2-D23) | screen 5,400 s, build 1,800 s, 8 GiB and 400,000 files of output; each at least 1.5 x the measured maximum |
 | corresponding source (M2-D24) | every project's source tree, build scripts and licence files, before its binaries |
+
+**Share amendment (owner, 2026-12-28; `share_amendment` in the rule).** After 29 windows the 50-499
+band had 4 qualifiers from its whole pinned prefix of 1,000, and the other two bands had their 10
+each. The owner judged the hurdle too high and welcomed well-known projects. The 6 places 50-499 had
+not filled go to 500-4999 and to 5,000 or more, 3 each, by the same walk in hash order: nobody
+chooses a project, no gate changes and every verdict stands. This was decided after verdicts existed,
+and the corpus keeps the id `m2-c`, an owner exception to the rule that such a change is a new corpus
+id. No tool had been run on any candidate. The popularity bands of this corpus are therefore not
+equal, and a report must show each band's project count.
 
 **Required before preparation** (`strata.required_before_preparation`; the rule's own text is from
 the day it was decided and is not edited):

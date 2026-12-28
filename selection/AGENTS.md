@@ -87,6 +87,10 @@ new snapshot. The candidate scope of 2026-12-21 (no cutoff, OSI licences and `ot
 did: the snapshot is the open-rule snapshot of `enumerate_created.py`, and the per-cutoff supply counts
 of the superseded window were removed with the cutoff.
 
+`m2-c` has one recorded exception (owner, 2026-12-28): after 29 windows its rule gained
+`share_amendment`, which gives the 6 places the 50-499 band had not filled to the two other bands
+(4, 13, 13). No gate changed, so every verdict stands. It is not a precedent for editing another rule.
+
 `selection/m2-go/` is `m2-go`'s, the same way: `rule.json` (status `proposed` until the owner decides;
 `build/m2_qualify_go.py plan` refuses a window under any other status, so no verdict is made under an
 undecided rule), the snapshot from `enumerate_created.py`, and the windowed `qualify-m2-go.yml`, which

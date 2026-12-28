@@ -1259,6 +1259,11 @@ language's 50+ star pool, so a project of the target 30 would rarely be well kno
 *Recommendation before the decision: (b).* Stars are recorded at enumeration time and pinned in the candidate snapshot, so
 the band of a candidate never changes afterwards. Stars measure popularity, not quality or
 difficulty. The report says that, and shows each band's rows next to the headline.
+*Exception, `m2-c` (owner, 2026-12-28):* after 29 windows the 50-499 band had 4 qualifiers from its
+whole pinned prefix of 1,000. The owner judged the hurdle too high and moved its 6 unfilled places to
+the other two bands (4, 13, 13; `share_amendment` in `selection/m2-c/rule.json`). The walk and the
+gates are unchanged, verdicts existed when it was decided, and the corpus keeps its id. The other
+corpora keep equal shares.
 
 **M2-D23. Repository size cap and build budgets.** *Decided in direction 2026-12-21 (owner:
 "상한 상향 + 크기 층화"); numbers proposed.* `max_size_kb` rises from 204,800 to 2,097,152 (2 GiB).
