@@ -95,6 +95,7 @@ jobs:
             for arch in $arches; do fetch "$run" "tree-$index-$arch" "$d/tree-$arch"; done
             printf '%s' "$qline" > "$RUNNER_TEMP/q.json"
             meta=$(python3 build/m2_assemble_c.py stage "$RULE" "$RUNNER_TEMP/q.json" /m2c/artifacts /m2c/work)
+            printf '%s\n' "$meta" >> /m2c/metas.jsonl
             subs=$(jq -r '.submodules | join(",")' <<< "$meta")
             rm -rf "$d"
             for arch in $arches; do
@@ -127,13 +128,15 @@ jobs:
           mv /m2c/work/corpus/projects /m2c/out/corpus/
           mkdir -p /m2c/out/corpus/provenance
           python3 build/m2_assemble_c.py merge-code-bytes /m2c/cb /m2c/out/corpus/provenance/code-bytes.json
-          python3 build/m2_assemble_c.py manifest /m2c/out/corpus "$RUNNER_TEMP/qualifiers.json" > /m2c/out/manifest-digest.json
+          # the canonical manifest (kinds, build fields), beside the corpus root: never in it
+          python3 build/m2_assemble_c.py provenance /m2c/metas.jsonl > /m2c/provenance.json
+          "$fb" manifest build /m2c/out/corpus /m2c/out/manifest.jsonl.gz --provenance /m2c/provenance.json
       - name: verify, truth and duplicates
         run: |
           set -euo pipefail
           fb=target/release/freshbench
           root="/m2c/out/corpus"
-          manifest="$root/manifest.jsonl.gz"
+          manifest="/m2c/out/manifest.jsonl.gz"
           "$fb" manifest verify "$root" "$manifest"
           "$fb" truth build "$root" /m2c/out/truth --manifest "$manifest" | tee /m2c/out/truth-header.json
           "$fb" truth verify /m2c/out/truth --manifest "$manifest" --corpus "$root"
@@ -141,9 +144,10 @@ jobs:
             "$fb" duplicates "$root" --arch "$arch" --top 1000000 > "/m2c/out/duplicates-$arch.json"
           done
           cp "$RUNNER_TEMP/qualifiers.json" /m2c/out/
+          gzip -cd "$manifest" | sha256sum | cut -d' ' -f1 > /m2c/out/digest.txt
           {
             echo "## m2-c preparation"
-            cat /m2c/out/manifest-digest.json
+            echo "manifest sha256 \`$(cat /m2c/out/digest.txt)\`, $(gzip -cd "$manifest" | wc -l) files"
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -1,6 +1,4 @@
 """Tests for build/m2_assemble_c.py."""
-import gzip
-import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -82,7 +80,8 @@ class StageAndManifest(unittest.TestCase):
                 (d / "bin").mkdir(parents=True)
                 (d / "i").mkdir(parents=True)
                 (d / "bin/app").write_bytes(f"{arch}-{comp}-{cfg}".encode())
-                (d / "build.json").write_text(json.dumps({"success": True, "binaries": [{"file": "app"}]}))
+                (d / "build.json").write_text(json.dumps({"success": True, "binaries": [{"file": "app"}], "flags": f"-{cfg}",
+                                                          "cc_fb_version": f"{comp} 1.0 target={arch}"}))
                 (d / "tu_log.jsonl").write_text("")
             out = job / f"tree-{arch}"
             out.mkdir(parents=True)
@@ -91,7 +90,7 @@ class StageAndManifest(unittest.TestCase):
                 t.add(snap, arcname="snap")
             subprocess.run(["zstd", "-q", "-f", str(tar), "-o", str(out / "snap.tar.zst")], check=True)
 
-    def test_stage_and_manifest_layout(self):
+    def test_stage_layout_and_provenance(self):
         out = self.tmp / "out"
         meta = asm.stage_project(self.rule, self.q, self.art, out)
         self.assertEqual(meta["submodules"], ["vendor/x"])
@@ -103,18 +102,23 @@ class StageAndManifest(unittest.TestCase):
             for comp in self.rule["compilers"]:
                 for cfg in self.rule["configs"]:
                     self.assertTrue((out / "builds/own__proj" / arch / f"{comp}-{cfg}/build.json").is_file())
-        # write dummy truth & binary files and check deterministic manifest
-        for rel in ("binaries/gcc-O0/own__proj/app", "stripped/gcc-O0/own__proj/app",
-                    "truth/gcc-O0/own__proj/targets.json", "sources/x86_64/own__proj/a.c"):
-            p = out / "corpus" / rel
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text("x")
-        digest, count = asm.write_manifest(out / "corpus", [self.q])
-        raw = gzip.open(out / "corpus/manifest.jsonl.gz", "rb").read()
-        self.assertEqual(digest, hashlib.sha256(raw).hexdigest())
-        entries = [json.loads(l) for l in raw.decode().splitlines()]
-        self.assertEqual(count, len(entries))
-        self.assertTrue(any(e["kind"] == "corresponding_source" and e["project"] == "own__proj" for e in entries))
+        # what `freshbench manifest build --provenance` is given
+        self.assertEqual(meta["builds"]["aarch64-clang-O2"],
+                         {"compiler_version": "clang 1.0 target=aarch64", "flags": "-O2"})
+        self.assertEqual(meta["builds"]["gcc-Os"]["flags"], "-Os")
+        prov = asm.provenance([meta])
+        self.assertEqual(prov["projects"], {"own__proj": {
+            "source_commit": COMMIT, "source_repo": "https://github.com/Own/Proj", "license": "MIT"}})
+        self.assertEqual(len(prov["builds"]), 24)
+        self.assertEqual(prov["builds"]["own__proj|gcc-Os"], meta["builds"]["gcc-Os"])
+
+    def test_the_manifest_is_the_canonical_one_beside_the_corpus(self):
+        # run 52352245710: a manifest inside the corpus root is `unlisted` to `manifest verify`, and
+        # a manifest written here had its own kind names, which `truth verify` does not read
+        wf = (ROOT / ".github/workflows/prepare-m2-c.yml").read_text()
+        self.assertIn('"$fb" manifest build /m2c/out/corpus /m2c/out/manifest.jsonl.gz', wf)
+        self.assertIn('manifest="/m2c/out/manifest.jsonl.gz"', wf)
+        self.assertNotIn("m2_assemble_c.py manifest", wf)
 
     def test_wrong_tree_sha_is_refused(self):
         self.screen["tree_sha256"] = "0" * 64
