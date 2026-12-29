@@ -120,6 +120,13 @@ class StageAndManifest(unittest.TestCase):
         self.assertIn('manifest="/m2c/out/manifest.jsonl.gz"', wf)
         self.assertNotIn("m2_assemble_c.py manifest", wf)
 
+    def test_the_corpus_artifact_keeps_hidden_files(self):
+        # run 52391083682: libtool's `.libs__*` binaries are in the manifest, and upload-artifact
+        # leaves hidden files out unless it is told otherwise
+        wf = (ROOT / ".github/workflows/prepare-m2-c.yml").read_text()
+        upload = wf[wf.index("name: m2-c-corpus"):]
+        self.assertIn("include-hidden-files: true", upload)
+
     def test_wrong_tree_sha_is_refused(self):
         self.screen["tree_sha256"] = "0" * 64
         (self.art / "3/screen/screen.json").write_text(json.dumps(self.screen))
