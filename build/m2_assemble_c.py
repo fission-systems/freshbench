@@ -141,11 +141,18 @@ def stage_project(rule, q, artifacts_dir, out_dir):
 
 
 def merge_code_bytes(code_bytes_dir, out_file):
-    """Merge per-(project, arch) code-bytes.json arrays sorted by (build, project, binary)."""
+    """Merge the per-(project, arch) `*code-bytes.json` arrays, sorted by (build, project, file).
+    Refused when one measured nothing: the sample and the size bands read every entry."""
+    paths = sorted(Path(code_bytes_dir).rglob("*code-bytes.json"))
     entries = []
-    for p in sorted(Path(code_bytes_dir).rglob("code-bytes.json")):
-        entries.extend(json.loads(p.read_text()))
-    entries.sort(key=lambda e: (e["build"], e["project"], e.get("binary", "")))
+    for p in paths:
+        found = json.loads(p.read_text())
+        if not found:
+            raise SystemExit(f"{p}: no code bytes")
+        entries.extend(found)
+    if not entries:
+        raise SystemExit(f"{code_bytes_dir}: no code bytes")
+    entries.sort(key=lambda e: (e["build"], e["project"], e["file"]))
     out_file = Path(out_file)
     out_file.parent.mkdir(parents=True, exist_ok=True)
     out_file.write_text(json.dumps(entries, indent=2) + "\n")
