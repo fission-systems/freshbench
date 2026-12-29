@@ -254,6 +254,18 @@ class MetadataAndRunListTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not a corpus id"):
             corpora.load("../m1", self.pins)
 
+    def test_a_job_takes_its_inputs_from_the_qualify_run_or_the_dataset(self):
+        # a C corpus says where its jobs' inputs are; another language's are always the dataset's
+        self.assertEqual(corpora.inputs(corpora.load("m1", self.pins)), "qualify_run")
+        self.assertEqual(corpora.inputs(corpora.load("m2-test", self.pins)), "dataset")
+        self.m1.write_meta(inputs="dataset")
+        self.assertEqual(corpora.inputs(corpora.load("m1", self.pins)), "dataset")
+        for value in ("qualify_run", "artifacts"):
+            with self.subTest(value=value):
+                self.m1.write_meta(inputs=value)
+                with self.assertRaisesRegex(ValueError, "the only value is 'dataset'"):
+                    corpora.load("m1", self.pins)
+
     def test_only_the_dynamic_corpus_may_execute_and_static_gates_never_see_it(self):
         # a static corpus cannot declare it, and no other value exists
         self.m2.write_meta(execution="sandboxed")

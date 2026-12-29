@@ -24,8 +24,8 @@ def verify_project(root, corpus, project, arch, corpora_dir=corpora.CORPORA, bui
     q.require(units, "no registered project/architecture units")
     full_units = units
     if build:
-        q.require(meta["language"] != "c" and f"{build}/{project}" in units,
-                  "unregistered non-C build")
+        q.require(corpora.inputs(meta) == "dataset" and f"{build}/{project}" in units,
+                  "unregistered dataset build")
         units = [f"{build}/{project}"]
     actual = {p.relative_to(root).as_posix() for p in root.glob("truth/*/*/targets.json")}
     q.require(actual == {truth[u] for u in units}, "prepared unit population differs from parent")
@@ -70,7 +70,7 @@ def main():
         p.add_argument("--" + name, required=True)
     for name in ("root", "pack", "fb"):
         p.add_argument("--" + name, type=Path, required=True)
-    p.add_argument("--build", default="", help="check one non-C split job against a full project Pack")
+    p.add_argument("--build", default="", help="check one split job of a dataset-input corpus against a full project Pack")
     args = p.parse_args()
     q.require(not args.build or args.action == "check", "Pack build requires whole project")
     meta, units = verify_project(args.root, args.corpus, args.project, args.arch, build=args.build)

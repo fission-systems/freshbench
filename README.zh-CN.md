@@ -26,11 +26,11 @@ FreshBench 是一个静态反编译器基准。它衡量反编译器的输出与
 代码未被见过或未被污染）。FreshBench 有自己的真值（ground truth）和指标，用 Rust 编写，位于
 [`crates/freshbench`](crates/freshbench/)。
 
-> **状态（2026-12-26）**： 评分器、CFG 构建器、GED、类型和重编译指标、`gaps` 以及清单都已实现并
+> **状态（2026-12-29）**： 评分器、CFG 构建器、GED、类型和重编译指标、`gaps` 以及清单都已实现并
 > 经过测试。M2 是当前活跃版本：`m2-go` 已发布（[`corpus/m2-go`](corpus/m2-go/README.md)），
 > 9 个工具已通过资格验证，其排行榜基于 24 次 `evaluate` 运行上线
 > （[`ci/leaderboard_runs.json`](ci/leaderboard_runs.json)）。`m2-c`
-> （[`corpus/m2-c`](corpus/m2-c/README.md)）和 `m2-cpp`
+> （[`corpus/m2-c`](corpus/m2-c/README.md)）已发布，尚无排行榜。`m2-cpp`
 > （[`corpus/m2-cpp`](corpus/m2-cpp/README.md)）已确定规则并固定构建镜像（尚未资格验证）；
 > `m2-rust`（[`corpus/m2-rust`](corpus/m2-rust/README.md)）、`m2-swift`
 > （[`corpus/m2-swift`](corpus/m2-swift/README.md)）和 `m2-zig`
@@ -251,7 +251,7 @@ GED 只看图的形状。一个打印了错误常量、错误参数或凭空捏�
 
 | 里程碑 | 语言 | 架构 | 编译器 | 优化级别 | 状态 |
 |---|---|---|---|---|---|
-| **M2** | Go、C、C++、Rust、Zig、Swift：每种语言一个语料库 | x86-64、AArch64（C：全部四种） | 按语言 | 按语言 | `m2-go`：已发布（[`corpus/m2-go`](corpus/m2-go/README.md)），9 个工具通过资格认定，排行榜已上线（[`ci/leaderboard_runs.json`](ci/leaderboard_runs.json)）。`m2-c`（2026-12-26 决定）与 `m2-cpp`（2026-12-04 决定）：构建镜像已固定，尚未资格验证。`m2-rust`、`m2-swift`、`m2-zig`：提议阶段，尚未资格验证（[`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)） |
+| **M2** | Go、C、C++、Rust、Zig、Swift：每种语言一个语料库 | x86-64、AArch64（C：全部四种） | 按语言 | 按语言 | `m2-go`：已发布（[`corpus/m2-go`](corpus/m2-go/README.md)），9 个工具通过资格认定，排行榜已上线（[`ci/leaderboard_runs.json`](ci/leaderboard_runs.json)）。`m2-c`：已发布（[`corpus/m2-c`](corpus/m2-c/README.md)），尚无排行榜。`m2-cpp`（2026-12-04 决定）：构建镜像已固定，尚未资格验证。`m2-rust`、`m2-swift`、`m2-zig`：提议阶段，尚未资格验证（[`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)） |
 | M1（已退役） | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | 已发布（[`corpus/m1`](corpus/m1/README.md)）；2026-12-09 冻结（不再 sweep，无排行榜）；2026-12-21 退役，也无样本版块 |
 | 之后 | C、C++ | + PE/PDB | + MSVC, MinGW-w64 | | 计划作为语言语料库之后的独立维度 |
 
@@ -260,7 +260,10 @@ GED 只看图的形状。一个打印了错误常量、错误参数或凭空捏�
 M2 语料库在 [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md) 中定义：每种语言一个冻结的语料库。
 `m2-go` 是首个发布的 M2 语料库：包含 30 个 Go 项目、14,708 个目标（x86-64 与 AArch64 上的 `gc`
 `Nl` 和 `default`）、120 个真值文件以及一个样本集（[`corpus/m2-go/sample.jsonl`](corpus/m2-go/sample.jsonl)，
-规则 `m2-go-sample-v2`：208 条记录、129 个不同函数、12 个二进制文件）。M1 保持退役：其数据保留在
+规则 `m2-go-sample-v2`：208 条记录、129 个不同函数、12 个二进制文件）。`m2-c` 是第二个语料库：
+30 个 C 项目、214,465 个目标（x86-64、i686、AArch64 与 ARMv7 上 GCC 和 Clang 的 O0、O2、Os）、720 个
+真值文件以及一个样本集（[`corpus/m2-c/sample.jsonl`](corpus/m2-c/sample.jsonl)，规则 `m2-c-sample-v2`：
+1,448 条记录、532 个不同函数、81 个二进制文件）。M1 保持退役：其数据保留在
 固定的 Hugging Face 修订版本（`sjkim1127/freshbench-v2`，20 个项目、285,875 条记录、7,885 个不同
 源函数；见 [M1 实际上有多少个函数](corpus/m1/README.md#how-many-functions-this-really-is)）用于溯源，
 不再发布排行榜或样本集。为此进行的原始试点构建（[`corpus/pilot-cpp`](corpus/pilot-cpp/README.md)、
@@ -474,7 +477,7 @@ target/release/freshbench speed results/ boundaries/
 | [`corpus/`](corpus/) | 固定的语料库清单和摘要 |
 | [`selection/`](selection/) | 候选项目枚举和项目列表 |
 | [`ci/`](ci/) | 工具版本固定、工具登记表、资格验证和检查脚本 |
-| [`docs/`](docs/) | DecBench 兼容性审计；[提议中的逆向工具完整性赛道](docs/rfc-re-tool-tracks.md)（RFC，尚未实现）；[AI 反编译器赛道](docs/rfc-ai-track.md)（RFC，已暂缓）；[M2 语料库](docs/rfc-m2-corpus.md)（`m2-go` 已发布，`m2-c` 与 `m2-cpp` 已决定，其余提议中）；[全球逆向工具目录](docs/re-tool-catalog.md)（发现清单，尚未测量） |
+| [`docs/`](docs/) | DecBench 兼容性审计；[提议中的逆向工具完整性赛道](docs/rfc-re-tool-tracks.md)（RFC，尚未实现）；[AI 反编译器赛道](docs/rfc-ai-track.md)（RFC，已暂缓）；[M2 语料库](docs/rfc-m2-corpus.md)（`m2-go` 与 `m2-c` 已发布，`m2-cpp` 已决定，其余提议中）；[全球逆向工具目录](docs/re-tool-catalog.md)（发现清单，尚未测量） |
 | [`.github/workflows/`](.github/workflows/) | 测试、资格验证、评测、Pages |
 | [`assets/`](assets/) | 标志（`logo.svg`） |
 
