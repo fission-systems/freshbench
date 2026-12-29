@@ -226,6 +226,7 @@ jobs:
       - name: verified dataset project inputs
         if: needs.build.outputs.inputs == 'dataset'
         env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           CORPUS: ${{ inputs.corpus }}
           PROJECT: ${{ matrix.project }}
           ARCH: ${{ inputs.arch }}
@@ -309,6 +310,7 @@ jobs:
       - name: verified dataset inputs
         if: needs.build.outputs.inputs == 'dataset'
         env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           CORPUS: ${{ inputs.corpus }}
           PROJECT: ${{ matrix.project }}
           BUILD: ${{ matrix.build }}
