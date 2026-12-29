@@ -139,16 +139,28 @@ class StageAndManifest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "screen record"):
             asm.stage_project(self.rule, self.q, self.art, self.tmp / "out")
 
-    def test_merge_code_bytes_is_sorted(self):
+    def test_merge_code_bytes_reads_every_file_the_workflow_copies_and_sorts(self):
+        # prepare-m2-c copies each (project, arch)'s code-bytes.json to one directory as
+        # <project>-<arch>-code-bytes.json; matching the bare name alone merged nothing
+        # (run 52423109185 published "[]")
         cb = self.tmp / "cb"
-        (cb / "a").mkdir(parents=True)
-        (cb / "b").mkdir(parents=True)
-        (cb / "a/code-bytes.json").write_text(json.dumps([{"build": "gcc-O0", "project": "p", "binary": "z"}]))
-        (cb / "b/code-bytes.json").write_text(json.dumps([{"build": "clang-O0", "project": "p", "binary": "a"}]))
+        cb.mkdir()
+        (cb / "p-x86_64-code-bytes.json").write_text(json.dumps(
+            [{"build": "gcc-O0", "project": "p", "file": "z"}, {"build": "gcc-O0", "project": "p", "file": "b"}]))
+        (cb / "p-armv7-code-bytes.json").write_text(json.dumps([{"build": "clang-O0", "project": "p", "file": "a"}]))
         n = asm.merge_code_bytes(cb, self.tmp / "merged.json")
-        self.assertEqual(n, 2)
+        self.assertEqual(n, 3)
         got = json.loads((self.tmp / "merged.json").read_text())
-        self.assertEqual([e["build"] for e in got], ["clang-O0", "gcc-O0"])
+        self.assertEqual([(e["build"], e["file"]) for e in got], [("clang-O0", "a"), ("gcc-O0", "b"), ("gcc-O0", "z")])
+
+    def test_merge_code_bytes_refuses_a_file_with_nothing_measured(self):
+        cb = self.tmp / "cb"
+        cb.mkdir()
+        with self.assertRaisesRegex(SystemExit, "no code bytes"):
+            asm.merge_code_bytes(cb, self.tmp / "merged.json")
+        (cb / "p-x86_64-code-bytes.json").write_text("[]")
+        with self.assertRaisesRegex(SystemExit, "no code bytes"):
+            asm.merge_code_bytes(cb, self.tmp / "merged.json")
 
 
 if __name__ == "__main__":
