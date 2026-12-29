@@ -83,7 +83,8 @@ corpus as `provenance/code-bytes.json`.
 * A size band has eight slots, and a project takes at most three slots of the whole sample. A band with
   few projects therefore repeats a project or is listed short.
 
-No `m2-c` sample exists: it is generated from the corpus truth once the corpus is prepared.
+`m2-c`'s sample is [`corpus/m2-c/sample.jsonl`](../corpus/m2-c/sample.jsonl): 1,448 rows,
+532 distinct functions, 81 binaries of 20 projects.
 `sample baseline` and `sample check` name a rule by language alone, so for `m2-c` rows they would write
 `m1-sample-v1`; do not use them for `m2-c` before that is changed.
 

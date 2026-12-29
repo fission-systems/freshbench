@@ -1,0 +1,21 @@
+{
+  "id": "m2-c",
+  "label": "M2 C",
+  "language": "c",
+  "dataset": "sjkim1127/freshbench-m2-c",
+  "subtree": "m2-c",
+  "revision": "ac3d81a820c11bbe03a36c87bfb3a363e3b445ee",
+  "qualify_run": "51812529300",
+  "manifest_sha256": "494353d990aea55fec24597901ba27b86c6e10856577ef0141dbc3b6b611b8c4",
+  "arches": ["x86_64", "i686", "aarch64", "armv7"],
+  "compilers": ["gcc", "clang"],
+  "configs": ["O0", "O2", "Os"],
+  "projects": 30,
+  "truth_files": 720,
+  "targets": 214465,
+  "recompile": true,
+  "site_path": "m2-c/",
+  "inputs": "dataset",
+  "split": ["unicorn-engine__unicorn", "sergiomanzur__issd-native"],
+  "dedup": ["duplicates-x86_64.json", "duplicates-i686.json", "duplicates-aarch64.json", "duplicates-armv7.json"]
+}

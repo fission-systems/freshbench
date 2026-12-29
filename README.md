@@ -28,14 +28,15 @@ with no freshness cutoff (so M2 makes no claim that its code is unseen or
 uncontaminated). FreshBench has its own ground truth and metrics, written in
 Rust in [`crates/freshbench`](crates/freshbench/).
 
-> **Status (2026-12-26):** The scorer, CFG builders, GED, type and recompile
+> **Status (2026-12-29):** The scorer, CFG builders, GED, type and recompile
 > metrics, `gaps` and manifests are implemented and tested. M2 is the active
 > line: `m2-go` is published ([`corpus/m2-go`](corpus/m2-go/README.md)), nine
 > tools are qualified, and its leaderboard is live from 24 `evaluate` runs
 > ([`ci/leaderboard_runs.json`](ci/leaderboard_runs.json)). `m2-c`
-> ([`corpus/m2-c`](corpus/m2-c/README.md)) and `m2-cpp`
-> ([`corpus/m2-cpp`](corpus/m2-cpp/README.md)) have decided rules and pinned
-> build images (not yet qualified); `m2-rust`
+> ([`corpus/m2-c`](corpus/m2-c/README.md)) is published and has no leaderboard
+> yet. `m2-cpp`
+> ([`corpus/m2-cpp`](corpus/m2-cpp/README.md)) has a decided rule and a pinned
+> build image (not yet qualified); `m2-rust`
 > ([`corpus/m2-rust`](corpus/m2-rust/README.md)), `m2-swift`
 > ([`corpus/m2-swift`](corpus/m2-swift/README.md)) and `m2-zig`
 > ([`corpus/m2-zig`](corpus/m2-zig/README.md)) are proposed. The earlier C
@@ -283,7 +284,7 @@ compiler and linker metadata and no composite score, are described in
 
 | milestone | languages | architectures | compilers | optimization | status |
 |---|---|---|---|---|---|
-| **M2** | Go, C, C++, Rust, Zig, Swift: one corpus per language | x86-64, AArch64 (C: all four) | per language | per language | `m2-go`: published ([`corpus/m2-go`](corpus/m2-go/README.md)), 9 tools qualified, leaderboard live ([`ci/leaderboard_runs.json`](ci/leaderboard_runs.json)). `m2-c` (decided 2026-12-26) and `m2-cpp` (decided 2026-12-04): build images pinned, not yet qualified. `m2-rust`, `m2-swift`, `m2-zig`: proposed, not yet qualified ([`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)) |
+| **M2** | Go, C, C++, Rust, Zig, Swift: one corpus per language | x86-64, AArch64 (C: all four) | per language | per language | `m2-go`: published ([`corpus/m2-go`](corpus/m2-go/README.md)), 9 tools qualified, leaderboard live ([`ci/leaderboard_runs.json`](ci/leaderboard_runs.json)). `m2-c`: published ([`corpus/m2-c`](corpus/m2-c/README.md)), no leaderboard yet. `m2-cpp` (decided 2026-12-04): build image pinned, not yet qualified. `m2-rust`, `m2-swift`, `m2-zig`: proposed, not yet qualified ([`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)) |
 | M1 (retired) | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | published ([`corpus/m1`](corpus/m1/README.md)); frozen 2026-12-09 (no longer swept, no leaderboard); retired 2026-12-21, no sample section either |
 | later | C, C++ | + PE/PDB | + MSVC, MinGW-w64 | | planned as a separate axis after the language corpora |
 
@@ -293,7 +294,10 @@ The M2 corpora are defined in [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md): 
 language. `m2-go` is the first published M2 corpus: 30 Go projects, 14,708 targets (`gc` `Nl` and
 `default` on x86-64 and AArch64), 120 truth files, and a sample set
 ([`corpus/m2-go/sample.jsonl`](corpus/m2-go/sample.jsonl), rule `m2-go-sample-v2`: 208 rows, 129
-distinct functions, 12 binaries). M1 stays retired: its data is preserved at its pinned Hugging Face
+distinct functions, 12 binaries). `m2-c` is the second: 30 C projects, 214,465 targets (GCC and Clang
+at O0, O2 and Os on x86-64, i686, AArch64 and ARMv7), 720 truth files, and a sample set
+([`corpus/m2-c/sample.jsonl`](corpus/m2-c/sample.jsonl), rule `m2-c-sample-v2`: 1,448 rows,
+532 distinct functions, 81 binaries). M1 stays retired: its data is preserved at its pinned Hugging Face
 revision (`sjkim1127/freshbench-v2`, 20 projects, 285,875 rows, 7,885 distinct source functions; see
 [how many functions M1 really is](corpus/m1/README.md#how-many-functions-this-really-is)) for
 provenance, and neither its leaderboard nor its sample set is published. The raw pilot builds
@@ -552,7 +556,7 @@ comparison rescore only the rows whose output changed.
 | [`corpus/`](corpus/) | pinned corpus manifests and digests |
 | [`selection/`](selection/) | candidate enumeration and project lists |
 | [`ci/`](ci/) | tool pins, tool registry, qualification and gate scripts |
-| [`docs/`](docs/) | DecBench compatibility audit; [proposed RE tool-completeness tracks](docs/rfc-re-tool-tracks.md) (RFC, not implemented); [AI decompiler track](docs/rfc-ai-track.md) (RFC, deferred); [M2 corpora](docs/rfc-m2-corpus.md) (`m2-go` published, `m2-c` and `m2-cpp` decided, the rest proposed); [global RE tool catalog](docs/re-tool-catalog.md) (discovery inventory, nothing measured) |
+| [`docs/`](docs/) | DecBench compatibility audit; [proposed RE tool-completeness tracks](docs/rfc-re-tool-tracks.md) (RFC, not implemented); [AI decompiler track](docs/rfc-ai-track.md) (RFC, deferred); [M2 corpora](docs/rfc-m2-corpus.md) (`m2-go` and `m2-c` published, `m2-cpp` decided, the rest proposed); [global RE tool catalog](docs/re-tool-catalog.md) (discovery inventory, nothing measured) |
 | [`.github/workflows/`](.github/workflows/) | tests, qualification, evaluation, Pages |
 | [`assets/`](assets/) | the logo (`logo.svg`) |
 

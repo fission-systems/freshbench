@@ -42,6 +42,8 @@ Each M2 corpus is immutable once published like M1, and a rebuild is a new id (`
 `corpus/m2-go/` is published (2026-12-25): its `corpus.json`, manifest, clone audits and sample are
 immutable. Its `qualification/` certificates (which tools may sweep it) are pinned by sha256 in
 `ci/tools.json`; never edit one.
+`corpus/m2-c/` is published (2026-12-29): its `corpus.json`, manifest, clone audits and sample are
+immutable, and its evaluate jobs take their inputs from the dataset.
 `corpus/m2-swift/` is a proposed corpus (docs/rfc-m2-swift.md): its README says what exists; it gets
 no `corpus.json` before FreshBench has a Swift source reference (`ci/corpora.py` `LANGUAGES` has no
 `swift` until then).

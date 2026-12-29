@@ -28,11 +28,11 @@ FreshBench는 정적 디컴파일러 벤치마크입니다. 디컴파일러의 �
 truth)과 지표를 자체적으로 갖추고 있으며, Rust로 작성되어
 [`crates/freshbench`](crates/freshbench/)에 있습니다.
 
-> **현황 (2026-12-26):** 채점기, CFG 빌더, GED·타입·재컴파일 지표, `gaps`, 매니페스트는
+> **현황 (2026-12-29):** 채점기, CFG 빌더, GED·타입·재컴파일 지표, `gaps`, 매니페스트는
 > 구현과 테스트를 마쳤습니다. 현재 활성 라인은 M2입니다. `m2-go`는 게시되었고
 > ([`corpus/m2-go`](corpus/m2-go/README.md)), 도구 9개가 자격을 갖췄으며 `evaluate` 실행 24개로
 > 리더보드가 운영 중입니다([`ci/leaderboard_runs.json`](ci/leaderboard_runs.json)). `m2-c`
-> ([`corpus/m2-c`](corpus/m2-c/README.md))와 `m2-cpp`
+> ([`corpus/m2-c`](corpus/m2-c/README.md))는 게시되었고 아직 리더보드가 없습니다. `m2-cpp`
 > ([`corpus/m2-cpp`](corpus/m2-cpp/README.md))는 규칙이 결정되고 빌드 이미지가 고정되었으며
 > 아직 자격 검증 전입니다. `m2-rust`([`corpus/m2-rust`](corpus/m2-rust/README.md)),
 > `m2-swift`([`corpus/m2-swift`](corpus/m2-swift/README.md)),
@@ -277,7 +277,7 @@ perfect를 받을 수 있고, 빠진 코드를 되살리면 오히려 점수가 
 
 | 마일스톤 | 언어 | 아키텍처 | 컴파일러 | 최적화 | 상태 |
 |---|---|---|---|---|---|
-| **M2** | Go, C, C++, Rust, Zig, Swift: 언어마다 코퍼스 하나 | x86-64, AArch64(C는 네 가지 모두) | 언어별 | 언어별 | `m2-go`: 게시됨([`corpus/m2-go`](corpus/m2-go/README.md)), 도구 9개 자격 통과, 리더보드 운영 중([`ci/leaderboard_runs.json`](ci/leaderboard_runs.json)). `m2-c`(2026-12-26 결정)와 `m2-cpp`(2026-12-04 결정): 빌드 이미지 고정, 자격 검증 전. `m2-rust`, `m2-swift`, `m2-zig`: 제안 단계, 자격 검증 전([`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)) |
+| **M2** | Go, C, C++, Rust, Zig, Swift: 언어마다 코퍼스 하나 | x86-64, AArch64(C는 네 가지 모두) | 언어별 | 언어별 | `m2-go`: 게시됨([`corpus/m2-go`](corpus/m2-go/README.md)), 도구 9개 자격 통과, 리더보드 운영 중([`ci/leaderboard_runs.json`](ci/leaderboard_runs.json)). `m2-c`: 게시됨([`corpus/m2-c`](corpus/m2-c/README.md)), 리더보드는 아직 없음. `m2-cpp`(2026-12-04 결정): 빌드 이미지 고정, 자격 검증 전. `m2-rust`, `m2-swift`, `m2-zig`: 제안 단계, 자격 검증 전([`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)) |
 | M1(운영 종료) | C | x86-64, i686, AArch64, ARMv7 (Thumb-2, hard float) | GCC 16.2.0, Clang 23.1.6 | O0 O1 O2 O3 Os O2-noinline | 공개됨([`corpus/m1`](corpus/m1/README.md)). 2026-12-09 동결(더 이상 스윕하지 않음, 리더보드 없음). 2026-12-21 운영 종료, 샘플 섹션도 없음 |
 | 이후 | C, C++ | + PE/PDB | + MSVC, MinGW-w64 | | 언어 코퍼스 다음의 별도 축으로 계획 |
 
@@ -286,7 +286,10 @@ C++, Rust, Go 코퍼스를 추가하는 방법은
 M2 코퍼스는 [`docs/rfc-m2-corpus.md`](docs/rfc-m2-corpus.md)에서 정의하며 언어마다 동결된 코퍼스 하나씩
 둡니다. `m2-go`는 첫 번째로 게시된 M2 코퍼스로, Go 프로젝트 30개, 대상 14,708개(x86-64와 AArch64의
 `gc` `Nl`·`default`), 정답 파일 120개, 샘플 세트([`corpus/m2-go/sample.jsonl`](corpus/m2-go/sample.jsonl),
-규칙 `m2-go-sample-v2`: 행 208개, 서로 다른 함수 129개, 바이너리 12개)를 포함합니다. M1은 운영이 종료된
+규칙 `m2-go-sample-v2`: 행 208개, 서로 다른 함수 129개, 바이너리 12개)를 포함합니다. `m2-c`는 두 번째
+코퍼스로, C 프로젝트 30개, 대상 214,465개(x86-64, i686, AArch64, ARMv7에서 GCC·Clang의 O0, O2, Os),
+정답 파일 720개, 샘플 세트([`corpus/m2-c/sample.jsonl`](corpus/m2-c/sample.jsonl), 규칙 `m2-c-sample-v2`:
+행 1,448개, 서로 다른 함수 532개, 바이너리 81개)를 포함합니다. M1은 운영이 종료된
 상태로 유지됩니다. 데이터는 출처 확인을 위해 고정된 Hugging Face 리비전(`sjkim1127/freshbench-v2`, 프로젝트
 20개, 행 285,875개, 서로 다른 소스 함수 7,885개. [M1이 실제로 몇 개의 함수인지](corpus/m1/README.md#how-many-functions-this-really-is)
 참고)에 남아 있으며, 리더보드와 샘플 세트는 게시하지 않습니다. 이를 위한 원시 파일럿 빌드
@@ -534,7 +537,7 @@ target/release/freshbench speed results/ boundaries/
 | [`corpus/`](corpus/) | 고정된 코퍼스 매니페스트와 다이제스트 |
 | [`selection/`](selection/) | 후보 열거와 프로젝트 목록 |
 | [`ci/`](ci/) | 도구 고정 버전, 도구 레지스트리, 자격 검증 및 게이트 스크립트 |
-| [`docs/`](docs/) | DecBench 호환성 감사, [제안된 RE 도구 완전성 트랙](docs/rfc-re-tool-tracks.md)(RFC, 미구현), [AI 디컴파일러 트랙](docs/rfc-ai-track.md)(RFC, 보류), [M2 코퍼스](docs/rfc-m2-corpus.md)(`m2-go` 게시, `m2-c`·`m2-cpp` 결정, 나머지 제안), [전역 RE 도구 카탈로그](docs/re-tool-catalog.md)(탐색 목록, 측정 없음) |
+| [`docs/`](docs/) | DecBench 호환성 감사, [제안된 RE 도구 완전성 트랙](docs/rfc-re-tool-tracks.md)(RFC, 미구현), [AI 디컴파일러 트랙](docs/rfc-ai-track.md)(RFC, 보류), [M2 코퍼스](docs/rfc-m2-corpus.md)(`m2-go`·`m2-c` 게시, `m2-cpp` 결정, 나머지 제안), [전역 RE 도구 카탈로그](docs/re-tool-catalog.md)(탐색 목록, 측정 없음) |
 | [`.github/workflows/`](.github/workflows/) | 테스트, 자격 검증, 평가, Pages |
 | [`assets/`](assets/) | 로고(`logo.svg`) |
 

@@ -1,8 +1,12 @@
 # FreshBench corpus `m2-c`
 
-**Not yet qualified. The rule was decided on 2026-12-26** (`selection/m2-c/rule.json`,
-`"status": "decided"`). Its build image is built and pinned (2026-12-23); no candidate has a
-verdict, no manifest or truth exists, and nothing is on Hugging Face. M1 is untouched.
+**Published 2026-12-29.** The owner decided the rule on 2026-12-26 (`selection/m2-c/rule.json`,
+`"status": "decided"`) and amended the band shares on 2026-12-28 (below). 31 qualification windows
+(`qualify-m2-c.yml`) gave 1,903 verdicts
+([`selection/m2-c/qualification.jsonl`](../../selection/m2-c/qualification.jsonl)).
+`prepare-m2-c.yml` run 52445120120 built the corpus. M1 is untouched. A verdict fixes the rule it was
+made under: a change after the first one is a new corpus id (the share amendment is the one owner
+exception).
 
 | | |
 |---|---|
@@ -11,7 +15,30 @@ verdict, no manifest or truth exists, and nothing is on Hugging Face. M1 is unto
 | candidates | [`selection/m2-c/candidates.json`](../../selection/m2-c/candidates.json) (header) and `candidates.jsonl.gz`: 20,563 in three star bands, ordered; a prefix of each band pinned |
 | qualification | `.github/workflows/qualify-m2-c.yml`, `build/m2_qualify.py` |
 | build image | `build/Dockerfile.c`, built by `.github/workflows/image-c.yml` (run 51348774460, 2026-12-23) and pinned as `BUILD_IMAGE_M2C` in `ci/pins.env`; toolchain record in [`toolchains.txt`](toolchains.txt) |
-| dataset | `sjkim1127/freshbench-m2-c` (one dataset repository per corpus, M2-D19), at a revision this README will pin |
+| dataset | one dataset repository for this corpus (M2-D19), [below](#the-published-corpus) |
+
+## The published corpus
+
+| | |
+|---|---|
+| dataset | [`sjkim1127/freshbench-m2-c`](https://huggingface.co/datasets/sjkim1127/freshbench-m2-c), subtree `m2-c`, revision `ac3d81a820c11bbe03a36c87bfb3a363e3b445ee` |
+| manifest | [`manifest.jsonl.gz`](manifest.jsonl.gz), sha256 of the uncompressed manifest `494353d990aea55fec24597901ba27b86c6e10856577ef0141dbc3b6b611b8c4` |
+| population | 30 projects; GCC and Clang at O0, O2 and Os on x86-64, i686, AArch64 and ARMv7; 720 truth files; 214,465 targets |
+| files | 29,418 manifest entries, 24.3 GB (sources 11.4 GB, binaries 10.6 GB, stripped 1.9 GB) |
+| projects by band | 50-499: 4, 500-4999: 13, 5,000 or more: 13 |
+| licences | the project licences GitHub detected: MIT 10, GPL-2.0 7, GPL-3.0 5, BSD-3-Clause 3, AGPL-3.0 1, Apache-2.0 1, BSD-2-Clause 1, LGPL-3.0 1, Zlib 1; every project's built source tree is in `corresponding-source/`, its licence files and build scripts in `projects/` (M2-D24) |
+| sample | [`sample.jsonl`](sample.jsonl), rule `m2-c-sample-v2`: 1,448 rows, 532 distinct functions, 81 binaries of 20 projects |
+| clone audit | [`duplicates-x86_64.json`](duplicates-x86_64.json), [`i686`](duplicates-i686.json), [`aarch64`](duplicates-aarch64.json), [`armv7`](duplicates-armv7.json): no function is `unreadable` |
+| sweep split | `unicorn-engine__unicorn` and `sergiomanzur__issd-native` get one job per build (the two largest binaries) |
+| sweep inputs | evaluate jobs download the pinned subset from the dataset (`"inputs": "dataset"` in [`corpus.json`](corpus.json)) |
+
+Checked before publication (2026-12-29): `manifest verify` and `truth verify` on the preparation
+run's files, 0 problems; after the upload, every manifest entry at the pinned revision has the
+manifest's size and content. Two earlier preparation runs gave the same bytes for every file but
+`provenance/code-bytes.json`, which they left empty (fixed before this build). The source archives,
+licence files and build scripts were committed before any binary.
+
+The dataset is immutable for this id: a rebuild is `m2-c-r2`.
 
 ## What m2-c takes from M1 and from m2-cpp
 
@@ -154,11 +181,11 @@ the day it was decided and is not edited):
   input of the size bands). It moves no scorer id: the code is outside `prepare.rs`, whose hash is part
   of every language's id, `m2-go`'s included.
 * **M1's renamed fingerprints (RFC 8.3):** `--exclude-renamed overlap/m1_renamed_fingerprints.json`,
-  applied before the cap; `prepare --rule` refuses this rule without a list. The list is **not
-  generated yet** (`overlap/README.md` has the command). A project qualified with 300 eligible functions may
+  applied before the cap; `prepare --rule` refuses this rule without a list
+  ([`overlap/README.md`](../../overlap/README.md)). A project qualified with 300 eligible functions may
   keep fewer rows: the qualification's count leaves out DecBench's functions only.
-* **Sample rule `m2-c-sample-v2`:** `sample generate --rule` (`docs/sample-set.md`). No sample exists until
-  the corpus is prepared.
+* **Sample rule `m2-c-sample-v2`:** `sample generate --rule` (`docs/sample-set.md`), drawn from the
+  prepared corpus.
 
 ## Qualification
 
@@ -175,12 +202,17 @@ are named as in M1: `gcc-O0` ... `clang-Os` (x86-64), `<arch>-gcc-O0` ... `<arch
 Not a gate, as in `m2-cpp`: M1's check at `prepare` that the same sha256-ordered functions are selected
 on every architecture.
 
-## Remaining steps
+## Preparation
 
 1. **Qualification**, one `qualify-m2-c.yml` window at a time (at most 64 candidates: four
-   architectures, 256 build jobs), band by band within each band's pinned prefix; commit each
-   window's `qualification.jsonl` to `selection/m2-c/` before the next. It refuses to run beside a
-   sweep, an evaluation or another M2 qualification.
-2. The three preparation requirements above.
-3. Assembly, `prepare`, truth, the sample set, this directory's files and the upload, as
-   `m2-cpp`'s steps 2-6. C keeps its recompile column (M2-D20 applies to non-C corpora).
+   architectures, 256 build jobs), band by band within each band's pinned prefix, each window's
+   `qualification.jsonl` committed to `selection/m2-c/` before the next. Done: 4, 13 and 13
+   qualifiers.
+2. The three preparation requirements above, with
+   [`overlap/m1_renamed_fingerprints.json`](../../overlap/m1_renamed_fingerprints.json) as the list of
+   M1's renamed fingerprints.
+3. Assembly, `prepare`, truth and the clone audits (`prepare-m2-c.yml`), then the upload, the sample
+   set and this directory's files. C keeps its recompile column (M2-D20 applies to non-C corpora);
+   `evaluate.yml` does not run recompilation, so a sweep leaves it unmeasured.
+
+No tool qualification applies: language qualification is for languages other than C.
