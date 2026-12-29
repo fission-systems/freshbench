@@ -261,8 +261,13 @@ pub fn build(
         .append(Fragment::single(exit));
     for (source, target) in &flow.jumps {
         if target == "*" {
+            // every label, in source order (node ids follow it): HashMap
+            // iteration order differs between maps and runs, and the edge order
+            // decides the normalized CFG's block order
+            let mut targets: Vec<NodeId> = flow.labels.values().copied().collect();
+            targets.sort_unstable();
             flow.edges
-                .extend(flow.labels.values().map(|&id| [*source, id]));
+                .extend(targets.into_iter().map(|id| [*source, id]));
         } else if let Some(&id) = flow.labels.get(target) {
             flow.edges.push([*source, id]);
         }
