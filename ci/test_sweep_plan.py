@@ -91,12 +91,18 @@ class SweepPlanTest(unittest.TestCase):
             slices = plan(pop, {"a": {}}, ["big"], total)
             parallel = [s["max_parallel"] for s in slices]
             self.assertEqual(sum(parallel), total)
-            self.assertTrue(max(parallel) - min(parallel) <= 1 and min(parallel) >= 1)
-        # the remainder goes to the larger runs
-        slices = plan(pop, {"a": {}}, ["big"], 17)
-        self.assertEqual([s["projects"] for s in slices if s["max_parallel"] == 2], [["big"]])
+            self.assertTrue(min(parallel) >= 1)
         with self.assertRaises(ValueError):
             plan(pop, {"a": {}}, ["big"], 15)
+
+    def test_without_earlier_times_the_shares_follow_the_job_counts(self):
+        # 8 runs of 12 jobs and 8 of 1: a run of 1 job cannot use a second slot,
+        # so every spare slot goes to the long runs and they end together
+        pop = {a: {"big": [f"{a}-b{i}" for i in range(12)], "p": [f"{a}-b0"]}
+               for a in ("x86_64", "i686", "aarch64", "armv7")}
+        slices = plan(pop, {"a": {}}, ["big"], 40)
+        self.assertEqual({(s["projects"][0], s["max_parallel"]) for s in slices},
+                         {("big", 4), ("p", 1)})
 
     def test_checked_in_corpus_and_registry(self):
         root = Path(__file__).resolve().parent.parent

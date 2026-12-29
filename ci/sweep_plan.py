@@ -18,8 +18,8 @@ The evaluate runs of a sweep share one cap on concurrent jobs
 frees its share only for other repositories. With the job times of an earlier
 sweep (`ci/sweep_weights.py`), each run's share minimizes the predicted latest completion time, and its longest projects and tools come first in the
 matrix, so long jobs start early instead of ending the sweep on a few slots;
-without them every run gets an equal share, the remainder going to the
-largest runs. A job with no earlier time (a new tool or project) is assumed
+without them every job is taken to last equally long, so a run's share
+follows its job count. A job with no earlier time (a new tool or project) is assumed
 to take as long as the median earlier job of its tool, or of all tools.
 
 A tool whose registry entry has `"shards": {"<arch>": N}` runs on that
@@ -112,19 +112,6 @@ def shard_names(n):
 
 def jobs_of(s):
     return len(s["tools"]) * len(s["projects"]) * len(s["builds"]) * len(s.get("shards") or [""])
-
-
-def share(slices, total):
-    """Set each slice's `max_parallel` so that they sum to `total`."""
-    if total < len(slices):
-        raise ValueError(f"total_parallel {total} is below one job for each of {len(slices)} runs")
-    each, rest = divmod(total, len(slices))
-    jobs = jobs_of
-    for s in slices:
-        s["max_parallel"] = each
-    for s in sorted(slices, key=jobs, reverse=True)[:rest]:
-        s["max_parallel"] += 1
-    return slices
 
 
 def median(values):
@@ -269,7 +256,9 @@ def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None, only_tools=No
         if jobs > MATRIX_LIMIT:
             raise ValueError(f"{s['arch']} {s['track']} {s['projects'][:3]}: {jobs} jobs > {MATRIX_LIMIT}; split further")
     if not weights:
-        return share(slices, total)
+        # no earlier job times: take every job to last as long as any other, so
+        # a run's share follows its job count
+        return scheduled_share(slices, total, [[1.0] * jobs_of(s) for s in slices])
     est = estimator(weights)
     durations = []
     for s in slices:
