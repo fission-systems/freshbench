@@ -1,8 +1,13 @@
 import gzip
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+import yaml
 
 from ci import corpora, language_qualification
 from ci.sweep_plan import (TOTAL_PARALLEL, arch_of, plan, population, predicted_finish,
@@ -325,6 +330,53 @@ class WeightedShareTest(unittest.TestCase):
         ]
         w = job_weights([("evaluate armv7 decompile [sweep abc-1]", jobs), ("something else", jobs)])
         self.assertEqual(w, {"armv7 decompile P revng": 90.0})
+
+
+class SweepDispatchTest(unittest.TestCase):
+    """sweep.yml's dispatch step, run with a stand-in `gh`."""
+    ROOT = Path(__file__).resolve().parent.parent
+    STEP = "tag the commit and dispatch every evaluate run from the tag"
+
+    def dispatch(self, answer):
+        """Run the step for a plan of two runs. `answer` is what a dispatch
+        prints for run number $n; no listing of runs by title finds anything,
+        as when GitHub titles a run only half an hour after its dispatch."""
+        sweep = yaml.safe_load((self.ROOT / ".github/workflows/sweep.yml").read_text())
+        script = next(s["run"] for s in sweep["jobs"]["start"]["steps"] if s.get("name") == self.STEP)
+        # bash before 4.4 (macOS) calls an empty array unbound under `set -u`
+        script = script.replace("set -euo pipefail", "set -eo pipefail")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        work, bin_ = Path(tmp.name), Path(tmp.name) / "bin"
+        bin_.mkdir()
+        for name in ("ci", "corpus"):
+            (work / name).symlink_to(self.ROOT / name)
+        (bin_ / "python").symlink_to(sys.executable)
+        (bin_ / "sleep").write_text("#!/bin/sh\n")
+        (bin_ / "gh").write_text('#!/bin/sh\n[ "$1 $2" = "workflow run" ] || exit 0\n'
+                                 'n=$(($(cat n 2>/dev/null || echo 0) + 1)); echo $n > n\n' + answer + "\n")
+        for name in ("sleep", "gh"):
+            (bin_ / name).chmod(0o755)
+        one = {"arch": "x86_64", "track": "decompile", "tools": ["a"], "projects": ["p"],
+               "builds": [""], "shards": [""], "max_parallel": 1}
+        (work / "plan.json").write_text(json.dumps([one, dict(one, track="boundaries")]))
+        env = dict(os.environ, PATH=f"{bin_}{os.pathsep}{os.environ['PATH']}", CORPUS="m2-c",
+                   REUSE="none", SPLIT="", TOTAL="2", TOOLS="", TRUTH_MODE="auto", QUALIFICATION="false",
+                   GITHUB_SHA="0" * 40, GITHUB_RUN_ID="7", GITHUB_REPOSITORY="o/r",
+                   GITHUB_ENV=str(work / "env"), GITHUB_STEP_SUMMARY=str(work / "summary"))
+        done = subprocess.run(["bash", "-c", script], cwd=work, env=env, capture_output=True, text=True)
+        return done, work / "sweep.json"
+
+    def test_the_run_ids_come_from_the_dispatches_not_from_run_titles(self):
+        done, record = self.dispatch('echo "https://github.com/o/r/actions/runs/$((500 + n))"')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(record.read_text())["runs"], [501, 502])
+
+    def test_a_dispatch_that_names_no_run_fails_the_sweep(self):
+        done, record = self.dispatch("true")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("returned no run URL", done.stderr)
+        self.assertFalse(record.exists())
 
 
 if __name__ == "__main__":

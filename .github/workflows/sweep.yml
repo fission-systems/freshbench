@@ -150,25 +150,26 @@ jobs:
           fi
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
           n=$(jq length plan.json)
+          # each dispatch prints its run's URL, and the run ids are read from there: GitHub
+          # may title a run half an hour after its dispatch (two of 66, twice, 2026-12-29),
+          # so a listing by title misses runs that exist
+          ids=()
           for i in $(seq 0 $((n - 1))); do
             s=$(jq -c ".[$i]" plan.json)
-            gh workflow run evaluate.yml -R "$GITHUB_REPOSITORY" --ref "$tag" \
+            out=$(gh workflow run evaluate.yml -R "$GITHUB_REPOSITORY" --ref "$tag" \
               -f qualify_run="$qual" -f corpus="$CORPUS" -f sweep="$id" -f max_parallel="$(jq -r .max_parallel <<< "$s")" \
               -f reuse_runs="$reuse_runs" -f truth_mode="$TRUTH_MODE" \
               -f arch="$(jq -r .arch <<< "$s")" -f track="$(jq -r .track <<< "$s")" \
               -f tools="$(jq -c .tools <<< "$s")" -f projects="$(jq -c .projects <<< "$s")" \
-              -f builds="$(jq -c .builds <<< "$s")" -f shards="$(jq -c .shards <<< "$s")" -f internal="$internal"
+              -f builds="$(jq -c .builds <<< "$s")" -f shards="$(jq -c .shards <<< "$s")" -f internal="$internal")
+            echo "$out"
+            run=$(sed -nE 's#.*/actions/runs/([0-9]+).*#\1#p' <<< "$out" | head -n1)
+            [ -n "$run" ] || { echo "dispatch $i of $n returned no run URL" >&2; exit 1; }
+            ids+=("$run")
             sleep 2
           done
-          # the dispatch API returns no run id: list the runs that carry the sweep id
-          runs='[]'
-          for _ in $(seq 1 60); do
-            runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/evaluate.yml/runs?event=workflow_dispatch&head_sha=$GITHUB_SHA&per_page=100" \
-              --jq ".workflow_runs[] | select(.display_title | endswith(\"[sweep $id]\")) | .id" | jq -s -c 'sort')
-            [ "$(jq length <<< "$runs")" -eq "$n" ] && break
-            sleep 10
-          done
-          [ "$(jq length <<< "$runs")" -eq "$n" ] || { echo "found $(jq length <<< "$runs") of $n runs: $runs" >&2; exit 1; }
+          runs=$(printf '%s\n' "${ids[@]}" | jq -s -c 'sort | unique')
+          [ "$(jq length <<< "$runs")" -eq "$n" ] || { echo "$(jq length <<< "$runs") distinct runs of $n dispatches: $runs" >&2; exit 1; }
           jq -n --arg id "$id" --arg corpus "$CORPUS" --arg sha "$GITHUB_SHA" --arg tag "$tag" --arg qual "$qual" \
             --arg truth_mode "$TRUTH_MODE" --argjson qualification "$QUALIFICATION" --argjson total_parallel "$TOTAL" --argjson runs "$runs" --argjson reuse "$reuse_runs" --argjson weights "${weight_runs:-null}" --argjson internal "$internal" --slurpfile plan plan.json \
             '{id: $id, corpus: $corpus, sha: $sha, tag: $tag, internal: $internal, truth_mode: $truth_mode, qualification: $qualification, total_parallel: $total_parallel, qualify_run: $qual, runs: $runs, reuse_runs: $reuse, weights_runs: $weights, slices: $plan[0]}' > sweep.json
