@@ -154,11 +154,11 @@ class RateLimitedDownloadTest(unittest.TestCase):
         got, calls, waits = self.run_download(2)
         self.assertEqual((got, len(calls), len(waits)), ("/snapshot", 3, 2))
 
-    def test_a_download_that_never_works_fails_after_waiting_out_two_windows(self):
+    def test_a_download_that_never_works_fails_after_waiting_out_six_windows(self):
         got, calls, waits = self.run_download(99)
         self.assertIsInstance(got, OSError)
         self.assertEqual(len(calls), len(waits) + 1)
-        self.assertGreaterEqual(sum(waits), 600)
+        self.assertGreaterEqual(sum(waits), 6 * 300)
 
     def test_an_error_that_is_not_the_network_s_is_not_retried(self):
         with self.assertRaises(ValueError):

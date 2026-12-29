@@ -91,9 +91,11 @@ def entries_digest(entries):
     return hashlib.sha256(payload).hexdigest()
 
 
-# The Hub limits a runner's IP (429, five-minute windows), and a failed download
-# loses the job's rows. Waits that together outlast two windows.
-WAITS = (30, 60, 120, 240, 300)
+# The Hub limits a runner's IP (429, five-minute windows; an anonymous window holds
+# 500 requests for small files), and a failed download loses the job's rows. A C
+# job can take more than 700 files and runners can share an address, so the waits
+# together outlast six windows.
+WAITS = (30, 60, 120, 240, 300, 300, 300, 300, 300)
 
 
 def download(snapshot_download, sleep=time.sleep, **kwargs):
