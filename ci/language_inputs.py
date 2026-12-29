@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fetch exactly one evaluation job's inputs from the frozen dataset.
+"""Fetch exactly one evaluation job's inputs from the frozen dataset, or (`--truth`)
+the corpus's truth for the publication gate.
 Do not trust transient qualification artifacts (which can expire or be pilot
 layouts); the corpus manifest is the authority. Static analysis only.
 """
@@ -7,6 +8,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -98,34 +100,68 @@ def entries_digest(entries):
 WAITS = (30, 60, 120, 240, 300, 300, 300, 300, 300)
 
 
-def download(snapshot_download, sleep=time.sleep, **kwargs):
+def download(snapshot_download, expected=(), sleep=time.sleep, **kwargs):
     """`snapshot_download(**kwargs)`, again after a network error (every Hub
-    client error is an OSError). Files already fetched are not fetched again,
-    and `verify` checks every byte either way."""
+    client error is an OSError) and until every `expected` path of the snapshot
+    is a file: after a failed call to the Hub, huggingface_hub answers with what
+    its cache holds, without saying that files are missing. Files already fetched
+    are not fetched again, and `verify` checks every byte either way."""
+    def once():
+        got = snapshot_download(**kwargs)
+        missing = [p for p in expected if not (Path(got) / p).is_file()]
+        if missing:
+            raise OSError(f"{len(missing)} of {len(expected)} files not downloaded, first {missing[0]}")
+        return got
+
     for wait in WAITS:
         try:
-            return snapshot_download(**kwargs)
+            return once()
         except OSError as e:
             print(f"download failed, again in {wait} s: {e}", file=sys.stderr)
             sleep(wait)
-    return snapshot_download(**kwargs)
+    return once()
+
+
+def hub():
+    """`snapshot_download`, over plain HTTP. With Xet the client asks the Hub's
+    API for a token for every Xet file, and that API has the smallest limit
+    (429 on `xet-read-token`); the plain download of the same file does not."""
+    os.environ["HF_HUB_DISABLE_XET"] = "1"  # read when huggingface_hub is imported
+    from huggingface_hub import snapshot_download
+    return snapshot_download
+
+
+def fetch_truth(corpus, manifest, out):
+    """Every truth file of the corpus into `out`, for the publication gate."""
+    with gzip.open(manifest, "rt") as f:
+        paths = [e["path"] for e in map(json.loads, f) if e["path"].startswith("truth/")]
+    require(paths, "the manifest lists no truth file")
+    download(hub(), expected=[f"{corpus['subtree']}/{p}" for p in paths], repo_id=corpus["dataset"],
+             repo_type="dataset", revision=corpus["revision"],
+             allow_patterns=[f"{corpus['subtree']}/truth/*"], local_dir=str(out))
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--corpus", required=True)
-    p.add_argument("--project", required=True)
-    p.add_argument("--arch", required=True)
+    p.add_argument("--truth", action="store_true", help="every truth file of the corpus, and nothing of one job")
+    p.add_argument("--project")
+    p.add_argument("--arch")
     p.add_argument("--build", default="")
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     c = corpora.load(args.corpus)
-    entries = entries_for(c, corpora.directory(args.corpus) / "manifest.jsonl.gz",
-                          args.project, args.arch, args.build)
+    manifest = corpora.directory(args.corpus) / "manifest.jsonl.gz"
+    if args.truth:
+        fetch_truth(c, manifest, args.out)
+        return
+    if not (args.project and args.arch):
+        p.error("a job's inputs need --project and --arch")
+    entries = entries_for(c, manifest, args.project, args.arch, args.build)
     require(not args.out.exists(), "input destination must be new")
-    from huggingface_hub import snapshot_download
-    snapshot = Path(download(snapshot_download, repo_id=c["dataset"], repo_type="dataset", revision=c["revision"],
-                             allow_patterns=[f"{c['subtree']}/{path}" for path in sorted(entries)]))
+    paths = [f"{c['subtree']}/{path}" for path in sorted(entries)]
+    snapshot = Path(download(hub(), expected=paths, repo_id=c["dataset"], repo_type="dataset",
+                             revision=c["revision"], allow_patterns=paths))
     for path in sorted(entries):
         target = args.out / path
         target.parent.mkdir(parents=True, exist_ok=True)

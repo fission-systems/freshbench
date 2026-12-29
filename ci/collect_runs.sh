@@ -25,7 +25,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 jq -e 'type == "array" and length > 0 and all(.[]; tostring | test("^[0-9]+$"))' <<< "$runs" >/dev/null
 field() { python "$here/ci/corpora.py" field "$corpus" "$1"; }
 # checks the corpus's metadata and that its committed manifest is the pinned one
-label=$(field label); subtree=$(field subtree); dataset=$(field dataset); REVISION=$(field revision)
+label=$(field label); subtree=$(field subtree); REVISION=$(field revision)
 
 mkdir -p site-src/rows
 # Everything the gate, the speed tables and the report read, but not the
@@ -53,13 +53,7 @@ done
 find site-src/rows -name "*.jsonl" | wc -l
 
 python -m pip install -q 'huggingface_hub==0.36.0'
-DATASET="$dataset" SUBTREE="$subtree" REVISION="$REVISION" python - <<'PY'
-import os
-from huggingface_hub import snapshot_download
-snapshot_download(repo_id=os.environ["DATASET"], repo_type="dataset",
-                  revision=os.environ["REVISION"], allow_patterns=[f"{os.environ['SUBTREE']}/truth/*"],
-                  local_dir="corpus-data")
-PY
+python "$here/ci/language_inputs.py" --truth --corpus "$corpus" --out corpus-data
 
 # refuses runs that measured one tool at two versions or came from two corpus builds or corpora
 "$fb" provenance meta dl --corpus "$label · dataset $REVISION" \
