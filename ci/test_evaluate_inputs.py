@@ -1,9 +1,12 @@
-"""evaluate.yml downloads a non-C job's inputs before it sets the tool up, on the
+"""evaluate.yml downloads the inputs of a dataset-input job before it sets the tool up, on the
 same runner. What that step installs must not reach the Python the tool runs in:
 `ci/setup_tool.sh angr` refuses a package ci/angr-constraints.txt does not name
 (evaluate run 51651568650), and the reuse key records the environment."""
 import contextlib
+import gzip
+import hashlib
 import io
+import json
 import shutil
 import subprocess
 import tempfile
@@ -32,26 +35,96 @@ echo "$who $*" >> "$CALLS"
 
 
 @unittest.skipUnless(shutil.which("bash"), "needs bash")
-class NonCInputsTest(unittest.TestCase):
-    def test_the_download_is_installed_and_run_outside_the_tools_python(self):
+class DatasetInputsTest(unittest.TestCase):
+    def run_step(self, corpus, language, track):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             (t / "path").mkdir()
             for name in ("python", "python3"):
                 (t / "path" / name).write_text(INTERPRETER)
                 (t / "path" / name).chmod(0o755)
-            r = subprocess.run(["bash", "-c", step_script("verified non-C inputs")], capture_output=True,
-                               text=True, env={"RUNNER_TEMP": tmp, "CALLS": f"{t}/calls", "CORPUS": "m2-go",
-                                               "PROJECT": "o__r", "BUILD": "gc-Nl", "TRACK": "decompile",
+            r = subprocess.run(["bash", "-c", step_script("verified dataset inputs")], capture_output=True,
+                               text=True, env={"RUNNER_TEMP": tmp, "CALLS": f"{t}/calls", "CORPUS": corpus,
+                                               "PROJECT": "o__r", "BUILD": "gc-Nl", "TRACK": track,
+                                               "LANGUAGE": language,
                                                "MATRIX_ARCH": "x86_64", "PATH": f"{t}/path:/usr/bin:/bin"})
-            self.assertEqual(r.returncode, 0, r.stderr)
-            calls = (t / "calls").read_text().splitlines()
+            calls = (t / "calls").read_text().splitlines() if (t / "calls").exists() else []
+        return r, calls
+
+    def test_the_download_is_installed_and_run_outside_the_tools_python(self):
+        r, calls = self.run_step("m2-go", "go", "decompile")
+        self.assertEqual(r.returncode, 0, r.stderr)
         shared = [c for c in calls if c.startswith("shared ")]
         self.assertEqual(shared, [], "the tool's interpreter installed or ran something")
         downloads = [c for c in calls if "ci/language_inputs.py" in c]
         self.assertEqual(len(downloads), 1, calls)
         self.assertIn("--corpus m2-go --project o__r --arch x86_64 --build gc-Nl", downloads[0])
         self.assertTrue(any("-m pip install" in c and "huggingface_hub==" in c for c in calls), calls)
+
+
+    def test_a_c_corpus_runs_both_tracks_and_another_language_only_decompile(self):
+        r, calls = self.run_step("m2-c", "c", "boundaries")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(any("ci/language_inputs.py" in c for c in calls), calls)
+        r, calls = self.run_step("m2-go", "go", "boundaries")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(calls, [])
+
+
+class DatasetWorkflowTest(unittest.TestCase):
+    def test_artifacts_and_dataset_inputs_are_chosen_by_the_corpus_not_its_language(self):
+        self.assertNotIn("needs.build.outputs.language == 'c'", WORKFLOW)
+        self.assertNotIn("needs.build.outputs.language != 'c'", WORKFLOW)
+        self.assertEqual(WORKFLOW.count("if: needs.build.outputs.inputs == 'qualify_run'"), 2)
+        self.assertEqual(WORKFLOW.count("if: needs.build.outputs.inputs == 'dataset'"), 2)
+
+    def test_the_boundary_track_reads_the_downloaded_tree_when_there_is_one(self):
+        script = step_script("function boundaries")
+        self.assertIn('if [ -d "$RUNNER_TEMP/language-inputs" ]; then', script)
+
+
+class DatasetEntriesTest(unittest.TestCase):
+    """What a job downloads of a corpus whose inputs are the dataset's, C included (whose
+    truth files carry no `language` key, crates/freshbench/src/language.rs)."""
+
+    def corpus(self, tmp, language, **extra):
+        files = {"binaries/gcc-O0/o__r/b": b"full", "stripped/gcc-O0/o__r/b": b"strip",
+                 "sources/x86_64/o__r/0.m.c": b"int f(void){return 0;}"}
+        sha = {p: hashlib.sha256(d).hexdigest() for p, d in files.items()}
+        unit = {"project": "o__r", "arch": "x86_64", "compiler": "gcc", "config": "O0",
+                "binaries": {"b": {"sha256": sha["binaries/gcc-O0/o__r/b"],
+                                   "stripped_sha256": sha["stripped/gcc-O0/o__r/b"],
+                                   "functions": [{"source_path": "sources/x86_64/o__r/0.m.c"}]}}}
+        if language != "c":
+            unit["language"] = language
+        files["truth/gcc-O0/o__r/targets.json"] = json.dumps(unit).encode()
+        root = Path(tmp)
+        lines = []
+        for path, data in files.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_bytes(data)
+            lines.append(json.dumps({"path": path, "size": len(data),
+                                     "sha256": hashlib.sha256(data).hexdigest()}) + "\n")
+        manifest = root / "manifest.jsonl.gz"
+        with gzip.open(manifest, "wt") as f:
+            f.write("".join(lines))
+        meta = {"language": language, "arches": ["x86_64"], "compilers": ["gcc"], "configs": ["O0"],
+                "revision": "a" * 40, **extra}
+        return meta, manifest
+
+    def test_a_c_corpus_with_dataset_inputs_is_downloaded_and_verified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meta, manifest = self.corpus(tmp, "c", inputs="dataset")
+            entries = language_inputs.entries_for(meta, manifest, "o__r", "x86_64", "")
+            self.assertEqual(len(entries), 4)
+            self.assertEqual(language_inputs.verify(tmp, entries, meta, "o__r", "x86_64"),
+                             language_inputs.entries_digest(entries))
+
+    def test_a_c_corpus_with_a_qualify_runs_artifacts_is_not_downloaded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meta, manifest = self.corpus(tmp, "c")
+            with self.assertRaisesRegex(ValueError, "qualify run"):
+                language_inputs.entries_for(meta, manifest, "o__r", "x86_64", "")
 
 
 class RateLimitedDownloadTest(unittest.TestCase):

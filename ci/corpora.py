@@ -13,8 +13,12 @@ README), never by editing a script. M1 is the corpus `m1`.
   `label`: what pages and issues call it;
 - `language`: the language of every row (`c`, `cpp`, `go`, `rust`);
 - `dataset`, `subtree`, `revision`: where its files are on Hugging Face;
-- `qualify_run`: the qualify-arch run whose `qual-<project>-<arch>` artifacts
-  evaluate jobs decompile;
+- `qualify_run`: the run that qualified the corpus, recorded in every provenance;
+  for a C corpus without `inputs`, the qualify-arch run whose
+  `qual-<project>-<arch>` artifacts evaluate jobs decompile;
+- `inputs`: `"dataset"` when evaluate jobs take their inputs from the pinned
+  dataset, checked against the manifest (ci/language_inputs.py), and not from the
+  qualify run's artifacts. A corpus of another language than C always does;
 - `manifest_sha256`: sha256 of the uncompressed manifest, as its README pins
   it; the committed manifest must have it;
 - `arches`, `compilers`, `configs`: the builds (every truth file is one of
@@ -48,6 +52,7 @@ corpora. A bare list is the format before corpora and means `{"m1": list}`.
     corpora.py field ID KEY       print one metadata field (JSON for a list)
     corpora.py runs FILE          print the run list as {"<id>": [runs]}, checked
     corpora.py check-run ID RUN   refuse a qualify-arch run that is not the corpus's
+    corpora.py inputs ID          print where its jobs' inputs are: `qualify_run` or `dataset`
     corpora.py list               print the ids of every corpus
     corpora.py retired ID         print `true` if the corpus is retired, else `false`
     corpora.py reserved           print the ids no corpus may have, and why
@@ -80,7 +85,7 @@ FIELDS = {
     "projects": int, "truth_files": int, "targets": int,
     "recompile": bool, "site_path": str, "split": list, "dedup": list,
 }
-OPTIONAL = {"sample_section": bool, "execution": str}
+OPTIONAL = {"sample_section": bool, "execution": str, "inputs": str}
 # the one corpus allowed to declare it, and the one value it may have
 DYNAMIC_ID = "d1"
 SANDBOXED = "sandboxed"
@@ -147,6 +152,8 @@ def load(corpus_id, corpora=CORPORA, check_manifest=True):
         require(corpus_id != DYNAMIC_ID,
                 f"{path}: the dynamic corpus {DYNAMIC_ID!r} must declare execution {SANDBOXED!r}")
     require(meta["language"] in LANGUAGES, f"{path}: unknown language {meta['language']!r}")
+    require(meta.get("inputs", "dataset") == "dataset",
+            f"{path}: inputs is {meta.get('inputs')!r}; the only value is 'dataset'")
     require(meta["site_path"] in ("", f"{corpus_id}/"),
             f"{path}: site_path is the site's root or {corpus_id}/, not {meta['site_path']!r}")
     require(re.fullmatch(r"[0-9a-f]{64}", meta["manifest_sha256"]) is not None,
@@ -166,6 +173,12 @@ def load(corpus_id, corpora=CORPORA, check_manifest=True):
         require(manifest_sha256(manifest) == meta["manifest_sha256"],
                 f"{manifest} is not the manifest {path} pins")
     return meta
+
+
+def inputs(meta):
+    """Where the inputs of a corpus's evaluate jobs are: the pinned `dataset`, or
+    the artifacts of its `qualify_run`."""
+    return "dataset" if meta["language"] != "c" or meta.get("inputs") == "dataset" else "qualify_run"
 
 
 def _declares_sandboxed(path):
@@ -322,6 +335,8 @@ def main(argv):
     elif len(argv) == 2 and argv[0] == "retired":
         load(argv[1], check_manifest=False)
         print(json.dumps(argv[1] in retired()))
+    elif len(argv) == 2 and argv[0] == "inputs":
+        print(inputs(load(argv[1])))
     elif argv == ["list"]:
         print("\n".join(available()))
     elif argv == ["reserved"]:

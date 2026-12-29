@@ -230,9 +230,11 @@ a passing certificate and maintenance record are pinned by digest in
 `tools.json` per immutable corpus before a language declaration. Missing rows,
 infrastructure errors, and unqualified tools cannot enter a non-C sweep.
 `ci/language_inputs.py` verifies the exact pinned input subset before any
-non-C evaluation; the gate replays the certificate and checks current version,
-scorer, budget, context and full row/timing coverage. C/M1 behavior is not
-changed. See `docs/language-qualification.md`. Never commit raw results or
+evaluation that takes its inputs from the dataset: every non-C one, and a C
+corpus whose `corpus.json` says `"inputs": "dataset"` (`corpora.inputs`). Another
+C corpus (M1) takes them from its qualify run's artifacts. The gate replays the
+certificate and checks current version, scorer, budget, context and full
+row/timing coverage; a C corpus needs no certificate. See `docs/language-qualification.md`. Never commit raw results or
 declare support from a pilot. `python -m unittest ci.test_language_qualification`
 exercises synthetic evidence and rejection, not actual qualification.
 

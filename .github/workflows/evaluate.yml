@@ -26,7 +26,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    outputs: { fission_sha: "${{ steps.ref.outputs.sha }}", language: "${{ steps.corpus.outputs.language }}" }
+    outputs: { fission_sha: "${{ steps.ref.outputs.sha }}", language: "${{ steps.corpus.outputs.language }}", inputs: "${{ steps.corpus.outputs.inputs }}" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # a corpus this checkout does not pin, or a qualify run that is not the
@@ -41,6 +41,7 @@ jobs:
           python3 ci/corpora.py check-run "$CORPUS" "$QUALIFY_RUN"
           case "$TRUTH_MODE" in auto|off) ;; *) exit 1;; esac
           echo "language=$(python3 ci/corpora.py field "$CORPUS" language)" >> "$GITHUB_OUTPUT"
+          echo "inputs=$(python3 ci/corpora.py inputs "$CORPUS")" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -220,10 +221,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: bins, path: "${{ runner.temp }}/bins" }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.build.outputs.language == 'c'
+        if: needs.build.outputs.inputs == 'qualify_run'
         with: { name: "qual-${{ matrix.project }}-${{ inputs.arch }}", path: "${{ runner.temp }}/qual", run-id: "${{ inputs.qualify_run }}", github-token: "${{ github.token }}" }
-      - name: verified non-C project inputs
-        if: needs.build.outputs.language != 'c'
+      - name: verified dataset project inputs
+        if: needs.build.outputs.inputs == 'dataset'
         env:
           CORPUS: ${{ inputs.corpus }}
           PROJECT: ${{ matrix.project }}
@@ -297,7 +298,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: bins, path: "${{ runner.temp }}/bins" }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.build.outputs.language == 'c'
+        if: needs.build.outputs.inputs == 'qualify_run'
         with: { name: "qual-${{ matrix.project }}-${{ inputs.arch }}", path: "${{ runner.temp }}/qual", run-id: "${{ inputs.qualify_run }}", github-token: "${{ github.token }}" }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: matrix.tool == 'revng'
@@ -305,16 +306,17 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.track == 'decompile' && inputs.truth_mode == 'auto'
         with: { name: "truth-${{ matrix.project }}", path: "${{ runner.temp }}/truth" }
-      - name: verified non-C inputs
-        if: needs.build.outputs.language != 'c'
+      - name: verified dataset inputs
+        if: needs.build.outputs.inputs == 'dataset'
         env:
           CORPUS: ${{ inputs.corpus }}
           PROJECT: ${{ matrix.project }}
           BUILD: ${{ matrix.build }}
           TRACK: ${{ inputs.track }}
+          LANGUAGE: ${{ needs.build.outputs.language }}
         run: |
           set -euo pipefail
-          test "$TRACK" = decompile  # no non-C analysis-track declaration yet
+          [ "$LANGUAGE" = c ] || test "$TRACK" = decompile  # no non-C analysis-track declaration yet
           # its own venv: the tool's Python must hold nothing this step installs
           python3 -m venv "$RUNNER_TEMP/inputs-venv"
           "$RUNNER_TEMP/inputs-venv/bin/python" -m pip install -q 'huggingface_hub==0.36.0'
@@ -365,8 +367,13 @@ jobs:
         run: |
           B="$RUNNER_TEMP/bins"; chmod +x "$B/target/release/freshbench" "$B/fission-bin/fission_cli" 2>/dev/null || true
           FB="$B/target/release/freshbench"
-          mkdir -p "$RUNNER_TEMP/w" && tar -xf "$RUNNER_TEMP/qual/prep.tar" -C "$RUNNER_TEMP/w"
-          R="$RUNNER_TEMP/w/prep"; mkdir -p "$RUNNER_TEMP/up/boundaries"
+          if [ -d "$RUNNER_TEMP/language-inputs" ]; then
+            R="$RUNNER_TEMP/language-inputs"
+          else
+            mkdir -p "$RUNNER_TEMP/w" && tar -xf "$RUNNER_TEMP/qual/prep.tar" -C "$RUNNER_TEMP/w"
+            R="$RUNNER_TEMP/w/prep"
+          fi
+          mkdir -p "$RUNNER_TEMP/up/boundaries"
           case "$MATRIX_TOOL" in manifold) J=1;; ghidra|angr|revng) J=3;; fission|unlace) J=2;; *) J=4;; esac
           # one armv7 binary at a time: rev.ng's analysis of one can fill the runner
           if [ "$MATRIX_TOOL/$MATRIX_ARCH" = revng/armv7 ]; then J=1; fi

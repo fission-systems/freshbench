@@ -32,6 +32,19 @@ class SweepTruth(test_production_qualify.ProductionScope):
         with self.assertRaisesRegex(ValueError, "population"):
             st.verify_project(self.c.data, self.c.id, "p", "x86_64", self.c.pins)
 
+    def test_a_c_corpus_splits_by_build_only_when_its_inputs_are_the_datasets(self):
+        from unittest.mock import patch
+        from ci import production_qualify as pq
+        pq.stage(self.args)
+        root = self.args.out / "data"
+        meta, entries, units = pq.load_parent(self.c.id, self.c.pins)
+        with patch.object(st.pq, "load_parent", return_value=(meta, entries, units)):
+            with self.assertRaisesRegex(ValueError, "unregistered dataset build"):
+                st.verify_project(root, self.c.id, "p", "x86_64", self.c.pins, build="gcc-O0")
+        with patch.object(st.pq, "load_parent", return_value=({**meta, "inputs": "dataset"}, entries, units)):
+            _, full = st.verify_project(root, self.c.id, "p", "x86_64", self.c.pins, build="gcc-O0")
+            self.assertEqual(full, ["gcc-O0/p"])
+
     def test_non_c_split_checks_subset_and_full_pack_scope(self):
         import json
         from unittest.mock import patch

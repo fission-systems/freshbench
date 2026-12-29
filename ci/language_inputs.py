@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch exactly one non-C evaluation job's inputs from the frozen dataset.
+"""Fetch exactly one evaluation job's inputs from the frozen dataset.
 Do not trust transient qualification artifacts (which can expire or be pilot
 layouts); the corpus manifest is the authority. Static analysis only.
 """
@@ -25,7 +25,7 @@ def require(ok, message):
 
 
 def entries_for(corpus, manifest, project, arch, build):
-    require(corpus["language"] != "c", "C keeps its existing evaluation path")
+    require(corpora.inputs(corpus) == "dataset", "this corpus's inputs are its qualify run's artifacts")
     require(arch in corpus["arches"], "architecture not in corpus")
     require(re.fullmatch(r"[0-9a-f]{40}", corpus["revision"]), "dataset revision is not pinned")
     require(project and "/" not in project and project not in (".", ".."), "invalid project")
@@ -66,7 +66,8 @@ def verify(root, entries, corpus, project, arch):
                     f"input digest mismatch: {rel}")
         if rel.startswith("truth/") and rel.endswith("/targets.json"):
             unit = json.loads(p.read_text())
-            require(unit["language"] == corpus["language"] and unit["project"] == project
+            # a C unit carries no `language` key (crates/freshbench/src/language.rs)
+            require(unit.get("language", "c") == corpus["language"] and unit["project"] == project
                     and unit["arch"] == arch, "wrong truth identity")
             build = rel.split("/")[1]
             expected_build = f"{'' if arch == 'x86_64' else arch + '-'}{unit['compiler']}-{unit['config']}"
