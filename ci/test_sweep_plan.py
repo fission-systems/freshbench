@@ -65,10 +65,24 @@ class SweepPlanTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             plan(pop, {"a": {}}, [])
 
-    def test_plan_refuses_a_matrix_over_256_jobs(self):
-        pop = {a: {f"p{i}": ["b"] for i in range(30)} for a in ("x86_64", "i686", "aarch64", "armv7")}
+    def test_more_projects_than_one_matrix_holds_take_several_runs(self):
+        # 30 projects x 9 tools is 270 jobs; GitHub runs at most 256 from one matrix
+        pop = {a: {f"p{i:02d}": ["b"] for i in range(30)} for a in ("x86_64", "i686", "aarch64", "armv7")}
+        slices = plan(pop, {f"t{i}": {} for i in range(9)}, [])
+        self.assertEqual(len(slices), 4 * 2 * 2)
+        for arch in pop:
+            for track in ("decompile", "boundaries"):
+                mine = [s for s in slices if s["arch"] == arch and s["track"] == track]
+                self.assertEqual([p for s in mine for p in s["projects"]], sorted(pop[arch]))
+                for s in mine:
+                    self.assertEqual(len(s["tools"]), 9)
+                    self.assertLessEqual(len(s["tools"]) * len(s["projects"]), 256)
+
+    def test_plan_refuses_one_job_group_over_256_jobs(self):
+        # no list of projects can be divided enough when one project alone is too many
+        pop = {a: {"p": ["b"]} for a in ("x86_64", "i686", "aarch64", "armv7")}
         with self.assertRaises(ValueError):
-            plan(pop, {f"t{i}": {} for i in range(9)}, [])
+            plan(pop, {f"t{i}": {} for i in range(257)}, [], 300)
 
     def test_the_runs_share_one_cap(self):
         pop = {a: {"big": [f"{a}-b{i}" for i in range(12)], "p": [f"{a}-b0"]}

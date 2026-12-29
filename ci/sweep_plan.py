@@ -5,7 +5,8 @@ A sweep runs every registered tool over every target of one frozen corpus in
 both tracks; two corpora are never swept together. It is
 split the way the manual reruns were: per architecture and track, one
 dispatch for the ordinary projects (every build in one job each) and one for
-each large project, whose builds get a job each. A tool whose registry entry
+each large project, whose builds get a job each. Ordinary projects that do not
+fit one matrix (256 jobs) take several dispatches. A tool whose registry entry
 says `"decompile": false` prints no evidence a decompile row could be scored
 by, so it runs in the boundary track only. One with `"sweep": false` is left
 out of sweeps (it cannot run on the standard runners); it stays registered and
@@ -52,6 +53,8 @@ except ImportError:  # run as a script: ci/ is the script's directory
 # every architecture a build name can carry, in M1's order (M1 sweeps all four)
 ARCHES = corpora.ARCH_NAMES
 TRACKS = ("decompile", "boundaries")
+# GitHub runs at most this many jobs from one matrix
+MATRIX_LIMIT = 256
 # concurrent evaluate jobs of a whole sweep: the organization runs 60 at once,
 # and the rest stay free for other repositories' CI
 TOTAL_PARALLEL = 40
@@ -251,9 +254,11 @@ def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None, only_tools=No
             groups = ([(unsharded, 1)] if unsharded else []) + [
                 ([t], sharded[t]) for t in all_tools if sharded[t] > 1]
             for tools, n in groups:
-                if ordinary:
+                # as many projects a run as one matrix holds
+                size = max(MATRIX_LIMIT // (len(tools) * len(shard_names(n))), 1)
+                for i in range(0, len(ordinary), size):
                     slices.append({"arch": arch, "track": track, "tools": tools,
-                                   "projects": ordinary, "builds": [""], "shards": shard_names(n)})
+                                   "projects": ordinary[i:i + size], "builds": [""], "shards": shard_names(n)})
                 for project in split:
                     if project in projects:
                         slices.append({"arch": arch, "track": track, "tools": tools,
@@ -261,9 +266,8 @@ def plan(pop, registry, split, total=TOTAL_PARALLEL, weights=None, only_tools=No
                                        "shards": shard_names(n)})
     for s in slices:
         jobs = jobs_of(s)
-        # GitHub runs at most 256 jobs from one matrix
-        if jobs > 256:
-            raise ValueError(f"{s['arch']} {s['track']} {s['projects'][:3]}: {jobs} jobs > 256; split further")
+        if jobs > MATRIX_LIMIT:
+            raise ValueError(f"{s['arch']} {s['track']} {s['projects'][:3]}: {jobs} jobs > {MATRIX_LIMIT}; split further")
     if not weights:
         return share(slices, total)
     est = estimator(weights)
