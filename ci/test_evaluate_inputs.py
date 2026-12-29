@@ -7,13 +7,17 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from ci import language_inputs
+from ci import corpora, language_inputs
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = (ROOT / ".github" / "workflows" / "evaluate.yml").read_text()
@@ -163,6 +167,84 @@ class RateLimitedDownloadTest(unittest.TestCase):
     def test_an_error_that_is_not_the_network_s_is_not_retried(self):
         with self.assertRaises(ValueError):
             self.run_download(1, error=ValueError)
+
+
+class PartialSnapshotTest(unittest.TestCase):
+    """After a failed call to the Hub `snapshot_download` answers with whatever its cache
+    holds, without error (huggingface_hub 0.36.0: "we can't check if all the files are
+    actually there"): m2-c sweep 28b7cbb02-52482068705 lost jobs to it."""
+
+    def snapshots(self, *holdings):
+        """A `snapshot_download` whose n-th call leaves `holdings[n]` (the last one again
+        after that) in its snapshot, and the calls made."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        calls = []
+
+        def snapshot_download(**kwargs):
+            calls.append(dict(kwargs, xet_disabled=os.environ.get("HF_HUB_DISABLE_XET")))
+            root = Path(kwargs.get("local_dir") or tmp.name)
+            for rel in holdings[min(len(calls), len(holdings)) - 1]:
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text("x")
+            return str(root)
+
+        return snapshot_download, calls
+
+    def test_a_snapshot_without_every_expected_file_is_downloaded_again(self):
+        snapshot_download, calls = self.snapshots(["a"], ["a", "d/b"])
+        waits = []
+        with contextlib.redirect_stderr(io.StringIO()):
+            got = language_inputs.download(snapshot_download, expected=["a", "d/b"], sleep=waits.append)
+        self.assertEqual((len(calls), len(waits)), (2, 1))
+        self.assertTrue((Path(got) / "d/b").is_file())
+
+    def test_a_snapshot_that_stays_partial_is_an_error(self):
+        snapshot_download, calls = self.snapshots(["a"])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(OSError, "1 of 2 files not downloaded"):
+            language_inputs.download(snapshot_download, expected=["a", "b"], sleep=lambda _: None)
+        self.assertEqual(len(calls), len(language_inputs.WAITS) + 1)
+
+    def run_main(self, *argv, holdings):
+        snapshot_download, calls = self.snapshots(*holdings)
+        hub = types.SimpleNamespace(snapshot_download=snapshot_download)
+        with mock.patch.dict(sys.modules, {"huggingface_hub": hub}), mock.patch.dict(os.environ), \
+                mock.patch.object(language_inputs, "WAITS", (0,)), \
+                mock.patch.object(sys, "argv", ["language_inputs.py", *argv]), \
+                contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            os.environ.pop("HF_HUB_DISABLE_XET", None)
+            try:
+                language_inputs.main()
+            except OSError as e:
+                return calls, e
+        return calls, None
+
+    def test_a_jobs_inputs_are_all_asked_for_over_plain_http(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            calls, error = self.run_main("--corpus", "m2-c", "--project", "senegallang__senegal", "--arch",
+                                         "x86_64", "--build", "gcc-O0", "--out", str(Path(tmp) / "out"),
+                                         holdings=[[]])
+        self.assertIn("files not downloaded", str(error))
+        # a token request per Xet file runs into the Hub's smallest limit
+        self.assertEqual({c["xet_disabled"] for c in calls}, {"1"})
+
+    def test_the_gates_truth_download_is_complete_or_tried_again(self):
+        meta = corpora.load("m2-c")
+        with gzip.open(corpora.directory("m2-c") / "manifest.jsonl.gz", "rt") as f:
+            truth = [f"m2-c/{e['path']}" for e in map(json.loads, f) if e["path"].startswith("truth/")]
+        with tempfile.TemporaryDirectory() as tmp:
+            calls, error = self.run_main("--truth", "--corpus", "m2-c", "--out", tmp,
+                                         holdings=[truth[:500], truth])
+            self.assertIsNone(error)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0]["revision"], meta["revision"])
+            self.assertEqual(calls[0]["allow_patterns"], ["m2-c/truth/*"])
+            self.assertTrue((Path(tmp) / truth[-1]).is_file())
+
+    def test_the_publication_gate_downloads_truth_that_way(self):
+        collect = (ROOT / "ci" / "collect_runs.sh").read_text()
+        self.assertIn('python "$here/ci/language_inputs.py" --truth --corpus "$corpus" --out corpus-data', collect)
+        self.assertNotIn("snapshot_download", collect)
 
 
 if __name__ == "__main__":
