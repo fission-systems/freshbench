@@ -153,5 +153,7 @@ jobs:
         with:
           name: m2-c-corpus
           path: /m2c/out
+          # libtool builds into `.libs/`: the manifest lists `.libs__*` binaries
+          include-hidden-files: true
           retention-days: 14
           compression-level: 1
