@@ -19,7 +19,9 @@ The canonical description is `adapters/README.md`. Preserve it:
 - List mode (`--list-functions`) reports only functions the tool's own analysis found. Do not use
   symbol files, FreshBench hints, `--define-function` or another tool's results.
 - Every tool receives the same function starts. Do not add or remove addresses for one tool.
-  On ARM, a requested Thumb function is `address | 1`.
+  On ARM, a requested Thumb function is `address | 1`. Bit 0 there is the Thumb state, not part
+  of the address, so the harness also takes an answer with it cleared for that request; nothing
+  else stands for a requested address.
 
 ## Rules
 

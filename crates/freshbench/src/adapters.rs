@@ -321,14 +321,36 @@ impl std::fmt::Display for HarnessTimeout {
 
 impl std::error::Error for HarnessTimeout {}
 
+/// Whether `binary` is a 32-bit ARM ELF (`e_machine` 40, little-endian, as
+/// every ARM corpus is).
+fn is_arm_elf(binary: &Path) -> bool {
+    let mut header = [0; 20];
+    std::fs::File::open(binary)
+        .and_then(|mut f| f.read_exact(&mut header))
+        .is_ok()
+        && header.starts_with(b"\x7fELF")
+        && header[18..] == [40, 0]
+}
+
 /// Reject ambiguous or foreign answers before they can enter a bisection's
 /// shared result map. The contract allows exactly one answer per address.
+///
+/// On ARM bit 0 of a code address is the Thumb state, not part of the address,
+/// so an answer with that bit cleared answers the requested Thumb function.
 fn insert_answer(
     m: &mut BTreeMap<u64, Result<Got, String>>,
     addrs: &[u64],
-    a: u64,
+    arm: bool,
+    mut a: u64,
     answer: Result<Got, String>,
 ) -> Result<()> {
+    if arm
+        && a & 1 == 0
+        && addrs.binary_search(&a).is_err()
+        && addrs.binary_search(&(a | 1)).is_ok()
+    {
+        a |= 1;
+    }
     if addrs.binary_search(&a).is_err() {
         bail!("{NOT_JSON}: unrequested address {a:#x}");
     }
@@ -347,6 +369,7 @@ fn call(
     timeout: Duration,
     stats: &mut CallStats,
 ) -> Result<BTreeMap<u64, Result<Got, String>>> {
+    let arm = is_arm_elf(binary);
     let dir = tempfile::tempdir()?;
     let af = dir.path().join("addrs.txt");
     std::fs::write(&af, hex_list(addrs))?;
@@ -410,7 +433,7 @@ fn call(
                         .map(|e| e.to_string())
                         .unwrap_or_else(|| "no code".into())),
                 };
-                insert_answer(&mut m, addrs, a, answer)?;
+                insert_answer(&mut m, addrs, arm, a, answer)?;
             }
             Ok(m)
         }
@@ -465,6 +488,7 @@ fn call(
                 insert_answer(
                     &mut m,
                     addrs,
+                    arm,
                     a,
                     match l.code {
                         Some(c) if !c.trim().is_empty() => {
@@ -1540,6 +1564,67 @@ else echo "{\"address\":\"$a\",\"code\":\"int f(void){return 1;}\",\"error\":nul
         let l = list_functions_export(&tool, &me, Duration::from_secs(20)).unwrap();
         assert_eq!(l.found, vec![(0x10, Some(0x20))]);
         assert!(l.export.is_empty() && l.raw.is_none());
+    }
+
+    /// ARM bit 0 is the Thumb state, not part of the address: a tool that
+    /// answers a requested Thumb function at the address with the bit cleared
+    /// answered it. Fission does so for some functions, and M2 C's publication
+    /// was refused for it. Nothing else is accepted for a requested address.
+    #[cfg(unix)]
+    #[test]
+    fn an_arm_answer_without_the_thumb_bit_answers_the_requested_function() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        // the 20 bytes that name an ELF's machine
+        let elf = |machine: u8| {
+            let p = d.path().join(format!("elf{machine}"));
+            let mut h = b"\x7fELF\x01\x01\x01".to_vec();
+            h.resize(20, 0);
+            h[18] = machine;
+            std::fs::write(&p, h).unwrap();
+            p
+        };
+        let (arm, x86_64) = (elf(40), elf(62));
+        let ask = |binary: &Path, answered: &[&str]| {
+            let lines: String = answered
+                .iter()
+                .map(|a| format!("{{\"address\":\"{a}\",\"code\":\"c\"}}\n"))
+                .collect();
+            let script = d.path().join("run");
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = --out ] && out=$2; shift; done\ncat > \"$out\" <<'EOF'\n{lines}EOF\n"
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let tool = Tool::Script {
+                name: "t".into(),
+                command: vec![script.to_string_lossy().into_owned()],
+            };
+            call(
+                &tool,
+                binary,
+                &[0x1001],
+                0,
+                Duration::from_secs(20),
+                &mut CallStats::default(),
+            )
+            .map(|m| m.keys().copied().collect::<Vec<_>>())
+            .map_err(|e| format!("{e:#}"))
+        };
+        assert_eq!(ask(&arm, &["0x1000"]), Ok(vec![0x1001]));
+        assert_eq!(ask(&arm, &["0x1001"]), Ok(vec![0x1001]));
+        for (binary, answered, why) in [
+            (&x86_64, &["0x1000"][..], "unrequested address 0x1000"),
+            (&arm, &["0x1002"][..], "unrequested address 0x1002"),
+            (&arm, &["0x1000", "0x1001"][..], "duplicate address 0x1001"),
+        ] {
+            let e = ask(binary, answered).unwrap_err();
+            assert!(e.contains(why), "{e}");
+            assert_eq!(failure_kind(&e), "adapter", "{e}");
+        }
     }
 
     /// A function list the harness cannot read (a malformed line, a bad
