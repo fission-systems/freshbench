@@ -64,9 +64,9 @@ configurations, and reads each binary's project code bytes from `provenance/code
 With 4 size bands, 2 architectures and 2 configurations the rule gives at most 16 (binary, build)
 pairs of 20 rows each. Rotating samples and holdouts are not defined for it.
 
-**Limit.** The clone audit (`duplicates`) reads C. It reads no Go definition, so no renamed clone is
-set aside from a Go sample. The `m2-go` sample is `corpus/m2-go/sample.jsonl`; `sample.yml` runs M1's
-sample only.
+**Limit.** The `m2-go` sample was drawn before the clone audit (`duplicates`) could read Go, so no
+renamed clone was set aside from it; it is not redrawn. The `m2-go` sample is
+`corpus/m2-go/sample.jsonl`; `sample.yml` runs M1's sample only.
 
 ### `m2-c-sample-v2`
 
