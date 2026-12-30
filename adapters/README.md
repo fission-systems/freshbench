@@ -21,6 +21,8 @@ these once per binary (and once per function after a failed call):
    "return_type": "int" | null, "timed_out": true}
   ```
 
+On an ARM binary, an answer at a requested Thumb address with bit 0 cleared answers that
+request (bit 0 is the Thumb state, not part of the address).
 The harness rejects duplicate or unrequested addresses and retries the call
 by bisection; neither can overwrite another function's answer. Captured
 result files and stderr have a uniform 256 MiB per-file limit. Script adapter
