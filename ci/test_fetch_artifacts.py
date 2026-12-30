@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -37,6 +38,7 @@ class Storage(BaseHTTPRequestHandler):
     served = {}  # blob id -> bytes sent
     requests = {}  # blob id -> requested byte ranges
     ranges = True
+    refusals = {}  # artifact id -> [(status, headers, message)] answered before the redirect
 
     def log_message(self, *args):
         pass
@@ -70,6 +72,15 @@ class Storage(BaseHTTPRequestHandler):
             return self.wfile.write(body)
         if self.path.endswith("/zip"):
             aid = self.path.split("/")[-2]
+            if self.refusals.get(aid):
+                status, headers, message = self.refusals[aid].pop(0)
+                body = json.dumps({"message": message}).encode()
+                self.send_response(status)
+                for k, v in headers.items():
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                return self.wfile.write(body)
             self.send_response(302)
             self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/blob/{aid}")
             self.end_headers()
@@ -105,7 +116,9 @@ class Storage(BaseHTTPRequestHandler):
         self.served[aid] = self.served.get(aid, 0) + len(part)
 
 
-class FetchArtifactsTest(unittest.TestCase):
+class ArtifactServerTest(unittest.TestCase):
+    """The fake API and storage; no tests of its own."""
+
     def setUp(self):
         records = gzip.compress(os.urandom(40000))  # does not compress further: big in the zip
         self.members = {
@@ -125,6 +138,7 @@ class FetchArtifactsTest(unittest.TestCase):
             {"id": 7, "name": "bins", "size_in_bytes": 1, "expired": False},
         ]
         Storage.served, Storage.ranges, Storage.requests = {}, True, {}
+        Storage.refusals = {}
         # the real tail read is 256 KiB: larger than this whole test zip
         old = fa.TAIL
         fa.TAIL = 4096
@@ -142,6 +156,8 @@ class FetchArtifactsTest(unittest.TestCase):
         return fa.fetch_run("o/r", 1, str(self.out), list(patterns), list(skip), TOKEN, api=self.api,
                             workers=2, sleep=lambda s: None)
 
+
+class FetchArtifactsTest(ArtifactServerTest):
     def test_the_layout_is_gh_run_download_s_without_the_skipped_members(self):
         n, files, got, total = self.fetch()
         self.assertEqual((n, files), (2, 6))
@@ -287,6 +303,52 @@ class FetchArtifactsTest(unittest.TestCase):
 
 REAL_RUN = {"path": ".github/workflows/sweep.yml", "head_branch": "main", "event": "workflow_dispatch",
             "head_sha": "bbbb", "repository": {"full_name": "o/r"}, "head_repository": {"full_name": "o/r"}}
+
+
+class RateLimitTest(ArtifactServerTest):
+    """A sweep has more artifacts than one hour's API limit (5,000+ downloads for M2 C)."""
+
+    def fetch_slept(self):
+        slept = []
+        fa.fetch_run("o/r", "1", str(self.out), ["eval-*"], [], TOKEN, api=self.api,
+                     workers=1, sleep=slept.append)
+        return slept
+
+    def primary(self, seconds):
+        headers = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(time.time()) + seconds)}
+        return (403, headers, "API rate limit exceeded for installation ID 1.")
+
+    def test_an_exhausted_limit_is_waited_out_until_its_reset(self):
+        Storage.refusals = {"5": [self.primary(1200)]}
+        slept = self.fetch_slept()
+        self.assertEqual(len(slept), 1)
+        self.assertTrue(1195 <= slept[0] <= 1210, slept)
+
+    def test_waiting_out_the_limit_does_not_use_up_the_retries(self):
+        Storage.refusals = {"5": [self.primary(30)] + [(500, {}, "oops")] * (fa.TRIES - 1)}
+        self.fetch_slept()
+        self.assertTrue((self.out / "eval-p-x86_64-revng" / "provenance.json").is_file())
+
+    def test_retry_after_is_honoured(self):
+        Storage.refusals = {"5": [(429, {"retry-after": "90"}, "slow down")]}
+        self.assertEqual(self.fetch_slept(), [90])
+
+    def test_a_secondary_limit_without_headers_waits_a_minute(self):
+        Storage.refusals = {"5": [(403, {}, "You have exceeded a secondary rate limit.")]}
+        self.assertEqual(self.fetch_slept(), [60])
+
+    def test_a_limit_that_never_lifts_is_given_up_with_the_reason(self):
+        Storage.refusals = {"5": [self.primary(30)] * 50}
+        with self.assertRaisesRegex(fa.FetchError, "rate limit exceeded"):
+            self.fetch_slept()
+
+    def test_another_403_is_retried_as_before(self):
+        Storage.refusals = {"5": [(403, {"x-ratelimit-remaining": "4000"}, "Resource not accessible")] * 50}
+        slept = []
+        with self.assertRaisesRegex(fa.FetchError, "Resource not accessible"):
+            fa.fetch_run("o/r", "1", str(self.out), ["eval-*"], [], TOKEN, api=self.api,
+                         workers=1, sleep=slept.append)
+        self.assertEqual(slept, list(fa.BACKOFF))
 
 
 class RunWithoutArtifactsTest(unittest.TestCase):

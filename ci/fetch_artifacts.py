@@ -48,6 +48,10 @@ from pathlib import PurePosixPath
 API = "https://api.github.com"
 TRIES = 5
 BACKOFF = (3, 10, 30, 60)
+# A sweep can have more artifacts than the API allows downloads in an hour (M2 C: 5,000+), so an
+# exhausted limit is waited out, apart from the TRIES: each wait is at most one window long.
+RATE_WAITS = 4
+RATE_WAIT_MAX = 3700
 TAIL = 256 * 1024  # the central directory is read from the last 256 KiB at once
 BATCH_BYTES = 4 * 1024 * 1024  # extra range buffer per artifact worker
 
@@ -77,9 +81,34 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirect)
 
 
+def _api_message(e):
+    """The `message` of an API error's body, or "" when there is none to read."""
+    try:
+        return str(json.loads(e.read())["message"])
+    except (AttributeError, KeyError, TypeError, ValueError, OSError):
+        return ""
+
+
+def rate_limit_wait(e, message, now):
+    """Seconds GitHub asks us to wait before retrying after error `e`, or None when `e` is
+    not a rate limit (docs: "Rate limits for the REST API")."""
+    if getattr(e, "code", None) not in (403, 429):
+        return None
+    headers = e.headers
+    after = headers.get("retry-after", "")
+    if after.isdigit():
+        return int(after)
+    reset = headers.get("x-ratelimit-reset", "")
+    if headers.get("x-ratelimit-remaining") == "0" and reset.isdigit():
+        return max(1, int(reset) - int(now) + 5)
+    if e.code == 429 or "rate limit" in message.lower():  # a secondary limit
+        return 60
+    return None
+
+
 def _retry(what, call, sleep=time.sleep):
-    err = None
-    for n in range(TRIES):
+    err, n, waits = None, 0, 0
+    while n < TRIES:
         try:
             return call()
         except (urllib.error.URLError, OSError, FetchError) as e:
@@ -87,8 +116,20 @@ def _retry(what, call, sleep=time.sleep):
             code = getattr(e, "code", None)
             if code in (401, 404, 410):  # no retry will help
                 break
-        if n + 1 < TRIES:
-            sleep(BACKOFF[min(n, len(BACKOFF) - 1)])
+            if code in (403, 429):
+                message = _api_message(e)
+                err = f"{e} ({message})" if message else e
+                wait = rate_limit_wait(e, message, time.time())
+                if wait is not None:
+                    if waits >= RATE_WAITS or wait > RATE_WAIT_MAX:
+                        break
+                    waits += 1
+                    print(f"fetch_artifacts: {what}: {err}; waiting {wait} s", file=sys.stderr, flush=True)
+                    sleep(wait)
+                    continue
+        n += 1
+        if n < TRIES:
+            sleep(BACKOFF[min(n - 1, len(BACKOFF) - 1)])
     raise FetchError(f"{what}: {err}")
 
 

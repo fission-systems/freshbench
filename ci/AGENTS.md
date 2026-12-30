@@ -170,6 +170,8 @@ change is a benchmark change.
   which leaves out `records.jsonl.gz` (83% of an evaluate artifact; only the sample section reads it).
   Do not go back to `gh run download` there: a sweep's whole collection then runs into the account's
   egress limit (HTTP 503).
+  A sweep also has more artifacts than one hour's API limit allows downloads, so the fetcher waits for
+  the reset GitHub names (`rate_limit_wait`) instead of failing; keep that wait when changing it.
 - **Concurrency**: one setting, sweep.yml's `total_parallel` (default `TOTAL_PARALLEL` = 40 in
   `ci/sweep_plan.py`), caps the evaluate jobs of a whole sweep, so other repositories of the
   organization keep ~20 of its 60 job slots.
