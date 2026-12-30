@@ -225,6 +225,15 @@ class M1MetadataTest(unittest.TestCase):
         self.assertTrue(set(runs) <= set(corpora.available()))
         corpora.site_paths(runs)
 
+    def test_every_published_corpus_has_a_clone_audit_the_dedup_report_accepts(self):
+        # crates/freshbench/src/clones.rs MAX_DEDUP_UNREADABLE_PCT: the report refuses
+        # a deduplicated view over it, which fails the whole pages build
+        for cid in set(corpora.available()) - set(corpora.retired()):
+            for name in corpora.load(cid, check_manifest=False)["dedup"]:
+                audit = json.loads((ROOT / "corpus" / cid / name).read_text())
+                self.assertLessEqual(audit["unreadable"] * 100, audit["functions"] * 5,
+                                     f"{cid}/{name}: {audit['unreadable']} of {audit['functions']} unreadable")
+
 
 class MetadataAndRunListTest(unittest.TestCase):
     def setUp(self):

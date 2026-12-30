@@ -22,7 +22,7 @@ was made under: a change after the first one is a new corpus id.
 | files | 10,046 manifest entries, 44.9 GB (binaries 16.1 GB, stripped 11.9 GB twice: with and without `.gopclntab`, provenance 4.7 GB) |
 | licences | the project licences GitHub detected: MIT 16, Apache-2.0 10, AGPL-3.0 3, BSD-3-Clause 1; every project's built source tree is in `corresponding-source/`, its licence files and build scripts in `projects/` (M2-D24) |
 | sample | [`sample.jsonl`](sample.jsonl), rule `m2-go-sample-v2`: 208 rows, 129 distinct functions, 12 binaries of 6 projects. No project is in the `small` size band, so its two cells are listed as short and not filled |
-| clone audit | [`duplicates-x86_64.json`](duplicates-x86_64.json), [`duplicates-aarch64.json`](duplicates-aarch64.json): the audit parses C, so every Go function is `unreadable` and no duplicate is set aside |
+| clone audit | [`duplicates-x86_64.json`](duplicates-x86_64.json), [`duplicates-aarch64.json`](duplicates-aarch64.json), regenerated on 2026-12-31 with the Go fingerprinting of #374 from the same pinned revision: no function is `unreadable`; the deduplicated view (`renamed`, 172 clone groups on each architecture) sets every member but the first aside |
 | sweep split | `openimsdk__open-im-server` and `anchore__grype` get one job per build (the two largest) |
 
 Checked before publication (2026-12-25): `manifest verify` and `truth verify` on the preparation
@@ -321,5 +321,9 @@ directory were added afterwards.
   instances and 14,708 rows).
 * The published sweep (`sweep/826f9c992-51738669407`, issue #339) evaluates all 9 qualified tools on
   the 14,708 targets without deduplication (below).
-* The clone audit reads no Go definition (tracked in #374).
+* The audit published on 2026-12-25 parsed C only, so it found every Go function `unreadable` and set
+  no duplicate aside (#374). It was regenerated on 2026-12-31 (`freshbench duplicates --top 1000000`
+  per architecture). The corpus files, truth and targets are unchanged; the deduplicated view built
+  from then on differs from the one published before, which equalled the full table. The sample set
+  was drawn with the earlier audit and is not redrawn.
 * A qualification measures line-mapping coverage only; it says nothing about accuracy.
