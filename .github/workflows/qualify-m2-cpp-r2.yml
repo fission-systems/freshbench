@@ -110,6 +110,7 @@ jobs:
       - name: screen
         env:
           INDEX: ${{ matrix.cand.index }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 build/m2_qualify.py screen "$RULE" "$SNAPSHOT" "$INDEX" "$RUNNER_TEMP/screen" "$RUNNER_TEMP/tree" "$RUNNER_TEMP/license"
           cat "$RUNNER_TEMP/screen/screen.json"
@@ -237,7 +238,7 @@ jobs:
           d="$RUNNER_TEMP/q"
           mkdir -p "$RUNNER_TEMP/v" "$RUNNER_TEMP/t"
           cp "$d/verdict.json" "$RUNNER_TEMP/v/" 2>/dev/null || true
-          (cd "$d" && tar -czf "$RUNNER_TEMP/v/logs.tgz" logs snap/*/build.json snap/*/postbuild.json 2>/dev/null || true)
+          (cd "$d" && tar -czf "$RUNNER_TEMP/v/logs.tgz" logs failed snap/*/build.json snap/*/postbuild.json 2>/dev/null || true)
           # a qualifying (candidate, arch) keeps its snapshot for the corpus assembly
           if [ -f "$d/verdict.json" ] && jq -e '.result == "qualifies"' "$d/verdict.json" > /dev/null; then
             # shellcheck disable=SC2016  # $1 and $2 are the inner shell's arguments

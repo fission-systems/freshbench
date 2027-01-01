@@ -1,8 +1,9 @@
-"""m2-cpp-r2: the proposed rule and its candidate snapshot (selection/m2-cpp-r2/).
+"""m2-cpp-r2: the decided rule and its candidate snapshot (selection/m2-cpp-r2/).
 
 The rule is the m2-cpp audit's proposal (selection/m2-cpp/audit-2026-12-21.md) under the owner's
-candidate scope of 2026-12-21 (docs/rfc-m2-corpus.md 8.0, M2-D22). m2-cpp's own rule, snapshot and
-verdicts are fixed and tested in ci/test_m2_qualify.py.
+candidate scope of 2026-12-21 (docs/rfc-m2-corpus.md 8.0, M2-D22), decided 2027-01-01 following
+m2-c's decision pattern. m2-cpp's own rule, snapshot and verdicts are fixed and tested in
+ci/test_m2_qualify.py.
 """
 import contextlib
 import importlib.util
@@ -30,22 +31,27 @@ en = load(ROOT / "selection" / "enumerate_created.py", "enumerate_created")
 
 
 class RuleTest(unittest.TestCase):
-    def test_the_rule_is_a_proposal_that_supersedes_r1(self):
-        self.assertEqual((RULE["corpus"], RULE["status"]), ("m2-cpp-r2", "proposed"))
+    def test_the_rule_is_decided_and_supersedes_r1(self):
+        self.assertEqual((RULE["corpus"], RULE["status"]), ("m2-cpp-r2", "decided"))
         self.assertIn("m2-cpp", RULE["supersedes"])
         self.assertNotIn("candidate_pool", RULE)  # D1, superseded by the scope
+        self.assertNotIn("open_decisions", RULE)
         self.assertEqual(set(RULE["superseded"]["decisions"]), {"D1", "D3", "D6"})
-        for key in ("D2 infrastructure handling", "D4 build image", "D5 build failure evidence", "license_gate"):
-            self.assertIn(key, RULE["open_decisions"])
+        for key in ("D2 infrastructure handling", "D4 build image", "D5 build failure evidence", "license_gate",
+                    "strata", "large_repository_budgets", "corresponding_source"):
+            self.assertIn(key, RULE["decisions"])
+        # D2/D5 flags enabled on r2 only
+        for key in ("repository_unavailable", "submodule_unavailable", "exclude_prebuilt", "c_relocations"):
+            self.assertIs(RULE[key], True, key)
+            self.assertNotIn(key, R1)
+        self.assertEqual(RULE["infrastructure_retry_after_s"], 86400)
+        self.assertIn("git@github.com:", RULE["submodule_url_rewrite"])
+        self.assertIn("build_failure_record", RULE)
         # what the scope did not touch is r1's
         for key in ("projects", "arches", "compilers", "configs", "o0_min_eligible_functions",
                     "max_rows_per_project_build", "require_rela_text", "budget_s", "container"):
             self.assertEqual(RULE[key], R1[key], key)
         self.assertEqual(RULE["candidates"]["github_language"], "C++")
-        # M2-D28: r2's gate, not r1's, whose verdicts stay as recorded
-        for key in ("exclude_prebuilt", "c_relocations"):
-            self.assertIs(RULE[key], True, key)
-            self.assertNotIn(key, R1)
         # r1 is unchanged by r2
         self.assertEqual(R1["candidates"]["created_on_or_after"], "2026-01-01T00:00:00Z")
         self.assertEqual(R1["candidates"]["stars"], [50, 3000])
@@ -68,7 +74,7 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(s["pin_prefix"]["per_band"], {k: s["pin_prefix"]["multiple"] * v
                                                        for k, v in s["share"]["per_band"].items()})
         self.assertEqual(RULE["strata"]["reference_build"], {'config': 'O0', 'arch': 'x86_64', 'compiler': 'gcc'})
-        self.assertIn("not decided", RULE["strata"]["status"])
+        self.assertIn("no corpus-level size reserve", RULE["strata"]["status"])
 
 
 class ImageTest(unittest.TestCase):
@@ -160,24 +166,127 @@ class WorkflowTest(unittest.TestCase):
     def test_every_job_is_r1s_step_for_step(self):
         for cmd in ("plan", "stale", "screen", "passed", "build", "decide"):
             self.assertIn(f"build/m2_qualify.py {cmd} ", self.text)
-        for job in ("screen", "freshbench", "gather", "build"):
+        for job in ("freshbench", "gather"):
             self.assertEqual(self.jobs[job]["steps"], self.r1["jobs"][job]["steps"], job)
+        # screen adds GH_TOKEN for repository_unavailable API checks (D2); all else matches r1
+        self.assertEqual(self.jobs["screen"]["steps"][1]["env"]["GH_TOKEN"], "${{ github.token }}")
+        screen_no_tok = json.loads(json.dumps(self.jobs["screen"]["steps"]))
+        del screen_no_tok[1]["env"]["GH_TOKEN"]
+        self.assertEqual(screen_no_tok, self.r1["jobs"]["screen"]["steps"])
+        # build pack includes failed/ sanitized build.json records (D5); all else matches r1
+        pack_step = next(s for s in self.jobs["build"]["steps"] if s.get("name") == "pack")
+        self.assertIn("logs failed snap/*/build.json", pack_step["run"])
+        build_like_r1 = json.loads(json.dumps(self.jobs["build"]["steps"]))
+        next(s for s in build_like_r1 if s.get("name") == "pack")["run"] = \
+            pack_step["run"].replace("logs failed snap/*/build.json", "logs snap/*/build.json")
+        self.assertEqual(build_like_r1, self.r1["jobs"]["build"]["steps"])
         self.assertEqual(self.jobs["build"]["strategy"], self.r1["jobs"]["build"]["strategy"])
         summary = self.jobs["decide"]["steps"][-2]["run"]
         self.assertIn("## m2-cpp-r2 qualification", summary)
         self.assertIn("selection/m2-cpp-r2/qualification.jsonl", summary)
 
-    def test_no_window_opens_while_the_rule_is_proposed(self):
+    def test_the_decided_rule_opens_one_candidate_per_band(self):
         import sys
         sys.path.insert(0, str(ROOT / "build"))
         import m2_qualify as mq
-        with self.assertRaises(SystemExit) as e:
+        with contextlib.redirect_stdout(io.StringIO()) as out:
             mq.main(["plan", str(SEL / "rule.json"), str(SEL), "3"])
-        self.assertIn("proposed", str(e.exception))
-        # the status is all that stops it: the same rule, decided, opens one candidate per band
-        with tempfile.TemporaryDirectory() as d:
-            (Path(d) / "r.json").write_text(json.dumps({**RULE, "status": "decided"}))
-            with contextlib.redirect_stdout(io.StringIO()) as out:
-                mq.main(["plan", str(Path(d) / "r.json"), str(SEL), "3"])
         self.assertEqual([x["band"] for x in json.loads(out.getvalue())],
                          [b["name"] for b in RULE["popularity_strata"]["bands"]])
+        # a proposed copy is still refused
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "r.json").write_text(json.dumps({**RULE, "status": "proposed"}))
+            with self.assertRaises(SystemExit) as e:
+                mq.main(["plan", str(Path(d) / "r.json"), str(SEL), "3"])
+        self.assertIn("proposed", str(e.exception))
+
+
+class D2D5Test(unittest.TestCase):
+    """D2 (infrastructure handling) and D5 (failed build evidence) in build/m2_qualify.py."""
+
+    @classmethod
+    def setUpClass(cls):
+        import sys
+        sys.path.insert(0, str(ROOT / "build"))
+        import m2_qualify as mq
+        cls.mq = mq
+
+    def test_submodule_url_rewrite_adds_instead_of_rules(self):
+        cfg = self.mq.git_config()
+        self.assertFalse(any("insteadOf" in c for c in cfg))
+        rewritten = self.mq.git_config(url_rewrites=RULE["submodule_url_rewrite"])
+        self.assertIn("url.https://github.com/.insteadOf=git@github.com:", rewritten)
+        self.assertIn("url.https://github.com/.insteadOf=ssh://git@github.com/", rewritten)
+        self.assertFalse(any("insteadOf=decision" in c for c in rewritten))
+
+    def test_submodule_error_classification_is_conservative(self):
+        c = self.mq.classify_submodule_error
+        self.assertEqual(c("ERROR: Repository not found."), "not_found")
+        self.assertEqual(c("fatal: upload-pack: not our ref deadbeef"), "commit_missing")
+        self.assertEqual(c("dumb http transport does not support shallow capabilities"), "shallow_unsupported")
+        self.assertEqual(c("fatal: transport 'ssh' not allowed"), "transport_refused")
+        self.assertEqual(c("fatal: could not read Username for 'https://github.com'"), "auth_required")
+        # transient failures stay None -> clone_failed (infrastructure)
+        self.assertIsNone(c("fatal: unable to access: Could not resolve host: github.com"))
+        self.assertIsNone(c("error: RPC failed; HTTP 503 curl 22"))
+        self.assertIsNone(c("timeout: git submodule"))
+
+    def test_repository_unavailable_requires_two_confirmed_attempts_24h_apart(self):
+        mq = self.mq
+        cands = mq.load_candidates(str(SEL), mq.effective_rule(RULE))
+        c = cands["repos"][0]
+        i = c["index"]
+        s1 = {**mq.base_record(c), "result": "root_fetch_failed", "api_status": 404,
+              "repo_unavailable": True, "at": "2027-01-01T00:00:00Z"}
+        a1, _ = mq.attempt_of(RULE, cands, i, s1, {}, {"run_id": "1", "run_attempt": "1"})
+        v1 = mq.fold(RULE, None, i, a1, s1, cands)
+        self.assertFalse(v1["final"])
+        self.assertIsNone(v1["result"])
+        # retry before 24 h is deferred by window()
+        d = mq.decide(RULE, cands, {i: v1})
+        w_early = mq.window(cands, {i: v1}, 3, d, rule=RULE, now=mq.utc("2027-01-01T12:00:00Z"))
+        self.assertNotIn(i, w_early)
+        w_due = mq.window(cands, {i: v1}, 3, d, rule=RULE, now=mq.utc("2027-01-02T00:00:01Z"))
+        self.assertIn(i, w_due)
+        # second 404 after 24 h folds into final repository_unavailable
+        s2 = {**mq.base_record(c), "result": "root_fetch_failed", "api_status": 404,
+              "repo_unavailable": True, "at": "2027-01-02T00:00:01Z"}
+        a2, _ = mq.attempt_of(RULE, cands, i, s2, {}, {"run_id": "2", "run_attempt": "1"})
+        v2 = mq.fold(RULE, v1, i, a2, s2, cands)
+        self.assertTrue(v2["final"])
+        self.assertEqual(v2["result"], "repository_unavailable")
+        # second attempt answering 503 stays infrastructure_failed_twice (fail closed)
+        s2_err = {**mq.base_record(c), "result": "root_fetch_failed", "api_status": 503,
+                  "at": "2027-01-02T00:00:01Z"}
+        a2_err, _ = mq.attempt_of(RULE, cands, i, s2_err, {}, {"run_id": "2", "run_attempt": "1"})
+        v2_err = mq.fold(RULE, v1, i, a2_err, s2_err, cands)
+        self.assertEqual(v2_err["result"], mq.FINAL_INFRA)
+
+    def test_build_failure_classification_and_sanitized_record(self):
+        mq = self.mq
+        self.assertEqual(mq.classify_build_failure("timeout", None), "timeout")
+        self.assertEqual(mq.classify_build_failure("ok", {"system": "none", "steps": []}), "no_build_system")
+        self.assertEqual(
+            mq.classify_build_failure("ok", {"steps": [{"cmd": "cmake -S . -B _fbbuild", "rc": 1,
+                                                        "tail": "Could not find a package configuration file provided by Foo"}]}),
+            "missing_dependency",
+        )
+        self.assertEqual(
+            mq.classify_build_failure("ok", {"steps": [{"cmd": "cmake --build _fbbuild", "rc": 2,
+                                                        "tail": "undefined reference to `bar()'"}]}),
+            "link_failed",
+        )
+        self.assertEqual(
+            mq.classify_build_failure("ok", {"steps": [{"cmd": "cmake --build _fbbuild", "rc": 2,
+                                                        "tail": "src/a.cpp:3: error: expected ';'"}]}),
+            "compile_failed",
+        )
+        with tempfile.TemporaryDirectory() as d:
+            dest = Path(d) / "failed" / "gcc-O0-build.json"
+            mq.save_failed_build_record(
+                {"system": "cmake", "success": False, "steps": [{"cmd": "make", "rc": 2, "tail": "x" * 9000}]},
+                str(dest), "compile_failed",
+            )
+            saved = json.loads(dest.read_text())
+            self.assertEqual(saved["failure_class"], "compile_failed")
+            self.assertEqual(len(saved["steps"][0]["tail"]), mq.FAILED_TAIL_LIMIT)

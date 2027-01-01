@@ -59,6 +59,21 @@ What a rule may change (each key absent means the C++ behaviour above; m2-c sets
   c_relocations        true: the wrapper gives C the relocation-truth flags C++ always gets
                        (FB_C_RELOC_TRUTH, build/fbcc.py), so a C program or library of a C++ project
                        carries .rela.text too. Refused when the image's wrapper has no such switch
+  infrastructure_retry_after_s  minimum seconds between an infrastructure attempt and the next retry
+                       of the same candidate (measured from the attempt's `at` timestamp)
+  repository_unavailable  true: when root_fetch fails, ask the GitHub API and record `api_status`;
+                       two attempts at least `infrastructure_retry_after_s` apart that both answer
+                       404/451 fold into the candidate verdict `repository_unavailable`. Any other
+                       API status or error stays `root_fetch_failed` (fail closed)
+  submodule_unavailable  true: deterministic submodule failures pinned by the tree (not found,
+                       missing commit, dumb-HTTP shallow refusal, refused transport, auth required)
+                       are the candidate verdict `submodule_unavailable` with a closed `failure_class`
+  submodule_url_rewrite  mapping of SSH URL prefixes to HTTPS targets (e.g. git@github.com: ->
+                       https://github.com/) passed via git `-c url.<to>.insteadOf=<from>`
+  build_failure_record  when present (D5): on a failed build, write a sanitized copy of build.json
+                       (bounded step tails) under <out>/failed/<build>-build.json and record a
+                       closed-set `failure_class` in verdict.json / qualification.jsonl (no step
+                       tails there)
   status               "proposed": `plan` refuses to open a window (nothing is dispatched before
                        the rule's decisions are taken); `smoke` and the other steps still run
 
@@ -107,6 +122,7 @@ FB_IMAGE (the build image, pinned by digest), FB_DOCKER (default docker), FRESHB
 freshbench), FB_RETRY_SLEEP (seconds between network retries, default 15).
 """
 import datetime, hashlib, json, os, re, shutil, stat, struct, subprocess, sys, tarfile, time, traceback
+import urllib.error, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -357,6 +373,16 @@ def utc(ts):
     return datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(datetime.timezone.utc)
 
 
+def now_utc():
+    """Current UTC time, or FB_NOW when set (for deterministic tests)."""
+    pinned = os.environ.get("FB_NOW")
+    return utc(pinned) if pinned else datetime.datetime.now(datetime.timezone.utc)
+
+
+def now_iso():
+    return now_utc().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def kind(result):
     return "pass" if result in PASS else "infrastructure" if result in INFRASTRUCTURE else "candidate"
 
@@ -391,31 +417,41 @@ class Deadline:
 
 # ---- git, confined ----------------------------------------------------------------------------
 
-def git_config():
+def git_config(url_rewrites=None):
     """One protocol, no symlinks, no credentials, and no automatic maintenance: `git fetch` starts
     a detached `git maintenance run --auto`, which rewrote .git/modules/*/objects/pack while
     pack_tree read the tree (the m2-cpp audit: two r1 candidates crashed twice on a vanished
-    .tmp-*-pack-*.rev). `-c` reaches every git that git starts (submodules included)."""
+    .tmp-*-pack-*.rev). `-c` reaches every git that git starts (submodules included). With
+    `url_rewrites` ({from_prefix: to_prefix}), matching submodule URLs are rewritten (D2)."""
     proto = os.environ.get("FB_GIT_PROTOCOL", "https")
-    return ["-c", "protocol.allow=never", "-c", f"protocol.{proto}.allow=always",
-            "-c", "core.symlinks=false", "-c", "credential.helper=",
-            "-c", "maintenance.auto=false", "-c", "gc.auto=0"]
+    cfg = ["-c", "protocol.allow=never", "-c", f"protocol.{proto}.allow=always",
+           "-c", "core.symlinks=false", "-c", "credential.helper=",
+           "-c", "maintenance.auto=false", "-c", "gc.auto=0"]
+    if url_rewrites:
+        git_base = os.environ.get("FB_GIT_BASE", "https://github.com").rstrip("/") + "/"
+        for src, dst in sorted(url_rewrites.items()):
+            if src == "decision":
+                continue
+            target = git_base if dst.rstrip("/") == "https://github.com" else dst
+            cfg += ["-c", f"url.{target}.insteadOf={src}"]
+    return cfg
 
 
-def git(*args, cwd=None, timeout=600):
+def git(*args, cwd=None, timeout=600, url_rewrites=None):
     env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1", GIT_TERMINAL_PROMPT="0")
     # what git prints of a candidate (a path, a message) need not be UTF-8
-    return subprocess.run(["git", *git_config(), *args], cwd=cwd, capture_output=True, encoding="utf-8",
+    return subprocess.run(["git", *git_config(url_rewrites=url_rewrites), *args],
+                          cwd=cwd, capture_output=True, encoding="utf-8",
                           errors="replace", timeout=timeout, env=env)
 
 
-def git_retry(args, cwd, deadline, tries=3):
+def git_retry(args, cwd, deadline, tries=3, url_rewrites=None):
     """A network git command, retried with backoff inside the deadline. Raises RuntimeError."""
     last = ""
     pause = float(os.environ.get("FB_RETRY_SLEEP", "15"))
     for i in range(tries):
         try:
-            r = git(*args, cwd=cwd, timeout=deadline.left(600))
+            r = git(*args, cwd=cwd, timeout=deadline.left(600), url_rewrites=url_rewrites)
             if r.returncode == 0:
                 return r
             last = r.stderr[-500:]
@@ -424,6 +460,49 @@ def git_retry(args, cwd, deadline, tries=3):
         if i + 1 < tries:
             deadline.sleep(pause * (2 ** i))
     raise RuntimeError(last)
+
+
+def repo_api_status(repo):
+    """Ask the repository API whether `repo` is definitively unavailable (HTTP 404 or 451).
+    Returns (http_status_or_None, unavailable_bool). Fail closed: when FB_GIT_BASE points away
+    from github.com and FB_REPO_API_BASE is unset, never call the real api.github.com."""
+    api = os.environ.get("FB_REPO_API_BASE")
+    if not api:
+        git_base = os.environ.get("FB_GIT_BASE", "https://github.com").rstrip("/")
+        if git_base != "https://github.com":
+            return None, False
+        api = "https://api.github.com"
+    url = f"{api.rstrip('/')}/repos/{repo}"
+    headers = {"User-Agent": "freshbench-m2-qualify", "Accept": "application/vnd.github+json"}
+    tok = os.environ.get("FB_REPO_API_TOKEN") or os.environ.get("GH_TOKEN")
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.status, False
+    except urllib.error.HTTPError as e:
+        return e.code, e.code in (404, 451)
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return None, False
+
+
+SUBMODULE_FAILURE_PATTERNS = (
+    ("not_found", re.compile(r"\brepository\b.{0,80}\bnot found\b|\bdoes not appear to be a git repository\b|\bstatus\s+404\b", re.I)),
+    ("commit_missing", re.compile(r"\bnot our ref\b|\breference is not a tree\b|\bneeded a single revision\b|\bcould not access submodule\b", re.I)),
+    ("shallow_unsupported", re.compile(r"\bserver does not allow request for unadvertised object\b|\bdumb http transport does not support shallow\b|\bshallow\b.{0,40}\bnot supported\b", re.I)),
+    ("transport_refused", re.compile(r"\bprotocol\b.{0,40}\bis not supported\b|\btransport\b.{0,40}\bnot allowed\b", re.I)),
+    ("auth_required", re.compile(r"\bauthentication failed\b|\bcould not read username\b|\bterminal prompts disabled\b", re.I)),
+)
+
+
+def classify_submodule_error(msg):
+    """Map a submodule-update stderr message to a closed failure class, or None if it may be transient."""
+    text = msg or ""
+    for cls, pat in SUBMODULE_FAILURE_PATTERNS:
+        if pat.search(text):
+            return cls
+    return None
 
 
 def repo_url(repo):
@@ -489,27 +568,43 @@ def root_verdict(roots, cutoff):
 
 # ---- clone ------------------------------------------------------------------------------------
 
-def clone(repo, pin, dest, deadline):
+def clone_detail(repo, pin, dest, deadline, url_rewrites=None, classify_submodules=False):
     """Clone at the pin with submodules (depth 1, as ci/qualify_arch.sh), git confined to one
-    protocol, symlinks checked out as plain files, no LFS. Returns (ok, submodules, why)."""
+    protocol, symlinks checked out as plain files, no LFS.
+    Returns (ok, submodules, why, failure_class)."""
     shutil.rmtree(dest, ignore_errors=True)
     os.makedirs(dest)
     try:
-        r = git(*init_args(pin), cwd=dest)
+        r = git(*init_args(pin), cwd=dest, url_rewrites=url_rewrites)
         if r.returncode:
-            return False, [], r.stderr[-500:]
-        git_retry(["fetch", "-q", "--depth", "1", repo_url(repo), pin], dest, deadline)
-        r = git("checkout", "-q", "FETCH_HEAD", cwd=dest, timeout=deadline.left(600))
+            return False, [], r.stderr[-500:], None
+        git_retry(["fetch", "-q", "--depth", "1", repo_url(repo), pin], dest, deadline,
+                  url_rewrites=url_rewrites)
+        r = git("checkout", "-q", "FETCH_HEAD", cwd=dest, timeout=deadline.left(600),
+                url_rewrites=url_rewrites)
         if r.returncode:
-            return False, [], f"git checkout: {r.stderr[-500:]}"
-        git_retry(["submodule", "update", "-q", "--init", "--recursive", "--depth", "1"], dest, deadline)
+            return False, [], f"git checkout: {r.stderr[-500:]}", None
     except (RuntimeError, subprocess.TimeoutExpired) as e:
-        return False, [], str(e)[-500:]
+        return False, [], str(e)[-500:], None
+    try:
+        git_retry(["submodule", "update", "-q", "--init", "--recursive", "--depth", "1"], dest, deadline,
+                  url_rewrites=url_rewrites)
+    except (RuntimeError, subprocess.TimeoutExpired) as e:
+        why = str(e)[-500:]
+        cls = classify_submodule_error(why) if classify_submodules else None
+        return False, [], why, cls
     head = git("rev-parse", "HEAD", cwd=dest).stdout.strip()
     if head != pin:
-        return False, [], f"HEAD {head} is not the pin"
+        return False, [], f"HEAD {head} is not the pin", None
     subs = git("config", "--file", ".gitmodules", "--get-regexp", "path", cwd=dest).stdout.split()[1::2]
-    return True, subs, None
+    return True, subs, None, None
+
+
+def clone(repo, pin, dest, deadline):
+    """Clone at the pin with submodules (depth 1, as ci/qualify_arch.sh), git confined to one
+    protocol, symlinks checked out as plain files, no LFS. Returns (ok, submodules, why)."""
+    ok, subs, why, _ = clone_detail(repo, pin, dest, deadline)
+    return ok, subs, why
 
 
 def regular(path):
@@ -623,6 +718,8 @@ def base_record(c):
 def screen(rule, c, lic_dir, work, tree_dir=None):
     """CPP-2's root-commit check, then CPP-4 items 1-3 and CPP-7. The first failure is the verdict."""
     v = base_record(c)
+    if rule.get("infrastructure_retry_after_s"):
+        v["at"] = now_iso()
     cut = rule["candidates"].get("created_on_or_after")  # an open rule has no cutoff (RFC 8.0)
     root_cut = rule.get("root_commit_on_or_after")
     refused = license_refused(rule, c)
@@ -643,7 +740,18 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     try:
         flt, roots = fetch_roots(c["full_name"], c["commit"], work, deadline)
     except (RuntimeError, subprocess.TimeoutExpired) as e:
-        return over_budget("root_fetch", e) or {**v, "result": "root_fetch_failed", "why": str(e)[-500:]}
+        budget = over_budget("root_fetch", e)
+        if budget:
+            return budget
+        if rule.get("repository_unavailable"):
+            status, unavailable = repo_api_status(c["full_name"])
+            rec = {**v, "result": "root_fetch_failed", "why": str(e)[-500:]}
+            if status is not None:
+                rec["api_status"] = status
+            if unavailable:
+                rec["repo_unavailable"] = True
+            return rec
+        return {**v, "result": "root_fetch_failed", "why": str(e)[-500:]}
     if root_cut is None:  # recorded as metadata, never a gate
         if not roots:
             return {**v, "result": "root_fetch_failed", "why": f"no root commit reachable from {c['commit']}"}
@@ -655,9 +763,18 @@ def screen(rule, c, lic_dir, work, tree_dir=None):
     if not ok:
         return {**v, "result": "root_commit_before_cutoff"}
     src = os.path.join(work, "src")
-    ok, subs, why = clone(c["full_name"], c["commit"], src, deadline)
+    ok, subs, why, sub_cls = clone_detail(
+        c["full_name"], c["commit"], src, deadline,
+        url_rewrites=rule.get("submodule_url_rewrite"),
+        classify_submodules=bool(rule.get("submodule_unavailable")),
+    )
     if not ok:
-        return over_budget("clone", why) or {**v, "result": "clone_failed", "why": why}
+        budget = over_budget("clone", why)
+        if budget:
+            return budget
+        if sub_cls is not None:
+            return {**v, "result": "submodule_unavailable", "failure_class": sub_cls, "why": why}
+        return {**v, "result": "clone_failed", "why": why}
     v["submodules"] = subs
     if rule.get("require_main", True) and not has_main(src, rule.get("main_extensions", MAIN_EXT)):
         return {**v, "result": "no_main"}
@@ -1164,6 +1281,65 @@ def strip_and_verify(rule, image, snap, work):
     return None, probs
 
 
+FAILED_TAIL_LIMIT = 4000
+MISSING_DEP_RE = re.compile(
+    r"could not find a package configuration file|no package '|dependency\b.{0,40}\bnot found"
+    r"|fatal error: [^:\n]+: no such file or directory|cannot find -l\S+|\bfind_package\b",
+    re.I,
+)
+LINK_FAIL_RE = re.compile(
+    r"undefined reference to|collect2: error: ld|\bld returned\b|cannot open output file",
+    re.I,
+)
+COMPILE_FAIL_RE = re.compile(r"\berror:|\bfatal error:|compilation terminated", re.I)
+
+
+def classify_build_failure(status, bj):
+    """Map a failed build's status and build.json to a closed failure class (D5)."""
+    if status == "timeout":
+        return "timeout"
+    if status == "builder_crash":
+        return "builder_crash"
+    if status == "docker_error":
+        return "docker_error"
+    if status == "no_record" or not isinstance(bj, dict):
+        return "no_record"
+    steps = [s for s in (bj.get("steps") or []) if isinstance(s, dict) and not s.get("superseded")]
+    if not steps:
+        return "no_build_system" if bj.get("system") in (None, "none", "") else "build_failed"
+    fail = next((s for s in reversed(steps) if s.get("rc") != 0), steps[-1])
+    cmd = str(fail.get("cmd") or "").lower()
+    tail = str(fail.get("tail") or "")
+    if MISSING_DEP_RE.search(tail):
+        return "missing_dependency"
+    if LINK_FAIL_RE.search(tail):
+        return "link_failed"
+    if any(tok in cmd for tok in ("cmake -s", "cmake -b", "meson setup", "./configure", "autoreconf", "autogen.sh")):
+        if "cmake --build" not in cmd:
+            return "configure_failed"
+    if COMPILE_FAIL_RE.search(tail):
+        return "compile_failed"
+    return "build_failed"
+
+
+def save_failed_build_record(bj, dest, failure_class):
+    """Write a runner-sanitized copy of a failed build.json (bounded step tails) for logs.tgz (D5)."""
+    if not isinstance(bj, dict):
+        return
+    steps = []
+    for s in (bj.get("steps") or []):
+        if not isinstance(s, dict):
+            continue
+        rec = {k: s[k] for k in ("cmd", "rc", "secs", "superseded") if k in s}
+        if "tail" in s:
+            rec["tail"] = str(s["tail"])[-FAILED_TAIL_LIMIT:]
+        steps.append(rec)
+    out = {k: bj[k] for k in ("system", "compiler", "config", "arch", "success", "step_timeout_s") if k in bj}
+    out["failure_class"] = failure_class
+    out["steps"] = steps
+    write_json(dest, out)
+
+
 def build(rule, c, arch, out, work, tree, tree_sha, submodules=()):
     """CPP-3, CPP-4 items 4-5 and CPP-6 for one architecture, on the screened tree. `submodules`
     (the screen's) are left out of a `"count": "prepare"` count, as M1's prepare left them out."""
@@ -1180,12 +1356,16 @@ def build(rule, c, arch, out, work, tree, tree_sha, submodules=()):
         if not outside(tool, [out, work]):
             raise SystemExit(f"{tool} is inside a directory a build container can write")
     v = {**base_record(c), "arch": arch, "image": image, "builds": {}}
+    if rule.get("infrastructure_retry_after_s"):
+        v["at"] = now_iso()
+    record_failed = bool(rule.get("build_failure_record"))
     src = os.path.join(work, "src")
     if not tree_sha or not unpack_tree(tree, tree_sha, src):
         return {**v, "result": "tree_missing"}
     check_wrapper(rule, image)
     prebuilt = source_elfs(src) if rule.get("exclude_prebuilt") else None
     bdir, sdir, ldir = (os.path.join(out, n) for n in ("builds", "snap", "logs"))
+    fdir = os.path.join(out, "failed")
     os.makedirs(sdir, exist_ok=True)
     limit = rule["max_build_output_bytes"]
     names = build_names(rule, arch)
@@ -1197,12 +1377,30 @@ def build(rule, c, arch, out, work, tree, tree_sha, submodules=()):
         rec = {"success": bool(bj and bj.get("success") is True), "status": status}
         v["builds"][name] = rec
         if status == "docker_error":
+            if record_failed:
+                cls = "docker_error"
+                rec["failure_class"] = cls
+                return {**v, "result": "docker_error", "failed_build": name, "failure_class": cls}
             return {**v, "result": "docker_error", "failed_build": name}
         if status == "timeout":
+            if record_failed:
+                cls = "timeout"
+                rec["failure_class"] = cls
+                return {**v, "result": "build_timeout", "failed_build": name, "failure_class": cls}
             return {**v, "result": "build_timeout", "failed_build": name}
         if status == "builder_crash":
+            if record_failed:
+                cls = "builder_crash"
+                rec["failure_class"] = cls
+                return {**v, "result": "infrastructure_error", "failed_build": name,
+                        "failure_class": cls, "why": "the builder crashed"}
             return {**v, "result": "infrastructure_error", "failed_build": name, "why": "the builder crashed"}
         if bj is None or bj.get("success") is not True:
+            if record_failed:
+                cls = classify_build_failure(status, bj)
+                rec["failure_class"] = cls
+                save_failed_build_record(bj, os.path.join(fdir, f"{name}-build.json"), cls)
+                return {**v, "result": "build_failed", "failed_build": name, "failure_class": cls}
             return {**v, "result": "build_failed", "failed_build": name}
         snap = os.path.join(sdir, name)
         why = snapshot(os.path.join(bdir, name), snap, bj, limit, rule["max_build_output_files"], deadline)
@@ -1211,6 +1409,10 @@ def build(rule, c, arch, out, work, tree, tree_sha, submodules=()):
             rec["prebuilt"] = len(bj["prebuilt"])
         why = why or check_build(bj, snap, rule["require_rela_text"], section)
         if why:
+            if record_failed:
+                cls = "output_limit" if why == "output_too_large" else why
+                rec["failure_class"] = cls
+                return {**v, "result": why, "failed_build": name, "failure_class": cls}
             return {**v, "result": why, "failed_build": name}
         rec["binaries"] = len(bj["binaries"])
         if cfg == "O0":
@@ -1292,27 +1494,36 @@ def attempt_of(rule, cands, index, screen_rec, arch_recs, run):
     if screen_rec is None:
         return {**run, "result": "unfinished", "kind": "infrastructure", "stage": "screen"}, None
     a = {**run, "result": screen_rec["result"], "kind": kind(screen_rec["result"]), "stage": "screen"}
+    if "at" in screen_rec:
+        a["at"] = screen_rec["at"]
     if screen_rec["result"] != "screened":
         if "budget" in screen_rec:  # M2-D23: which budget ran out, and in which screen step
             a.update(budget=screen_rec["budget"], budget_stage=screen_rec["stage"])
+        for k in ("api_status", "repo_unavailable", "failure_class"):
+            if k in screen_rec:
+                a[k] = screen_rec[k]
         return a, screen_rec
     arches, cand_fail, infra = {}, None, None
     for arch in rule["arches"]:
         b = arch_recs.get(arch)
         r = b["result"] if b else "unfinished"
-        arches[arch] = {k: b[k] for k in ("result", "builds", "failed_build", "why", "image") if b and k in b} \
-            if b else {"result": "unfinished"}
+        arches[arch] = {k: b[k] for k in ("result", "builds", "failed_build", "failure_class", "why", "image")
+                        if b and k in b} if b else {"result": "unfinished"}
         k = kind(r)
         if k == "candidate" and not cand_fail:
-            cand_fail = (arch, r)
+            cand_fail = (arch, r, b.get("failure_class") if b else None)
         elif k == "infrastructure" and not infra:
-            infra = (arch, r)
+            infra = (arch, r, b.get("failure_class") if b else None)
     a["stage"] = "build"
     a["arches"] = arches
     if cand_fail:  # one architecture failing a gate decides, whatever the other did
         a.update(result=cand_fail[1], kind="candidate", failed_arch=cand_fail[0])
+        if cand_fail[2] is not None:
+            a["failure_class"] = cand_fail[2]
     elif infra:
         a.update(result=infra[1], kind="infrastructure", failed_arch=infra[0])
+        if infra[2] is not None:
+            a["failure_class"] = infra[2]
     else:
         a.update(result="qualifies", kind="pass")
     return a, screen_rec
@@ -1328,12 +1539,25 @@ def fold(rule, prior, index, attempt, screen_rec, cands):
     rec["attempts"] = list(rec.get("attempts", [])) + [attempt]
     if screen_rec:
         for k in ("root_commits", "root_commit_dates", "root_commit_at", "root_fetch_filter", "submodules",
-                  "license_files", "dependency_license_record", "excluded_crates", "why", "tree_sha256"):
+                  "license_files", "dependency_license_record", "excluded_crates", "api_status",
+                  "failure_class", "why", "tree_sha256"):
             if k in screen_rec:
                 rec[k] = screen_rec[k]
+    if "failure_class" in attempt:
+        rec["failure_class"] = attempt["failure_class"]
     infra = sum(1 for a in rec["attempts"] if a["kind"] == "infrastructure")
+    retry_after = rule.get("infrastructure_retry_after_s") or 0
     if attempt["kind"] != "infrastructure":
         rec.update(result=attempt["result"], final=True)
+    elif (rule.get("repository_unavailable")
+          and attempt.get("result") == "root_fetch_failed"
+          and attempt.get("api_status") in (404, 451)
+          and len(rec["attempts"]) >= 2
+          and any(prev.get("api_status") in (404, 451)
+                  and prev.get("at") and attempt.get("at")
+                  and (utc(attempt["at"]) - utc(prev["at"])).total_seconds() >= retry_after
+                  for prev in rec["attempts"][:-1])):
+        rec.update(result="repository_unavailable", final=True)
     elif infra >= rule["max_infrastructure_attempts"]:
         rec.update(result=FINAL_INFRA, final=True)
     else:
@@ -1433,22 +1657,40 @@ def decide_bands(rule, cands, verdicts):
     return d
 
 
-def window(cands, verdicts, count, decision):
+def retry_due(rule, verdict, now):
+    """True when `verdict` is eligible for a window under `rule['infrastructure_retry_after_s']` (D2)."""
+    interval = rule.get("infrastructure_retry_after_s") if rule else None
+    if not interval or not verdict or now is None:
+        return True
+    attempts = verdict.get("attempts") or []
+    if not attempts:
+        return True
+    last = attempts[-1]
+    at = last.get("at")
+    if not at:
+        return True
+    return (now - utc(at)).total_seconds() >= interval
+
+
+def window(cands, verdicts, count, decision, rule=None, now=None):
     """The next `count` candidates without a final verdict, in hash order, from the decision's start.
     Under popularity bands: each band that needs more, from its `next_start` to the end of its
-    pinned prefix, the bands taking one candidate each in turn (the rule's band order)."""
+    pinned prefix, the bands taking one candidate each in turn (the rule's band order). Candidates
+    waiting out `rule['infrastructure_retry_after_s']` after an infrastructure attempt are skipped until due."""
     if decision["state"] != "needs_more":
         return []
+    eligible = lambda i: (not verdicts.get(i, {}).get("final")
+                          and retry_due(rule, verdicts.get(i), now))
     if "bands" not in decision:
         return [r["index"] for r in cands["repos"][decision["next_start"]:]
-                if not verdicts.get(r["index"], {}).get("final")][:count]
+                if eligible(r["index"])][:count]
     queues = []
     for name, b in decision["bands"].items():
         if b["state"] != "needs_more":
             continue
         queues.append([r["index"] for r in cands["repos"]
                        if r["band"] == name and b["next_start"] <= r["band_index"] < b["prefix"]
-                       and not verdicts.get(r["index"], {}).get("final")])
+                       and eligible(r["index"])])
     out = []
     while len(out) < count and any(queues):
         for q in queues:
@@ -1574,10 +1816,12 @@ def main(argv):
         rule, cands = rule_and_candidates(argv[1], argv[2])
         prior = prior_verdicts(opts_of(argv[4:]).get("--prior"), cands)
         d = decide(rule, cands, prior)
-        idx = window(cands, prior, count, d)
+        idx = window(cands, prior, count, d, rule=rule, now=now_utc())
         if not idx:
             hint = ("; a band ran out of its pinned prefix: only a committed `selection/enumerate_created.py "
-                    "extend` record pins more" if d["state"] == "prefix_exhausted" else "")
+                    "extend` record pins more" if d["state"] == "prefix_exhausted"
+                    else "; pending candidates are waiting out infrastructure_retry_after_s"
+                    if d["state"] == "needs_more" and rule.get("infrastructure_retry_after_s") else "")
             raise SystemExit(f"nothing to qualify: {json.dumps({k: d[k] for k in d if k != 'qualifiers'})}{hint}")
         print(json.dumps([window_entry(cands, i) for i in idx]))
     elif cmd == "stale":
