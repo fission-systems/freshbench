@@ -105,7 +105,10 @@ class SnapshotTest(unittest.TestCase):
         # a slice whose pages held fewer results than its total_count is recorded, never hidden
         leaves = [q for q in rows["queries.jsonl.gz"] if q.get("leaf")]
         self.assertEqual(head["counts"]["search_shortfall"], sum(q["shortfall"] for q in leaves))
-        self.assertFalse(os.path.exists(os.path.join(sel, "qualification.jsonl")))  # no verdict yet
+        # qualification.jsonl holds committed window verdicts (never empty or malformed)
+        if os.path.exists(os.path.join(sel, "qualification.jsonl")):
+            rows_q = [json.loads(l) for l in Path(sel, "qualification.jsonl").read_text().splitlines() if l.strip()]
+            self.assertGreater(len(rows_q), 0)
 
 
 
@@ -189,6 +192,7 @@ class WorkflowTest(unittest.TestCase):
         import sys
         sys.path.insert(0, str(ROOT / "build"))
         import m2_qualify as mq
+        # without prior verdicts, one candidate per band opens in rule order
         with contextlib.redirect_stdout(io.StringIO()) as out:
             mq.main(["plan", str(SEL / "rule.json"), str(SEL), "3"])
         self.assertEqual([x["band"] for x in json.loads(out.getvalue())],
