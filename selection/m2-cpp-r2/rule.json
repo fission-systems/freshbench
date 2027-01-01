@@ -1,8 +1,8 @@
 {
  "corpus": "m2-cpp-r2",
- "status": "proposed",
+ "status": "decided",
  "candidate_scope": "2026-12-21, owner, second set (docs/rfc-m2-corpus.md revision 4: status, section 8.0, M2-D10 and M2-D21 superseded, M2-D22 decided, M2-D23 decided in direction, section 13 row \"Candidate scope\")",
- "proposed": "2026-12-21, from selection/m2-cpp/audit-2026-12-21.md; nothing in this file is decided except the candidate scope of 2026-12-21 (candidate_scope, popularity_strata). selection/m2-cpp-r2/README.md traces every difference from m2-cpp to an audit finding and lists the owner decisions; D1 (candidate pool), D3 (licence policy) and D6 (pool exhausted) are superseded by the scope, D2, D4 and D5 stay open",
+ "decided": "2027-01-01, owner: the recommendations of selection/m2-cpp-r2/README.md (D2, D4 a, D5), following m2-c's decision pattern (no corpus-level size reserve, large_repository_budgets adopted, corresponding source M2-D24). A verdict fixes this rule: a change after the first one is a new corpus id",
  "supersedes": "m2-cpp (rule.json, decided 2026-12-04); m2-cpp's verdicts stay as they are",
  "language": "C++",
  "candidates": {
@@ -122,7 +122,7 @@
   "made_by": "selection/enumerate_created.py selection/m2-cpp-r2/rule.json selection/m2-cpp-r2 (verify: enumerate_created.py verify selection/m2-cpp-r2 selection/m2-cpp-r2/rule.json)"
  },
  "strata": {
-  "status": "proposed: docs/rfc-stratification.md section 8 (PR #281); S1-S7 of its section 10 are not decided",
+  "status": "decided 2027-01-01, owner: no corpus-level size reserve (as in m2-c); size bands reported and analyzed without moving places between popularity bands",
   "size_measure": "project_code_bytes",
   "reference_build": {
    "config": "O0",
@@ -186,8 +186,10 @@
  },
  "max_infrastructure_attempts": 2,
  "infrastructure_retry_after_s": 86400,
+ "repository_unavailable": true,
+ "submodule_unavailable": true,
  "candidate_verdicts_added": {
-  "repository_unavailable": "the root fetch fails and GET /repos/{owner}/{repo} answers 404 on two attempts at least infrastructure_retry_after_s apart; the API answer is recorded with each attempt",
+  "repository_unavailable": "the root fetch fails and GET /repos/{owner}/{repo} answers 404 or 451 on two attempts at least infrastructure_retry_after_s apart; the API answer is recorded with each attempt",
   "submodule_unavailable": "the recursive clone fails on a submodule for a reason fixed by the pinned tree: no url in .gitmodules, a commit its remote does not have, a transport other than https, or a server without shallow fetch; recorded on the first attempt with git's message class"
  },
  "submodule_url_rewrite": {
@@ -196,8 +198,8 @@
   "decision": "D2"
  },
  "build_failure_record": {
-  "verdict_field": "failure_class: one of no_build_system, configure_failed, compile_failed, link_failed, timeout, output_limit, no_binaries",
-  "artifact": "build.json of a failed build with each step's exit status and its stdout and stderr tails as build_project.py already bounds them; in the build artifact only, never in qualification.jsonl",
+  "verdict_field": "failure_class: one of no_build_system, configure_failed, missing_dependency, compile_failed, link_failed, timeout, output_limit, no_binaries, build_failed, builder_crash, docker_error, no_record",
+  "artifact": "sanitized build.json of a failed build with each step's exit status and bounded stdout/stderr tails (failed/<build>-build.json in logs.tgz); never in qualification.jsonl",
   "decision": "D5"
  },
  "image": {
@@ -219,7 +221,7 @@
  "max_build_output_bytes": 2147483648,
  "max_build_output_files": 100000,
  "large_repository_budgets": {
-  "status": "proposed, paper estimate (M2-D23: decided in direction, numbers proposed); replaced by one measured build of a candidate in the top size band before the rule is fixed",
+  "status": "decided 2027-01-01, owner (M2-D23): adopted as in m2-c",
   "assumption": "repositories up to 2 GiB (10 times the old cap); 6 builds in one job per (candidate, architecture). The build job's worst case (build/m2_qualify.py build_job_seconds) is 6 x (build + 120) + 2 x count + 6 x strip + pack + build_job_overhead = 6 x 1920 + 1800 + 3600 + 600 + 1800 = 19320 s, inside the workflow's 330-minute build timeout (19800 s) and a GitHub-hosted job's 6 hours; the screen job is screen + 600 = 6000 s (100 minutes). Corrected 2026-12-22: the first proposal (build 3000) counted only overhead and builds and came to 26520 s. Disk on a hosted runner is not measured for these sizes",
   "budget_s": {
    "screen": 5400,
@@ -233,16 +235,15 @@
   "max_build_output_files": 400000,
   "applies": "replaces budget_s and the output caps above when the rule is fixed; budgets bound runner time only and never enter a score; a project over a budget gets a verdict, never a silent drop; the row cap per (project, build) is unchanged"
  },
- "open_decisions": {
-  "D2 infrastructure handling": "repository_unavailable and submodule_unavailable as candidate verdicts, a 24 h retry interval, the GitHub ssh-to-https submodule rewrite (recommended); README D2",
-  "D4 build image": "(a) r1's compilers and packages, recommended (the wrapper is newer since M2-D28); (b) a fixed set of C++ development packages; (c) network fetches during the build, not recommended; README D4",
-  "D5 build failure evidence": "build.json of a failed build in its artifact and a failure_class in the verdict, recommended; README D5",
+ "decisions": {
+  "D2 infrastructure handling": "decided 2027-01-01, owner: repository_unavailable (confirmed 404/451 on two attempts >= 24 h apart) and submodule_unavailable as candidate verdicts, 24 h retry interval (infrastructure_retry_after_s: 86400), and GitHub ssh-to-https submodule rewrite (submodule_url_rewrite)",
+  "D4 build image": "decided 2027-01-01, owner: (a) keep BUILD_IMAGE_CPP_R2 (m2-cpp's compilers and packages with the M2-D28 wrapper); revisit with r2's failure_class evidence",
+  "D5 build failure evidence": "decided 2027-01-01, owner: sanitized build.json (bounded step tails) in failed/<build>-build.json inside logs.tgz and closed-set failure_class in verdict.json / qualification.jsonl",
   "license_gate": "github-osi (owner, 2026-12-22: the licence text gate osi-v1 of #286 is dropped, before any verdict was made under it; build/m2_qualify.py license_refused): the licence GitHub detected for the repository, pinned in the snapshot row, must be one of candidates.licenses (m2_qualify.GITHUB_OSI_LICENSES, copyleft included); NOASSERTION is license_not_osi before anything is fetched. The candidates block, `other` and its osi-v1 remark included, is the text the snapshot was taken with and stays as it was. No licence text is read: a non-OSI licence on code vendored in the repository or on a dependency is not detected. The licence files are collected and ship with the corpus",
-  "popularity_strata.pin_prefix": "proposed 100 x the band's share. (a) 100 x, recommended: m2-cpp's observed yield was about 1 % (9 of 915), so a prefix of 100 x share holds about one share of qualifiers at that yield, and a shortfall is met by a recorded extension; (b) 30 x; (c) pin every candidate (one GraphQL request per 50 candidates)",
-  "strata": "S1-S7 of docs/rfc-stratification.md (PR #281), proposed; size_bands are placeholders",
-  "strata.reserve with popularity_strata": "proposed: the size reserve applies within each popularity band, floor(20 % of the band's share) places, so it never moves a place between popularity bands; docs/rfc-stratification.md 6.4 predates the bands",
-  "large_repository_budgets": "M2-D23 numbers: paper estimate, to be replaced by one measured build",
-  "corresponding_source": "M2-D24, proposed: for every project, whatever its licence (github-osi reads no licence text, so copyleft in vendored code or in a dependency is not known), the corpus also holds the built source tree (with its vendored or fetched dependencies), the build scripts and every licence file; no binary is uploaded before its project's archive"
+  "popularity_strata.pin_prefix": "100 x the band's share; a shortfall is met by a recorded extension. The block still reads \"proposed\" because the snapshot header holds a copy of it and audit_open compares the two",
+  "strata": "decided 2027-01-01, owner: no corpus-level size reserve (as in m2-c); size bands reported and analyzed without moving places between popularity bands",
+  "large_repository_budgets": "M2-D23 numbers adopted 2027-01-01, owner (as in m2-c)",
+  "corresponding_source": "M2-D24, adopted 2027-01-01, owner (as in m2-c): for every project, the corpus also holds the built source tree (with its vendored or fetched dependencies), the build scripts and every licence file; no binary is uploaded before its project's archive"
  },
  "superseded": {
   "by": "2026-12-21, owner, second set (docs/rfc-m2-corpus.md revision 4: status, section 8.0, M2-D10 and M2-D21 superseded, M2-D22 decided, M2-D23 decided in direction, section 13 row \"Candidate scope\")",

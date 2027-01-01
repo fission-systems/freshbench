@@ -1,8 +1,9 @@
-# `m2-cpp-r2` (proposed)
+# `m2-cpp-r2` (decided)
 
-`rule.json` here is a **proposal** (`"status": "proposed"`). Nothing in it is decided, no
-qualification runs from it: `qualify-m2-cpp-r2.yml` refuses to open a window while it is proposed.
-It follows the owner's decision of 2026-12-21 (docs/rfc-m2-corpus.md, revision 4): audit
+`rule.json` here is **decided** (`"status": "decided"`, 2027-01-01): it adopts the recommendations
+below (D2, D4 a, D5) following `m2-c`'s decision pattern (no corpus-level size reserve, M2-D23
+`large_repository_budgets`, M2-D24 corresponding source). A verdict fixes this rule: a change after
+the first one is a new corpus id. It follows the owner's decision of 2026-12-21 (docs/rfc-m2-corpus.md, revision 4): audit
 `m2-cpp` first, then fix a new rule, a new corpus id, before any r2 verdict exists. The audit is
 [`../m2-cpp/audit-2026-12-21.md`](../m2-cpp/audit-2026-12-21.md); section numbers below (§)
 refer to it. `m2-cpp`'s rule and verdicts are not edited. The owner's second set of decisions of
@@ -154,20 +155,25 @@ band's share), the size strata S1-S7 of `docs/rfc-stratification.md` and how the
 the popularity bands, the large-repository budgets (M2-D23, a paper estimate), and corresponding
 source for every project (M2-D24).
 
-## Before qualification
+## Status before qualification
 
 `qualify-m2-cpp-r2.yml` runs the shared driver on this rule. The driver reads the open rule and the
-compressed snapshot and walks the popularity bands (`build/m2_qualify.py`). Not implemented:
+compressed snapshot and walks the popularity bands (`build/m2_qualify.py`).
 
-* items 6 to 10 of the table above (`repository_unavailable`, the delayed second attempt,
-  `submodule_unavailable`, the `git@` / `ssh://` rewrite, the failed build's record): the rule names
-  them and no code reads them;
-* the size-strata reserve.
-
-Nothing is dispatched: the rule is proposed, and `plan` refuses it.
+Decided 2027-01-01 (following `m2-c`):
+* **D2**: `repository_unavailable` (confirmed HTTP 404/451 on two attempts at least
+  `infrastructure_retry_after_s: 86400` apart), `submodule_unavailable` (closed `failure_class`),
+  24 h retry deferral, and GitHub SSH-to-HTTPS submodule rewrite (`submodule_url_rewrite`) are
+  implemented in `build/m2_qualify.py`.
+* **D4**: `(a)` keep `BUILD_IMAGE_CPP_R2` pinned in `ci/pins.env`; revisit with r2's `failure_class`
+  evidence.
+* **D5**: sanitized `build.json` (bounded step tails) is saved to `failed/<build>-build.json` in
+  `logs.tgz`, with closed-set `failure_class` in `verdict.json` / `qualification.jsonl` (no step tails).
+* **Strata / budgets / corresponding source**: no corpus-level size reserve, M2-D23
+  `large_repository_budgets` adopted, M2-D24 corresponding source adopted, `pin_prefix` 100 x share.
 
 ## Not in this directory
 
-No `qualification.jsonl` and no `corpus/m2-cpp-r2/`: they come only after the rule is decided. The
-candidate snapshot (`candidates.json` and its gzipped JSON lines) is here because the scope decision
-asks for it before any verdict.
+No `qualification.jsonl` and no `corpus/m2-cpp-r2/`: they come from running `qualify-m2-cpp-r2.yml`.
+The candidate snapshot (`candidates.json` and its gzipped JSON lines) is here because the scope
+decision asks for it before any verdict.
