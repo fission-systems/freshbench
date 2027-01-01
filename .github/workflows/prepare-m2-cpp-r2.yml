@@ -1,0 +1,119 @@
+name: prepare-m2-cpp-r2
+# Assembly and preparation of the corpus m2-cpp-r2 from its finished qualification
+# (selection/m2-cpp-r2/qualification.jsonl). Requires:
+#   selection/m2-cpp-r2/qualification.jsonl in state `complete` or `exhausted`
+# Each project's artifacts are downloaded from the run that qualified it, staged into the raw
+# layout via build/m2_assemble_cpp_r2.py, prepared offline via `freshbench pilot prepare --rule`,
+# then checked with `manifest build`/`verify`, `truth build`/`verify` and `duplicates` per arch.
+# The result is a workflow artifact for review; nothing is published or committed.
+# Dispatch within 7 days of the oldest qualifying window (src-* retention).
+# Manual only; no corpus binary is executed.
+on:
+  workflow_dispatch: {}
+permissions: { contents: read }
+concurrency: { group: qualify-m2, cancel-in-progress: false }
+env:
+  RULE: selection/m2-cpp-r2/rule.json
+  SNAPSHOT: selection/m2-cpp-r2
+  PRIOR: selection/m2-cpp-r2/qualification.jsonl
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - name: room for the corpus
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          command -v mkfs.btrfs > /dev/null || { sudo apt-get update -q && sudo apt-get install -qy btrfs-progs; }
+          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          sudo truncate -s "$((free - 8))G" /m2cpp.btrfs
+          sudo mkfs.btrfs -q /m2cpp.btrfs
+          sudo mkdir /m2cpp
+          sudo mount -o loop,compress-force=zstd:1 /m2cpp.btrfs /m2cpp
+          sudo chown "$(id -u):$(id -g)" /m2cpp
+          mkdir -p /m2cpp/tmp /m2cpp/out/corpus/corresponding-source
+          echo "TMPDIR=/m2cpp/tmp" >> "$GITHUB_ENV"
+          df -h / /m2cpp
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-release-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release --locked -p freshbench
+      - name: the qualified projects
+        run: |
+          set -euo pipefail
+          python3 build/m2_assemble_cpp_r2.py qualifiers "$RULE" "$SNAPSHOT" "$PRIOR" > "$RUNNER_TEMP/qualifiers.json"
+          jq -r '.[] | "\(.index) \(.band) \(.repo) \(.commit) run \(.run_id)"' "$RUNNER_TEMP/qualifiers.json"
+      - name: download their artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          fetch() { # run, artifact, destination
+            for attempt in 1 2 3; do
+              if gh run download "$1" -R "$GITHUB_REPOSITORY" -n "$2" -D "$3"; then return 0; fi
+              echo "::warning::download of $2 from run $1 failed (attempt $attempt)"; rm -rf "$3"; sleep 30
+            done
+            return 1
+          }
+          arches=$(jq -r '.arches[]' "$RULE")
+          jq -r '.[] | "\(.index) \(.run_id)"' "$RUNNER_TEMP/qualifiers.json" > "$RUNNER_TEMP/list"
+          while read -r index run; do
+            [[ "$index" =~ ^[0-9]+$ && "$run" =~ ^[0-9]+$ ]]
+            d="/m2cpp/artifacts/$index"
+            fetch "$run" "screen-$index" "$d/screen"
+            fetch "$run" "license-$index" "$d/license"
+            fetch "$run" "src-$index" "$d/src"
+            for arch in $arches; do fetch "$run" "tree-$index-$arch" "$d/tree-$arch"; done
+          done < "$RUNNER_TEMP/list"
+          du -sh /m2cpp/artifacts
+      - name: assemble raw corpus
+        run: |
+          set -euo pipefail
+          pin=$(python3 build/m2_assemble_cpp_r2.py assemble "$RULE" "$RUNNER_TEMP/qualifiers.json" \
+            /m2cpp/artifacts /m2cpp/raw)
+          echo "RAW_PIN=$pin" >> "$GITHUB_ENV"
+          rm -rf /m2cpp/artifacts
+          python3 build/m2_assemble_cpp_r2.py provenance /m2cpp/raw > /m2cpp/provenance.json
+          du -sh /m2cpp/raw; df -h / /m2cpp
+      - name: prepare
+        run: |
+          set -euo pipefail
+          target/release/freshbench pilot prepare /m2cpp/raw --pin "$RAW_PIN" \
+            --rule "$RULE" --out /m2cpp/out/corpus --summary /m2cpp/out/summary.json
+          # corresponding source (M2-D24): move staged source archives into the final corpus root
+          mv /m2cpp/raw/sources/*.tar.zst /m2cpp/out/corpus/corresponding-source/
+          rm -rf /m2cpp/raw
+          df -h / /m2cpp
+      - name: manifest, verify, truth and duplicates
+        run: |
+          set -euo pipefail
+          fb=target/release/freshbench
+          root="/m2cpp/out/corpus"
+          manifest="/m2cpp/out/manifest.jsonl.gz"
+          "$fb" manifest build "$root" "$manifest" --provenance /m2cpp/provenance.json
+          "$fb" manifest verify "$root" "$manifest"
+          "$fb" truth build "$root" /m2cpp/out/truth --manifest "$manifest" | tee /m2cpp/out/truth-header.json
+          "$fb" truth verify /m2cpp/out/truth --manifest "$manifest" --corpus "$root"
+          for arch in $(jq -r '.arches[]' "$RULE"); do
+            "$fb" duplicates "$root" --arch "$arch" --top 1000000 > "/m2cpp/out/duplicates-$arch.json"
+          done
+          cp "$RUNNER_TEMP/qualifiers.json" /m2cpp/out/
+          gzip -cd "$manifest" | sha256sum | cut -d' ' -f1 > /m2cpp/out/digest.txt
+          {
+            echo "## m2-cpp-r2 preparation"
+            echo "manifest sha256 \`$(cat /m2cpp/out/digest.txt)\`, $(gzip -cd "$manifest" | wc -l) files"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: m2-cpp-r2-corpus
+          path: /m2cpp/out
+          include-hidden-files: true
+          retention-days: 14
+          compression-level: 1
