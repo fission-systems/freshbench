@@ -120,7 +120,7 @@ for _lang, _spec in LANGUAGES.items():
 # analysis's container or a build.
 COMMON = [
     ("mq", "fetch_roots", "root_fetch", None, None),
-    ("mq", "clone", "clone", None, ("dir", "dest")),
+    ("mq", "clone_detail", "clone", None, ("dir", "dest")),
     ("mq", "license_texts", "license_texts", None, None),
     ("mq", "project_licences", "license_gate", None, None),
     ("mq", "dependency_licenses", "dependency_licenses", None, None),
